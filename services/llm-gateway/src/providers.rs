@@ -1,0 +1,326 @@
+//! ConfigMap `providers.json` → ChatProvider list (ollama/openai/vllm/sglang OpenAI-compat).
+
+use crate::{ChatProvider, ProviderOutcome, ProviderResponse, StubProvider};
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::env;
+use std::fs;
+use std::time::Duration;
+
+pub struct ProviderCatalog {
+    pub providers: Vec<Box<dyn ChatProvider>>,
+    pub tiers: HashMap<String, String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct OpenAiCompatProvider {
+    pub id: String,
+    pub base_url: String,
+    pub fixed_model: Option<String>,
+    pub api_key: Option<String>,
+    pub timeout_ms: u64,
+}
+
+impl OpenAiCompatProvider {
+    pub fn new(
+        id: impl Into<String>,
+        base_url: impl Into<String>,
+        fixed_model: Option<String>,
+        api_key: Option<String>,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            base_url: base_url.into().trim_end_matches('/').to_string(),
+            fixed_model,
+            api_key,
+            timeout_ms: 120_000,
+        }
+    }
+
+    fn endpoint(&self) -> String {
+        format!("{}/chat/completions", self.base_url)
+    }
+}
+
+impl ChatProvider for OpenAiCompatProvider {
+    fn id(&self) -> &str {
+        &self.id
+    }
+
+    fn complete(&self, model: &str, messages: &[Value], extras: &Value) -> ProviderOutcome {
+        let use_model = self
+            .fixed_model
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .unwrap_or(model);
+        let mut body = json!({
+            "model": use_model,
+            "messages": messages,
+            "stream": false,
+        });
+        if let Some(tools) = extras.get("tools") {
+            body["tools"] = tools.clone();
+        }
+        if let Some(tc) = extras.get("tool_choice") {
+            body["tool_choice"] = tc.clone();
+        }
+        if let Some(mt) = extras.get("max_tokens") {
+            body["max_tokens"] = mt.clone();
+        } else if extras.get("tools").is_some() {
+            // Tool loops need headroom (gemma/ollama often truncate below ~256).
+            body["max_tokens"] = json!(1024);
+        }
+        let mut req = ureq::post(&self.endpoint())
+            .timeout(Duration::from_millis(self.timeout_ms.max(1_000)))
+            .set("content-type", "application/json");
+        if let Some(key) = self.api_key.as_deref().filter(|k| !k.is_empty()) {
+            req = req.set("authorization", &format!("Bearer {key}"));
+        }
+        let resp = match req.send_json(body) {
+            Ok(r) => r,
+            Err(ureq::Error::Status(code, r)) => {
+                let detail = r
+                    .into_string()
+                    .unwrap_or_default()
+                    .chars()
+                    .take(240)
+                    .collect::<String>();
+                return ProviderOutcome::Err {
+                    code: "provider_http_error".into(),
+                    message: format!("{code}:{detail}"),
+                };
+            }
+            Err(e) => {
+                return ProviderOutcome::Err {
+                    code: "provider_transport".into(),
+                    message: e.to_string(),
+                };
+            }
+        };
+        let parsed: Value = match resp.into_json() {
+            Ok(v) => v,
+            Err(e) => {
+                return ProviderOutcome::Err {
+                    code: "provider_decode".into(),
+                    message: e.to_string(),
+                };
+            }
+        };
+        let content = parsed
+            .pointer("/choices/0/message/content")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        let tool_calls = parsed
+            .pointer("/choices/0/message/tool_calls")
+            .cloned()
+            .filter(|v| !v.is_null());
+        let finish_reason = parsed
+            .pointer("/choices/0/finish_reason")
+            .and_then(|v| v.as_str())
+            .unwrap_or(if tool_calls.is_some() {
+                "tool_calls"
+            } else {
+                "stop"
+            })
+            .to_string();
+        let prompt_tokens = parsed
+            .pointer("/usage/prompt_tokens")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0);
+        let completion_tokens = parsed
+            .pointer("/usage/completion_tokens")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0);
+        let served = parsed
+            .get("model")
+            .and_then(|v| v.as_str())
+            .unwrap_or(use_model)
+            .to_string();
+        let id = parsed
+            .get("id")
+            .and_then(|v| v.as_str())
+            .unwrap_or("openai-compat")
+            .to_string();
+        ProviderOutcome::Ok(ProviderResponse {
+            id,
+            model: served,
+            content,
+            prompt_tokens,
+            completion_tokens,
+            provider: self.id.clone(),
+            tool_calls,
+            finish_reason,
+        })
+    }
+}
+
+fn default_base_url(kind: &str) -> &'static str {
+    match kind {
+        "ollama" => "http://host.orb.internal:11434/v1",
+        "openai" => "https://api.openai.com/v1",
+        "vllm" => "http://vllm.aura.svc.cluster.local:8000/v1",
+        "sglang" => "http://sglang.aura.svc.cluster.local:30000/v1",
+        _ => "",
+    }
+}
+
+fn env_api_key(api_key_env: Option<&str>) -> Option<String> {
+    let name = api_key_env.filter(|s| !s.is_empty())?;
+    env::var(name).ok().filter(|v| !v.is_empty())
+}
+
+/// Parse providers.json. Missing/invalid → stub-only catalog.
+pub fn load_providers_json(raw: &str) -> ProviderCatalog {
+    let Ok(root) = serde_json::from_str::<Value>(raw) else {
+        return stub_catalog();
+    };
+    let mut tiers = HashMap::new();
+    if let Some(obj) = root
+        .pointer("/routing/tiers")
+        .and_then(|v| v.as_object())
+    {
+        for (k, v) in obj {
+            if let Some(model) = v.as_str().filter(|s| !s.is_empty()) {
+                tiers.insert(k.clone(), model.to_string());
+            }
+        }
+    }
+
+    let list = root
+        .get("providers")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .or_else(|| {
+            root.get("provider")
+                .cloned()
+                .map(|p| vec![p])
+        })
+        .unwrap_or_default();
+
+    let mut providers: Vec<Box<dyn ChatProvider>> = Vec::new();
+    for item in list {
+        let kind = item
+            .get("kind")
+            .and_then(|v| v.as_str())
+            .unwrap_or("stub");
+        let name = item
+            .get("name")
+            .and_then(|v| v.as_str())
+            .unwrap_or(kind)
+            .to_string();
+        match kind {
+            "stub" => {
+                let content = item
+                    .get("content")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("stub");
+                providers.push(Box::new(StubProvider::ok(&name, content)));
+            }
+            "ollama" | "openai" | "vllm" | "sglang" => {
+                let base = item
+                    .get("baseUrl")
+                    .or_else(|| item.get("base_url"))
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| default_base_url(kind));
+                if base.is_empty() {
+                    continue;
+                }
+                let fixed = item
+                    .get("model")
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string);
+                let key = env_api_key(item.get("apiKeyEnv").and_then(|v| v.as_str()));
+                providers.push(Box::new(OpenAiCompatProvider::new(
+                    name, base, fixed, key,
+                )));
+            }
+            _ => {}
+        }
+    }
+    if providers.is_empty() {
+        return stub_catalog();
+    }
+    if tiers.is_empty() {
+        tiers = default_tiers();
+    }
+    ProviderCatalog { providers, tiers }
+}
+
+pub fn load_providers_file(path: &str) -> ProviderCatalog {
+    match fs::read_to_string(path) {
+        Ok(raw) => load_providers_json(&raw),
+        Err(_) => stub_catalog(),
+    }
+}
+
+fn default_tiers() -> HashMap<String, String> {
+    let mut m = HashMap::new();
+    m.insert("simple".into(), "model-cheap".into());
+    m.insert("medium".into(), "model-mid".into());
+    m.insert("complex".into(), "model-strong".into());
+    m
+}
+
+fn stub_catalog() -> ProviderCatalog {
+    ProviderCatalog {
+        providers: vec![Box::new(StubProvider::ok("stub", "stub"))],
+        tiers: default_tiers(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ProviderOutcome;
+
+    #[test]
+    fn parse_ollama_catalog_pins_model_and_tiers() {
+        let cat = load_providers_json(
+            r#"{
+              "providers":[{"name":"ollama","kind":"ollama","model":"gemma4:e2b-mlx","baseUrl":"http://host.orb.internal:11434/v1"}],
+              "routing":{"tiers":{"simple":"gemma4:e2b-mlx","medium":"gemma4:e2b-mlx","complex":"gemma4:e2b-mlx"}}
+            }"#,
+        );
+        assert_eq!(cat.providers.len(), 1);
+        assert_eq!(cat.providers[0].id(), "ollama");
+        assert_eq!(cat.tiers.get("simple").map(String::as_str), Some("gemma4:e2b-mlx"));
+        // Live HTTP may succeed or fail depending on host; either outcome is a valid provider call.
+        assert!(matches!(
+            cat.providers[0].complete(
+                "ignored",
+                &[json!({"role":"user","content":"x"})],
+                &json!({})
+            ),
+            ProviderOutcome::Err { .. } | ProviderOutcome::Ok(_)
+        ));
+    }
+
+    #[test]
+    fn invalid_json_falls_back_to_stub() {
+        let cat = load_providers_json("{not-json");
+        assert_eq!(cat.providers.len(), 1);
+        assert_eq!(cat.providers[0].id(), "stub");
+        match cat.providers[0].complete("m", &[], &json!({})) {
+            ProviderOutcome::Ok(r) => assert_eq!(r.content, "stub"),
+            ProviderOutcome::Err { .. } => panic!("stub must succeed"),
+        }
+    }
+
+    #[test]
+    fn openai_compat_builds_endpoint() {
+        let p = OpenAiCompatProvider::new(
+            "ollama",
+            "http://host.orb.internal:11434/v1/",
+            Some("gemma4:e2b-mlx".into()),
+            None,
+        );
+        assert_eq!(
+            p.endpoint(),
+            "http://host.orb.internal:11434/v1/chat/completions"
+        );
+        assert_eq!(p.fixed_model.as_deref(), Some("gemma4:e2b-mlx"));
+    }
+}

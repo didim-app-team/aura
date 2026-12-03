@@ -1,0 +1,125 @@
+# Lab: sql-mcp 1-pod from Release binary (not apply-product / deploy/k8s).
+# Pin: docs/UPSTREAM.md — verify SHA-256 in initContainer.
+# Apply: bash external_rags/sql-mcp/install/apply-engine.sh
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: sql-mcp
+  labels:
+    app.kubernetes.io/part-of: aura-external-rag
+    aura.external-rag: sql-mcp
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: sql-mcp
+  namespace: sql-mcp
+  labels:
+    app.kubernetes.io/name: sql-mcp
+    app.kubernetes.io/part-of: aura-external-rag
+spec:
+  selector:
+    app.kubernetes.io/name: sql-mcp
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+# ConfigMap sql-mcp-config: created from install/config.toml by apply-engine.sh
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sql-mcp
+  namespace: sql-mcp
+  labels:
+    app.kubernetes.io/name: sql-mcp
+    app.kubernetes.io/part-of: aura-external-rag
+    aura.external-rag: sql-mcp
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: sql-mcp
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: sql-mcp
+        app.kubernetes.io/part-of: aura-external-rag
+    spec:
+      initContainers:
+        - name: fetch-binary
+          image: alpine:3.20
+          imagePullPolicy: IfNotPresent
+          command: ["sh", "-c"]
+          args:
+            - |
+              set -euo pipefail
+              apk add --no-cache curl ca-certificates >/dev/null
+              curl -fsSL -o /out/sql-mcp "$SQL_MCP_BINARY_URL"
+              echo "${SQL_MCP_BINARY_SHA256}  /out/sql-mcp" | sha256sum -c -
+              chmod 755 /out/sql-mcp
+          env:
+            - name: SQL_MCP_BINARY_URL
+              value: https://github.com/yoosungung/sql-mcp/releases/download/current/sql-mcp-x86_64-unknown-linux-gnu
+            - name: SQL_MCP_BINARY_SHA256
+              value: e0fad246bb6db4712c84a3f3e7e8ff722593f0bc7fe8269d7b3f0c92e690e8c2
+          volumeMounts:
+            - name: binary
+              mountPath: /out
+      containers:
+        - name: sql-mcp
+          image: debian:bookworm-slim
+          imagePullPolicy: IfNotPresent
+          command: ["/opt/sql-mcp/sql-mcp"]
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            - name: SQL_MCP_LISTEN
+              value: 0.0.0.0:8080
+            - name: SQL_MCP_SEMANTIC_PATH
+              value: /data/semantic.db
+            - name: SQL_MCP_CONFIG
+              value: /config/config.toml
+            - name: SQL_MCP_TARGET_DW_URL
+              valueFrom:
+                secretKeyRef:
+                  name: sql-mcp-targets
+                  key: dw_url
+          volumeMounts:
+            - name: binary
+              mountPath: /opt/sql-mcp
+              readOnly: true
+            - name: config
+              mountPath: /config
+              readOnly: true
+            - name: data
+              mountPath: /data
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 2
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              cpu: "1"
+              memory: 512Mi
+      volumes:
+        - name: binary
+          emptyDir: {}
+        - name: config
+          configMap:
+            name: sql-mcp-config
+        - name: data
+          emptyDir: {}

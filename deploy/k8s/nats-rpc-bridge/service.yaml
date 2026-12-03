@@ -1,0 +1,18 @@
+# Metrics Service for KEDA metrics-api (ARCHITECTURE §4.2). NATS remains queue-group only.
+apiVersion: v1
+kind: Service
+metadata:
+  name: aura-nats-rpc-bridge
+  namespace: aura
+  labels:
+    aura.runtime/class: sync
+    aura.service: nats-rpc-bridge
+    app.kubernetes.io/part-of: aura
+    app.kubernetes.io/name: aura-nats-rpc-bridge
+spec:
+  selector:
+    app.kubernetes.io/name: aura-nats-rpc-bridge
+  ports:
+    - name: metrics
+      port: 8080
+      targetPort: metrics

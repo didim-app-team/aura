@@ -1,0 +1,117 @@
+# Lab: PuppyGraph Developer edition — single node (replicas=1).
+# Pin: docs/UPSTREAM.md → puppygraph/puppygraph:1.21.0
+# Apply: bash external_rags/puppygraph/install/apply-engine.sh
+# NOT part of apply-product / deploy/k8s.
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: puppygraph
+  labels:
+    app.kubernetes.io/part-of: aura-external-rag
+    aura.external-rag: puppygraph
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: puppygraph
+  namespace: puppygraph
+  labels:
+    app.kubernetes.io/name: puppygraph
+    app.kubernetes.io/part-of: aura-external-rag
+spec:
+  selector:
+    app.kubernetes.io/name: puppygraph
+  ports:
+    - name: http
+      port: 8081
+      targetPort: 8081
+    - name: gremlin
+      port: 8182
+      targetPort: 8182
+    - name: bolt
+      port: 7687
+      targetPort: 7687
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: puppygraph
+  namespace: puppygraph
+  labels:
+    app.kubernetes.io/name: puppygraph
+    app.kubernetes.io/part-of: aura-external-rag
+    aura.external-rag: puppygraph
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: puppygraph
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: puppygraph
+        app.kubernetes.io/part-of: aura-external-rag
+    spec:
+      containers:
+        - name: puppygraph
+          image: puppygraph/puppygraph:1.21.0
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: PUPPYGRAPH_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: puppygraph-creds
+                  key: username
+            - name: PUPPYGRAPH_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: puppygraph-creds
+                  key: password
+            - name: QUERY_TIMEOUT
+              value: 5m
+            - name: STORAGE_PATH_ROOT
+              value: /data/storage
+          ports:
+            - name: http
+              containerPort: 8081
+            - name: gremlin
+              containerPort: 8182
+            - name: bolt
+              containerPort: 7687
+          volumeMounts:
+            - name: storage
+              mountPath: /data/storage
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            initialDelaySeconds: 20
+            periodSeconds: 10
+            failureThreshold: 30
+          resources:
+            requests:
+              cpu: "1"
+              memory: 8Gi
+            limits:
+              cpu: "4"
+              memory: 16Gi
+      volumes:
+        - name: storage
+          persistentVolumeClaim:
+            claimName: puppygraph-data
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: puppygraph-data
+  namespace: puppygraph
+  labels:
+    app.kubernetes.io/name: puppygraph
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 20Gi

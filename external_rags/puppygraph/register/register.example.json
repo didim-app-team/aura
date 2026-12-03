@@ -1,0 +1,31 @@
+{
+  "comment": "Lab: PuppyGraph Developer 1-pod MCP bridge. tool=puppygraph_query · function=aura-mcp-invoke-rpc-puppygraph. Apply via Admin + function-rpc-puppygraph.yaml (not apply-product).",
+  "mcp_source": {
+    "kind": "mcp",
+    "name": "puppygraph-rag",
+    "version": "1",
+    "runtime": "custom",
+    "function": "aura-mcp-invoke-rpc-puppygraph",
+    "config": {
+      "transport": "streamable_http",
+      "mcp_endpoint": "http://puppygraph-mcp.puppygraph.svc.cluster.local/mcp",
+      "mcp_protocol_version": "2025-06-18"
+    }
+  },
+  "secrets_ref_hint": "PuppyGraph basic-auth lives on the bridge Secret puppygraph-creds — not in source config plaintext",
+  "agent_tools_fragment": [
+    {
+      "server": "puppygraph-rag",
+      "version": "1",
+      "name": "puppygraph_query",
+      "description": "openCypher against lab PuppyGraph (on-demand GraphRAG; not aura.rpc.memory.recall). Confirm name via tools/list."
+    }
+  ],
+  "egress_hosts": ["puppygraph-mcp.puppygraph.svc.cluster.local"],
+  "non_goals": [
+    "Do not register stdio @puppygraph/mcp-server as mcp_endpoint",
+    "Do not put PuppyGraph engine into deploy/k8s or apply-product",
+    "Do not replace aura.rpc.memory.recall with PuppyGraph",
+    "Developer edition: replicas=1 · ≤2 data sources · lab/non-prod framing"
+  ]
+}

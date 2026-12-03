@@ -1,0 +1,34 @@
+# Lab: Fission Function alias for PuppyGraph MCP (same package as aura-mcp-invoke-rpc).
+# Prefix aura-mcp-invoke-rpc- required for custom runtime (ARCHITECTURE §1 · multi-env).
+# Apply: kubectl apply -f external_rags/puppygraph/register/function-rpc-puppygraph.yaml
+apiVersion: fission.io/v1
+kind: Function
+metadata:
+  name: aura-mcp-invoke-rpc-puppygraph
+  namespace: default
+  labels:
+    aura.runtime/class: sync
+    aura.service: mcp-invoke
+    app.kubernetes.io/part-of: aura
+    app.kubernetes.io/name: aura-mcp-invoke-rpc-puppygraph
+    aura.external-rag: puppygraph
+spec:
+  environment:
+    name: aura-nodejs-sync
+    namespace: default
+  package:
+    functionName: index
+    packageref:
+      name: aura-mcp-invoke-rpc
+      namespace: default
+  InvokeStrategy:
+    StrategyType: execution
+    ExecutionStrategy:
+      ExecutorType: poolmgr
+  secrets:
+    - name: aura-object-store-creds
+      namespace: default
+  configmaps:
+    - name: aura-s3
+      namespace: default
+  functionTimeout: 30

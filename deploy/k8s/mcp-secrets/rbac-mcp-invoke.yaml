@@ -1,0 +1,40 @@
+# Least-privilege get on aura-naver-search (Fission mount is primary delivery).
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: aura-mcp-invoke
+  namespace: default
+  labels:
+    app.kubernetes.io/part-of: aura
+    app.kubernetes.io/name: aura-mcp-invoke
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: aura-mcp-invoke-secrets
+  namespace: default
+  labels:
+    app.kubernetes.io/part-of: aura
+    app.kubernetes.io/name: aura-mcp-invoke
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames: ["aura-naver-search"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: aura-mcp-invoke-secrets
+  namespace: default
+  labels:
+    app.kubernetes.io/part-of: aura
+    app.kubernetes.io/name: aura-mcp-invoke
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: aura-mcp-invoke-secrets
+subjects:
+  - kind: ServiceAccount
+    name: aura-mcp-invoke
+    namespace: default

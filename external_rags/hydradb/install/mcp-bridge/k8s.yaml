@@ -1,0 +1,85 @@
+# Lab MCP Streamable HTTP bridge for HydraDB.
+# Published ghcr.io/hydra-db/hydradb image has no hydradb-mcp binary — use node bridge.
+# Apply: bash external_rags/hydradb/install/apply-mcp-bridge.sh
+# (script creates ConfigMap from server.js, then applies Service+Deployment)
+# NOT part of apply-product / deploy/k8s.
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: hydradb-mcp
+  namespace: hydradb
+  labels:
+    app.kubernetes.io/name: hydradb-mcp
+    app.kubernetes.io/part-of: aura-external-rag
+spec:
+  selector:
+    app.kubernetes.io/name: hydradb-mcp
+  ports:
+    - name: http
+      port: 80
+      targetPort: 8080
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: hydradb-mcp
+  namespace: hydradb
+  labels:
+    app.kubernetes.io/name: hydradb-mcp
+    app.kubernetes.io/part-of: aura-external-rag
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: hydradb-mcp
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: hydradb-mcp
+        app.kubernetes.io/part-of: aura-external-rag
+    spec:
+      containers:
+        - name: mcp
+          image: node:20-alpine
+          imagePullPolicy: IfNotPresent
+          command: ["node", "/app/server.js"]
+          env:
+            - name: PORT
+              value: "8080"
+            - name: GRAPH_HTTP_URL
+              value: http://hydradb-https.hydradb.svc.cluster.local:8443
+            - name: GRAPH_NAMESPACE
+              value: aura-lab
+            - name: GRAPH_ID
+              value: default
+            - name: GRAPH_CELL_ID
+              value: cell-0
+            - name: GRAPH_AUTH_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: hydradb-auth-token
+                  key: auth-token
+          ports:
+            - name: mcp
+              containerPort: 8080
+          volumeMounts:
+            - name: app
+              mountPath: /app
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: mcp
+            initialDelaySeconds: 2
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: "500m"
+              memory: 256Mi
+      volumes:
+        - name: app
+          configMap:
+            name: hydradb-mcp-bridge

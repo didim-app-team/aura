@@ -1,0 +1,12 @@
+{
+  "name": "aura",
+  "private": true,
+  "description": "Aura monorepo \u2014 npm workspaces (admin-ui excluded)",
+  "workspaces": [
+    "services/otel",
+    "services/agent-invoke/nodejs",
+    "services/mcp-invoke/nodejs",
+    "scaffolds/agent-nodejs",
+    "scaffolds/mcp-nodejs"
+  ]
+}

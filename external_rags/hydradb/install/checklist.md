@@ -1,0 +1,14 @@
+# HydraDB + RustFS install checklist
+
+- [x] RustFS (ns `aura`) Ready · `rustfs-root` 존재
+- [x] `bash external_rags/hydradb/install/bootstrap-bucket.sh` → `aura-hydradb` · `hydradb-rustfs-creds`
+- [x] `hydradb-auth-token` (≥32 chars) in ns `hydradb`
+- [x] Helm apply with [`values.rustfs.yaml`](values.rustfs.yaml) — **not** `apply-product`
+- [x] Image tag = [`../docs/UPSTREAM.md`](../docs/UPSTREAM.md) 핀 (`0.5.0`)
+- [x] `graph-node` `/readyz` OK
+- [x] OpenCypher CREATE/MATCH round-trip (HTTP) PASS
+- [x] `s3://aura-hydradb`에 WAL/SST 객체 존재 (aura-content와 혼용 없음)
+- [x] [`apply-mcp-bridge.sh`](apply-mcp-bridge.sh) · `/health` OK · tool=`graph_query`
+- [x] Aura Admin MCP 등록(`hydradb-rag`) + agent tools + egress host ([`../register/`](../register/))
+- [x] Fission `aura-mcp-invoke-rpc-hydradb` + resolve stub · `aura.rpc.mcp.tool` PASS
+- [x] 턴 inject는 여전히 `aura.rpc.memory.recall`만 (Hydra로 대체하지 않음)

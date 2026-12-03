@@ -1,0 +1,36 @@
+# Python mcp_invoke async Function — task-bridge only (no MQT). M3.6 · fastapi-env.
+apiVersion: fission.io/v1
+kind: Function
+metadata:
+  name: aura-mcp-invoke-py
+  namespace: default
+  labels:
+    aura.runtime/class: async
+    aura.runtime/lang: python
+    aura.service: mcp-invoke
+    app.kubernetes.io/part-of: aura
+    app.kubernetes.io/name: aura-mcp-invoke-py
+spec:
+  environment:
+    name: aura-python-async
+    namespace: default
+  package:
+    functionName: handler.main
+    packageref:
+      name: aura-mcp-invoke-py
+      namespace: default
+  InvokeStrategy:
+    StrategyType: execution
+    ExecutionStrategy:
+      ExecutorType: poolmgr
+  secrets:
+    - name: aura-object-store-creds
+      namespace: default
+    - name: aura-naver-search
+      namespace: default
+  configmaps:
+    - name: aura-s3
+      namespace: default
+  functionTimeout: 60
+  idletimeout: 120
+  concurrency: 4

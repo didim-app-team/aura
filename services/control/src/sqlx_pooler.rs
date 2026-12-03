@@ -1,0 +1,168 @@
+//! Live sqlx Pooler path for `aura.rpc.control.resolve`.
+//! Transaction-local GUC (Node `withTenantTx` parity) + `pooler_select` SQL.
+
+use crate::pooler_select::{
+    PoolerSelectError, SELECT_SOURCE_META_SQL, SELECT_USER_META_SQL,
+};
+use crate::{build_resolve_response, validate_resolve_request};
+use aura_tenant_tx::SET_TENANT_GUC_SQL;
+use chrono::{DateTime, Utc};
+use serde_json::{json, Value};
+use sqlx::postgres::PgRow;
+use sqlx::{PgPool, Row};
+use uuid::Uuid;
+
+fn row_to_source(row: &PgRow) -> Result<Value, PoolerSelectError> {
+    let id: Uuid = row
+        .try_get("id")
+        .map_err(|e| PoolerSelectError::Query(e.to_string()))?;
+    let tenant_id: Uuid = row
+        .try_get("tenant_id")
+        .map_err(|e| PoolerSelectError::Query(e.to_string()))?;
+    let config: Value = row
+        .try_get::<sqlx::types::Json<Value>, _>("config")
+        .map(|j| j.0)
+        .unwrap_or_else(|_| json!({}));
+    let created_at: Option<DateTime<Utc>> = row.try_get("created_at").ok();
+    Ok(json!({
+        "id": id.to_string(),
+        "tenant_id": tenant_id.to_string(),
+        "kind": row.try_get::<String, _>("kind").unwrap_or_default(),
+        "name": row.try_get::<String, _>("name").unwrap_or_default(),
+        "version": row.try_get::<String, _>("version").unwrap_or_default(),
+        "entrypoint": row_opt_str(row, "entrypoint"),
+        "function": row_opt_str(row, "function"),
+        "bundle_uri": row_opt_str(row, "bundle_uri"),
+        "checksum": row_opt_str(row, "checksum"),
+        "sig_uri": row_opt_str(row, "sig_uri"),
+        "config": config,
+        "runtime": row
+            .try_get::<String, _>("runtime")
+            .unwrap_or_else(|_| "nodejs".into()),
+        "status": row_opt_str(row, "status"),
+        "created_at": created_at.map(|t| t.to_rfc3339()),
+    }))
+}
+
+fn row_to_user(row: &PgRow) -> Result<Value, PoolerSelectError> {
+    let id: Uuid = row
+        .try_get("id")
+        .map_err(|e| PoolerSelectError::Query(e.to_string()))?;
+    let tenant_id: Uuid = row
+        .try_get("tenant_id")
+        .map_err(|e| PoolerSelectError::Query(e.to_string()))?;
+    let source_meta_id: Uuid = row
+        .try_get("source_meta_id")
+        .map_err(|e| PoolerSelectError::Query(e.to_string()))?;
+    let config: Value = row
+        .try_get::<sqlx::types::Json<Value>, _>("config")
+        .map(|j| j.0)
+        .unwrap_or_else(|_| json!({}));
+    let updated_at: Option<DateTime<Utc>> = row.try_get("updated_at").ok();
+    Ok(json!({
+        "id": id.to_string(),
+        "tenant_id": tenant_id.to_string(),
+        "source_meta_id": source_meta_id.to_string(),
+        "principal_id": row.try_get::<String, _>("principal_id").unwrap_or_default(),
+        "config": config,
+        "secrets_ref": row_opt_str(row, "secrets_ref"),
+        "updated_at": updated_at.map(|t| t.to_rfc3339()),
+    }))
+}
+
+fn row_opt_str(row: &PgRow, col: &str) -> Value {
+    match row.try_get::<Option<String>, _>(col) {
+        Ok(Some(s)) => Value::String(s),
+        Ok(None) | Err(_) => Value::Null,
+    }
+}
+
+/// Connect Pooler via sqlx. Caller supplies URL from [`crate::pg_dsn::database_url`].
+pub async fn connect_pool(database_url: &str) -> Result<PgPool, PoolerSelectError> {
+    PgPool::connect(database_url)
+        .await
+        .map_err(|e| PoolerSelectError::Query(e.to_string()))
+}
+
+/// Full resolve: BEGIN → GUC → source_meta → user_meta → COMMIT (Node withTenantTx).
+pub async fn resolve_with_sqlx_pool(
+    pool: &PgPool,
+    req: &Value,
+) -> Result<Value, PoolerSelectError> {
+    validate_resolve_request(req).map_err(PoolerSelectError::Validate)?;
+    let tenant_id = req.get("tenant_id").and_then(|v| v.as_str()).unwrap();
+    let kind = req.get("kind").and_then(|v| v.as_str()).unwrap();
+    let name = req.get("name").and_then(|v| v.as_str()).unwrap();
+    let version = req.get("version").and_then(|v| v.as_str()).unwrap();
+    let principal_id = req["principal"]["id"].as_str();
+
+    let mut tx = pool
+        .begin()
+        .await
+        .map_err(|e| PoolerSelectError::Query(e.to_string()))?;
+
+    sqlx::query(SET_TENANT_GUC_SQL)
+        .bind(tenant_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| PoolerSelectError::Query(e.to_string()))?;
+
+    let source_row = sqlx::query(SELECT_SOURCE_META_SQL)
+        .bind(tenant_id)
+        .bind(kind)
+        .bind(name)
+        .bind(version)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(|e| PoolerSelectError::Query(e.to_string()))?;
+
+    let Some(source_row) = source_row else {
+        tx.commit()
+            .await
+            .map_err(|e| PoolerSelectError::Query(e.to_string()))?;
+        return Ok(json!({
+            "type": "control.resolve.error",
+            "error": "source_not_found",
+        }));
+    };
+
+    let source = row_to_source(&source_row)?;
+    let user = if let Some(pid) = principal_id.filter(|p| !p.is_empty()) {
+        let source_id = source
+            .get("id")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        let user_row = sqlx::query(SELECT_USER_META_SQL)
+            .bind(tenant_id)
+            .bind(source_id)
+            .bind(pid)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(|e| PoolerSelectError::Query(e.to_string()))?;
+        match user_row {
+            Some(r) => Some(row_to_user(&r)?),
+            None => None,
+        }
+    } else {
+        None
+    };
+
+    tx.commit()
+        .await
+        .map_err(|e| PoolerSelectError::Query(e.to_string()))?;
+
+    Ok(build_resolve_response(&source, user.as_ref()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sql_constants_stay_transaction_local() {
+        assert!(SET_TENANT_GUC_SQL.contains(", true)"));
+        assert!(!SET_TENANT_GUC_SQL.contains(", false)"));
+        assert!(SELECT_SOURCE_META_SQL.contains("FROM source_meta"));
+        assert!(SELECT_USER_META_SQL.contains("FROM user_meta"));
+    }
+}

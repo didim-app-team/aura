@@ -1,0 +1,46 @@
+# OS
+.DS_Store
+Thumbs.db
+
+# Secrets / local env
+.env
+.env.*
+!.env.example
+
+# Logs & caches
+*.log
+.cache/
+.turbo/
+
+# Node
+node_modules/
+dist/
+*.tsbuildinfo
+
+# Generated from repo scaffolds/ SoT (Admin UI static download)
+services/admin-ui/public/scaffolds/
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.Python
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+*.egg-info/
+.eggs/
+
+# Rust
+/target/
+**/*.rs.bk
+
+# Editors (local)
+.idea/
+*.swp
+*.swo

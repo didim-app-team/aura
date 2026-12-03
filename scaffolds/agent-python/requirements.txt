@@ -1,0 +1,8 @@
+# Pin mirror of services/agent-invoke/python/requirements.txt (+ pytest for local).
+# pip install -r requirements.txt  (use .venv). Do not upload site-packages — Admin Bundles takes main.py alone.
+fastapi>=0.115,<1
+langchain>=1,<2
+langchain-core>=1,<2
+nats-py>=2.16,<3
+psycopg[binary]>=3,<4
+pytest>=8,<9

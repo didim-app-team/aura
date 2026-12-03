@@ -1,0 +1,36 @@
+# Generic (non-Aura) S3-compatible example. Prefer values.rustfs.yaml on Aura lab.
+# NOT applied by apply-product.
+
+image:
+  repository: ghcr.io/hydra-db/hydradb
+  tag: "0.5.0"
+
+objectStore:
+  cloudProvider: aws
+  aws:
+    bucketName: tenant-hydradb
+    region: us-east-1
+    allowHttp: false
+    endpoint: https://s3.example.invalid
+
+auth:
+  existingSecret: hydradb-auth-token
+  secretKey: auth-token
+  create: false
+
+tls:
+  public:
+    enabled: true
+
+graph:
+  namespace: default
+  graphId: default
+  cells:
+    - cell-0
+
+node:
+  replicaCount: 2
+
+indexer:
+  enabled: true
+  replicaCount: 1

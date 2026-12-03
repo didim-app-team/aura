@@ -1,0 +1,460 @@
+//! Domain handlers — store/embed/promote/graph use real SQL via open_pg_client
+//! (sqlx Pooler when `AURA_DATABASE_PASSWORD` set; else RecordingClient lab).
+
+use crate::{
+    embed::{embed_items, ActivePin},
+    graph::apply_entity_extraction,
+    object_gc_batch_key,
+    promote::promote_once,
+    recall_request_ok, should_skip_object_gc,
+    sqlx_client::open_pg_client,
+    store::{store_items, StoreItem},
+    ARCHIVE_TASK, CONSOLIDATE_TASK, GRAPH_WRITE_TASK, OBJECT_GC_TASK, TTL_TASK,
+};
+use serde_json::{json, Value};
+
+fn tenant_id(v: &Value) -> &str {
+    v.get("tenant_id").and_then(|x| x.as_str()).unwrap_or("")
+}
+
+fn req_id(v: &Value) -> &str {
+    v.get("id").and_then(|x| x.as_str()).unwrap_or("")
+}
+
+fn parse(raw: &[u8]) -> Result<Value, String> {
+    if raw.is_empty() {
+        return Ok(json!({}));
+    }
+    serde_json::from_slice(raw).map_err(|e| format!("invalid_json:{e}"))
+}
+
+/// store module boundary (capture calls this; standalone store Deployment retired).
+/// Builds memory_items UPSERT under withTenantTx (sqlx Pooler or RecordingClient).
+pub fn handle_store_request(raw: &[u8]) -> Result<(u16, String), String> {
+    let v = parse(raw)?;
+    let tenant = tenant_id(&v);
+    if tenant.is_empty() {
+        return Ok((
+            400,
+            json!({"type":"memory.stored.error","error":"tenant_id_required"}).to_string(),
+        ));
+    }
+    let event_id = req_id(&v);
+    let envelope_ref = v.get("content_ref").cloned().filter(|x| !x.is_null());
+    let mut raw_items = v
+        .pointer("/payload/items")
+        .and_then(|x| x.as_array())
+        .cloned()
+        .unwrap_or_default();
+    if raw_items.is_empty() {
+        // single-item envelope: payload fields + optional top-level content_ref
+        let mut one = v.get("payload").cloned().unwrap_or(json!({}));
+        if let Some(obj) = one.as_object_mut() {
+            if !obj.contains_key("id") && !event_id.is_empty() {
+                obj.insert("id".into(), json!(event_id));
+            }
+            if !obj.contains_key("content_ref") {
+                if let Some(r) = envelope_ref.clone() {
+                    obj.insert("content_ref".into(), r);
+                }
+            }
+        }
+        raw_items.push(one);
+    }
+    let mut items = Vec::new();
+    for it in &raw_items {
+        match StoreItem::from_value(it, Some(event_id).filter(|s| !s.is_empty())) {
+            Ok(mut item) => {
+                if item.content_ref.is_none() {
+                    item.content_ref = envelope_ref.clone();
+                }
+                if item.source_event_id.is_none() && !event_id.is_empty() {
+                    item.source_event_id = Some(event_id.to_string());
+                }
+                items.push(item);
+            }
+            Err(e) => {
+                return Ok((
+                    e.status(),
+                    json!({
+                        "type": "memory.stored.error",
+                        "error": e.code(),
+                        "id": event_id,
+                        "tenant_id": tenant
+                    })
+                    .to_string(),
+                ));
+            }
+        }
+    }
+    let mut client = match open_pg_client() {
+        Ok(c) => c,
+        Err(e) => {
+            return Ok((
+                e.status(),
+                json!({
+                    "type": "memory.stored.error",
+                    "error": e.code(),
+                    "id": event_id,
+                    "tenant_id": tenant
+                })
+                .to_string(),
+            ));
+        }
+    };
+    match store_items(&mut client, tenant, &items) {
+        Ok(stored) => Ok((
+            200,
+            json!({
+                "type": "memory.stored",
+                "id": event_id,
+                "tenant_id": tenant,
+                "payload": {
+                    "status": "accepted",
+                    "count": stored.len(),
+                    "items": stored
+                }
+            })
+            .to_string(),
+        )),
+        Err(e) => Ok((
+            e.status(),
+            json!({
+                "type": "memory.stored.error",
+                "error": e.code(),
+                "id": event_id,
+                "tenant_id": tenant
+            })
+            .to_string(),
+        )),
+    }
+}
+
+/// embed module boundary — Gateway vector (`embedding[]`) → memory_embeddings UPSERT.
+/// Live Gateway HTTP = follow-up; Pooler via open_pg_client.
+pub fn handle_embed_request(raw: &[u8]) -> Result<(u16, String), String> {
+    let v = parse(raw)?;
+    let tenant = tenant_id(&v);
+    if tenant.is_empty() {
+        return Ok((
+            400,
+            json!({"type":"memory.embedded.error","error":"tenant_id_required"}).to_string(),
+        ));
+    }
+    let event_id = req_id(&v);
+    let has_items_key = v.pointer("/payload/items").and_then(|x| x.as_array()).is_some();
+    let mut raw_items = v
+        .pointer("/payload/items")
+        .and_then(|x| x.as_array())
+        .cloned()
+        .unwrap_or_default();
+    if raw_items.is_empty() && !has_items_key {
+        // single-item envelope (legacy MQT shape)
+        let mut one = v.get("payload").cloned().unwrap_or(json!({}));
+        if let Some(obj) = one.as_object_mut() {
+            if !obj.contains_key("id") && !event_id.is_empty() {
+                obj.insert("id".into(), json!(event_id));
+            }
+            if !obj.contains_key("item_id") {
+                if let Some(iid) = v.pointer("/payload/item_id").and_then(|x| x.as_str()) {
+                    obj.insert("item_id".into(), json!(iid));
+                } else if !event_id.is_empty() {
+                    obj.insert("item_id".into(), json!(event_id));
+                }
+            }
+        }
+        // empty payload with no memory_type → treat as empty batch
+        let has_type = one
+            .get("memory_type")
+            .or_else(|| one.get("kind"))
+            .and_then(|x| x.as_str())
+            .map(|s| !s.is_empty())
+            .unwrap_or(false);
+        if has_type {
+            raw_items.push(one);
+        }
+    }
+    let pin = ActivePin::from_env();
+    let mut client = match open_pg_client() {
+        Ok(c) => c,
+        Err(e) => {
+            return Ok((
+                e.status(),
+                json!({
+                    "type": "memory.embedded.error",
+                    "error": e.code(),
+                    "id": event_id,
+                    "tenant_id": tenant
+                })
+                .to_string(),
+            ));
+        }
+    };
+    match embed_items(
+        &mut client,
+        tenant,
+        &raw_items,
+        &pin,
+        Some(event_id).filter(|s| !s.is_empty()),
+    ) {
+        Ok(results) => {
+            let all_skip = !results.is_empty()
+                && results.iter().all(|r| {
+                    r.get("status").and_then(|s| s.as_str()) == Some("skipped_short_term")
+                });
+            let status = if all_skip {
+                "skipped_short_term"
+            } else {
+                "accepted"
+            };
+            Ok((
+                200,
+                json!({
+                    "type": "memory.embedded",
+                    "id": event_id,
+                    "tenant_id": tenant,
+                    "payload": {
+                        "status": status,
+                        "model_key": pin.model_key,
+                        "dims": pin.dims,
+                        "count": results.len(),
+                        "items": results
+                    }
+                })
+                .to_string(),
+            ))
+        }
+        Err(e) => Ok((
+            e.status(),
+            json!({
+                "type": "memory.embedded.error",
+                "error": e.code(),
+                "id": event_id,
+                "tenant_id": tenant
+            })
+            .to_string(),
+        )),
+    }
+}
+
+pub fn handle_recall_request(raw: &[u8]) -> Result<(u16, String), String> {
+    let v = parse(raw)?;
+    if !recall_request_ok(&v) {
+        // also accept envelope shape tenant_id + payload.query
+        let tenant = tenant_id(&v);
+        let query = v
+            .pointer("/payload/query")
+            .and_then(|x| x.as_str())
+            .or_else(|| v.get("query").and_then(|x| x.as_str()))
+            .unwrap_or("");
+        if tenant.is_empty() || query.is_empty() {
+            return Ok((
+                400,
+                json!({
+                    "type": "memory.recall.error",
+                    "ok": false,
+                    "error": "tenant_id_and_query_required",
+                    "subject": "aura.rpc.memory.recall"
+                })
+                .to_string(),
+            ));
+        }
+    }
+    let tenant = tenant_id(&v);
+    Ok((
+        200,
+        json!({
+            "type": "memory.recall.done",
+            "id": req_id(&v),
+            "tenant_id": tenant,
+            "payload": {
+                "mode": "hybrid_rrf",
+                "items": [],
+                "status": "accepted_stub"
+            }
+        })
+        .to_string(),
+    ))
+}
+
+/// Graph write: entity extract → memory_nodes/edges INSERT (+ optional expire).
+pub fn handle_graph_write_request(raw: &[u8]) -> Result<(u16, String), String> {
+    let v = parse(raw)?;
+    let tenant = tenant_id(&v);
+    let id = req_id(&v);
+    if tenant.is_empty() {
+        return Ok((
+            400,
+            json!({"type":"memory.graph_write.error","error":"tenant_id_required"}).to_string(),
+        ));
+    }
+    let payload = v.get("payload").cloned().unwrap_or_else(|| v.clone());
+    let mut client = match open_pg_client() {
+        Ok(c) => c,
+        Err(e) => {
+            return Ok((
+                e.status(),
+                json!({
+                    "type": "memory.graph_write.error",
+                    "id": id,
+                    "tenant_id": tenant,
+                    "error": e.code()
+                })
+                .to_string(),
+            ));
+        }
+    };
+    match apply_entity_extraction(&mut client, tenant, &payload) {
+        Ok(result) => Ok((
+            200,
+            json!({
+                "type": "memory.graph_write.done",
+                "id": id,
+                "tenant_id": tenant,
+                "payload": {
+                    "task": GRAPH_WRITE_TASK,
+                    "status": result.get("status").cloned().unwrap_or(json!("accepted")),
+                    "nodes": result.get("nodes").cloned().unwrap_or(json!([])),
+                    "edges": result.get("edges").cloned().unwrap_or(json!([])),
+                    "expired": result.get("expired").cloned().unwrap_or(json!([]))
+                }
+            })
+            .to_string(),
+        )),
+        Err(e) => Ok((
+            e.status(),
+            json!({
+                "type": "memory.graph_write.error",
+                "id": id,
+                "tenant_id": tenant,
+                "error": e.code()
+            })
+            .to_string(),
+        )),
+    }
+}
+
+pub fn handle_consolidate_request(raw: &[u8]) -> Result<(u16, String), String> {
+    let v = parse(raw)?;
+    let tenant = tenant_id(&v);
+    let id = req_id(&v);
+    if tenant.is_empty() || id.is_empty() {
+        return Ok((
+            400,
+            json!({"type":"memory.consolidate.error","error":"tenant_id_and_id_required"}).to_string(),
+        ));
+    }
+    let payload = v.get("payload").cloned().unwrap_or(json!({}));
+    let mut client = match open_pg_client() {
+        Ok(c) => c,
+        Err(e) => {
+            return Ok((
+                e.status(),
+                json!({
+                    "type": "memory.consolidate.error",
+                    "id": id,
+                    "tenant_id": tenant,
+                    "error": e.code()
+                })
+                .to_string(),
+            ));
+        }
+    };
+    match promote_once(&mut client, tenant, &payload) {
+        Ok(result) => Ok((
+            200,
+            json!({
+                "type": "memory.consolidated",
+                "id": id,
+                "tenant_id": tenant,
+                "payload": {
+                    "task": CONSOLIDATE_TASK,
+                    "status": result.get("status").cloned().unwrap_or(json!("accepted")),
+                    "plan": result.get("plan").cloned().unwrap_or(json!({})),
+                    "soft_closed": result.get("soft_closed").cloned().unwrap_or(Value::Null),
+                    "promoted": result.get("promoted").cloned().unwrap_or(Value::Null)
+                }
+            })
+            .to_string(),
+        )),
+        Err(e) => {
+            let code = e.plan_code().unwrap_or_else(|| e.code());
+            Ok((
+                e.status(),
+                json!({
+                    "type": "memory.consolidate.error",
+                    "id": id,
+                    "tenant_id": tenant,
+                    "error": code
+                })
+                .to_string(),
+            ))
+        }
+    }
+}
+
+pub fn handle_ttl_request(raw: &[u8]) -> Result<(u16, String), String> {
+    let v = parse(raw)?;
+    let tenant = tenant_id(&v);
+    Ok((
+        200,
+        json!({
+            "type": "memory.ttl.done",
+            "id": req_id(&v),
+            "tenant_id": tenant,
+            "payload": { "task": TTL_TASK, "status": "accepted_stub", "action": "DROP_TABLE_plan" }
+        })
+        .to_string(),
+    ))
+}
+
+pub fn handle_archive_request(raw: &[u8]) -> Result<(u16, String), String> {
+    let v = parse(raw)?;
+    let tenant = tenant_id(&v);
+    Ok((
+        200,
+        json!({
+            "type": "memory.archived",
+            "id": req_id(&v),
+            "tenant_id": tenant,
+            "payload": {
+                "task": ARCHIVE_TASK,
+                "status": "accepted_stub",
+                "order": ["putObject", "DETACH PARTITION", "DROP TABLE"]
+            }
+        })
+        .to_string(),
+    ))
+}
+
+pub fn handle_object_gc_request(raw: &[u8]) -> Result<(u16, String), String> {
+    let v = parse(raw)?;
+    let tenant = tenant_id(&v);
+    let scope = v
+        .pointer("/payload/scope")
+        .and_then(|x| x.as_str())
+        .unwrap_or("all");
+    let day = v
+        .pointer("/payload/yyyy_mm_dd")
+        .and_then(|x| x.as_str())
+        .unwrap_or("1970-01-01");
+    let ref_linked = v
+        .pointer("/payload/ref_still_linked")
+        .and_then(|x| x.as_bool())
+        .unwrap_or(false);
+    let skipped = should_skip_object_gc(ref_linked);
+    Ok((
+        200,
+        json!({
+            "type": "memory.object_gc.done",
+            "id": req_id(&v),
+            "tenant_id": tenant,
+            "payload": {
+                "task": OBJECT_GC_TASK,
+                "status": if skipped { "skipped_ref_linked" } else { "accepted_stub" },
+                "batch_key": object_gc_batch_key(scope, day)
+            }
+        })
+        .to_string(),
+    ))
+}

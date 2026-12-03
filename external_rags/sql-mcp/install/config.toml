@@ -1,0 +1,12 @@
+# Lab config for Aura external_rags/sql-mcp (mounted via ConfigMap).
+# DSN: Secret sql-mcp-targets key dw_url → env SQL_MCP_TARGET_DW_URL only.
+listen = "0.0.0.0:8080"
+max_rows = 1000
+sample_limit = 20
+timeout_ms = 30000
+
+[[targets]]
+id = "dw"
+description = "Lab Data Warehouse"
+engine = "postgres"
+url_env = "SQL_MCP_TARGET_DW_URL"

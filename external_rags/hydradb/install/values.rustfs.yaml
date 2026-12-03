@@ -1,0 +1,145 @@
+# Reference Helm values: HydraDB on Aura lab RustFS.
+# NOT applied by deploy/scripts/apply-product.sh — tenant/lab only.
+# Upstream chart: https://github.com/hydra-db/hydradb/tree/main/charts/hydradb
+#
+# Prerequisites:
+#   - RustFS running in ns aura (deploy/k8s/rustfs)
+#   - Bucket aura-hydradb created (./bootstrap-bucket.sh)
+#   - Secret hydradb-auth-token in ns hydradb (see README)
+
+image:
+  repository: ghcr.io/hydra-db/hydradb
+  tag: "0.5.0"
+  pullPolicy: IfNotPresent
+
+objectStore:
+  cloudProvider: aws
+  aws:
+    bucketName: aura-hydradb
+    region: us-east-1
+    allowHttp: true
+    endpoint: http://rustfs.aura.svc.cluster.local:9000
+    # Required when networkPolicy.enabled — empty endpointEgressTo breaks S3 egress.
+    endpointEgressTo:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: aura
+        podSelector:
+          matchLabels:
+            app: aura-content
+
+# Inject S3 keys from rustfs-root (lab). Prefer a dedicated IAM/key in production.
+node:
+  replicaCount: 1
+  extraEnv:
+    - name: AWS_ACCESS_KEY_ID
+      valueFrom:
+        secretKeyRef:
+          name: hydradb-rustfs-creds
+          key: ACCESS_KEY_ID
+    - name: AWS_SECRET_ACCESS_KEY
+      valueFrom:
+        secretKeyRef:
+          name: hydradb-rustfs-creds
+          key: ACCESS_SECRET_KEY
+    - name: AWS_EC2_METADATA_DISABLED
+      value: "true"
+  # Lab: smaller than upstream defaults
+  resources:
+    requests:
+      cpu: "500m"
+      memory: 1Gi
+      ephemeral-storage: 4Gi
+    limits:
+      cpu: "2"
+      memory: 4Gi
+      ephemeral-storage: 12Gi
+  cache:
+    type: emptyDir
+    memoryLimitBytes: 1073741824
+    emptyDir:
+      sizeLimit: 8Gi
+
+indexer:
+  enabled: true
+  replicaCount: 1
+  extraEnv:
+    - name: AWS_ACCESS_KEY_ID
+      valueFrom:
+        secretKeyRef:
+          name: hydradb-rustfs-creds
+          key: ACCESS_KEY_ID
+    - name: AWS_SECRET_ACCESS_KEY
+      valueFrom:
+        secretKeyRef:
+          name: hydradb-rustfs-creds
+          key: ACCESS_SECRET_KEY
+    - name: AWS_EC2_METADATA_DISABLED
+      value: "true"
+  resources:
+    requests:
+      cpu: "250m"
+      memory: 512Mi
+    limits:
+      cpu: "2"
+      memory: 4Gi
+
+graph:
+  namespace: aura-lab
+  graphId: default
+  database: default
+  cells:
+    - cell-0
+  dataPath: slatedb-graph/data
+
+auth:
+  existingSecret: hydradb-auth-token
+  secretKey: auth-token
+  create: false
+
+# Cluster-internal lab: TLS off at chart edge; lock with NetworkPolicy.
+# Prefer enabling tls.public for any non-lab exposure.
+tls:
+  public:
+    enabled: false
+
+service:
+  advertisedBoltAddress: hydradb.hydradb.svc.cluster.local:7687
+  bolt:
+    type: ClusterIP
+    port: 7687
+  https:
+    type: ClusterIP
+    port: 8443
+  adminPort: 9090
+
+proxy:
+  enabled: false
+
+usageReport:
+  enabled: false
+
+networkPolicy:
+  enabled: true
+  # Chart requires a non-empty httpsEgressTo even when SoR is HTTP RustFS.
+  httpsEgressTo:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: aura
+  # Aura mcp_invoke (default/fission) + in-ns hydradb-mcp / port-forward helpers.
+  clientIngressFrom:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: aura
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: default
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: fission
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: hydradb
+
+tests:
+  enabled: false

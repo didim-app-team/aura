@@ -1,0 +1,80 @@
+# OPTIONAL — upstream hydradb-mcp binary (when image ships it).
+# Lab default is the Node bridge: bash external_rags/hydradb/install/apply-mcp-bridge.sh
+# NOT part of deploy/k8s or apply-product.
+#
+# Aura mcp_invoke reaches Service FQDN hydradb-mcp.hydradb.svc.cluster.local;
+# register that host in egress mcpHosts.
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: hydradb-mcp
+  namespace: hydradb
+  labels:
+    app.kubernetes.io/name: hydradb-mcp
+    app.kubernetes.io/part-of: aura-external-rag
+spec:
+  selector:
+    app.kubernetes.io/name: hydradb-mcp
+  ports:
+    - name: http
+      port: 80
+      targetPort: 8080
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: hydradb-mcp
+  namespace: hydradb
+  labels:
+    app.kubernetes.io/name: hydradb-mcp
+    app.kubernetes.io/part-of: aura-external-rag
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: hydradb-mcp
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: hydradb-mcp
+        app.kubernetes.io/part-of: aura-external-rag
+    spec:
+      containers:
+        - name: mcp
+          image: ghcr.io/hydra-db/hydradb:0.5.0
+          command: ["hydradb-mcp"]
+          env:
+            - name: GRAPH_HTTP_URL
+              value: http://hydradb-https.hydradb.svc.cluster.local:8443
+            - name: GRAPH_NAMESPACE
+              value: aura-lab
+            - name: GRAPH_ID
+              value: default
+            - name: GRAPH_CELL_ID
+              value: cell-0
+            - name: GRAPH_AUTH_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: hydradb-auth-token
+                  key: auth-token
+            - name: BIND_ADDRESS
+              value: "0.0.0.0"
+            - name: PORT
+              value: "8080"
+          ports:
+            - name: mcp
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: mcp
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: "1"
+              memory: 512Mi

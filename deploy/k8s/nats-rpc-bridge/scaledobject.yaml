@@ -1,0 +1,28 @@
+# Core queue-group upper-bound scale via bridge in-flight (ARCHITECTURE §4.2).
+# minReplicaCount ≥ 2 — scale-to-zero forbidden for Core RR.
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: aura-nats-rpc-bridge
+  namespace: aura
+  labels:
+    aura.runtime/class: sync
+    aura.service: nats-rpc-bridge
+    app.kubernetes.io/part-of: aura
+    app.kubernetes.io/name: aura-nats-rpc-bridge
+spec:
+  scaleTargetRef:
+    name: aura-nats-rpc-bridge
+  minReplicaCount: 2
+  maxReplicaCount: 10
+  pollingInterval: 15
+  cooldownPeriod: 60
+  triggers:
+    - type: metrics-api
+      metadata:
+        url: http://aura-nats-rpc-bridge.aura.svc.cluster.local:8080/metrics/json
+        format: json
+        valueLocation: inflight
+        targetValue: "32"
+        aggregateFromKubeServiceEndpoints: "true"
+        aggregationType: sum

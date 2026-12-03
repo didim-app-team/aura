@@ -1,0 +1,640 @@
+'use strict';
+
+/**
+ * Fission MQT handler — aura.tasks.agent.invoke (ARCHITECTURE §1 #10·#13 · §3.2 · §3.5 · §7).
+ * Zero Direct Write: no memory_* PG. Stream frames → aura.stream.<run_id> (Core, lossy).
+ * Done 정본 → HTTP 200 body → MQT respTopic aura.events.agent.invoke.done.
+ *
+ * Quota: injectable rateLimiter.tryAcquire / ensureAdmitted (§2.2 bypass defense).
+ * M3.5: runTurn defaults to createAgent; checkpoints via checkpoints.js (not memory_*).
+ */
+
+const { createAgentRunTurn } = require('./run-turn-create-agent');
+const { createCheckpointStore } = require('./checkpoints');
+const { resolveAgentRunTurn } = require('./bundle-turn');
+
+const SHORT_TERM_ITEM_CAP = 4;
+/** Cluster default when Function CRD has no env (parity with NATS_URL default). */
+const DEFAULT_LLM_GATEWAY_URL =
+  'http://aura-llm-gateway.aura.svc.cluster.local:8080';
+
+/** deps/env only — cluster default is applied in the Fission entry (not invokeOnce). */
+function resolveLlmGatewayBaseUrl(deps) {
+  const d = deps || {};
+  if (Object.prototype.hasOwnProperty.call(d, 'llmGatewayBaseUrl')) {
+    return d.llmGatewayBaseUrl;
+  }
+  const fromEnv = process.env.AURA_LLM_GATEWAY_URL;
+  if (fromEnv && String(fromEnv).trim()) return String(fromEnv).trim();
+  return undefined;
+}
+
+/** Production injects shared KV limiter; local Package stub skips quota. */
+const noopRateLimiterStub = {
+  ensureAdmitted: async () => ({ ok: true }),
+};
+
+/**
+ * @param {object} task
+ * @param {object} deps
+ */
+async function ensureInvokeAdmitted(task, deps) {
+  const rl = (deps && deps.rateLimiter) || noopRateLimiterStub;
+  const admit =
+    typeof rl.ensureAdmitted === 'function'
+      ? rl.ensureAdmitted.bind(rl)
+      : typeof rl.tryAcquire === 'function'
+        ? rl.tryAcquire.bind(rl)
+        : null;
+  if (!admit) return { ok: true };
+  return admit(task.principal.tenant_id, task.run_id);
+}
+const TOKEN_BUDGET = {
+  short_term: 512,
+  episodic: 768,
+  long_term_semantic: 768,
+};
+
+const STREAM_FRAME_TYPES = Object.freeze([
+  'run.started',
+  'token',
+  'tool.started',
+  'tool.finished',
+  'error',
+  'run.completed',
+]);
+
+function parseBody(req) {
+  let raw = (req && req.body) != null ? req.body : '';
+  if (Buffer.isBuffer(raw)) raw = raw.toString('utf8');
+  if (typeof raw !== 'string') raw = JSON.stringify(raw);
+  if (!raw.trim()) return {};
+  return JSON.parse(raw);
+}
+
+function estimateTokens(text) {
+  const s = typeof text === 'string' ? text : '';
+  return Math.ceil(Buffer.byteLength(s, 'utf8') / 4);
+}
+
+function buildStreamSubject(runId) {
+  return `aura.stream.${runId}`;
+}
+
+/**
+ * @param {object} task
+ * @returns {{ ok: true, task: object } | { ok: false, error: string }}
+ */
+function validateInvokeTask(task) {
+  if (!task || typeof task !== 'object') return { ok: false, error: 'task_required' };
+  if (!task.run_id || typeof task.run_id !== 'string') {
+    return { ok: false, error: 'run_id_required' };
+  }
+  if (!task.agent || typeof task.agent !== 'string') {
+    return { ok: false, error: 'agent_required' };
+  }
+  if (!task.version || typeof task.version !== 'string') {
+    return { ok: false, error: 'version_required' };
+  }
+  const principal = task.principal;
+  if (!principal || typeof principal !== 'object') {
+    return { ok: false, error: 'principal_required' };
+  }
+  if (!principal.id || typeof principal.id !== 'string') {
+    return { ok: false, error: 'principal_id_required' };
+  }
+  if (!principal.tenant_id || typeof principal.tenant_id !== 'string') {
+    return { ok: false, error: 'principal_tenant_id_required' };
+  }
+  // Identifiers only — reject accidental bundle/config dumps (§1 #11).
+  if (
+    task.bundle ||
+    task.bundle_uri ||
+    task.cfg ||
+    task.config ||
+    task.secrets ||
+    task.system_prompt ||
+    task.tools ||
+    task.sub_agents
+  ) {
+    return { ok: false, error: 'identifiers_only' };
+  }
+  return { ok: true, task };
+}
+
+/**
+ * Pack recall items[] into inject slots (agent-inject-contract). No spill across slots.
+ * @param {Array<object>} items
+ */
+function packRecallItems(items) {
+  const list = Array.isArray(items) ? items : [];
+  const short_term = [];
+  const episodic = [];
+  const long_term_semantic = [];
+
+  for (const item of list) {
+    if (!item || typeof item !== 'object') continue;
+    const mt = item.memory_type;
+    const content = typeof item.content === 'string' ? item.content : '';
+    if (!content) continue;
+    if (mt === 'short_term') {
+      if (short_term.length < SHORT_TERM_ITEM_CAP) short_term.push(item);
+    } else if (mt === 'episodic') {
+      episodic.push(item);
+    } else if (mt === 'long_term' || mt === 'semantic') {
+      long_term_semantic.push(item);
+    }
+  }
+
+  function trimByBudget(arr, budget) {
+    const out = [];
+    let used = 0;
+    for (const it of arr) {
+      const t = estimateTokens(it.content);
+      if (used + t > budget) break;
+      out.push(it);
+      used += t;
+    }
+    return out;
+  }
+
+  return {
+    short_term: trimByBudget(short_term, TOKEN_BUDGET.short_term),
+    episodic: trimByBudget(episodic, TOKEN_BUDGET.episodic),
+    long_term_semantic: trimByBudget(
+      long_term_semantic,
+      TOKEN_BUDGET.long_term_semantic,
+    ),
+  };
+}
+
+function packedContextText(packed) {
+  const parts = [];
+  for (const it of packed.short_term) parts.push(it.content);
+  for (const it of packed.episodic) parts.push(it.content);
+  for (const it of packed.long_term_semantic) parts.push(it.content);
+  return parts.join('\n');
+}
+
+async function noopPublish() {}
+
+/**
+ * Deterministic turn stub (no live LLM). Emits tokens; optional tool from input.tool.
+ */
+async function defaultRunTurn(ctx) {
+  const inputText =
+    ctx.input && typeof ctx.input.text === 'string' ? ctx.input.text : '';
+  const reply = ctx.memoryText
+    ? `ack:${inputText || 'ok'}|mem:${ctx.memoryText.slice(0, 64)}`
+    : `ack:${inputText || 'ok'}`;
+
+  if (ctx.stream && ctx.publishStream) {
+    // Slim incremental tokens (ARCHITECTURE §3.5).
+    const chunk = reply.length > 24 ? reply.slice(0, 24) : reply;
+    await ctx.publishStream(ctx.run_id, { type: 'token', text: chunk });
+    if (reply.length > 24) {
+      await ctx.publishStream(ctx.run_id, { type: 'token', text: reply.slice(24) });
+    }
+  }
+
+  let toolResult = null;
+  const toolReq = ctx.input && ctx.input.tool;
+  if (toolReq && ctx.mcpTool) {
+    const server = toolReq.server || 'default';
+    const tool = toolReq.name || toolReq.tool;
+    if (ctx.stream && ctx.publishStream) {
+      await ctx.publishStream(ctx.run_id, {
+        type: 'tool.started',
+        tool,
+        server,
+      });
+    }
+    toolResult = await ctx.mcpTool({
+      server,
+      version: toolReq.version || '1.0.0',
+      tool,
+      arguments: toolReq.arguments || {},
+      principal: ctx.principal,
+    });
+    if (ctx.stream && ctx.publishStream) {
+      await ctx.publishStream(ctx.run_id, {
+        type: 'tool.finished',
+        tool,
+        server,
+        summary: toolResult && toolResult.ok === false ? 'error' : 'ok',
+      });
+    }
+  }
+
+  return { text: reply, toolResult };
+}
+
+/**
+ * @param {object} task
+ * @param {object} deps
+ */
+async function invokeOnce(task, deps) {
+  const d = deps || {};
+  const v = validateInvokeTask(task);
+  if (!v.ok) {
+    const err = new Error(v.error);
+    err.status = 400;
+    throw err;
+  }
+
+  const stream = task.stream !== false;
+  const rawPublishStream = d.publishStream || noopPublish;
+  const streamSeen = { token: 0, toolStarted: 0 };
+  const publishStream = async (runId, frame) => {
+    const t = frame && frame.type;
+    if (t === 'token') streamSeen.token += 1;
+    if (t === 'tool.started') streamSeen.toolStarted += 1;
+    return rawPublishStream(runId, frame);
+  };
+  const resolve = d.resolve;
+  const recall = d.recall;
+  const mcpTool = d.mcpTool;
+  const runTurn = d.runTurn || createAgentRunTurn;
+  const checkpoints = d.checkpoints || null;
+
+  if (typeof resolve !== 'function') {
+    const err = new Error('resolve_rpc_required');
+    err.status = 500;
+    throw err;
+  }
+  if (typeof recall !== 'function') {
+    const err = new Error('recall_rpc_required');
+    err.status = 500;
+    throw err;
+  }
+
+  const tenantId = task.principal.tenant_id;
+
+  const admission = await ensureInvokeAdmitted(task, d);
+  if (!admission.ok) {
+    const err = new Error(admission.error || 'quota_denied');
+    err.status = admission.status || 429;
+    err.poison = true;
+    if (admission.retry_after_ms != null) {
+      err.retry_after_ms = admission.retry_after_ms;
+    }
+    if (stream) {
+      await publishStream(task.run_id, {
+        type: 'error',
+        message: err.message,
+        poison: true,
+      });
+    }
+    throw err;
+  }
+
+  const resolved = await resolve({
+    tenant_id: tenantId,
+    kind: 'agent',
+    name: task.agent,
+    version: task.version,
+    principal: task.principal,
+  });
+  if (resolved && resolved.secrets && typeof resolved.secrets === 'object') {
+    const err = new Error('secrets_plaintext_forbidden');
+    err.status = 500;
+    throw err;
+  }
+  // func-env: resolve.runtime is authoritative; stamp must match when present (M3.6).
+  const authRuntime =
+    resolved && typeof resolved.runtime === 'string' && resolved.runtime
+      ? resolved.runtime
+      : 'nodejs';
+  if (task.runtime != null && task.runtime !== authRuntime) {
+    const err = new Error('runtime_mismatch');
+    err.status = 400;
+    throw err;
+  }
+  if (authRuntime !== 'nodejs') {
+    const err = new Error('wrong_runtime_for_nodejs_function');
+    err.status = 400;
+    throw err;
+  }
+
+  const source = (resolved && resolved.source) || {};
+  const selectedTurn = await resolveAgentRunTurn(resolved, d, tenantId);
+  const turnFn = selectedTurn || runTurn;
+
+  if (stream) {
+    await publishStream(task.run_id, {
+      type: 'run.started',
+      run_id: task.run_id,
+      session_id: task.session_id || null,
+      agent: task.agent,
+      version: task.version,
+    });
+  }
+
+  const recallRes = await recall({
+    tenant_id: tenantId,
+    session_id: task.session_id,
+    query: (task.input && task.input.text) || '',
+    principal: task.principal,
+  });
+  const packed = packRecallItems(recallRes && recallRes.items);
+  const memoryText = packedContextText(packed);
+
+  let resumeState = null;
+  if (checkpoints && typeof checkpoints.loadLatest === 'function' && task.resume) {
+    resumeState = await checkpoints.loadLatest(tenantId, task.run_id);
+  }
+
+  // Inject principal + resolve MCP runtime so task-bridge routes nodejs/python correctly.
+  const mcpToolBound =
+    typeof mcpTool === 'function'
+      ? async (req) => {
+          const r = { ...(req || {}) };
+          if (!r.principal) r.principal = task.principal;
+          if (!r.runtime && r.server) {
+            try {
+              const rs = await resolve({
+                tenant_id: tenantId,
+                kind: 'mcp',
+                name: r.server,
+                version: r.version || '1',
+                principal: task.principal,
+              });
+              if (rs && typeof rs.runtime === 'string' && rs.runtime) {
+                r.runtime = rs.runtime;
+              }
+            } catch (_) {
+              /* keep default runtime */
+            }
+          }
+          return mcpTool(r);
+        }
+      : mcpTool;
+
+  let turnOut;
+  try {
+    turnOut = await turnFn({
+      run_id: task.run_id,
+      agent: task.agent,
+      version: task.version,
+      session_id: task.session_id,
+      input: task.input || {},
+      principal: task.principal,
+      cfg: (resolved && resolved.cfg) || {},
+      secrets_ref: (resolved && resolved.secrets_ref) || null,
+      source,
+      resolve,
+      depth: 1,
+      agentStack: [],
+      packed,
+      memoryText,
+      stream,
+      publishStream,
+      mcpTool: mcpToolBound,
+      resumeState,
+      llmGatewayBaseUrl: resolveLlmGatewayBaseUrl(d),
+      llmTransport: d.llmTransport,
+      createAgent: d.createAgent,
+      chatModel: d.chatModel,
+    });
+  } catch (turnErr) {
+    if (stream) {
+      await publishStream(task.run_id, {
+        type: 'error',
+        message: String(turnErr && turnErr.message),
+      });
+    }
+    throw turnErr;
+  }
+
+  if (checkpoints && typeof checkpoints.write === 'function') {
+    const seq =
+      resumeState && resumeState.seq != null ? Number(resumeState.seq) + 1 : 1;
+    await checkpoints.write({
+      tenant_id: tenantId,
+      run_id: task.run_id,
+      session_id: task.session_id || '',
+      principal_id: task.principal.id,
+      seq,
+      parent_id: resumeState && resumeState.id ? resumeState.id : null,
+      kind: 'final',
+      state: {
+        output_text: (turnOut && turnOut.text) || '',
+        agent: task.agent,
+        version: task.version,
+      },
+      content_ref: null,
+    });
+  }
+
+  // Bundle scaffolds that return toolResult/text without streaming still need SSE frames.
+  // Skip republish when the turn already emitted the same frame types (avoid chat-ui concat).
+  if (stream && turnOut && turnOut.toolResult != null && streamSeen.toolStarted === 0) {
+    const tr = turnOut.toolResult;
+    const toolName =
+      (task.input && task.input.tool && (task.input.tool.name || task.input.tool.tool)) ||
+      (tr && tr.tool) ||
+      'tool';
+    const server =
+      (task.input && task.input.tool && task.input.tool.server) ||
+      (tr && tr.server) ||
+      null;
+    await publishStream(task.run_id, {
+      type: 'tool.started',
+      tool: toolName,
+      server,
+    });
+    await publishStream(task.run_id, {
+      type: 'tool.finished',
+      tool: toolName,
+      server,
+      ok: !(tr && tr.ok === false),
+    });
+  }
+  if (stream && turnOut && turnOut.text && streamSeen.token === 0) {
+    await publishStream(task.run_id, { type: 'token', text: turnOut.text });
+  }
+
+  if (stream) {
+    await publishStream(task.run_id, { type: 'run.completed' });
+  }
+
+  const capturePublish = d.publishCapture;
+  if (typeof capturePublish === 'function') {
+    const text =
+      (task.input && typeof task.input.text === 'string' && task.input.text) ||
+      (turnOut && turnOut.text) ||
+      '';
+    if (text) {
+      await capturePublish({
+        id: `capture:${task.run_id}`,
+        type: 'memory.capture',
+        tenant_id: tenantId,
+        payload: {
+          session_id: task.session_id || null,
+          text,
+          messages: (task.input && task.input.messages) || undefined,
+        },
+      });
+    }
+  }
+
+  return {
+    id: task.run_id,
+    type: 'agent.invoke.done',
+    tenant_id: tenantId,
+    occurred_at: new Date().toISOString(),
+    payload: {
+      run_id: task.run_id,
+      session_id: task.session_id || null,
+      agent: task.agent,
+      version: task.version,
+      stream,
+      output: {
+        text: (turnOut && turnOut.text) || '',
+      },
+    },
+    content_ref: null,
+  };
+}
+
+module.exports = async function (context) {
+  let task;
+  try {
+    task = parseBody(context && context.request);
+  } catch (err) {
+    return {
+      status: 400,
+      body: JSON.stringify({
+        error: 'invalid_json',
+        detail: String(err && err.message),
+        type: 'agent.invoke.error',
+      }),
+    };
+  }
+
+  const early = validateInvokeTask(task);
+  if (!early.ok) {
+    return {
+      status: 400,
+      body: JSON.stringify({
+        error: early.error,
+        type: 'agent.invoke.error',
+      }),
+    };
+  }
+
+  const deps = {
+    resolve: context && context.resolve,
+    recall: context && context.recall,
+    mcpTool: context && context.mcpTool,
+    publishStream: context && context.publishStream,
+    runTurn: context && context.runTurn,
+    rateLimiter: context && context.rateLimiter,
+    checkpoints: context && context.checkpoints,
+    llmGatewayBaseUrl: Object.prototype.hasOwnProperty.call(context || {}, 'llmGatewayBaseUrl')
+      ? context.llmGatewayBaseUrl
+      : process.env.AURA_LLM_GATEWAY_URL || DEFAULT_LLM_GATEWAY_URL,
+    llmTransport: context && context.llmTransport,
+    createAgent: context && context.createAgent,
+    chatModel: context && context.chatModel,
+    publishCapture: context && context.publishCapture,
+  };
+
+  // Live NATS (Function CRD has no env field; default lab URL).
+  // Await connect eagerly so missing `nats` package falls into catch → stubs
+  // (lazy wrap used to throw mid-turn as 500 "Cannot find module 'nats'").
+  {
+    const natsUrl =
+      process.env.NATS_URL || 'nats://nats.aura.svc.cluster.local:4222';
+    try {
+      const { createNatsDeps, createCapturePublisher } = require('./nats-deps');
+      const needRpc =
+        !deps.resolve || !deps.mcpTool || !deps.publishStream || !deps.recall;
+      if (needRpc) {
+        if (!global.__auraNatsDepsPromise) {
+          global.__auraNatsDepsPromise = createNatsDeps({ servers: natsUrl });
+        }
+        const n = await global.__auraNatsDepsPromise;
+        if (!deps.resolve) deps.resolve = (...args) => n.resolve(...args);
+        if (!deps.recall) deps.recall = (...args) => n.recall(...args);
+        if (!deps.mcpTool) deps.mcpTool = (...args) => n.mcpTool(...args);
+        if (!deps.publishStream) {
+          deps.publishStream = (...args) => n.publishStream(...args);
+        }
+        if (!deps.publishCapture) {
+          deps.publishCapture = (...args) => n.publishCapture(...args);
+        }
+      } else if (!deps.publishCapture) {
+        // Live Function: lazy JetStream capture. Offline tests inject publishCapture.
+        deps.publishCapture = createCapturePublisher({ servers: natsUrl });
+      }
+    } catch (_) {
+      global.__auraNatsDepsPromise = null;
+      /* optional until NATS packaged in Function archive (BUILD_INSTALL_DEPS=1) */
+    }
+  }
+  if (!deps.publishCapture) {
+    deps.publishCapture = async () => {};
+  }
+
+  if (!deps.checkpoints && process.env.AURA_DATABASE_URL) {
+    try {
+      const { createPoolerQuery, createCheckpointStore } = require('./checkpoints');
+      const q = createPoolerQuery({
+        connectionString: process.env.AURA_DATABASE_URL,
+      });
+      deps.checkpoints = createCheckpointStore({ query: q.query.bind(q) });
+    } catch (_) {
+      /* optional until Pooler wired */
+    }
+  }
+
+  // Default in-process stubs so Package literal can load without NATS (live RR = Non-goal).
+  if (!deps.resolve) {
+    deps.resolve = async (req) => ({
+      type: 'control.resolve.done',
+      cfg: {},
+      secrets_ref: null,
+      source: { name: req.name, version: req.version },
+    });
+  }
+  if (!deps.recall) {
+    deps.recall = async () => ({ items: [] });
+  }
+  if (!deps.mcpTool) {
+    deps.mcpTool = async (req) => ({ ok: true, result: { tool: req.tool } });
+  }
+  if (!deps.publishStream) {
+    deps.publishStream = noopPublish;
+  }
+
+  try {
+    const out = await invokeOnce(task, deps);
+    return { status: 200, body: JSON.stringify(out) };
+  } catch (err) {
+    const body = {
+      error: err.message || 'invoke_failed',
+      type: 'agent.invoke.error',
+    };
+    if (err.poison) body.poison = true;
+    if (err.retry_after_ms != null) body.retry_after_ms = err.retry_after_ms;
+    return {
+      status: err.status || 500,
+      body: JSON.stringify(body),
+    };
+  }
+};
+
+module.exports.validateInvokeTask = validateInvokeTask;
+module.exports.packRecallItems = packRecallItems;
+module.exports.estimateTokens = estimateTokens;
+module.exports.buildStreamSubject = buildStreamSubject;
+module.exports.resolveLlmGatewayBaseUrl = resolveLlmGatewayBaseUrl;
+module.exports.DEFAULT_LLM_GATEWAY_URL = DEFAULT_LLM_GATEWAY_URL;
+module.exports.invokeOnce = invokeOnce;
+module.exports.ensureInvokeAdmitted = ensureInvokeAdmitted;
+module.exports.noopRateLimiterStub = noopRateLimiterStub;
+module.exports.STREAM_FRAME_TYPES = STREAM_FRAME_TYPES;
+module.exports.defaultRunTurn = defaultRunTurn;
+module.exports.createAgentRunTurn = createAgentRunTurn;
+module.exports.createCheckpointStore = createCheckpointStore;

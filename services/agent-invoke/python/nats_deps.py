@@ -1,0 +1,77 @@
+"""Live NATS Core helpers for agent_invoke python (resolve/recall/mcp/stream)."""
+
+from __future__ import annotations
+
+import json
+import os
+from typing import Any, Awaitable, Callable
+
+_deps: dict[str, Any] | None = None
+
+
+def build_stream_subject(run_id: str) -> str:
+    return f"aura.stream.{run_id}"
+
+
+async def create_nats_deps(
+    *,
+    servers: str | None = None,
+    connect: Callable[..., Awaitable[Any]] | None = None,
+    request_timeout_s: float = 5.0,
+) -> dict[str, Any]:
+    """Return resolve / recall / mcp_tool / publish_stream bound to one NATS connection."""
+    import nats
+
+    url = servers or os.environ.get("NATS_URL") or "nats://nats.aura.svc.cluster.local:4222"
+    connector = connect or nats.connect
+    nc = await connector(url)
+
+    async def request_json(subject: str, payload: dict[str, Any] | None) -> dict[str, Any]:
+        msg = await nc.request(
+            subject,
+            json.dumps(payload or {}).encode("utf-8"),
+            timeout=request_timeout_s,
+        )
+        return json.loads(msg.data.decode("utf-8"))
+
+    async def resolve(req: dict[str, Any]) -> dict[str, Any]:
+        return await request_json("aura.rpc.control.resolve", req)
+
+    async def recall(req: dict[str, Any]) -> dict[str, Any]:
+        return await request_json("aura.rpc.memory.recall", req)
+
+    async def mcp_tool(req: dict[str, Any]) -> dict[str, Any]:
+        return await request_json("aura.rpc.mcp.tool", req)
+
+    async def publish_stream(run_id: str, frame: dict[str, Any] | None) -> None:
+        await nc.publish(
+            build_stream_subject(run_id),
+            json.dumps(frame or {}).encode("utf-8"),
+        )
+        # Flush so Core subscribers (Gateway SSE pump) see frames before HTTP returns.
+        if hasattr(nc, "flush"):
+            await nc.flush(1)
+
+    async def close() -> None:
+        if nc is not None and hasattr(nc, "drain"):
+            await nc.drain()
+        elif nc is not None and hasattr(nc, "close"):
+            await nc.close()
+
+    return {
+        "nc": nc,
+        "resolve": resolve,
+        "recall": recall,
+        "mcp_tool": mcp_tool,
+        "publish_stream": publish_stream,
+        "close": close,
+    }
+
+
+async def get_nats_deps() -> dict[str, Any]:
+    """Process-local singleton (Fission specialized pod reuse)."""
+    global _deps
+    if _deps is not None:
+        return _deps
+    _deps = await create_nats_deps()
+    return _deps

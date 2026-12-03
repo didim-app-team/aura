@@ -1,0 +1,11 @@
+**/node_modules
+**/*selftest*
+**/*.selftest.js
+**/*.selftest.cjs
+**/DESIGN.md
+**/*.md
+**/.git
+**/dist/
+**/coverage/
+agent-tools/
+deploy/dev/

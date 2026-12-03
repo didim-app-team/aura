@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+# Chat UI gate: docs · adapter tests · build · nginx path contracts.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+DOC="$ROOT/deploy/docs/chat-ui.md"
+ADMIN_DOC="$ROOT/deploy/docs/admin-ui.md"
+ARCH="$ROOT/ARCHITECTURE.md"
+AGENTS="$ROOT/AGENTS.md"
+ROADMAP="$ROOT/ROADMAP.md"
+DESIGN="$ROOT/services/chat-ui/DESIGN.md"
+UI="$ROOT/services/chat-ui"
+NGINX="$ROOT/services/admin-ui/nginx.conf"
+DOCKER="$ROOT/services/admin-ui/Dockerfile"
+E2E="$ROOT/deploy/docs/gateway-agent-invoke-e2e.md"
+
+fail() { echo "FAIL: $*" >&2; exit 1; }
+ok() { echo "OK: $*"; }
+
+[[ -f "$DOC" ]] || fail "missing $DOC"
+[[ -f "$DESIGN" ]] || fail "missing $DESIGN"
+[[ -f "$UI/package.json" ]] || fail "missing chat-ui package.json"
+[[ -f "$UI/src/lib/aura-gateway-adapter.ts" ]] || fail "missing adapter"
+[[ -f "$UI/src/lib/settings.ts" ]] || fail "missing settings module"
+[[ -f "$UI/src/lib/id.ts" ]] || fail "missing newId helper (insecure HTTP)"
+grep -Eq 'newId' "$UI/src/App.tsx" || fail "App must use newId (not bare crypto.randomUUID)"
+if grep -Eq 'crypto\.randomUUID' "$UI/src/App.tsx"; then
+  fail "App.tsx must not call crypto.randomUUID directly"
+fi
+
+[[ -f "$UI/src/components/SettingsDrawer.tsx" ]] || fail "missing SettingsDrawer"
+[[ -f "$UI/src/App.tsx" ]] || fail "missing App.tsx"
+[[ -f "$UI/src/index.css" ]] || fail "missing index.css (Tailwind)"
+[[ -f "$NGINX" ]] || fail "missing nginx.conf"
+[[ -f "$DOCKER" ]] || fail "missing admin-ui Dockerfile"
+
+grep -Eq '"zustand"' "$UI/package.json" || fail "chat-ui must depend on zustand (admin-ui stack)"
+grep -Eq '"tailwindcss"' "$UI/package.json" || fail "chat-ui must depend on tailwindcss"
+grep -Eq '"zod"' "$UI/package.json" || fail "chat-ui must depend on zod"
+grep -Eq '"lucide-react"' "$UI/package.json" || fail "chat-ui must depend on lucide-react"
+grep -Eq 'aura\.chat\.settings|localStorage' "$DOC" || fail "chat-ui.md must document Settings localStorage"
+grep -Eqi 'Non-goals' "$DOC" || fail "chat-ui.md must state Non-goals"
+grep -Eq '/chat/' "$DOC" || fail "chat-ui.md must lock /chat/ path"
+grep -Eq '/agent/' "$DOC" || fail "chat-ui.md must lock /agent/ path"
+grep -Eqi 'agent.*version|version.*agent' "$DOC" || fail "chat-ui.md must require agent/version picker"
+grep -Eqi 'co-located|bake|Admin Chat' "$DOC" || fail "chat-ui.md must distinguish co-locate ≠ Admin Chat"
+grep -Eq 'smoke-gateway-agent-invoke|SSE' "$DOC" || fail "chat-ui.md must gate on live SSE"
+# Main surface must not expose lab bearer field (Settings drawer only)
+if grep -Eq 'Admin bearer \(catalog\)' "$UI/src/App.tsx"; then
+  fail "App.tsx must not show Admin bearer on main surface"
+fi
+grep -Eqi 'Chat UI 기능|/chat/' "$ADMIN_DOC" || fail "admin-ui.md must mention /chat/ co-locate boundary"
+grep -Eq 'chat-ui' "$ARCH" || fail "ARCHITECTURE must name Chat UI"
+grep -Eq 'services/chat-ui' "$AGENTS" || fail "AGENTS must list services/chat-ui"
+grep -Eq 'Chat UI' "$ROADMAP" || fail "ROADMAP must mention Chat UI"
+grep -Eq 'chat-ui.md|Chat UI 선행' "$E2E" || fail "gateway E2E must reference Chat UI SSE gate"
+grep -Eq 'location /chat/' "$NGINX" || fail "nginx must serve /chat/"
+grep -Eq 'location /agent/' "$NGINX" || fail "nginx must proxy /agent/"
+grep -Eq 'proxy_buffering off' "$NGINX" || fail "nginx /agent/ must disable buffering for SSE"
+grep -Eq 'X-Aura-Tenant-Id|x-aura-tenant-id' "$NGINX" || fail "nginx /agent/ must forward X-Aura-* headers"
+# Same-origin /agent/ → no browser CORS slice required (shared nginx)
+if grep -Eqi 'Access-Control-Allow-Origin' "$NGINX"; then
+  fail "nginx must not invent CORS for Chat (same-origin /agent/)"
+fi
+grep -Eq 'build-chat' "$DOCKER" || fail "Dockerfile must have build-chat stage"
+grep -Eq '/usr/share/nginx/html/chat' "$DOCKER" || fail "Dockerfile must bake chat dist under /chat"
+[[ ! -d "$ROOT/deploy/k8s/chat-ui" ]] || fail "must not add deploy/k8s/chat-ui Deployment"
+
+ok "doc + nginx + dockerfile contracts"
+
+(cd "$UI" && npm install --no-audit --no-fund >/dev/null && npm test && npm run build) \
+  || fail "chat-ui test/build failed"
+[[ -f "$UI/dist/index.html" ]] || fail "missing chat-ui dist/index.html"
+ok "chat-ui test + build"
+
+echo "check-chat-ui: PASS"

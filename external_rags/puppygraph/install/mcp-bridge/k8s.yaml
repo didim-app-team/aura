@@ -1,0 +1,85 @@
+# Lab MCP Streamable HTTP bridge for PuppyGraph.
+# Official @puppygraph/mcp-server is stdio — use node bridge → POST /submitCypher.
+# Apply: bash external_rags/puppygraph/install/apply-mcp-bridge.sh
+# NOT part of apply-product / deploy/k8s.
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: puppygraph-mcp
+  namespace: puppygraph
+  labels:
+    app.kubernetes.io/name: puppygraph-mcp
+    app.kubernetes.io/part-of: aura-external-rag
+spec:
+  selector:
+    app.kubernetes.io/name: puppygraph-mcp
+  ports:
+    - name: http
+      port: 80
+      targetPort: 8080
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: puppygraph-mcp
+  namespace: puppygraph
+  labels:
+    app.kubernetes.io/name: puppygraph-mcp
+    app.kubernetes.io/part-of: aura-external-rag
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: puppygraph-mcp
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: puppygraph-mcp
+        app.kubernetes.io/part-of: aura-external-rag
+    spec:
+      containers:
+        - name: mcp
+          image: node:20-alpine
+          imagePullPolicy: IfNotPresent
+          command: ["node", "/app/server.js"]
+          env:
+            - name: PORT
+              value: "8080"
+            - name: PUPPYGRAPH_HTTP_URL
+              value: http://puppygraph.puppygraph.svc.cluster.local:8081
+            - name: PUPPYGRAPH_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: puppygraph-creds
+                  key: username
+            - name: PUPPYGRAPH_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: puppygraph-creds
+                  key: password
+            - name: PUPPYGRAPH_READ_ONLY
+              value: "true"
+          ports:
+            - name: mcp
+              containerPort: 8080
+          volumeMounts:
+            - name: app
+              mountPath: /app
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: mcp
+            initialDelaySeconds: 2
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: "500m"
+              memory: 256Mi
+      volumes:
+        - name: app
+          configMap:
+            name: puppygraph-mcp-bridge

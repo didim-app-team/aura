@@ -1,0 +1,14 @@
+# RETIRED M3.6 — agent/mcp async uses aura-nats-task-bridge (runtime→Function).
+# Do not apply. Kept as tombstone so greps find the historical topic names.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: aura-mcp-invoke-mqt-retired
+  namespace: default
+  labels:
+    aura.service: mcp-invoke
+    app.kubernetes.io/part-of: aura
+  annotations:
+    aura.mqt/status: retired-m3.6-task-bridge
+data:
+  note: "Use aura-nats-task-bridge for aura.tasks.mcp.invoke"

@@ -1,0 +1,22 @@
+# Placeholder — apply-product.sh replaces with archive.zip literal (mcp handler).
+# Build: deploy/scripts/build-mcp-invoke-archive.sh
+apiVersion: fission.io/v1
+kind: Package
+metadata:
+  name: aura-mcp-invoke-rpc
+  namespace: default
+  labels:
+    aura.runtime/class: sync
+    aura.service: mcp-invoke
+    app.kubernetes.io/part-of: aura
+    app.kubernetes.io/name: aura-mcp-invoke-rpc
+  annotations:
+    aura.package/build: deploy/scripts/build-mcp-invoke-archive.sh
+    aura.package/archive: deploy/k8s/mcp-invoke-rpc/archive.zip
+spec:
+  environment:
+    name: aura-nodejs-sync
+    namespace: default
+  deployment:
+    type: literal
+    literal: bW9kdWxlLmV4cG9ydHMgPSBhc3luYyBmdW5jdGlvbiAoKSB7IHJldHVybiB7IHN0YXR1czogNTAzLCBib2R5OiAicGFja2FnZV9ub3RfYnVpbHQiIH07IH07Cg==

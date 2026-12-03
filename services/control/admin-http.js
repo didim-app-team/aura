@@ -1,0 +1,829 @@
+'use strict';
+
+/**
+ * svc-control admin HTTP handlers (M6 ops-only).
+ * Contract: deploy/docs/admin-ui.md · ARCHITECTURE §6.1.1
+ */
+
+const crypto = require('crypto');
+const { withTenantTx } = require('./tenant-tx');
+
+const UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const CONTENT_IMMUTABLE = new Set([
+  'entrypoint',
+  'function',
+  'bundle_uri',
+  'checksum',
+  'sig_uri',
+  'config',
+  'runtime',
+  'kind',
+  'name',
+  'version',
+]);
+
+/**
+ * @param {object} opts
+ * @param {{ query: Function }} opts.client
+ * @param {{ getObject: (uri: string) => Promise<Buffer|null>, presignPut?: Function }} [opts.objectStore]
+ * @param {(token: string|null) => {ok:boolean, actor?:string, error?:string}} [opts.authenticate]
+ * @param {{ peek: Function, reset: Function }} [opts.quotaLimiter] Phase 2 local/injectable (live = NATS RR→Gateway)
+ * @param {(req: {op:string, tenant_id:string}) => Promise<object>} [opts.quotaRpc]
+ */
+function createAdminHandlers(opts = {}) {
+  const client = opts.client;
+  if (!client || typeof client.query !== 'function') {
+    throw new Error('client_required');
+  }
+  const objectStore = opts.objectStore || {
+    async getObject() {
+      return null;
+    },
+    async presignPut({ bundle_uri }) {
+      return {
+        upload_url: `https://example.invalid/upload?uri=${encodeURIComponent(bundle_uri)}`,
+        bundle_uri,
+        headers: { 'content-type': 'application/octet-stream' },
+      };
+    },
+  };
+  const authenticate =
+    opts.authenticate ||
+    ((token) =>
+      token && token.length > 0
+        ? { ok: true, actor: 'ops' }
+        : { ok: false, error: 'unauthorized' });
+  const quotaLimiter = opts.quotaLimiter || null;
+  const quotaRpc = typeof opts.quotaRpc === 'function' ? opts.quotaRpc : null;
+
+  async function dispatch(req) {
+    const method = (req.method || 'GET').toUpperCase();
+    const path = normalizePath(req.path || '/');
+
+    // Probes must not require Bearer.
+    if (method === 'GET' && path === '/healthz') {
+      return { status: 200, body: { ok: true } };
+    }
+
+    const auth = authenticate(req.authorization || null);
+    if (!auth.ok) {
+      return { status: 401, body: { error: auth.error || 'unauthorized' } };
+    }
+    const actor = auth.actor || 'ops';
+
+    if (method === 'GET' && path === '/v1/tenants') {
+      return listTenants(client);
+    }
+    if (method === 'POST' && path === '/v1/tenants') {
+      return upsertTenant(client, actor, req.body || {});
+    }
+    const tenantPatch = path.match(/^\/v1\/tenants\/([^/]+)$/);
+    if (method === 'PATCH' && tenantPatch) {
+      return patchTenant(client, actor, decodeURIComponent(tenantPatch[1]), req.body || {});
+    }
+
+    const quotaGet = path.match(/^\/v1\/quotas\/([^/]+)$/);
+    if (method === 'GET' && quotaGet) {
+      return getQuota(quotaRpc, quotaLimiter, decodeURIComponent(quotaGet[1]), req);
+    }
+    const quotaReset = path.match(/^\/v1\/quotas\/([^/]+)\/reset$/);
+    if (method === 'POST' && quotaReset) {
+      return resetQuota(quotaRpc, quotaLimiter, client, actor, decodeURIComponent(quotaReset[1]), req);
+    }
+
+    const tenantId = req.headers && req.headers['x-aura-tenant-id'];
+    if (!tenantId || !UUID_RE.test(tenantId)) {
+      return { status: 400, body: { error: 'tenant_id_required' } };
+    }
+
+    if (method === 'POST' && path === '/v1/bundles/presign') {
+      return presign(objectStore, tenantId, req.body || {});
+    }
+    if (method === 'POST' && path === '/v1/sources') {
+      return createSource(client, tenantId, actor, req.body || {});
+    }
+    if (method === 'GET' && path === '/v1/sources') {
+      return listSources(client, tenantId);
+    }
+    if (method === 'GET' && path === '/v1/audit') {
+      return listAudit(client, tenantId, req.query || {});
+    }
+
+    const bundleGet = path.match(/^\/v1\/sources\/([^/]+)\/bundle$/);
+    if (method === 'GET' && bundleGet) {
+      return downloadSourceBundle(
+        client,
+        objectStore,
+        tenantId,
+        actor,
+        decodeURIComponent(bundleGet[1])
+      );
+    }
+
+    const sourceGet = path.match(/^\/v1\/sources\/([^/]+)$/);
+    if (method === 'GET' && sourceGet) {
+      return getSource(client, tenantId, decodeURIComponent(sourceGet[1]));
+    }
+
+    // Overlays before /:kind/:name — otherwise GET .../:uuid/overlays is stolen as versions list.
+    const overlaysList = path.match(/^\/v1\/sources\/([^/]+)\/overlays$/);
+    if (method === 'GET' && overlaysList) {
+      return listOverlays(client, tenantId, overlaysList[1]);
+    }
+    const overlay = path.match(/^\/v1\/sources\/([^/]+)\/overlays\/([^/]+)$/);
+    if (overlay) {
+      const sourceId = overlay[1];
+      const principalId = decodeURIComponent(overlay[2]);
+      if (method === 'PUT') {
+        return upsertOverlay(client, tenantId, actor, sourceId, principalId, req.body || {});
+      }
+      if (method === 'DELETE') {
+        return deleteOverlay(client, tenantId, actor, sourceId, principalId, req.body || req.query || {});
+      }
+    }
+
+    const kindName = path.match(/^\/v1\/sources\/([^/]+)\/([^/]+)$/);
+    if (method === 'GET' && kindName) {
+      return listSourceVersions(client, tenantId, decodeURIComponent(kindName[1]), decodeURIComponent(kindName[2]));
+    }
+
+    const activate = path.match(/^\/v1\/sources\/([^/]+)\/activate$/);
+    if (method === 'POST' && activate) {
+      return activateSource(client, objectStore, tenantId, actor, activate[1]);
+    }
+    const retire = path.match(/^\/v1\/sources\/([^/]+)\/retire$/);
+    if (method === 'POST' && retire) {
+      return retireSource(client, tenantId, actor, retire[1], req.body || {});
+    }
+
+    return { status: 404, body: { error: 'not_found' } };
+  }
+
+  return { dispatch, CONTENT_IMMUTABLE };
+}
+
+function normalizePath(p) {
+  if (!p) return '/';
+  const q = p.indexOf('?');
+  const base = q >= 0 ? p.slice(0, q) : p;
+  return base.length > 1 && base.endsWith('/') ? base.slice(0, -1) : base;
+}
+
+async function listTenants(client) {
+  const metaRes = await client.query(
+    `SELECT id::text AS id, display_name FROM tenant_meta ORDER BY display_name, id`
+  );
+  const metaRows = metaRes.rows || [];
+  const metaById = new Map(metaRows.map((r) => [r.id, r.display_name]));
+
+  const srcRes = await client.query(
+    `SELECT DISTINCT tenant_id::text AS tenant_id FROM source_meta ORDER BY 1`
+  );
+  const fromDb = (srcRes.rows || []).map((r) => r.tenant_id);
+  const set = new Set([...fromDb, ...metaById.keys()]);
+  const tenants = [...set]
+    .sort()
+    .map((id) => ({
+      id,
+      display_name: metaById.has(id) ? metaById.get(id) : null,
+    }));
+  return { status: 200, body: { tenants } };
+}
+
+async function upsertTenant(client, actor, body) {
+  const display_name =
+    body && body.display_name != null ? String(body.display_name).trim() : '';
+  if (!display_name) {
+    return { status: 400, body: { error: 'display_name_required' } };
+  }
+
+  const rawId = body && body.id != null ? String(body.id).trim() : '';
+  let id;
+  if (rawId) {
+    if (!UUID_RE.test(rawId)) {
+      return { status: 400, body: { error: 'tenant_id_invalid' } };
+    }
+    id = rawId;
+  } else {
+    id = crypto.randomUUID();
+  }
+
+  const row = await withTenantTx(client, id, async (c) => {
+    const ins = await c.query(
+      `INSERT INTO tenant_meta (id, display_name)
+       VALUES ($1::uuid, $2)
+       ON CONFLICT (id) DO UPDATE
+         SET display_name = EXCLUDED.display_name, updated_at = now()
+       RETURNING id::text AS id, display_name, created_at, updated_at`,
+      [id, display_name]
+    );
+    await insertAudit(c, {
+      tenantId: id,
+      actor,
+      action: 'tenant.upsert',
+      resource_type: 'tenant_meta',
+      resource_id: id,
+      reason: body.reason || null,
+    });
+    return ins.rows[0];
+  });
+  return { status: 200, body: { tenant: row } };
+}
+
+async function patchTenant(client, actor, id, body) {
+  if (!UUID_RE.test(id)) {
+    return { status: 400, body: { error: 'tenant_id_required' } };
+  }
+  const display_name =
+    body && body.display_name != null ? String(body.display_name).trim() : '';
+  if (!display_name) {
+    return { status: 400, body: { error: 'display_name_required' } };
+  }
+  return withTenantTx(client, id, async (c) => {
+    const upd = await c.query(
+      `UPDATE tenant_meta
+          SET display_name = $2, updated_at = now()
+        WHERE id = $1::uuid
+        RETURNING id::text AS id, display_name, created_at, updated_at`,
+      [id, display_name]
+    );
+    if (!upd.rows || !upd.rows[0]) {
+      return { status: 404, body: { error: 'tenant_not_found' } };
+    }
+    await insertAudit(c, {
+      tenantId: id,
+      actor,
+      action: 'tenant.rename',
+      resource_type: 'tenant_meta',
+      resource_id: id,
+      reason: body.reason || null,
+    });
+    return { status: 200, body: { tenant: upd.rows[0] } };
+  });
+}
+
+function headerTenant(req) {
+  return req.headers && req.headers['x-aura-tenant-id'];
+}
+
+async function getQuota(quotaRpc, quotaLimiter, pathTenantId, req) {
+  if (!UUID_RE.test(pathTenantId)) {
+    return { status: 400, body: { error: 'tenant_id_required' } };
+  }
+  const hdr = headerTenant(req);
+  if (hdr && hdr !== pathTenantId) {
+    return { status: 400, body: { error: 'tenant_id_mismatch' } };
+  }
+  const result = await invokeQuota(quotaRpc, quotaLimiter, 'get', pathTenantId);
+  if (result.status) return result;
+  return { status: 200, body: result };
+}
+
+async function resetQuota(quotaRpc, quotaLimiter, client, actor, pathTenantId, req) {
+  if (!UUID_RE.test(pathTenantId)) {
+    return { status: 400, body: { error: 'tenant_id_required' } };
+  }
+  const hdr = headerTenant(req);
+  if (hdr && hdr !== pathTenantId) {
+    return { status: 400, body: { error: 'tenant_id_mismatch' } };
+  }
+  const result = await invokeQuota(quotaRpc, quotaLimiter, 'reset', pathTenantId);
+  if (result.status) return result;
+  if (!result.ok) {
+    return { status: 503, body: { error: result.error || 'quota_reset_failed' } };
+  }
+  await withTenantTx(client, pathTenantId, async (c) => {
+    await insertAudit(c, {
+      tenantId: pathTenantId,
+      actor,
+      action: 'quota.reset',
+      resource_type: 'quota',
+      resource_id: pathTenantId,
+      reason: (req.body && req.body.reason) || null,
+    });
+  });
+  return { status: 200, body: result };
+}
+
+async function invokeQuota(quotaRpc, quotaLimiter, op, tenantId) {
+  if (quotaRpc) {
+    const out = await quotaRpc({ op, tenant_id: tenantId });
+    if (out && out.status) return out;
+    return out || { ok: false, error: 'quota_rpc_empty' };
+  }
+  if (!quotaLimiter) {
+    return { status: 501, body: { error: 'quota_unavailable' } };
+  }
+  if (op === 'get') {
+    if (typeof quotaLimiter.peek !== 'function') {
+      return { status: 501, body: { error: 'quota_unavailable' } };
+    }
+    return quotaLimiter.peek(tenantId);
+  }
+  if (op === 'reset') {
+    if (typeof quotaLimiter.reset !== 'function') {
+      return { status: 501, body: { error: 'quota_unavailable' } };
+    }
+    return quotaLimiter.reset(tenantId);
+  }
+  return { status: 400, body: { error: 'quota_op_invalid' } };
+}
+
+async function presign(objectStore, tenantId, body) {
+  const kind = body.kind;
+  const name = body.name;
+  const version = body.version;
+  if (!kind || !name || !version) {
+    return { status: 400, body: { error: 'kind_name_version_required' } };
+  }
+  const key = `tenants/${tenantId}/bundles/${kind}/${name}/${version}`;
+  const bundle_uri = body.bundle_uri || `s3://aura-content/${key}`;
+  if (!bundle_uri.includes(`/tenants/${tenantId}/bundles/`)) {
+    return { status: 400, body: { error: 'bundle_uri_tenant_mismatch' } };
+  }
+  const signed = await objectStore.presignPut({
+    tenant_id: tenantId,
+    bundle_uri,
+    key,
+  });
+  return {
+    status: 200,
+    body: {
+      upload_url: signed.upload_url,
+      bundle_uri: signed.bundle_uri || bundle_uri,
+      headers: signed.headers || {},
+    },
+  };
+}
+
+function rejectPlatformKeysInConfig(config) {
+  if (!config || typeof config !== 'object' || Array.isArray(config)) return false;
+  return 'runtime' in config || 'function' in config;
+}
+
+function customBundleUri(functionName) {
+  return `custom://fission-function/${functionName}`;
+}
+
+function customChecksum(functionName) {
+  return (
+    'sha256:' +
+    crypto.createHash('sha256').update(`custom:${functionName}`, 'utf8').digest('hex')
+  );
+}
+
+/** @returns {string|null} error code */
+function assertCustomFunction(kind, functionName) {
+  const fn = String(functionName || '');
+  if (!/^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/i.test(fn)) {
+    return 'function_name_invalid';
+  }
+  if (kind === 'agent') {
+    if (!fn.startsWith('aura-agent-invoke-') || fn === 'aura-agent-invoke-') {
+      return 'function_prefix_invalid';
+    }
+    return null;
+  }
+  if (kind === 'mcp') {
+    if (fn.startsWith('aura-mcp-invoke-rpc-')) {
+      return fn === 'aura-mcp-invoke-rpc-' ? 'function_prefix_invalid' : null;
+    }
+    if (fn.startsWith('aura-mcp-invoke-') && fn !== 'aura-mcp-invoke-') {
+      return null;
+    }
+    return 'function_prefix_invalid';
+  }
+  return 'kind_invalid';
+}
+
+async function createSource(client, tenantId, actor, body) {
+  if (!['agent', 'mcp'].includes(body.kind)) {
+    return { status: 400, body: { error: 'kind_invalid' } };
+  }
+  const runtime = body.runtime || 'nodejs';
+  if (!['nodejs', 'python', 'custom'].includes(runtime)) {
+    return { status: 400, body: { error: 'runtime_invalid' } };
+  }
+
+  const required =
+    runtime === 'custom'
+      ? ['kind', 'name', 'version', 'function']
+      : ['kind', 'name', 'version', 'entrypoint', 'bundle_uri', 'checksum'];
+  for (const k of required) {
+    if (!body[k]) return { status: 400, body: { error: `${k}_required` } };
+  }
+
+  const config = body.config && typeof body.config === 'object' ? body.config : {};
+  if (rejectPlatformKeysInConfig(config)) {
+    return { status: 400, body: { error: 'runtime_in_config_forbidden' } };
+  }
+
+  let entrypoint = body.entrypoint || null;
+  let functionName = body.function || null;
+  let bundle_uri = body.bundle_uri;
+  let checksum = body.checksum;
+  if (runtime === 'custom') {
+    const fnErr = assertCustomFunction(body.kind, functionName);
+    if (fnErr) return { status: 400, body: { error: fnErr } };
+    entrypoint = null;
+    functionName = String(functionName);
+    bundle_uri = customBundleUri(functionName);
+    checksum = customChecksum(functionName);
+  } else {
+    functionName = null;
+    if (!String(checksum).startsWith('sha256:')) {
+      return { status: 400, body: { error: 'checksum_sha256_required' } };
+    }
+  }
+
+  try {
+    const row = await withTenantTx(client, tenantId, async (c) => {
+      const id = body.id || crypto.randomUUID();
+      const ins = await c.query(
+        `INSERT INTO source_meta
+           (id, tenant_id, kind, name, version, entrypoint, function, bundle_uri, checksum, sig_uri, config, runtime, status)
+         VALUES ($1,$2::uuid,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb,$12,'pending')
+         RETURNING id, tenant_id, kind, name, version, entrypoint, function, bundle_uri, checksum, sig_uri, config, runtime, status, created_at`,
+        [
+          id,
+          tenantId,
+          body.kind,
+          body.name,
+          body.version,
+          entrypoint,
+          functionName,
+          bundle_uri,
+          checksum,
+          body.sig_uri || null,
+          JSON.stringify(config),
+          runtime,
+        ]
+      );
+      await insertAudit(c, {
+        tenantId,
+        actor,
+        action: 'source.create',
+        resource_type: 'source_meta',
+        resource_id: id,
+        reason: body.reason || null,
+      });
+      return ins.rows[0];
+    });
+    return { status: 201, body: { source: row } };
+  } catch (err) {
+    if (isUniqueViolation(err)) {
+      return { status: 409, body: { error: 'version_exists' } };
+    }
+    throw err;
+  }
+}
+
+async function listSources(client, tenantId) {
+  const rows = await withTenantTx(client, tenantId, async (c) => {
+    const res = await c.query(
+      `SELECT id, tenant_id, kind, name, version, runtime, status, created_at
+         FROM source_meta WHERE tenant_id = $1::uuid
+         ORDER BY kind, name, created_at DESC`,
+      [tenantId]
+    );
+    return res.rows;
+  });
+  return { status: 200, body: { sources: rows } };
+}
+
+async function getSource(client, tenantId, sourceId) {
+  const row = await withTenantTx(client, tenantId, async (c) => {
+    const res = await c.query(
+      `SELECT id, tenant_id, kind, name, version, entrypoint, function, bundle_uri,
+              checksum, config, runtime, status, created_at
+         FROM source_meta
+        WHERE tenant_id = $1::uuid AND id = $2::uuid LIMIT 1`,
+      [tenantId, sourceId]
+    );
+    return res.rows && res.rows[0];
+  });
+  if (!row) return { status: 404, body: { error: 'source_not_found' } };
+  if (row.config && typeof row.config === 'string') {
+    try {
+      row.config = JSON.parse(row.config);
+    } catch {
+      row.config = {};
+    }
+  }
+  return { status: 200, body: { source: row } };
+}
+
+async function listSourceVersions(client, tenantId, kind, name) {
+  const rows = await withTenantTx(client, tenantId, async (c) => {
+    const res = await c.query(
+      `SELECT id, tenant_id, kind, name, version, entrypoint, function, bundle_uri, checksum, runtime, status, created_at
+         FROM source_meta
+        WHERE tenant_id = $1::uuid AND kind = $2 AND name = $3
+        ORDER BY created_at DESC`,
+      [tenantId, kind, name]
+    );
+    return res.rows;
+  });
+  return { status: 200, body: { sources: rows } };
+}
+
+const BUNDLE_DOWNLOAD_MAX_BYTES = 8 * 1024 * 1024;
+
+async function downloadSourceBundle(client, objectStore, tenantId, actor, sourceId) {
+  return withTenantTx(client, tenantId, async (c) => {
+    const cur = await c.query(
+      `SELECT id, kind, name, version, runtime, bundle_uri, checksum, status
+         FROM source_meta
+        WHERE tenant_id = $1::uuid AND id = $2::uuid LIMIT 1`,
+      [tenantId, sourceId]
+    );
+    const row = cur.rows && cur.rows[0];
+    if (!row) return { status: 404, body: { error: 'source_not_found' } };
+    if (row.runtime === 'custom' || !String(row.bundle_uri || '').startsWith('s3://')) {
+      return { status: 400, body: { error: 'bundle_not_downloadable' } };
+    }
+
+    let buf;
+    try {
+      buf = await objectStore.getObject(row.bundle_uri, { tenantId });
+    } catch (err) {
+      const code = err && err.message;
+      if (
+        code === 'object_store_unconfigured' ||
+        code === 'bundle_uri_tenant_mismatch' ||
+        code === 'bundle_missing'
+      ) {
+        return { status: 422, body: { error: code } };
+      }
+      throw err;
+    }
+    if (!buf) {
+      return { status: 422, body: { error: 'bundle_missing' } };
+    }
+    if (buf.length > BUNDLE_DOWNLOAD_MAX_BYTES) {
+      return { status: 413, body: { error: 'bundle_too_large', max_bytes: BUNDLE_DOWNLOAD_MAX_BYTES } };
+    }
+
+    await insertAudit(c, {
+      tenantId,
+      actor,
+      action: 'source.bundle.download',
+      resource_type: 'source_meta',
+      resource_id: row.id,
+      reason: null,
+    });
+
+    return {
+      status: 200,
+      body: {
+        source_id: row.id,
+        kind: row.kind,
+        name: row.name,
+        version: row.version,
+        checksum: row.checksum,
+        filename: `${row.kind}-${row.name}-${row.version}.zip`,
+        byte_length: buf.length,
+        content_base64: Buffer.from(buf).toString('base64'),
+      },
+    };
+  });
+}
+
+async function activateSource(client, objectStore, tenantId, actor, sourceId) {
+  return withTenantTx(client, tenantId, async (c) => {
+    const cur = await c.query(
+      `SELECT id, status, bundle_uri, checksum, runtime, entrypoint, function FROM source_meta
+        WHERE tenant_id = $1::uuid AND id = $2::uuid LIMIT 1`,
+      [tenantId, sourceId]
+    );
+    const row = cur.rows && cur.rows[0];
+    if (!row) return { status: 404, body: { error: 'source_not_found' } };
+    if (row.status !== 'pending') {
+      return { status: 409, body: { error: 'status_not_pending' } };
+    }
+
+    if (row.runtime === 'custom') {
+      const expectUri = customBundleUri(row.function);
+      const expectSum = customChecksum(row.function);
+      if (row.bundle_uri !== expectUri || row.checksum !== expectSum) {
+        return { status: 422, body: { error: 'custom_marker_mismatch' } };
+      }
+    } else {
+      let buf;
+      try {
+        buf = await objectStore.getObject(row.bundle_uri, { tenantId });
+      } catch (err) {
+        const code = err && err.message;
+        if (
+          code === 'object_store_unconfigured' ||
+          code === 'bundle_uri_tenant_mismatch' ||
+          code === 'bundle_missing'
+        ) {
+          return { status: 422, body: { error: code } };
+        }
+        throw err;
+      }
+      if (!buf) {
+        return { status: 422, body: { error: 'bundle_missing' } };
+      }
+      const digest = 'sha256:' + crypto.createHash('sha256').update(buf).digest('hex');
+      if (digest !== row.checksum) {
+        return {
+          status: 422,
+          body: { error: 'checksum_mismatch', expected: row.checksum, actual: digest },
+        };
+      }
+    }
+
+    const upd = await c.query(
+      `UPDATE source_meta SET status = 'active'
+        WHERE tenant_id = $1::uuid AND id = $2::uuid AND status = 'pending'
+        RETURNING id, status`,
+      [tenantId, sourceId]
+    );
+    if (!upd.rows || !upd.rows[0]) {
+      return { status: 409, body: { error: 'status_not_pending' } };
+    }
+    await insertAudit(c, {
+      tenantId,
+      actor,
+      action: 'source.activate',
+      resource_type: 'source_meta',
+      resource_id: sourceId,
+      reason: null,
+    });
+    return { status: 200, body: { source: { id: sourceId, status: 'active' } } };
+  });
+}
+
+async function retireSource(client, tenantId, actor, sourceId, body) {
+  const reason = body && body.reason;
+  if (!reason || !String(reason).trim()) {
+    return { status: 400, body: { error: 'reason_required' } };
+  }
+  return withTenantTx(client, tenantId, async (c) => {
+    const cur = await c.query(
+      `SELECT id, status FROM source_meta
+        WHERE tenant_id = $1::uuid AND id = $2::uuid LIMIT 1`,
+      [tenantId, sourceId]
+    );
+    const row = cur.rows && cur.rows[0];
+    if (!row) return { status: 404, body: { error: 'source_not_found' } };
+    if (row.status !== 'active') {
+      return { status: 409, body: { error: 'status_not_active' } };
+    }
+    await c.query(
+      `UPDATE source_meta SET status = 'retired'
+        WHERE tenant_id = $1::uuid AND id = $2::uuid AND status = 'active'`,
+      [tenantId, sourceId]
+    );
+    await insertAudit(c, {
+      tenantId,
+      actor,
+      action: 'source.retire',
+      resource_type: 'source_meta',
+      resource_id: sourceId,
+      reason: String(reason),
+    });
+    return { status: 200, body: { source: { id: sourceId, status: 'retired' } } };
+  });
+}
+
+async function listOverlays(client, tenantId, sourceId) {
+  const rows = await withTenantTx(client, tenantId, async (c) => {
+    const res = await c.query(
+      `SELECT id, principal_id, config, secrets_ref, updated_at
+         FROM user_meta
+        WHERE tenant_id = $1::uuid AND source_meta_id = $2::uuid
+        ORDER BY principal_id`,
+      [tenantId, sourceId]
+    );
+    return res.rows;
+  });
+  return { status: 200, body: { overlays: rows } };
+}
+
+async function upsertOverlay(client, tenantId, actor, sourceId, principalId, body) {
+  const config = body.config && typeof body.config === 'object' ? body.config : {};
+  if (rejectPlatformKeysInConfig(config)) {
+    return { status: 400, body: { error: 'runtime_in_config_forbidden' } };
+  }
+  if (body.secrets != null || body.secret_value != null) {
+    return { status: 400, body: { error: 'plaintext_secrets_forbidden' } };
+  }
+  const secrets_ref = body.secrets_ref != null ? String(body.secrets_ref) : null;
+
+  const row = await withTenantTx(client, tenantId, async (c) => {
+    const src = await c.query(
+      `SELECT id FROM source_meta WHERE tenant_id = $1::uuid AND id = $2::uuid LIMIT 1`,
+      [tenantId, sourceId]
+    );
+    if (!src.rows || !src.rows[0]) {
+      const err = new Error('source_not_found');
+      err.code = 'SOURCE_NOT_FOUND';
+      throw err;
+    }
+    const upsert = await c.query(
+      `INSERT INTO user_meta (tenant_id, source_meta_id, principal_id, config, secrets_ref)
+       VALUES ($1::uuid, $2::uuid, $3, $4::jsonb, $5)
+       ON CONFLICT (source_meta_id, principal_id)
+       DO UPDATE SET config = EXCLUDED.config,
+                     secrets_ref = EXCLUDED.secrets_ref,
+                     updated_at = now()
+       RETURNING id, principal_id, config, secrets_ref, updated_at`,
+      [tenantId, sourceId, principalId, JSON.stringify(config), secrets_ref]
+    );
+    await insertAudit(c, {
+      tenantId,
+      actor,
+      action: 'overlay.upsert',
+      resource_type: 'user_meta',
+      resource_id: `${sourceId}:${principalId}`,
+      reason: body.reason || null,
+    });
+    return upsert.rows[0];
+  }).catch((err) => {
+    if (err.code === 'SOURCE_NOT_FOUND') {
+      return { __http: { status: 404, body: { error: 'source_not_found' } } };
+    }
+    throw err;
+  });
+  if (row && row.__http) return row.__http;
+  return { status: 200, body: { overlay: row } };
+}
+
+async function deleteOverlay(client, tenantId, actor, sourceId, principalId, body) {
+  const reason = body && body.reason;
+  if (!reason || !String(reason).trim()) {
+    return { status: 400, body: { error: 'reason_required' } };
+  }
+  return withTenantTx(client, tenantId, async (c) => {
+    const del = await c.query(
+      `DELETE FROM user_meta
+        WHERE tenant_id = $1::uuid AND source_meta_id = $2::uuid AND principal_id = $3
+        RETURNING id`,
+      [tenantId, sourceId, principalId]
+    );
+    if (!del.rows || !del.rows[0]) {
+      return { status: 404, body: { error: 'overlay_not_found' } };
+    }
+    await insertAudit(c, {
+      tenantId,
+      actor,
+      action: 'overlay.delete',
+      resource_type: 'user_meta',
+      resource_id: `${sourceId}:${principalId}`,
+      reason: String(reason),
+    });
+    return { status: 200, body: { deleted: true } };
+  });
+}
+
+async function listAudit(client, tenantId, query) {
+  let limit = Number(query.limit || 50);
+  if (!Number.isFinite(limit) || limit < 1) limit = 50;
+  if (limit > 200) limit = 200;
+  const cursor = query.cursor ? String(query.cursor) : null;
+  const action = query.action ? String(query.action).trim() : null;
+  const actionFilter = action || null;
+
+  const rows = await withTenantTx(client, tenantId, async (c) => {
+    const res = await c.query(
+      `SELECT id::text AS id, actor, action, resource_type, resource_id, reason, at
+         FROM control_audit
+        WHERE tenant_id = $1::uuid
+          AND ($2::text IS NULL OR at < (SELECT at FROM control_audit WHERE id = $2::uuid AND tenant_id = $1::uuid))
+          AND ($4::text IS NULL OR action = $4 OR action LIKE $4 || '.%')
+        ORDER BY at DESC, id DESC
+        LIMIT $3`,
+      [tenantId, cursor, limit, actionFilter]
+    );
+    return res.rows;
+  });
+  const next_cursor =
+    rows.length === limit && rows[rows.length - 1] ? rows[rows.length - 1].id : null;
+  return { status: 200, body: { items: rows, next_cursor } };
+}
+
+async function insertAudit(c, { tenantId, actor, action, resource_type, resource_id, reason }) {
+  await c.query(
+    `INSERT INTO control_audit (tenant_id, actor, action, resource_type, resource_id, reason)
+     VALUES ($1::uuid, $2, $3, $4, $5, $6)`,
+    [tenantId, actor, action, resource_type, resource_id, reason]
+  );
+}
+
+function isUniqueViolation(err) {
+  return err && (err.code === '23505' || /unique|duplicate/i.test(String(err.message || '')));
+}
+
+module.exports = {
+  createAdminHandlers,
+  CONTENT_IMMUTABLE,
+  UUID_RE,
+  BUNDLE_DOWNLOAD_MAX_BYTES,
+  customBundleUri,
+  customChecksum,
+  assertCustomFunction,
+};

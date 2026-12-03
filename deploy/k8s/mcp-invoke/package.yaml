@@ -1,0 +1,25 @@
+# M3.5: archive + node-builder. Build: deploy/scripts/build-mcp-invoke-archive.sh
+apiVersion: fission.io/v1
+kind: Package
+metadata:
+  name: aura-mcp-invoke
+  namespace: default
+  labels:
+    aura.runtime/class: async
+    aura.service: mcp-invoke
+    app.kubernetes.io/part-of: aura
+    app.kubernetes.io/name: aura-mcp-invoke
+  annotations:
+    aura.package/build: deploy/scripts/build-mcp-invoke-archive.sh
+    aura.package/archive: deploy/k8s/mcp-invoke/archive.zip
+spec:
+  environment:
+    name: aura-nodejs-async
+    namespace: default
+  source:
+    type: archive
+    archive:
+      type: url
+      url: file:///fission-archives/aura-mcp-invoke.zip
+  deployment:
+    type: archive
