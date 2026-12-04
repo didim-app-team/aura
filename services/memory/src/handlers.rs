@@ -5,7 +5,7 @@ use crate::{
     embed::{embed_items, ActivePin},
     graph::apply_entity_extraction,
     object_gc_batch_key,
-    promote::promote_once,
+    promote::{promote_once, PromoteWriteError},
     recall_request_ok, should_skip_object_gc,
     sqlx_client::open_pg_client,
     store::{store_items, StoreItem},
@@ -377,18 +377,33 @@ pub fn handle_consolidate_request(raw: &[u8]) -> Result<(u16, String), String> {
             })
             .to_string(),
         )),
+        // Missing source = idempotent noop so CronJob does not BackoffLimitExceeded.
+        Err(PromoteWriteError::SourceNotFound) => Ok((
+            200,
+            json!({
+                "type": "memory.consolidated",
+                "id": id,
+                "tenant_id": tenant,
+                "payload": {
+                    "task": CONSOLIDATE_TASK,
+                    "status": "noop",
+                    "reason": "source_not_found"
+                }
+            })
+            .to_string(),
+        )),
         Err(e) => {
             let code = e.plan_code().unwrap_or_else(|| e.code());
-            Ok((
-                e.status(),
-                json!({
-                    "type": "memory.consolidate.error",
-                    "id": id,
-                    "tenant_id": tenant,
-                    "error": code
-                })
-                .to_string(),
-            ))
+            let mut body = json!({
+                "type": "memory.consolidate.error",
+                "id": id,
+                "tenant_id": tenant,
+                "error": code
+            });
+            if let PromoteWriteError::QueryFailed(ref detail) = e {
+                body["detail"] = json!(detail);
+            }
+            Ok((e.status(), body.to_string()))
         }
     }
 }

@@ -100,34 +100,19 @@ fn urlencoding_user(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Mutex;
-
-    static ENV_LOCK: Mutex<()> = Mutex::new(());
-
-    fn clear_dsn_env() {
-        for k in [
-            "AURA_DATABASE_PASSWORD",
-            "PGPASSWORD",
-            "AURA_DATABASE_HOST",
-            "AURA_DATABASE_PORT",
-            "AURA_DATABASE_NAME",
-            "AURA_DATABASE_USER",
-        ] {
-            env::remove_var(k);
-        }
-    }
+    use crate::test_env_lock;
 
     #[test]
     fn missing_password_yields_none_lab_mode() {
-        let _g = ENV_LOCK.lock().unwrap();
-        clear_dsn_env();
+        let _g = test_env_lock::lock();
+        test_env_lock::clear_database_env();
         assert_eq!(pooler_dsn_from_env().unwrap(), None);
     }
 
     #[test]
     fn rejects_non_pooler_host_when_password_set() {
-        let _g = ENV_LOCK.lock().unwrap();
-        clear_dsn_env();
+        let _g = test_env_lock::lock();
+        test_env_lock::clear_database_env();
         env::set_var("AURA_DATABASE_PASSWORD", "secret");
         env::set_var("AURA_DATABASE_HOST", "aura-pg-rw.aura.svc.cluster.local");
         match pooler_dsn_from_env() {
@@ -136,13 +121,13 @@ mod tests {
             }
             other => panic!("expected HostNotPooler, got {other:?}"),
         }
-        clear_dsn_env();
+        test_env_lock::clear_database_env();
     }
 
     #[test]
     fn accepts_pooler_host_and_builds_url() {
-        let _g = ENV_LOCK.lock().unwrap();
-        clear_dsn_env();
+        let _g = test_env_lock::lock();
+        test_env_lock::clear_database_env();
         env::set_var("AURA_DATABASE_PASSWORD", "p@ss:word");
         env::set_var(
             "AURA_DATABASE_HOST",
@@ -156,6 +141,6 @@ mod tests {
         let url = database_url(&dsn);
         assert!(url.starts_with("postgres://aura:p%40ss%3Aword@aura-pg-pooler"));
         assert!(url.contains("sslmode=disable"));
-        clear_dsn_env();
+        test_env_lock::clear_database_env();
     }
 }

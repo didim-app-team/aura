@@ -30,11 +30,20 @@ impl SqlxClient {
 fn rt_block_on<T>(fut: impl Future<Output = T>) -> T {
     match tokio::runtime::Handle::try_current() {
         Ok(handle) => tokio::task::block_in_place(|| handle.block_on(fut)),
-        Err(_) => tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .expect("tokio runtime")
-            .block_on(fut),
+        // Sync CronJob bins (`aura-memory-consolidate` etc.) call query() many times.
+        // A per-call Runtime is dropped after each block_on and kills PoolConnection
+        // ("Tokio 1.x context was found, but it is being shutdown"). Keep one process-lifetime RT.
+        Err(_) => {
+            use std::sync::OnceLock;
+            static RT: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
+            let rt = RT.get_or_init(|| {
+                tokio::runtime::Builder::new_multi_thread()
+                    .enable_all()
+                    .build()
+                    .expect("tokio runtime")
+            });
+            rt.block_on(fut)
+        }
     }
 }
 
@@ -226,20 +235,12 @@ pub fn open_pg_client() -> Result<OpenClient, StoreError> {
 mod tests {
     use super::*;
     use crate::pg_dsn::host_is_pooler;
-    use std::sync::Mutex;
-
-    static ENV_LOCK: Mutex<()> = Mutex::new(());
+    use crate::test_env_lock;
 
     #[test]
     fn open_without_password_is_recording() {
-        let _g = ENV_LOCK.lock().unwrap();
-        for k in [
-            "AURA_DATABASE_PASSWORD",
-            "PGPASSWORD",
-            "AURA_DATABASE_HOST",
-        ] {
-            std::env::remove_var(k);
-        }
+        let _g = test_env_lock::lock();
+        test_env_lock::clear_database_env();
         let mut client = open_pg_client().expect("lab");
         // RecordingClient answers BEGIN with empty ok
         let rows = client.query("BEGIN", &[]).unwrap();
@@ -258,13 +259,13 @@ mod tests {
 
     #[test]
     fn open_rejects_non_pooler_when_password_set() {
-        let _g = ENV_LOCK.lock().unwrap();
+        let _g = test_env_lock::lock();
+        test_env_lock::clear_database_env();
         std::env::set_var("AURA_DATABASE_PASSWORD", "x");
         std::env::set_var("AURA_DATABASE_HOST", "aura-pg-rw.aura.svc");
         let err = open_pg_client().unwrap_err();
         assert!(matches!(err, StoreError::QueryFailed(_)));
         assert!(err.to_string().contains("aura-pg-pooler") || err.to_string().contains("query_failed"));
-        std::env::remove_var("AURA_DATABASE_PASSWORD");
-        std::env::remove_var("AURA_DATABASE_HOST");
+        test_env_lock::clear_database_env();
     }
 }

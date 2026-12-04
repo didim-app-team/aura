@@ -407,4 +407,41 @@ mod tests {
         assert_eq!(err.plan_code(), Some("similarity_only_forbidden"));
         assert!(client.calls.is_empty());
     }
+
+    /// LOAD miss must surface as SourceNotFound (CronJob maps this to noop).
+    #[test]
+    fn promote_once_source_not_found() {
+        struct EmptyLoadClient;
+        impl PgClient for EmptyLoadClient {
+            fn query(&mut self, sql: &str, _params: &[Value]) -> Result<Vec<Value>, StoreError> {
+                let t = sql.trim();
+                if t.eq_ignore_ascii_case("BEGIN")
+                    || t.eq_ignore_ascii_case("COMMIT")
+                    || t.eq_ignore_ascii_case("ROLLBACK")
+                    || t.contains("set_config")
+                {
+                    return Ok(vec![]);
+                }
+                if sql.contains("FROM memory_items") && sql.contains("SELECT") {
+                    return Ok(vec![]);
+                }
+                Err(StoreError::QueryFailed(format!("unexpected sql: {sql}")))
+            }
+        }
+        let mut client = EmptyLoadClient;
+        let err = promote_once(
+            &mut client,
+            "22222222-2222-2222-2222-222222222222",
+            &json!({
+                "from_type":"short_term","to_type":"episodic",
+                "reason":"session_boundary",
+                "item_id":"00000000-0000-4000-8000-000000000001",
+                "created_at":"2026-12-04T00:00:00.000Z"
+            }),
+        )
+        .unwrap_err();
+        assert_eq!(err, PromoteWriteError::SourceNotFound);
+        assert_eq!(err.code(), "source_not_found");
+        assert_eq!(err.status(), 400);
+    }
 }

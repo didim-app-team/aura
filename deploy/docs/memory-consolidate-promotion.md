@@ -65,6 +65,7 @@
 |------|--------|
 | **CronJob** `aura-memory-consolidate-cron` → `/aura-memory-consolidate` (`aura/memory-batch`) | `aura.events.memory.consolidated` / `.error` |
 
+원본 `item_id` 미존재 → 핸들러 `status: noop` (HTTP 200) — 일일 CronJob이 `BackoffLimitExceeded`로 실패하지 않는다.  
 상시 Deployment · JetStream durable consumer **없음** — [`memory-batch-cronjobs.md`](memory-batch-cronjobs.md).
 
 ---
