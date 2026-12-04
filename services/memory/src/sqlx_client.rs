@@ -235,20 +235,12 @@ pub fn open_pg_client() -> Result<OpenClient, StoreError> {
 mod tests {
     use super::*;
     use crate::pg_dsn::host_is_pooler;
-    use std::sync::Mutex;
-
-    static ENV_LOCK: Mutex<()> = Mutex::new(());
+    use crate::test_env_lock;
 
     #[test]
     fn open_without_password_is_recording() {
-        let _g = ENV_LOCK.lock().unwrap();
-        for k in [
-            "AURA_DATABASE_PASSWORD",
-            "PGPASSWORD",
-            "AURA_DATABASE_HOST",
-        ] {
-            std::env::remove_var(k);
-        }
+        let _g = test_env_lock::lock();
+        test_env_lock::clear_database_env();
         let mut client = open_pg_client().expect("lab");
         // RecordingClient answers BEGIN with empty ok
         let rows = client.query("BEGIN", &[]).unwrap();
@@ -267,13 +259,13 @@ mod tests {
 
     #[test]
     fn open_rejects_non_pooler_when_password_set() {
-        let _g = ENV_LOCK.lock().unwrap();
+        let _g = test_env_lock::lock();
+        test_env_lock::clear_database_env();
         std::env::set_var("AURA_DATABASE_PASSWORD", "x");
         std::env::set_var("AURA_DATABASE_HOST", "aura-pg-rw.aura.svc");
         let err = open_pg_client().unwrap_err();
         assert!(matches!(err, StoreError::QueryFailed(_)));
         assert!(err.to_string().contains("aura-pg-pooler") || err.to_string().contains("query_failed"));
-        std::env::remove_var("AURA_DATABASE_PASSWORD");
-        std::env::remove_var("AURA_DATABASE_HOST");
+        test_env_lock::clear_database_env();
     }
 }

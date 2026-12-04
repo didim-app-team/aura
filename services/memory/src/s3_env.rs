@@ -28,9 +28,7 @@ pub fn s3_env_from_env() -> Option<S3Env> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Mutex;
-
-    static ENV_LOCK: Mutex<()> = Mutex::new(());
+    use crate::test_env_lock;
 
     fn clear_s3_env() {
         for k in [
@@ -45,7 +43,7 @@ mod tests {
 
     #[test]
     fn incomplete_env_is_none() {
-        let _g = ENV_LOCK.lock().unwrap();
+        let _g = test_env_lock::lock();
         clear_s3_env();
         assert_eq!(s3_env_from_env(), None);
         env::set_var("AURA_S3_ENDPOINT", "http://rustfs.aura.svc.cluster.local:9000");
@@ -55,7 +53,7 @@ mod tests {
 
     #[test]
     fn complete_env_yields_s3() {
-        let _g = ENV_LOCK.lock().unwrap();
+        let _g = test_env_lock::lock();
         clear_s3_env();
         env::set_var("AURA_S3_ENDPOINT", "http://rustfs.aura.svc.cluster.local:9000");
         env::set_var("AURA_S3_REGION", "us-east-1");

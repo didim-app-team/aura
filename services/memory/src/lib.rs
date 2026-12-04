@@ -20,6 +20,8 @@ pub mod store;
 
 #[cfg(test)]
 mod parity_tests;
+#[cfg(test)]
+mod test_env_lock;
 
 pub const STORE_TASK: &str = "aura.tasks.memory.store";
 pub const EMBED_TASK: &str = "aura.tasks.memory.embed";

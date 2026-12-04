@@ -57,6 +57,9 @@ fn object_gc_and_idempotency() {
 #[test]
 fn wire_handlers_stub_ok() {
     use crate::handlers::*;
+    // Serialize vs sqlx_client/pg_dsn tests that mutate AURA_DATABASE_*.
+    let _g = crate::test_env_lock::lock();
+    crate::test_env_lock::clear_database_env();
     let (st, body) = handle_store_request(
         br#"{"id":"11111111-1111-1111-1111-111111111111","tenant_id":"22222222-2222-2222-2222-222222222222","payload":{"items":[{"id":"33333333-3333-3333-3333-333333333333","kind":"episodic","content":"hi","created_at":"2026-11-28T00:00:00Z"}]}}"#,
     )
@@ -181,6 +184,8 @@ fn capture_subjects_and_no_inline_sql() {
 #[test]
 fn capture_extract_embed_store_sequence() {
     use crate::capture::*;
+    let _g = crate::test_env_lock::lock();
+    crate::test_env_lock::clear_database_env();
     assert_eq!(extract_candidates("hi")[0]["memory_type"], "short_term");
     assert_eq!(
         extract_candidates_with_kind("trip", Some("episodic"))[0]["memory_type"],
