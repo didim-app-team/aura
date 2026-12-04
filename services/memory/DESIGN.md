@@ -171,9 +171,10 @@ DDL: [`deploy/sql/`](../../deploy/sql/) · 활성 핀: [`deploy/docs/memory-embe
 | 물리 | `soft_close`(`valid_until`) + `insert_promoted`(`supersedes_id`) — LIST 파티션 · in-place `UPDATE memory_type` 금지 |
 | SQL | `promote_once` — LOAD → `SOFT_CLOSE_SQL` → `INSERT_PROMOTED_SQL` (`open_pg_client`) |
 | GUC | `withTenantTx` → `set_config('app.tenant_id', $1, true)` |
+| Runtime | sync batch bin은 `sqlx_client` **프로세스 수명** tokio Runtime 공유 (쿼리마다 Runtime drop 금지) |
 
 입력: §8 + `payload.from_type` · `to_type` · `reason` · `item_id` · `created_at` · (선택) `evidence_count`/`similarity`.  
-성공 본문 `type: memory.consolidated` · `status: accepted`(stub 아님). store/embed/recall은 유형을 **승격하지 않는다**.
+성공 본문 `type: memory.consolidated` · `status: accepted`(stub 아님). 원본 행 없음(`source_not_found`) → **`status: noop` HTTP 200**(CronJob 멱등·BackoffLimit 방지). store/embed/recall은 유형을 **승격하지 않는다**.
 
 ---
 

@@ -30,11 +30,20 @@ impl SqlxClient {
 fn rt_block_on<T>(fut: impl Future<Output = T>) -> T {
     match tokio::runtime::Handle::try_current() {
         Ok(handle) => tokio::task::block_in_place(|| handle.block_on(fut)),
-        Err(_) => tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .expect("tokio runtime")
-            .block_on(fut),
+        // Sync CronJob bins (`aura-memory-consolidate` etc.) call query() many times.
+        // A per-call Runtime is dropped after each block_on and kills PoolConnection
+        // ("Tokio 1.x context was found, but it is being shutdown"). Keep one process-lifetime RT.
+        Err(_) => {
+            use std::sync::OnceLock;
+            static RT: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
+            let rt = RT.get_or_init(|| {
+                tokio::runtime::Builder::new_multi_thread()
+                    .enable_all()
+                    .build()
+                    .expect("tokio runtime")
+            });
+            rt.block_on(fut)
+        }
     }
 }
 
