@@ -1,3 +1,5 @@
+import { defaultEntrypoint } from './entrypoint-presets';
+
 export type SourceDetail = {
   id: string;
   kind: string;
@@ -59,7 +61,9 @@ export function prefillFromSource(source: SourceDetail): {
     name: source.name || '',
     version: suggestNextVersion(source.version),
     entrypoint:
-      runtime === 'custom' ? '' : source.entrypoint || 'main:factory',
+      runtime === 'custom'
+        ? ''
+        : source.entrypoint || defaultEntrypoint(kind),
     function:
       runtime === 'custom'
         ? source.function ||

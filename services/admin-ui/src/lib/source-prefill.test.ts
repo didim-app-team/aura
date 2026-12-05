@@ -58,4 +58,21 @@ describe('prefillFromSource', () => {
     expect(got.form.function).toBe('aura-agent-invoke-demo');
     expect(got.form.version).toBe('1-python-next');
   });
+
+  it('defaults missing agent entrypoint to aura:createAgent', () => {
+    const got = prefillFromSource({
+      ...base,
+      entrypoint: null,
+    });
+    expect(got.form.entrypoint).toBe('aura:createAgent');
+  });
+
+  it('defaults missing mcp entrypoint to main:factory', () => {
+    const got = prefillFromSource({
+      ...base,
+      kind: 'mcp',
+      entrypoint: undefined,
+    });
+    expect(got.form.entrypoint).toBe('main:factory');
+  });
 });

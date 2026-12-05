@@ -18,6 +18,15 @@ import {
 import { shortId } from '@/lib/display';
 import { formatApiError } from '@/lib/errors';
 import {
+  ENTRYPOINT_CREATE_AGENT,
+  ENTRYPOINT_CUSTOM,
+  ENTRYPOINT_MAIN_FACTORY,
+  defaultEntrypoint,
+  entrypointMode,
+  entrypointPresets,
+  normalizeEntrypointForKind,
+} from '@/lib/entrypoint-presets';
+import {
   createCustomSourceSchema,
   createSourceSchema,
   type CreateSourceInput,
@@ -62,7 +71,7 @@ export function BundlesPage() {
       kind: 'agent',
       name: '',
       version: '1.0.0',
-      entrypoint: 'main:factory',
+      entrypoint: defaultEntrypoint('agent'),
       function: 'aura-agent-invoke-',
       bundle_uri: '',
       checksum: '',
@@ -73,7 +82,10 @@ export function BundlesPage() {
   const checksum = form.watch('checksum');
   const runtime = form.watch('runtime');
   const kind = form.watch('kind');
+  const entrypoint = form.watch('entrypoint');
   const isCustom = runtime === 'custom';
+  const epMode = entrypointMode(entrypoint || '', kind);
+  const epPresets = entrypointPresets(kind);
 
   const fromSource = useQuery({
     queryKey: ['source', tenantId, fromId],
@@ -147,9 +159,50 @@ export function BundlesPage() {
           kind === 'mcp' ? 'aura-mcp-invoke-' : 'aura-agent-invoke-'
         );
       }
-    } else if (!form.getValues('entrypoint') || !form.getValues('entrypoint').includes(':')) {
-      form.setValue('entrypoint', 'main:factory');
+    } else if (
+      !form.getValues('entrypoint') ||
+      !form.getValues('entrypoint').includes(':')
+    ) {
+      form.setValue('entrypoint', defaultEntrypoint(kind));
     }
+  }
+
+  function onKindChange(next: FormValues['kind']) {
+    form.setValue('kind', next);
+    setCreatedId(null);
+    setStatus(null);
+    const ep = normalizeEntrypointForKind(form.getValues('entrypoint'), next);
+    form.setValue('entrypoint', ep);
+    if (runtime === 'custom') {
+      const current = form.getValues('function');
+      if (
+        !current ||
+        current === 'aura-agent-invoke-' ||
+        current === 'aura-mcp-invoke-' ||
+        current === 'aura-mcp-invoke-rpc-'
+      ) {
+        form.setValue(
+          'function',
+          next === 'mcp' ? 'aura-mcp-invoke-' : 'aura-agent-invoke-'
+        );
+      }
+    }
+  }
+
+  function onEntrypointPresetChange(preset: string) {
+    setCreatedId(null);
+    setStatus(null);
+    if (preset === ENTRYPOINT_CUSTOM) {
+      const current = form.getValues('entrypoint');
+      if (
+        current === ENTRYPOINT_CREATE_AGENT ||
+        current === ENTRYPOINT_MAIN_FACTORY
+      ) {
+        form.setValue('entrypoint', '');
+      }
+      return;
+    }
+    form.setValue('entrypoint', preset);
   }
 
   async function maybeCopyOverlays(toId: string): Promise<{
@@ -361,7 +414,10 @@ export function BundlesPage() {
             <select
               id="src-kind"
               className="h-9 w-full rounded-md border px-2 text-sm"
-              {...form.register('kind')}
+              value={kind}
+              onChange={(e) =>
+                onKindChange(e.target.value as FormValues['kind'])
+              }
             >
               <option value="agent">agent</option>
               <option value="mcp">mcp</option>
@@ -394,13 +450,45 @@ export function BundlesPage() {
               />
             </Field>
           ) : (
-            <Field label="Entrypoint" id="src-entrypoint">
-              <Input
-                id="src-entrypoint"
-                placeholder="main:factory"
-                {...form.register('entrypoint')}
-              />
-            </Field>
+            <div className="space-y-2">
+              <Field label="Entrypoint" id="src-entrypoint-mode">
+                <select
+                  id="src-entrypoint-mode"
+                  className="h-9 w-full rounded-md border px-2 text-sm"
+                  value={epMode}
+                  onChange={(e) => onEntrypointPresetChange(e.target.value)}
+                >
+                  {epPresets.map((p) => (
+                    <option key={p.value} value={p.value}>
+                      {p.label}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              {epMode === ENTRYPOINT_CUSTOM ? (
+                <Field label="Custom entrypoint" id="src-entrypoint">
+                  <Input
+                    id="src-entrypoint"
+                    placeholder="path/to/module:attr"
+                    {...form.register('entrypoint')}
+                  />
+                </Field>
+              ) : (
+                <input type="hidden" {...form.register('entrypoint')} />
+              )}
+              {epMode === ENTRYPOINT_CREATE_AGENT ? (
+                <p className="text-xs text-neutral-500">
+                  Platform LangChain path — cfg only at invoke; zip still
+                  required for Admin create schema.
+                </p>
+              ) : null}
+              {epMode === ENTRYPOINT_MAIN_FACTORY ? (
+                <p className="text-xs text-neutral-500">
+                  Loads bundle <span className="font-mono">factory</span> →{' '}
+                  <span className="font-mono">runTurn</span>.
+                </p>
+              ) : null}
+            </div>
           )}
           {!isCustom ? (
             <div className="space-y-1">
@@ -504,7 +592,7 @@ export function BundlesPage() {
         <p className="text-xs text-neutral-500">
           {isCustom
             ? 'Flow: function (allowlisted prefix) → pending · entrypoint=null → Activate (no Garage).'
-            : 'Flow: Download scaffold → npm/pip locally → zip sources at zip root (main + lib/, no node_modules) → upload → entrypoint main:factory → Activate.'}
+            : 'Flow: Download scaffold → npm/pip locally → zip at zip root (main + lib/, no node_modules) → upload → entrypoint aura:createAgent (agent default) or main:factory / Custom → Activate.'}
         </p>
         <ConfirmDialog
           open={activateOpen}

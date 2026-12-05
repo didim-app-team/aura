@@ -15,7 +15,8 @@ python3 -m venv .venv
 
 모노레포 기여자: 루트 `.venv` + `pip install -r requirements.txt` 후 `.venv/bin/python -m pytest -q scaffolds/agent-python`.
 
-업로드 zip: **`.venv` 제외**. zip **루트**에 `main.py` · `lib/` 가 오게 묶는다. entrypoint=`main:factory`.
+업로드 zip: **`.venv` 제외**. zip **루트**에 `main.py` · `lib/` 가 오게 묶는다.  
+Admin Bundles 기본 entrypoint=`aura:createAgent`(플랫폼 LLM · zip은 스키마용). 번들 `runTurn`을 쓰려면 selector에서 `main:factory`.
 
 ## 계약
 
@@ -63,7 +64,7 @@ python3 -m venv .venv
 | Runtime | `python` |
 | Name | `research-agent` |
 | Version | `1-python` |
-| Entrypoint | `main:factory` |
+| Entrypoint | **`aura:createAgent`** (기본) · 또는 `main:factory` |
 | Bundle file | 위 zip |
 
 **Config** (키·값 행) — nodejs agent와 **동일**:

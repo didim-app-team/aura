@@ -15,7 +15,7 @@
 1. Admin → Bundles **Download scaffold (.zip)** — 폴더 전체(`main` · `lib/` · 테스트 · **`package.json`/`requirements.txt`**).
 2. 압축 해제 후 `npm install` / `pip install -r requirements.txt` (로컬만).
 3. 소스 추가·수정 · 상대 `require`/`import` · scaffold 테스트.
-4. **`node_modules` 제외**하고 소스 트리를 zip으로 Bundles 업로드 (또는 scaffold zip을 수정 후 재압축). Entrypoint=`main:factory`.
+4. **`node_modules` 제외**하고 소스 트리를 zip으로 Bundles 업로드 (또는 scaffold zip을 수정 후 재압축). Agent 기본 Entrypoint=`aura:createAgent`(플랫폼 LLM) · 번들 `runTurn`이면 `main:factory` · MCP는 `main:factory`.
 5. Activate (객체 전체 sha256).
 
 단일 `.js`/`.py` 업로드는 **하위호환**. 제품 권장은 **멀티파일 zip**.
@@ -30,12 +30,12 @@
 
 ## scaffold 목록
 
-| 경로 | kind | runtime | entrypoint | 샘플 |
-|------|------|---------|------------|------|
-| `scaffolds/agent-nodejs/` | agent | nodejs | `main:factory` | **동일 research agent** · tools=`naver_search`+`weather` |
-| `scaffolds/agent-python/` | agent | python | `main:factory` | **동일 research agent** · tools=`naver_search`+`weather` |
-| `scaffolds/mcp-nodejs/` | mcp | nodejs | `main:factory` | **Naver Search** (`naver_search`, 시크릿) |
-| `scaffolds/mcp-python/` | mcp | python | `main:factory` | **Open-Meteo** (`weather`, 키 없음) |
+| 경로 | kind | runtime | Admin 기본 entrypoint | zip factory (옵션) | 샘플 |
+|------|------|---------|------------------------|-------------------|------|
+| `scaffolds/agent-nodejs/` | agent | nodejs | `aura:createAgent` | `main:factory` | **동일 research agent** · tools=`naver_search`+`weather` |
+| `scaffolds/agent-python/` | agent | python | `aura:createAgent` | `main:factory` | **동일 research agent** · tools=`naver_search`+`weather` |
+| `scaffolds/mcp-nodejs/` | mcp | nodejs | `main:factory` | `main:factory` | **Naver Search** (`naver_search`, 시크릿) |
+| `scaffolds/mcp-python/` | mcp | python | `main:factory` | `main:factory` | **Open-Meteo** (`weather`, 키 없음) |
 
 ### Agent 샘플 (nodejs ≡ python)
 
@@ -72,7 +72,7 @@ echo만으로는 tool schema·외부 HTTPS·에러 경로를 배우기 어렵다
 | agent-python | [`scaffolds/agent-python/README.md`](../../scaffolds/agent-python/README.md) |
 
 권장 등록 순서(라이브 tool 경로): `naver-search`(+Overlay) → `weather` → `research-agent` (nodejs/python).  
-랩 스크립트 `register-scaffold-bundles.sh`의 research-agent는 **`aura:createAgent`**(플랫폼 LLM)로 등록한다. Admin에서 scaffold zip을 직접 올리면 README대로 `main:factory`(ack echo)가 된다.
+랩 스크립트·Admin Bundles 기본은 research-agent를 **`aura:createAgent`**(플랫폼 LLM · A2UI `emit_a2ui` 포함)로 등록한다. zip의 `main:factory`는 커스텀 `runTurn` 탈출구(selector **Custom** / `main:factory`).
 
 ## Commands (로컬 factory)
 

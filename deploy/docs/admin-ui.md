@@ -189,7 +189,7 @@ append-only · FORCE RLS. activate / retire / overlay upsert·DELETE / source.cr
 
 | 규칙 | 내용 |
 |------|------|
-| Bundles | runtime 분기 · **Download scaffold (.zip)** · **`?from=` prefill** · **Copy N overlays 체크(기본 ON, N=0 숨김)** · pending 생성 직후 PUT 복사 · 실패 시 source 유지+Retry |
+| Bundles | runtime 분기 · **Download scaffold (.zip)** · Entrypoint **selector**(agent 기본=`aura:createAgent` · `main:factory` · Custom) · **`?from=` prefill** · **Copy N overlays 체크(기본 ON, N=0 숨김)** · pending 생성 직후 PUT 복사 · 실패 시 source 유지+Retry |
 | Sources | status·kind 필터 · 타임라인 · **Create → `/bundles`** · **New version → `/bundles?from={id}`** |
 | Overlays | 목록 중심 · New/Edit **drawer** · Delete는 ConfirmDialog 유지 |
 | Audit | `GET /v1/audit?action=` 서버 필터 · source/overlay 리소스 딥링크 |
