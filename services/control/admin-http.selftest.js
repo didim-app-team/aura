@@ -141,7 +141,7 @@ function createMemoryStore() {
           text
         ) ||
         /SELECT id, tenant_id, kind, name, version, entrypoint, function, bundle_uri/.test(text) ||
-        /SELECT id, status, bundle_uri, checksum(?:, runtime, entrypoint(?:, function)?)?\s+FROM source_meta/.test(
+        /SELECT id, status, bundle_uri, checksum(?:, runtime, entrypoint(?:, function)?)?(?:, kind, name, version)?\s+FROM source_meta/.test(
           text
         ) ||
         /SELECT id, status FROM source_meta/.test(text) ||
@@ -645,6 +645,66 @@ async function main() {
   });
   assert.strictEqual(customDl.status, 400);
   assert.strictEqual(customDl.body.error, 'bundle_not_downloadable');
+
+  const {
+    createAgentBundleUri,
+    createAgentChecksum,
+    PLATFORM_CREATE_AGENT,
+  } = require('./admin-http');
+  const createAgentMcp = await dispatch({
+    ...auth,
+    method: 'POST',
+    path: '/v1/sources',
+    body: {
+      kind: 'mcp',
+      name: 'bad-create-agent',
+      version: '1',
+      entrypoint: PLATFORM_CREATE_AGENT,
+      runtime: 'nodejs',
+    },
+  });
+  assert.strictEqual(createAgentMcp.status, 400);
+  assert.strictEqual(createAgentMcp.body.error, 'createAgent_agent_only');
+
+  const createAgentCreated = await dispatch({
+    ...auth,
+    method: 'POST',
+    path: '/v1/sources',
+    body: {
+      kind: 'agent',
+      name: 'research-platform',
+      version: '1-nodejs',
+      entrypoint: PLATFORM_CREATE_AGENT,
+      runtime: 'nodejs',
+      config: { model: 'aura-default' },
+    },
+  });
+  assert.strictEqual(createAgentCreated.status, 201);
+  assert.strictEqual(createAgentCreated.body.source.entrypoint, PLATFORM_CREATE_AGENT);
+  assert.strictEqual(
+    createAgentCreated.body.source.bundle_uri,
+    createAgentBundleUri('agent', 'research-platform', '1-nodejs')
+  );
+  assert.strictEqual(
+    createAgentCreated.body.source.checksum,
+    createAgentChecksum('agent', 'research-platform', '1-nodejs')
+  );
+  const createAgentId = createAgentCreated.body.source.id;
+  const createAgentActivated = await dispatch({
+    ...auth,
+    method: 'POST',
+    path: `/v1/sources/${createAgentId}/activate`,
+  });
+  assert.strictEqual(createAgentActivated.status, 200);
+  assert.strictEqual(createAgentActivated.body.source.status, 'active');
+
+  const createAgentDl = await dispatch({
+    ...auth,
+    method: 'GET',
+    path: `/v1/sources/${createAgentId}/bundle`,
+  });
+  assert.strictEqual(createAgentDl.status, 400);
+  assert.strictEqual(createAgentDl.body.error, 'bundle_not_downloadable');
 
   const zipDl = await dispatch({
     ...auth,

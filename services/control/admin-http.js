@@ -373,6 +373,27 @@ function customChecksum(functionName) {
   );
 }
 
+const PLATFORM_CREATE_AGENT = 'aura:createAgent';
+
+function isPlatformCreateAgent(entrypoint) {
+  return String(entrypoint || '') === PLATFORM_CREATE_AGENT;
+}
+
+/** Marker URI — no Garage object (invoke uses cfg-only createAgent). */
+function createAgentBundleUri(kind, name, version) {
+  return `platform://createAgent/${kind}/${name}@${version}`;
+}
+
+function createAgentChecksum(kind, name, version) {
+  return (
+    'sha256:' +
+    crypto
+      .createHash('sha256')
+      .update(`createAgent:${kind}:${name}@${version}`, 'utf8')
+      .digest('hex')
+  );
+}
+
 /** @returns {string|null} error code */
 function assertCustomFunction(kind, functionName) {
   const fn = String(functionName || '');
@@ -406,10 +427,17 @@ async function createSource(client, tenantId, actor, body) {
     return { status: 400, body: { error: 'runtime_invalid' } };
   }
 
+  const createAgent = runtime !== 'custom' && isPlatformCreateAgent(body.entrypoint);
+  if (createAgent && body.kind !== 'agent') {
+    return { status: 400, body: { error: 'createAgent_agent_only' } };
+  }
+
   const required =
     runtime === 'custom'
       ? ['kind', 'name', 'version', 'function']
-      : ['kind', 'name', 'version', 'entrypoint', 'bundle_uri', 'checksum'];
+      : createAgent
+        ? ['kind', 'name', 'version', 'entrypoint']
+        : ['kind', 'name', 'version', 'entrypoint', 'bundle_uri', 'checksum'];
   for (const k of required) {
     if (!body[k]) return { status: 400, body: { error: `${k}_required` } };
   }
@@ -430,6 +458,11 @@ async function createSource(client, tenantId, actor, body) {
     functionName = String(functionName);
     bundle_uri = customBundleUri(functionName);
     checksum = customChecksum(functionName);
+  } else if (createAgent) {
+    functionName = null;
+    entrypoint = PLATFORM_CREATE_AGENT;
+    bundle_uri = createAgentBundleUri(body.kind, body.name, body.version);
+    checksum = createAgentChecksum(body.kind, body.name, body.version);
   } else {
     functionName = null;
     if (!String(checksum).startsWith('sha256:')) {
@@ -593,7 +626,8 @@ async function downloadSourceBundle(client, objectStore, tenantId, actor, source
 async function activateSource(client, objectStore, tenantId, actor, sourceId) {
   return withTenantTx(client, tenantId, async (c) => {
     const cur = await c.query(
-      `SELECT id, status, bundle_uri, checksum, runtime, entrypoint, function FROM source_meta
+      `SELECT id, status, bundle_uri, checksum, runtime, entrypoint, function, kind, name, version
+         FROM source_meta
         WHERE tenant_id = $1::uuid AND id = $2::uuid LIMIT 1`,
       [tenantId, sourceId]
     );
@@ -608,6 +642,12 @@ async function activateSource(client, objectStore, tenantId, actor, sourceId) {
       const expectSum = customChecksum(row.function);
       if (row.bundle_uri !== expectUri || row.checksum !== expectSum) {
         return { status: 422, body: { error: 'custom_marker_mismatch' } };
+      }
+    } else if (isPlatformCreateAgent(row.entrypoint)) {
+      const expectUri = createAgentBundleUri(row.kind, row.name, row.version);
+      const expectSum = createAgentChecksum(row.kind, row.name, row.version);
+      if (row.bundle_uri !== expectUri || row.checksum !== expectSum) {
+        return { status: 422, body: { error: 'createAgent_marker_mismatch' } };
       }
     } else {
       let buf;
@@ -826,4 +866,8 @@ module.exports = {
   customBundleUri,
   customChecksum,
   assertCustomFunction,
+  PLATFORM_CREATE_AGENT,
+  isPlatformCreateAgent,
+  createAgentBundleUri,
+  createAgentChecksum,
 };

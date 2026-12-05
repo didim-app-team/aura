@@ -131,6 +131,17 @@ Package/zip/Garage 업로드 **없음**. Admin Bundles 폼도 file picker를 숨
 | `bundle_uri` / `checksum` | 클라이언트가 보내지 않음 · 서버가 `custom://fission-function/{function}` + 결정적 sha256 마커로 채움 |
 | activate | Garage **미호출** · 마커 일치만 확인 후 `pending→active` |
 
+### `entrypoint=aura:createAgent` (platform LLM)
+
+agent + nodejs|python. Package/zip/Garage 업로드 **없음**(invoke도 GetObject 없음). Bundles 폼에서 file picker 숨김.
+
+| 필드 | 내용 |
+|------|------|
+| `entrypoint` | `aura:createAgent` |
+| `kind` | **agent only** (`mcp` → `createAgent_agent_only`) |
+| `bundle_uri` / `checksum` | 서버 마커 `platform://createAgent/{kind}/{name}@{version}` + 결정적 sha256 |
+| activate | Garage **미호출** · 마커 일치만 · download 거부 |
+
 ### Tenant picker / `tenant_meta`
 
 `GET /v1/tenants` = `tenant_meta` ∪ `DISTINCT source_meta.tenant_id` ∪ UI UUID 입력.  
@@ -189,7 +200,7 @@ append-only · FORCE RLS. activate / retire / overlay upsert·DELETE / source.cr
 
 | 규칙 | 내용 |
 |------|------|
-| Bundles | runtime 분기 · **Download scaffold (.zip)** · Entrypoint **selector**(agent 기본=`aura:createAgent` · `main:factory` · Custom) · **`?from=` prefill** · **Copy N overlays 체크(기본 ON, N=0 숨김)** · pending 생성 직후 PUT 복사 · 실패 시 source 유지+Retry |
+| Bundles | runtime 분기 · **Download scaffold (.zip)** · Entrypoint **selector**(agent 기본=`aura:createAgent`·무업로드 · Config 시드 `system_prompt`/`model`/`tools` · `main:factory` · Custom) · **`?from=` prefill** · **Copy N overlays 체크(기본 ON, N=0 숨김)** · pending 생성 직후 PUT 복사 · 실패 시 source 유지+Retry |
 | Sources | status·kind 필터 · 타임라인 · **Create → `/bundles`** · **New version → `/bundles?from={id}`** |
 | Overlays | 목록 중심 · New/Edit **drawer** · Delete는 ConfirmDialog 유지 |
 | Audit | `GET /v1/audit?action=` 서버 필터 · source/overlay 리소스 딥링크 |

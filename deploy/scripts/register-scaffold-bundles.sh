@@ -88,10 +88,56 @@ async function api(method, p, body) {
   return { status: res.status, body: json };
 }
 
+async function activateOrReturnExisting(spec, created) {
+  if (created.status === 409) {
+    console.log('OK_EXISTS_409');
+    const listed = await api('GET', `/v1/sources/${spec.kind}/${spec.name}`);
+    const row = (listed.body.sources || []).find((s) => s.version === spec.version);
+    if (!row) throw new Error('version_exists but list miss');
+    if (row.status === 'active') {
+      console.log(`OK_ACTIVE id=${row.id}`);
+      return row.id;
+    }
+    const act = await api('POST', `/v1/sources/${row.id}/activate`);
+    if (act.status >= 400) {
+      throw new Error(`activate-existing ${act.status} ${JSON.stringify(act.body)}`);
+    }
+    console.log(`OK_ACTIVE id=${row.id}`);
+    return row.id;
+  }
+  if (created.status >= 400) {
+    throw new Error(`create ${created.status} ${JSON.stringify(created.body)}`);
+  }
+  const id = created.body.source && created.body.source.id;
+  if (!id) throw new Error('create missing source.id');
+  const act = await api('POST', `/v1/sources/${id}/activate`);
+  if (act.status >= 400) {
+    throw new Error(`activate ${act.status} ${JSON.stringify(act.body)}`);
+  }
+  console.log(`OK_ACTIVE id=${id}`);
+  return id;
+}
+
 async function registerOne(spec) {
+  const entrypoint = spec.entrypoint || 'main:factory';
+  console.log(`== ${spec.kind}/${spec.name}@${spec.version} ==`);
+
+  // Platform createAgent: cfg only — no Garage zip (server markers).
+  if (entrypoint === 'aura:createAgent') {
+    const created = await api('POST', '/v1/sources', {
+      kind: spec.kind,
+      name: spec.name,
+      version: spec.version,
+      entrypoint,
+      runtime: spec.runtime,
+      config: spec.config || {},
+    });
+    console.log('OK_CREATE_AGENT_NO_UPLOAD');
+    return activateOrReturnExisting(spec, created);
+  }
+
   const bytes = fs.readFileSync(path.join(DIR, spec.zip));
   const checksum = sha256Prefixed(bytes);
-  console.log(`== ${spec.kind}/${spec.name}@${spec.version} ==`);
 
   const signed = await api('POST', '/v1/bundles/presign', {
     kind: spec.kind,
@@ -116,30 +162,16 @@ async function registerOne(spec) {
     kind: spec.kind,
     name: spec.name,
     version: spec.version,
-    entrypoint: spec.entrypoint || 'main:factory',
+    entrypoint,
     bundle_uri: signed.body.bundle_uri,
     checksum,
     // Presence gate for Function GetObject (object-store DESIGN); lab uses sibling .sig key.
-    // aura:createAgent skips GetObject; bundle/checksum still satisfy admin create schema.
     sig_uri: `${signed.body.bundle_uri}.sig`,
     runtime: spec.runtime,
     config: spec.config || {},
   });
   if (created.status === 409) {
-    console.log('OK_EXISTS_409');
-    const listed = await api('GET', `/v1/sources/${spec.kind}/${spec.name}`);
-    const row = (listed.body.sources || []).find((s) => s.version === spec.version);
-    if (!row) throw new Error('version_exists but list miss');
-    if (row.status === 'active') {
-      console.log(`OK_ACTIVE id=${row.id}`);
-      return row.id;
-    }
-    const act = await api('POST', `/v1/sources/${row.id}/activate`);
-    if (act.status >= 400) {
-      throw new Error(`activate-existing ${act.status} ${JSON.stringify(act.body)}`);
-    }
-    console.log(`OK_ACTIVE id=${row.id}`);
-    return row.id;
+    return activateOrReturnExisting(spec, created);
   }
   if (created.status >= 400) {
     throw new Error(`create ${created.status} ${JSON.stringify(created.body)}`);
@@ -193,7 +225,7 @@ async function main() {
       name: 'research-agent',
       version: '1-nodejs',
       runtime: 'nodejs',
-      // Platform LLM path (LangChain createAgent → aura-llm-gateway). Zip unused at invoke.
+      // Platform LLM path (LangChain createAgent → aura-llm-gateway). No Garage upload.
       entrypoint: 'aura:createAgent',
       config: {
         system_prompt:

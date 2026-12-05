@@ -43,6 +43,17 @@ export const createSourceSchema = z.object({
   config: configObjectSchema.default({}),
 });
 
+/** Platform LangChain createAgent — no Garage zip; server fills markers. */
+export const createPlatformCreateAgentSchema = z.object({
+  kind: z.literal('agent'),
+  name: z.string().min(1),
+  version: z.string().min(1),
+  entrypoint: z.literal('aura:createAgent'),
+  runtime: z.enum(['nodejs', 'python']).default('nodejs'),
+  sig_uri: z.string().optional(),
+  config: configObjectSchema.default({}),
+});
+
 /** custom = container executor; `function` = Router name; no entrypoint/Garage. */
 export const createCustomSourceSchema = z
   .object({
@@ -110,5 +121,8 @@ export const auditListSchema = z.object({
 });
 
 export type CreateSourceInput = z.infer<typeof createSourceSchema>;
+export type CreatePlatformCreateAgentInput = z.infer<
+  typeof createPlatformCreateAgentSchema
+>;
 export type CreateCustomSourceInput = z.infer<typeof createCustomSourceSchema>;
 export type OverlayInput = z.infer<typeof overlaySchema>;

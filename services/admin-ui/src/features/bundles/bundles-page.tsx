@@ -11,6 +11,10 @@ import { Label } from '@/components/ui/label';
 import { useAdminApi } from '@/hooks/use-admin-api';
 import { putBundle, sha256Checksum } from '@/lib/bundle-upload';
 import {
+  DEFAULT_CREATE_AGENT_CONFIG,
+  shouldSeedCreateAgentConfig,
+} from '@/lib/config-defaults';
+import {
   configFromEntries,
   entriesFromConfig,
   type ConfigEntry,
@@ -28,6 +32,7 @@ import {
 } from '@/lib/entrypoint-presets';
 import {
   createCustomSourceSchema,
+  createPlatformCreateAgentSchema,
   createSourceSchema,
   type CreateSourceInput,
 } from '@/lib/schemas';
@@ -64,7 +69,9 @@ export function BundlesPage() {
   const [prefillBanner, setPrefillBanner] = useState<string | null>(null);
   const [copyOverlays, setCopyOverlays] = useState(true);
   const [overlayCopyError, setOverlayCopyError] = useState<string | null>(null);
-  const [entries, setEntries] = useState<ConfigEntry[]>(() => entriesFromConfig({}));
+  const [entries, setEntries] = useState<ConfigEntry[]>(() =>
+    entriesFromConfig(DEFAULT_CREATE_AGENT_CONFIG)
+  );
   const appliedFrom = useRef<string | null>(null);
   const form = useForm<FormValues>({
     defaultValues: {
@@ -86,6 +93,9 @@ export function BundlesPage() {
   const isCustom = runtime === 'custom';
   const epMode = entrypointMode(entrypoint || '', kind);
   const epPresets = entrypointPresets(kind);
+  const isCreateAgent =
+    !isCustom && kind === 'agent' && epMode === ENTRYPOINT_CREATE_AGENT;
+  const needsBundleFile = !isCustom && !isCreateAgent;
 
   const fromSource = useQuery({
     queryKey: ['source', tenantId, fromId],
@@ -167,12 +177,29 @@ export function BundlesPage() {
     }
   }
 
+  function maybeSeedCreateAgentConfig(
+    nextKind: FormValues['kind'],
+    nextEntrypoint: string,
+    currentEntries: ConfigEntry[] = entries
+  ) {
+    if (
+      shouldSeedCreateAgentConfig({
+        kind: nextKind,
+        entrypoint: nextEntrypoint,
+        entries: currentEntries,
+      })
+    ) {
+      setEntries(entriesFromConfig(DEFAULT_CREATE_AGENT_CONFIG));
+    }
+  }
+
   function onKindChange(next: FormValues['kind']) {
     form.setValue('kind', next);
     setCreatedId(null);
     setStatus(null);
     const ep = normalizeEntrypointForKind(form.getValues('entrypoint'), next);
     form.setValue('entrypoint', ep);
+    maybeSeedCreateAgentConfig(next, ep);
     if (runtime === 'custom') {
       const current = form.getValues('function');
       if (
@@ -203,6 +230,12 @@ export function BundlesPage() {
       return;
     }
     form.setValue('entrypoint', preset);
+    if (preset === ENTRYPOINT_CREATE_AGENT) {
+      setFile(null);
+      form.setValue('bundle_uri', '');
+      form.setValue('checksum', '');
+      maybeSeedCreateAgentConfig(kind, ENTRYPOINT_CREATE_AGENT);
+    }
   }
 
   async function maybeCopyOverlays(toId: string): Promise<{
@@ -242,6 +275,28 @@ export function BundlesPage() {
           '/v1/sources',
           parsed
         );
+        if (created.status >= 400) throw new Error(formatApiError(created));
+        if (created.body.source?.checksum) {
+          form.setValue('checksum', created.body.source.checksum);
+        }
+        if (created.body.source?.bundle_uri) {
+          form.setValue('bundle_uri', created.body.source.bundle_uri);
+        }
+        createdBody = created.body;
+      } else if (raw.entrypoint === ENTRYPOINT_CREATE_AGENT) {
+        setStatus('creating pending createAgent source…');
+        setFile(null);
+        const parsed = createPlatformCreateAgentSchema.parse({
+          kind: 'agent',
+          name: raw.name,
+          version: raw.version,
+          entrypoint: ENTRYPOINT_CREATE_AGENT,
+          runtime: raw.runtime === 'python' ? 'python' : 'nodejs',
+          config,
+        });
+        const created = await api.post<{
+          source?: { id?: string; checksum?: string; bundle_uri?: string };
+        }>('/v1/sources', parsed);
         if (created.status >= 400) throw new Error(formatApiError(created));
         if (created.body.source?.checksum) {
           form.setValue('checksum', created.body.source.checksum);
@@ -478,8 +533,7 @@ export function BundlesPage() {
               )}
               {epMode === ENTRYPOINT_CREATE_AGENT ? (
                 <p className="text-xs text-neutral-500">
-                  Platform LangChain path — cfg only at invoke; zip still
-                  required for Admin create schema.
+                  Platform LangChain path — cfg only; no zip / Garage upload.
                 </p>
               ) : null}
               {epMode === ENTRYPOINT_MAIN_FACTORY ? (
@@ -490,7 +544,7 @@ export function BundlesPage() {
               ) : null}
             </div>
           )}
-          {!isCustom ? (
+          {needsBundleFile ? (
             <div className="space-y-1">
               <Label htmlFor="src-file">Bundle file</Label>
               <Input
@@ -507,10 +561,15 @@ export function BundlesPage() {
                 still works.
               </p>
             </div>
-          ) : (
+          ) : isCustom ? (
             <p className="self-end text-xs text-neutral-500 md:col-span-1">
               custom uses <span className="font-mono">source_meta.function</span> — no
               entrypoint / zip / Garage.
+            </p>
+          ) : (
+            <p className="self-end text-xs text-neutral-500 md:col-span-1">
+              <span className="font-mono">aura:createAgent</span> — server markers only
+              · no zip upload.
             </p>
           )}
         </div>
@@ -522,7 +581,9 @@ export function BundlesPage() {
                 id="src-checksum"
                 readOnly
                 value={checksum || ''}
-                placeholder="filled from file"
+                placeholder={
+                  isCreateAgent ? 'filled by server' : 'filled from file'
+                }
                 className="bg-neutral-50 font-mono text-xs"
               />
             </div>
@@ -532,7 +593,9 @@ export function BundlesPage() {
                 id="src-bundle-uri"
                 readOnly
                 value={bundleUri || ''}
-                placeholder="filled on register"
+                placeholder={
+                  isCreateAgent ? 'platform://createAgent/…' : 'filled on register'
+                }
                 className="bg-neutral-50 font-mono text-xs"
               />
             </div>
@@ -543,14 +606,14 @@ export function BundlesPage() {
           <Button
             id="btn-presign"
             type="button"
-            disabled={(!isCustom && !file) || register.isPending}
+            disabled={(needsBundleFile && !file) || register.isPending}
             onClick={form.handleSubmit((v) => register.mutate(v))}
           >
             {register.isPending
               ? 'Working…'
-              : isCustom
-                ? 'Create pending'
-                : 'Upload & create pending'}
+              : needsBundleFile
+                ? 'Upload & create pending'
+                : 'Create pending'}
           </Button>
         </div>
         {status && <p className="text-sm text-neutral-700">{status}</p>}
@@ -592,7 +655,9 @@ export function BundlesPage() {
         <p className="text-xs text-neutral-500">
           {isCustom
             ? 'Flow: function (allowlisted prefix) → pending · entrypoint=null → Activate (no Garage).'
-            : 'Flow: Download scaffold → npm/pip locally → zip at zip root (main + lib/, no node_modules) → upload → entrypoint aura:createAgent (agent default) or main:factory / Custom → Activate.'}
+            : isCreateAgent
+              ? 'Flow: agent + aura:createAgent + cfg → pending (server markers) → Activate (no Garage).'
+              : 'Flow: Download scaffold → npm/pip locally → zip at zip root (main + lib/, no node_modules) → upload → entrypoint main:factory / Custom → Activate.'}
         </p>
         <ConfirmDialog
           open={activateOpen}

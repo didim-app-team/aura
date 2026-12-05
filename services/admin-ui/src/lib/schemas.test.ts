@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   auditListSchema,
   createCustomSourceSchema,
+  createPlatformCreateAgentSchema,
   createSourceSchema,
   overlaySchema,
   reasonSchema,
@@ -48,6 +49,31 @@ describe('schemas', () => {
     });
     expect(parsed.runtime).toBe('custom');
     expect(parsed.function).toBe('aura-agent-invoke-help');
+  });
+
+  it('accepts aura:createAgent without bundle_uri/checksum', () => {
+    const parsed = createPlatformCreateAgentSchema.parse({
+      kind: 'agent',
+      name: 'research-agent',
+      version: '1-nodejs',
+      entrypoint: 'aura:createAgent',
+      runtime: 'nodejs',
+      config: { model: 'aura-default' },
+    });
+    expect(parsed.entrypoint).toBe('aura:createAgent');
+    expect(parsed).not.toHaveProperty('bundle_uri');
+  });
+
+  it('rejects mcp for platform createAgent schema', () => {
+    expect(
+      createPlatformCreateAgentSchema.safeParse({
+        kind: 'mcp',
+        name: 'x',
+        version: '1',
+        entrypoint: 'aura:createAgent',
+        runtime: 'nodejs',
+      }).success
+    ).toBe(false);
   });
 
   it('rejects custom Function without allowlisted prefix', () => {
