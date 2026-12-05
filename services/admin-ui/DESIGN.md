@@ -25,7 +25,7 @@ API: [`../control/DESIGN.md`](../control/DESIGN.md) 관리 HTTP · 이미지 `au
 ## 표시 규칙
 
 계약 정본: [`deploy/docs/admin-ui.md`](../../deploy/docs/admin-ui.md) 「표시 규칙」·「UX (Sprint A)」.  
-요약: 첫 줄=`kind/name/version`·`display_name` · Overlay=목록+drawer · Bundle→Activate CTA · Sources 필터·타임라인 · **New version → `/bundles?from=`**(overlays 체크 기본 ON·실패 시 Retry) · Quotas 조회·리셋 · Audit `?action=` · `tenant_meta` · ConfirmDialog · toast/`formatApiError`.
+요약: 첫 줄=`kind/name/version`·`display_name` · Overlay=목록+drawer(**New**=source Config 키 시드·빈 value는 저장 시 키 삭제/상속) · Bundle→Activate CTA · Sources 필터·타임라인 · **New version → `/bundles?from=`** · Quotas · Audit · ConfirmDialog · toast.
 
 ---
 

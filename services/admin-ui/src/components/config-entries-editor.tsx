@@ -9,6 +9,8 @@ type Props = {
   label?: string;
   entries: ConfigEntry[];
   onChange: (next: ConfigEntry[]) => void;
+  /** Extra hint under the editor (e.g. overlay blank-value inherit). */
+  hint?: string;
 };
 
 function valueRows(value: string): number {
@@ -21,6 +23,7 @@ export function ConfigEntriesEditor({
   label = 'Config',
   entries,
   onChange,
+  hint,
 }: Props) {
   function update(index: number, patch: Partial<ConfigEntry>) {
     onChange(entries.map((row, i) => (i === index ? { ...row, ...patch } : row)));
@@ -79,9 +82,8 @@ export function ConfigEntriesEditor({
         Add field
       </Button>
       <p className="text-xs text-neutral-500">
-        Objects/arrays show as pretty JSON. Drag the value box corner to resize.
-        Empty keys are ignored. Numbers/bools/JSON parse automatically. No{' '}
-        <code>runtime</code> key.
+        {hint ||
+          'Objects/arrays show as pretty JSON. Drag the value box corner to resize. Empty keys are ignored. Numbers/bools/JSON parse automatically. No runtime key.'}
       </p>
     </div>
   );

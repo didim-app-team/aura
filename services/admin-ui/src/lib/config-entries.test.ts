@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   configFromEntries,
   entriesFromConfig,
+  overlayEntriesFromSourceConfig,
   type ConfigEntry,
 } from './config-entries';
 
@@ -49,5 +50,30 @@ describe('config-entries', () => {
 
   it('starts from empty object as one blank row', () => {
     expect(entriesFromConfig({})).toEqual([{ key: '', value: '' }]);
+  });
+
+  it('omits blank values when requested (overlay inherit)', () => {
+    expect(
+      configFromEntries(
+        [
+          { key: 'service', value: 'news' },
+          { key: 'display', value: '  ' },
+          { key: 'timezone', value: '' },
+        ],
+        { omitBlankValues: true }
+      )
+    ).toEqual({ service: 'news' });
+  });
+
+  it('seeds overlay rows as source keys with empty values', () => {
+    expect(
+      overlayEntriesFromSourceConfig({
+        service: 'webkr',
+        display: '10',
+      })
+    ).toEqual([
+      { key: 'service', value: '' },
+      { key: 'display', value: '' },
+    ]);
   });
 });

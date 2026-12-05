@@ -12,11 +12,13 @@ import { useAdminApi } from '@/hooks/use-admin-api';
 import {
   configFromEntries,
   entriesFromConfig,
+  overlayEntriesFromSourceConfig,
   type ConfigEntry,
 } from '@/lib/config-entries';
 import { formatSourceLabel } from '@/lib/display';
 import { formatApiError } from '@/lib/errors';
 import { overlaySchema, reasonSchema, uuidSchema } from '@/lib/schemas';
+import type { SourceDetail } from '@/lib/source-prefill';
 import { useSession } from '@/stores/session';
 import { useToast } from '@/stores/toast';
 
@@ -65,25 +67,6 @@ export function OverlaysPage() {
     setSearchParams(nextParams, { replace: true });
   }
 
-  function openCreate() {
-    setPrincipalId('');
-    setSecretsRef('');
-    setEntries(entriesFromConfig({}));
-    setDrawer('create');
-  }
-
-  function openEdit(row: OverlayRow) {
-    setPrincipalId(row.principal_id);
-    setSecretsRef(row.secrets_ref || '');
-    setEntries(entriesFromConfig(row.config || {}));
-    setDrawer('edit');
-  }
-
-  function closeDrawer() {
-    if (upsert.isPending) return;
-    setDrawer(null);
-  }
-
   const sources = useQuery({
     queryKey: ['sources', tenantId],
     enabled: !!tenantId,
@@ -91,6 +74,18 @@ export function OverlaysPage() {
       const r = await api.get<{ sources: SourceRow[] }>('/v1/sources');
       if (r.status >= 400) throw new Error(formatApiError(r));
       return r.body.sources || [];
+    },
+  });
+
+  const sourceDetail = useQuery({
+    queryKey: ['source', tenantId, sourceId],
+    enabled: !!tenantId && !!sourceId,
+    queryFn: async () => {
+      const r = await api.get<{ source: SourceDetail }>(
+        `/v1/sources/${encodeURIComponent(sourceId)}`
+      );
+      if (r.status >= 400) throw new Error(formatApiError(r));
+      return r.body.source;
     },
   });
 
@@ -106,10 +101,40 @@ export function OverlaysPage() {
     },
   });
 
+  async function openCreate() {
+    setPrincipalId('');
+    setSecretsRef('');
+    setDrawer('create');
+    try {
+      let config = sourceDetail.data?.config;
+      if ((!config || Object.keys(config).length === 0) && sourceId) {
+        const r = await api.get<{ source: SourceDetail }>(
+          `/v1/sources/${encodeURIComponent(sourceId)}`
+        );
+        if (r.status < 400) config = r.body.source?.config || {};
+      }
+      setEntries(overlayEntriesFromSourceConfig(config || {}));
+    } catch {
+      setEntries(entriesFromConfig({}));
+    }
+  }
+
+  function openEdit(row: OverlayRow) {
+    setPrincipalId(row.principal_id);
+    setSecretsRef(row.secrets_ref || '');
+    setEntries(entriesFromConfig(row.config || {}));
+    setDrawer('edit');
+  }
+
+  function closeDrawer() {
+    if (upsert.isPending) return;
+    setDrawer(null);
+  }
+
   const upsert = useMutation({
     mutationFn: async () => {
       uuidSchema.parse(sourceId);
-      const config = configFromEntries(entries);
+      const config = configFromEntries(entries, { omitBlankValues: true });
       const body = overlaySchema.parse({
         principal_id: principalId,
         config,
@@ -238,7 +263,8 @@ export function OverlaysPage() {
           </table>
         </div>
         <p className="text-xs text-neutral-500">
-          Click a row Edit to open the drawer. Delete asks for a reason.
+          New overlay seeds Config keys from the source. Blank values are omitted on
+          save (inherit). Edit opens the drawer; Delete asks for a reason.
         </p>
 
         <Drawer
@@ -278,7 +304,13 @@ export function OverlaysPage() {
                 onChange={(e) => setSecretsRef(e.target.value)}
               />
             </div>
-            <ConfigEntriesEditor id="ov-config" entries={entries} onChange={setEntries} />
+            <ConfigEntriesEditor
+              id="ov-config"
+              label="Config overrides"
+              entries={entries}
+              onChange={setEntries}
+              hint="Keys prefilled from source Config. Leave value blank to drop the key on save (inherit source). Fill only keys to override. No runtime key. secrets_ref is separate."
+            />
           </div>
         </Drawer>
 
