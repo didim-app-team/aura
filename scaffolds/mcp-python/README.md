@@ -62,7 +62,7 @@ python3 -m venv .venv
 | Version | `1` |
 | Entrypoint | `main:factory` |
 | Bundle file | 위 zip |
-| Config (선택) | key `forecast_days` = `1` · key `timezone` = `auto` |
+| Config | zip **`config.defaults.json`** 업로드 시 자동 시드 (`forecast_days`/`timezone`) |
 
 - Config에 `runtime` / `function` 키 **금지**.
 - **Upload & create pending** → checksum·bundle_uri 채워짐.

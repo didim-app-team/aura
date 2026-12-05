@@ -15,7 +15,7 @@
 1. Admin → Bundles **Download scaffold (.zip)** — 폴더 전체(`main` · `lib/` · 테스트 · **`package.json`/`requirements.txt`**).
 2. 압축 해제 후 `npm install` / `pip install -r requirements.txt` (로컬만).
 3. 소스 추가·수정 · 상대 `require`/`import` · scaffold 테스트.
-4. Agent 기본 Entrypoint=`aura:createAgent`(플랫폼 LLM · **zip 업로드 없음** · cfg만). 번들 `runTurn`이면 `main:factory`로 zip 업로드. MCP는 `main:factory` + zip.
+4. Agent 기본 Entrypoint=`aura:createAgent`(플랫폼 LLM · **zip 없음** · 플랫폼 cfg: `system_prompt`/`model`/`tools`…). `main:factory`면 zip 업로드 · Config는 zip 루트 **`config.defaults.json`**(개발자 SoT). MCP는 `main:factory` + 같은 파일.
 5. Activate (객체 전체 sha256).
 
 단일 `.js`/`.py` 업로드는 **하위호환**. 제품 권장은 **멀티파일 zip**.
@@ -72,7 +72,8 @@ echo만으로는 tool schema·외부 HTTPS·에러 경로를 배우기 어렵다
 | agent-python | [`scaffolds/agent-python/README.md`](../../scaffolds/agent-python/README.md) |
 
 권장 등록 순서(라이브 tool 경로): `naver-search`(+Overlay) → `weather` → `research-agent` (nodejs/python).  
-랩 스크립트·Admin Bundles 기본은 research-agent를 **`aura:createAgent`**(플랫폼 LLM · A2UI `emit_a2ui` · **Garage 업로드 없음**)로 등록한다. zip의 `main:factory`는 커스텀 `runTurn` 탈출구.
+랩·Admin 기본 research-agent는 **`aura:createAgent`**(플랫폼 cfg · A2UI · 무업로드).  
+`main:factory`는 커스텀 `runTurn` + zip **`config.defaults.json`** → Bundles Config 시드(플랫폼 createAgent cfg와 **별 SoT**).
 
 ## Commands (로컬 factory)
 

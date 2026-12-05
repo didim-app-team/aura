@@ -10,6 +10,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useAdminApi } from '@/hooks/use-admin-api';
 import { putBundle, sha256Checksum } from '@/lib/bundle-upload';
+import { readConfigDefaultsFromBundle } from '@/lib/bundle-config-defaults';
 import {
   DEFAULT_CREATE_AGENT_CONFIG,
   shouldSeedCreateAgentConfig,
@@ -148,6 +149,16 @@ export function BundlesPage() {
     try {
       const digest = await sha256Checksum(next);
       form.setValue('checksum', digest);
+      const ep = form.getValues('entrypoint');
+      // main:factory / Custom: developer defaults from zip — not createAgent platform cfg.
+      if (ep !== ENTRYPOINT_CREATE_AGENT) {
+        const defaults = await readConfigDefaultsFromBundle(next);
+        if (defaults) {
+          setEntries(entriesFromConfig(defaults));
+          setStatus(`checksum ready · ${next.name} · Config from config.defaults.json`);
+          return;
+        }
+      }
       setStatus(`checksum ready · ${next.name}`);
     } catch (err) {
       setStatus(String(err));
@@ -199,7 +210,12 @@ export function BundlesPage() {
     setStatus(null);
     const ep = normalizeEntrypointForKind(form.getValues('entrypoint'), next);
     form.setValue('entrypoint', ep);
-    maybeSeedCreateAgentConfig(next, ep);
+    if (next === 'mcp' || ep === ENTRYPOINT_MAIN_FACTORY) {
+      // Factory cfg SoT = zip config.defaults.json — clear platform createAgent seed.
+      setEntries(entriesFromConfig({}));
+    } else {
+      maybeSeedCreateAgentConfig(next, ep, [{ key: '', value: '' }]);
+    }
     if (runtime === 'custom') {
       const current = form.getValues('function');
       if (
@@ -227,6 +243,7 @@ export function BundlesPage() {
       ) {
         form.setValue('entrypoint', '');
       }
+      setEntries(entriesFromConfig({}));
       return;
     }
     form.setValue('entrypoint', preset);
@@ -234,7 +251,14 @@ export function BundlesPage() {
       setFile(null);
       form.setValue('bundle_uri', '');
       form.setValue('checksum', '');
-      maybeSeedCreateAgentConfig(kind, ENTRYPOINT_CREATE_AGENT);
+      maybeSeedCreateAgentConfig(kind, ENTRYPOINT_CREATE_AGENT, [
+        { key: '', value: '' },
+      ]);
+      return;
+    }
+    if (preset === ENTRYPOINT_MAIN_FACTORY) {
+      // Wait for Bundle upload → config.defaults.json (not platform createAgent cfg).
+      setEntries(entriesFromConfig({}));
     }
   }
 
@@ -539,7 +563,8 @@ export function BundlesPage() {
               {epMode === ENTRYPOINT_MAIN_FACTORY ? (
                 <p className="text-xs text-neutral-500">
                   Loads bundle <span className="font-mono">factory</span> →{' '}
-                  <span className="font-mono">runTurn</span>.
+                  <span className="font-mono">runTurn</span>. Config seeds from zip{' '}
+                  <span className="font-mono">config.defaults.json</span> on upload.
                 </p>
               ) : null}
             </div>
@@ -657,7 +682,7 @@ export function BundlesPage() {
             ? 'Flow: function (allowlisted prefix) → pending · entrypoint=null → Activate (no Garage).'
             : isCreateAgent
               ? 'Flow: agent + aura:createAgent + cfg → pending (server markers) → Activate (no Garage).'
-              : 'Flow: Download scaffold → npm/pip locally → zip at zip root (main + lib/, no node_modules) → upload → entrypoint main:factory / Custom → Activate.'}
+              : 'Flow: Download scaffold → zip (include config.defaults.json) → upload → Config auto-fill → Activate.'}
         </p>
         <ConfirmDialog
           open={activateOpen}

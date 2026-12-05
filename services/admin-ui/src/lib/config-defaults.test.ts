@@ -7,7 +7,7 @@ import {
 } from './config-defaults';
 
 describe('config-defaults', () => {
-  it('ships research-agent createAgent keys', () => {
+  it('ships platform createAgent keys including model', () => {
     expect(DEFAULT_CREATE_AGENT_CONFIG.model).toBe('aura-default');
     expect(DEFAULT_CREATE_AGENT_CONFIG.system_prompt).toContain('research agent');
     expect(Array.isArray(DEFAULT_CREATE_AGENT_CONFIG.tools)).toBe(true);

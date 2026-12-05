@@ -1,7 +1,10 @@
 import type { ConfigEntry } from './config-entries';
 import { ENTRYPOINT_CREATE_AGENT } from './entrypoint-presets';
 
-/** Lab research-agent cfg — Bundles createAgent default (editable). */
+/**
+ * Platform `aura:createAgent` cfg seed (SoT ≠ scaffold zip).
+ * Schema evolves: system_prompt · model · tools · …
+ */
 export const DEFAULT_CREATE_AGENT_CONFIG: {
   system_prompt: string;
   model: string;
@@ -20,7 +23,7 @@ export function isConfigEntriesBlank(entries: ConfigEntry[]): boolean {
   return entries.every((e) => !(e.key || '').trim() && !(e.value || '').trim());
 }
 
-/** Seed Defaults only for blank Config on agent + aura:createAgent. */
+/** Seed only for blank Config on agent + aura:createAgent (platform path). */
 export function shouldSeedCreateAgentConfig(opts: {
   kind: 'agent' | 'mcp';
   entrypoint: string;
