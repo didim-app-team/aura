@@ -18,6 +18,11 @@ import {
 import { formatSourceLabel } from '@/lib/display';
 import { formatApiError } from '@/lib/errors';
 import { overlaySchema, reasonSchema, uuidSchema } from '@/lib/schemas';
+import {
+  LAB_SECRETS_REF_PRESETS,
+  SECRETS_REF_FORMAT_HINT,
+  SECRETS_REF_PLACEHOLDER,
+} from '@/lib/secrets-ref-presets';
 import type { SourceDetail } from '@/lib/source-prefill';
 import { useSession } from '@/stores/session';
 import { useToast } from '@/stores/toast';
@@ -270,6 +275,7 @@ export function OverlaysPage() {
         <Drawer
           open={drawer != null}
           title={drawer === 'edit' ? 'Edit overlay' : 'New overlay'}
+          size="xl"
           onClose={closeDrawer}
           footer={
             <div className="flex justify-end gap-2">
@@ -302,7 +308,38 @@ export function OverlaysPage() {
                 id="ov-secrets-ref"
                 value={secretsRef}
                 onChange={(e) => setSecretsRef(e.target.value)}
+                placeholder={SECRETS_REF_PLACEHOLDER}
+                spellCheck={false}
+                className="font-mono text-xs"
               />
+              <div className="flex flex-wrap gap-1.5">
+                {LAB_SECRETS_REF_PRESETS.map((p) => (
+                  <Button
+                    key={p.ref}
+                    id={`ov-secrets-preset-${p.ref.replace(/[^a-z0-9-]/gi, '-')}`}
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="h-7 text-xs"
+                    onClick={() => setSecretsRef(p.ref)}
+                  >
+                    {p.label}
+                  </Button>
+                ))}
+                {secretsRef ? (
+                  <Button
+                    id="ov-secrets-clear"
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="h-7 text-xs"
+                    onClick={() => setSecretsRef('')}
+                  >
+                    Clear
+                  </Button>
+                ) : null}
+              </div>
+              <p className="text-xs text-neutral-500">{SECRETS_REF_FORMAT_HINT}</p>
             </div>
             <ConfigEntriesEditor
               id="ov-config"

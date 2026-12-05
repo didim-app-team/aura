@@ -22,6 +22,7 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 | 2026-12-05 | **AG-UI 풀스택 B+** — `aura.stream`=AG-UI+`seq`; agent emit START/CONTENT/END·ARGS·stable IDs; Gateway pass-through·`after_seq` buffer; RunAgentInput normalize; 202+SSE SoR | §1 #13 · §3.5 · §7 · [`gateway-sse-ws.md`](deploy/docs/gateway-sse-ws.md) · [`chat-ui.md`](deploy/docs/chat-ui.md) |
 | 2026-12-05 | **Chat UI UX = CopilotKit 패턴 참고·패키지 비도입** — Runtime/`HttpAgent`/호스티드 필수 금지; HITL 폼·툴 카드·frontend tools·`after_seq` reconnect·state 패널을 자체 `ag-ui-client`+A2UI로 | [`chat-ui.md`](deploy/docs/chat-ui.md) · 아래 Chat UI UX 슬라이스 |
 | 2026-12-05 | **Lab E2E Suite (A–D · orbstack)** — 오케스트레이터 + register→sources→invoke · memory seed→recall→inject · AG-UI SSE/`seq` · `after_seq` replay · Playwright/CI 비범위 | [`lab-e2e-suite.md`](deploy/docs/lab-e2e-suite.md) · `smoke-lab-e2e.sh` · [`memory-inject-e2e.md`](deploy/docs/memory-inject-e2e.md) |
+| 2026-12-05 | **Overlay `secrets_ref` UX** — 1차=placeholder+형식 힌트+랩 quick-pick(`k8s:secret/aura-naver-search`). **후속**=Secret 이름 combobox(list API) · multi-scheme 검색 popup(OpenBao 등) → M6.2 후보 | [`admin-ui.md`](deploy/docs/admin-ui.md) · [`secrets-k8s-ref.md`](deploy/docs/secrets-k8s-ref.md) · 아래 M6.2 |
 | 2026-11-17 | **메모리 파티션·TTL**: items=`memory_type` LIST(+ short/episodic 월 RANGE); audit=월 RANGE; short_term **비-HNSW**; 콜드 episodic=Parquet 아카이브 후 DETACH/DROP. Soft delete만으로 bloat 방치 금지 | HNSW RAM/인덱스 비대화·OOM 방지, 10년 운영 |
 | 2026-11-17 | **멀티테넌트 HNSW**: 공유 `model_key` + **pgvector ≥0.8 `hnsw.iterative_scan`** 필수; 앱 post-filter 금지. M1 왜곡 테넌트 픽스처 검증. 실패 시 T1 테넌트 해시 파티션 / T2 whale 분리 | 소형 테넌트 전역 Top-K post-filter → Recall 0 |
 | 2026-11-17 | **그래프 순회 방어**: edges out+**in** partial(`valid_until IS NULL`); max_depth=2, per_hop_limit=50, visited, supernode cap. M1 인덱스·한도 수치 고정, M4 구현 | 슈퍼노드 1–2홉 fan-out 폭발 |
@@ -440,8 +441,10 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 - [~] **Quota 한도 수정** (`rate`/`burst`/`maxInflight` · 플랜 tier) — PG `tenant_plan`(후보) SoR + Gateway 로드 · **이번(M6.1/M6.2 조회·리셋) 범위 밖** · M5/후속 티켓으로 승격 시 착수
 - [~] live `aura.rpc.gateway.quota` Core RR 배선 (control-admin→Gateway) — injectable 이후
 - [~] Gateway payload `function` 스탬프 live 배선 (`resolve.function` → task)
+- [~] **Overlay `secrets_ref` Secret 이름 combobox** — control-admin(또는 제한 API)이 allowlist/RBAC 범위 Secret **이름만** list · UI combobox(자유 입력 병행) · plaintext/값 노출 금지 · [`secrets-k8s-ref.md`](deploy/docs/secrets-k8s-ref.md)
+- [~] **Overlay `secrets_ref` multi-scheme 검색 popup** — `k8s:secret/…` 외 OpenBao 등 scheme 증가 시 scheme selector + 검색 popup · 1차 랩 quick-pick과 병행 가능
 
-**Non-goals:** OIDC/SSO · KV 직접 접속 · Admin→Gateway HTTP · 과금 SPA.
+**Non-goals:** OIDC/SSO · KV 직접 접속 · Admin→Gateway HTTP · 과금 SPA · Admin이 Secret **값**을 읽거나 쓰는 UI.
 
 ---
 

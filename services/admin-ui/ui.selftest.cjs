@@ -94,7 +94,14 @@ assert.ok(/register\('function'\)|function: raw\.function/.test(bundles), 'custo
 assert.ok(/sha256Checksum/.test(bundles), 'client checksum from file');
 assert.ok(/putBundle/.test(bundles), 'Garage PUT via putBundle');
 assert.ok(/readOnly/.test(bundles), 'bundle_uri/checksum read-only');
-assert.ok(/!isCustom && !file/.test(bundles), 'zip register blocked until file chosen');
+assert.ok(
+  /needsBundleFile && !file|!isCustom && !file/.test(bundles),
+  'zip register blocked until file chosen (factory path)'
+);
+assert.ok(/size=\"xl\"|size=\{\"xl\"\}|size=\{'xl'\}/.test(overlays), 'overlay drawer wide for Config');
+assert.ok(/DRAWER_SIZE_CLASS|size = 'md'|max-w-2xl/.test(
+  fs.readFileSync(path.join(root, 'src/components/drawer.tsx'), 'utf8')
+), 'drawer supports size variants');
 assert.ok(/ConfigEntriesEditor/.test(bundles), 'bundles uses config entries editor');
 assert.ok(!/configText/.test(bundles), 'bundles no raw configText');
 assert.ok(/btn-activate-now|Activate now/.test(bundles), 'bundles Activate now CTA');

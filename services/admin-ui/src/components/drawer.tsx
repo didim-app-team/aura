@@ -1,5 +1,17 @@
 import type { ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
+import { cn } from '@/lib/utils';
+
+const DRAWER_SIZE_CLASS = {
+  /** ~28rem — short forms */
+  md: 'max-w-md',
+  /** ~36rem */
+  lg: 'max-w-xl',
+  /** ~42rem — Config JSON / multi-field overlays */
+  xl: 'max-w-2xl',
+} as const;
+
+export type DrawerSize = keyof typeof DRAWER_SIZE_CLASS;
 
 export type DrawerProps = {
   open: boolean;
@@ -7,9 +19,18 @@ export type DrawerProps = {
   onClose: () => void;
   children: ReactNode;
   footer?: ReactNode;
+  /** Default `md`. Use `xl` for Config override editors. */
+  size?: DrawerSize;
 };
 
-export function Drawer({ open, title, onClose, children, footer }: DrawerProps) {
+export function Drawer({
+  open,
+  title,
+  onClose,
+  children,
+  footer,
+  size = 'md',
+}: DrawerProps) {
   if (!open) return null;
 
   return (
@@ -21,7 +42,10 @@ export function Drawer({ open, title, onClose, children, footer }: DrawerProps) 
         onClick={onClose}
       />
       <aside
-        className="relative z-10 flex h-full w-full max-w-md flex-col border-l border-neutral-200 bg-white shadow-sm"
+        className={cn(
+          'relative z-10 flex h-full w-full flex-col border-l border-neutral-200 bg-white shadow-sm',
+          DRAWER_SIZE_CLASS[size]
+        )}
         role="dialog"
         aria-modal="true"
         aria-labelledby="drawer-title"
