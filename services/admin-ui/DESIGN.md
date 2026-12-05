@@ -18,14 +18,14 @@ API: [`../control/DESIGN.md`](../control/DESIGN.md) 관리 HTTP · 이미지 `au
 | 호출 | `aura-control-admin` HTTP만 (`AURA_CONTROL_ADMIN_URL`) |
 | 테넌트 | 헤더 switcher(`display_name`) + `X-Aura-Tenant-Id` · `tenant_meta` upsert/rename · UUID paste |
 | Quotas | 조회·리셋만 · `/quotas` |
-| 시크릿 | `secrets_ref` 입력만 · 값 필드 없음 |
+| 시크릿 | combobox=`GET /v1/secrets` · Create/Rotate write-only=`PUT /v1/secrets/{name}` · 값 재조회 없음 |
 | 이미지 | `aura/admin-ui:local` · ops `dist/` + chat-ui `/chat/` + `nginx.conf` 베이크 · dist ConfigMap 금지 |
 | Scaffold | SoT=`scaffolds/` · zip 루트 **`config.defaults.json`**(factory Config 시드) · Bundles selector: `aura:createAgent`=플랫폼 cfg 시드·무업로드 · `main:factory`=Upload→defaults.json · Config value=pretty JSON textarea |
 
 ## 표시 규칙
 
 계약 정본: [`deploy/docs/admin-ui.md`](../../deploy/docs/admin-ui.md) 「표시 규칙」·「UX (Sprint A)」.  
-요약: 첫 줄=`kind/name/version`·`display_name` · Overlay=목록+drawer(**New**=source Config 키 시드·빈 value 생략 · `secrets_ref` placeholder+랩 quick-pick) · Bundle→Activate · Sources · Quotas · Audit · ConfirmDialog · toast.
+요약: 첫 줄=`kind/name/version`·`display_name` · Overlay=목록+drawer(**New**=source Config 키 시드·빈 value 생략 · `secrets_ref` combobox+Create/Rotate) · Bundle→Activate · Sources · Quotas · Audit · ConfirmDialog · toast.
 
 ---
 

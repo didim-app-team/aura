@@ -7,6 +7,6 @@
     "pg": "8.13.1"
   },
   "scripts": {
-    "test": "node resolve.selftest.js && node bridge.selftest.js && node pooler-lookup.selftest.js && node admin-http.selftest.js"
+    "test": "node resolve.selftest.js && node bridge.selftest.js && node pooler-lookup.selftest.js && node secrets-store.selftest.js && node admin-http.selftest.js"
   }
 }

@@ -9,6 +9,7 @@ const { getObject, presignPut } = require('../object-store/get-object');
 
 const { Pool } = require('pg');
 const { createAdminServer } = require('./admin-server');
+const { createSecretsStoreFromEnv } = require('./secrets-store');
 
 function buildPool() {
   const password =
@@ -75,6 +76,7 @@ function main() {
     client: pool,
     objectStore: buildObjectStore(),
     authenticate: buildAuthenticate(),
+    secretsStore: createSecretsStoreFromEnv(),
   });
   server.listen(port, () => {
     // eslint-disable-next-line no-console

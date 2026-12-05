@@ -30,6 +30,7 @@ const CONTENT_IMMUTABLE = new Set([
  * @param {(token: string|null) => {ok:boolean, actor?:string, error?:string}} [opts.authenticate]
  * @param {{ peek: Function, reset: Function }} [opts.quotaLimiter] Phase 2 local/injectable (live = NATS RR→Gateway)
  * @param {(req: {op:string, tenant_id:string}) => Promise<object>} [opts.quotaRpc]
+ * @param {{ list: Function, upsert: Function }} [opts.secretsStore] K8s Secret names/keys (write-only values)
  */
 function createAdminHandlers(opts = {}) {
   const client = opts.client;
@@ -56,6 +57,12 @@ function createAdminHandlers(opts = {}) {
         : { ok: false, error: 'unauthorized' });
   const quotaLimiter = opts.quotaLimiter || null;
   const quotaRpc = typeof opts.quotaRpc === 'function' ? opts.quotaRpc : null;
+  const secretsStore =
+    opts.secretsStore &&
+    typeof opts.secretsStore.list === 'function' &&
+    typeof opts.secretsStore.upsert === 'function'
+      ? opts.secretsStore
+      : null;
 
   async function dispatch(req) {
     const method = (req.method || 'GET').toUpperCase();
@@ -155,6 +162,21 @@ function createAdminHandlers(opts = {}) {
     const retire = path.match(/^\/v1\/sources\/([^/]+)\/retire$/);
     if (method === 'POST' && retire) {
       return retireSource(client, tenantId, actor, retire[1], req.body || {});
+    }
+
+    if (method === 'GET' && path === '/v1/secrets') {
+      return listSecrets(secretsStore);
+    }
+    const secretPut = path.match(/^\/v1\/secrets\/([^/]+)$/);
+    if (method === 'PUT' && secretPut) {
+      return upsertSecret(
+        secretsStore,
+        client,
+        tenantId,
+        actor,
+        decodeURIComponent(secretPut[1]),
+        req.body || {}
+      );
     }
 
     return { status: 404, body: { error: 'not_found' } };
@@ -818,6 +840,62 @@ async function deleteOverlay(client, tenantId, actor, sourceId, principalId, bod
     });
     return { status: 200, body: { deleted: true } };
   });
+}
+
+
+async function listSecrets(secretsStore) {
+  if (!secretsStore) {
+    return { status: 501, body: { error: 'secrets_store_unavailable' } };
+  }
+  try {
+    const items = await secretsStore.list();
+    return { status: 200, body: { items } };
+  } catch (err) {
+    const code = err && err.code;
+    if (code === 'SECRETS_STORE_UNAVAILABLE') {
+      return { status: 501, body: { error: 'secrets_store_unavailable' } };
+    }
+    return { status: 502, body: { error: 'secrets_list_failed', detail: String(err.message || err) } };
+  }
+}
+
+async function upsertSecret(secretsStore, client, tenantId, actor, name, body) {
+  if (!secretsStore) {
+    return { status: 501, body: { error: 'secrets_store_unavailable' } };
+  }
+  try {
+    const item = await secretsStore.upsert({
+      name,
+      data: body.data || {},
+      merge: body.merge !== false,
+    });
+    await withTenantTx(client, tenantId, async (c) => {
+      await insertAudit(c, {
+        tenantId,
+        actor,
+        action: 'secret.upsert',
+        resource_type: 'k8s_secret',
+        resource_id: item.name,
+        reason: body.reason || null,
+      });
+    });
+    return { status: 200, body: { secret: item } };
+  } catch (err) {
+    const code = err && err.code;
+    if (code === 'INVALID_SECRET_NAME') {
+      return { status: 400, body: { error: 'invalid_secret_name' } };
+    }
+    if (code === 'INVALID_SECRET_KEY') {
+      return { status: 400, body: { error: 'invalid_secret_key' } };
+    }
+    if (code === 'DATA_REQUIRED' || code === 'VALUE_REQUIRED') {
+      return { status: 400, body: { error: code === 'VALUE_REQUIRED' ? 'value_required' : 'data_required' } };
+    }
+    if (code === 'SECRETS_STORE_UNAVAILABLE') {
+      return { status: 501, body: { error: 'secrets_store_unavailable' } };
+    }
+    return { status: 502, body: { error: 'secrets_upsert_failed', detail: String(err.message || err) } };
+  }
 }
 
 async function listAudit(client, tenantId, query) {

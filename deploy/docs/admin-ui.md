@@ -110,6 +110,8 @@ Deployment `aura-control-admin` · ns `aura` · replicas≥2.
 | `PUT` | `/v1/sources/{id}/overlays/{principal_id}` | upsert |
 | `DELETE` | `/v1/sources/{id}/overlays/{principal_id}` | `reason` 필수 |
 | `GET` | `/v1/audit` | `control_audit` · `limit`·`cursor`·`action`(optional prefix/exact) · RLS |
+| `GET` | `/v1/secrets` | managed K8s Secret **이름·키 메타만** · 값 없음 · [`secrets-k8s-ref.md`](secrets-k8s-ref.md) |
+| `PUT` | `/v1/secrets/{name}` | write-only upsert · blank value=keep · audit `secret.upsert` · 응답에 값 없음 |
 | `GET` | `/healthz` | ok |
 
 ### activate checksum (`nodejs` / `python`)
@@ -217,9 +219,9 @@ API·세션 값은 그대로 UUID / `bundle_uri` / checksum. UI 첫 줄만 사�
 | Source | 선택·목록 라벨 = `kind / name / version · status` · 값은 `id` |
 | Tenant | tenants DDL 없음 → 표시도 UUID 단축 · 직접 입력 유지 |
 | Bundle | **nodejs/python**: scaffold zip→로컬 개발→**소스 zip 업로드**(멀티파일 · `node_modules` 제외) · 단일 파일 하위호환. **custom**: `function`만 |
-| Overlay | source select · New=source Config **키 시드**(value 빈칸) · 저장 시 빈 value 키 삭제(상속) · `secrets_ref` placeholder+랩 quick-pick · Edit drawer · Sources→`/overlays?source=` |
+| Overlay | source select · New=source Config **키 시드**(value 빈칸) · 저장 시 빈 value 키 삭제(상속) · `secrets_ref` **combobox**+Create/Rotate write-only · Edit drawer · Sources→`/overlays?source=` |
 | Config | 키·값 행 폼 → 객체 · 빈 행=생략 · `runtime` 키 금지(스키마) |
-| 시크릿 | `secrets_ref` 입력만 · plaintext 금지 |
+| 시크릿 | combobox=`GET /v1/secrets` · Create/Rotate=`PUT /v1/secrets/{name}` · PG 평문 금지 · at-rest=etcd · 값 재조회 금지 · [`secrets-k8s-ref.md`](secrets-k8s-ref.md) |
 
 ---
 

@@ -6,9 +6,9 @@ import {
 } from './secrets-ref-presets';
 
 describe('secrets-ref-presets', () => {
-  it('ships k8s:secret placeholder and lab naver pick', () => {
+  it('keeps lab naver fallback and re-exports format helpers', () => {
     expect(SECRETS_REF_PLACEHOLDER).toMatch(/^k8s:secret\//);
-    expect(SECRETS_REF_FORMAT_HINT).toContain('k8s:secret');
+    expect(SECRETS_REF_FORMAT_HINT.toLowerCase()).toContain('write-only');
     expect(LAB_SECRETS_REF_PRESETS.some((p) => p.ref.includes('aura-naver-search'))).toBe(
       true
     );

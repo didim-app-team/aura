@@ -10,6 +10,9 @@ RESOLVER_PY="$ROOT/services/secrets-resolver/resolve_secrets.py"
 K8S="$ROOT/deploy/k8s/mcp-secrets"
 SECRET_YAML="$K8S/secret-aura-naver-search.yaml"
 RBAC_YAML="$K8S/rbac-mcp-invoke.yaml"
+RBAC_ADMIN_YAML="$K8S/rbac-control-admin-secrets.yaml"
+ADMIN_HTTP="$ROOT/services/control/admin-http.js"
+SECRETS_STORE="$ROOT/services/control/secrets-store.js"
 AGENTS="$ROOT/AGENTS.md"
 RESOLVE_DOC="$ROOT/deploy/docs/svc-control-resolve.md"
 SCAFFOLD="$ROOT/scaffolds/mcp-nodejs/README.md"
@@ -52,6 +55,14 @@ grep -Eq 'resourceNames:\s*\[aura-naver-search\]|resourceNames: \[\"aura-naver-s
   || grep -Eq 'aura-naver-search' "$RBAC_YAML" \
   || fail "RBAC must restrict resourceNames to aura-naver-search"
 grep -Eq 'name: aura-mcp-invoke' "$RBAC_YAML" || fail "RBAC must define SA aura-mcp-invoke"
+[[ -f "$RBAC_ADMIN_YAML" ]] || fail "missing control-admin secrets RBAC"
+grep -Eq 'aura-control-admin' "$RBAC_ADMIN_YAML" || fail "admin secrets RBAC must bind aura-control-admin"
+grep -Eq 'aura.secret/managed' "$SECRET_YAML" || fail "Secret YAML must carry aura.secret/managed"
+grep -Eq '/v1/secrets' "$ADMIN_HTTP" || fail "admin-http must expose /v1/secrets"
+grep -Eq 'createK8sSecretsStore|createMemorySecretsStore' "$SECRETS_STORE" \
+  || fail "secrets-store must provide memory+k8s adapters"
+grep -Eq 'GET.*/v1/secrets|`/v1/secrets`' "$DOC" || fail "doc must list GET /v1/secrets"
+grep -Eq 'write-only|값 재표시|값 재조회' "$DOC" || fail "doc must lock write-only"
 
 for fn in \
   "$ROOT/deploy/k8s/mcp-invoke/function.yaml" \
@@ -65,6 +76,10 @@ done
 
 ok "doc + manifests + Function mounts"
 
+node "$ROOT/services/control/secrets-store.selftest.js" \
+  || fail "secrets-store.selftest failed"
+node "$ROOT/services/control/admin-http.selftest.js" \
+  || fail "admin-http.selftest failed"
 node "$ROOT/services/secrets-resolver/resolve-secrets.selftest.js" \
   || fail "resolve-secrets.selftest failed"
 node "$ROOT/services/mcp-invoke/nodejs/handler.selftest.js" \

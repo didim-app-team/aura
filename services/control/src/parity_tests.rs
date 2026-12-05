@@ -155,6 +155,7 @@ fn admin_audit_mask_and_paths() {
 
     let paths = allowed_admin_paths();
     assert!(paths.contains("/v1/audit"));
+    assert!(paths.contains("/v1/secrets"));
     assert!(paths.contains("/v1/tenants"));
 
     let (st, body) = admin_list_tenants_stub();

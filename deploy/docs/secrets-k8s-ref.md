@@ -5,8 +5,9 @@ Resolve wire: [`svc-control-resolve.md`](svc-control-resolve.md).
 제품 매니페스트: [`../k8s/mcp-secrets/`](../k8s/mcp-secrets/).  
 구현: [`../../services/secrets-resolver/`](../../services/secrets-resolver/).
 
-**이 문서 범위:** 랩 1차 SoR=`K8s Secret` · ref 형식 · Fission mount 경로 · mcp-invoke materialize · RBAC resourceNames · etcd 암호화 체크리스트.  
-**Non-goals:** OpenBao / Transit live · 테넌트별 API GET SecretResolver · agent_invoke 전용 시크릿 스토어 UI · Git에 실키 커밋.
+**이 문서 범위:** 랩 1차 SoR=`K8s Secret` · ref 형식 · Fission mount · mcp-invoke materialize · RBAC · **etcd encryption at rest** · Admin combobox + write-only upsert.  
+**Non-goals:** OpenBao를 **시크릿 값 SoR**로 도입 · control-admin/resolve **앱 계층 암복호화** · resolve NATS에 평문 secrets · Admin Secret **값 재조회** · Git에 실키 커밋.  
+(`compliance.erase` Transit은 별 트랙 — 값 스토어와 분리.)
 
 ---
 
@@ -14,11 +15,13 @@ Resolve wire: [`svc-control-resolve.md`](svc-control-resolve.md).
 
 | 항목 | 값 |
 |------|-----|
-| SoR | K8s Secret (`default` ns · Fission Function과 동일) |
-| Overlay | `user_meta.secrets_ref` **문자열만** · plaintext 금지 |
-| Materialize | `mcp_invoke` `factory(cfg, secrets)` **직전** |
+| SoR | K8s Secret (`default` ns · Fission Function과 동일) · label `aura.secret/managed=true` |
+| at-rest | **etcd encryption** (클러스터 체크리스트 · 제품 YAML 비포함) — 앱 계층 encrypt/decrypt **안 함** |
+| Overlay | `user_meta.secrets_ref` **문자열만** · PG에 평문 금지 |
+| resolve | `secrets_ref` only · 평문 secrets 키 금지 |
+| Materialize | `secrets-resolver` · `mcp_invoke` `factory` **직전** (마운트 파일 → map) |
 | 배송 | Function `spec.secrets` 파일 마운트 (`/secrets/<ns>/<name>/<key>`) |
-| OpenBao | 후속 (Transit/`compliance.erase`와 분리 유지) |
+| Admin | Overlay combobox=`GET /v1/secrets`(이름·키 메타만) · Create/Rotate=`PUT /v1/secrets/{name}` write-only · 값 재표시 없음 |
 
 ---
 
@@ -43,16 +46,35 @@ k8s:secret/<name>
 | `/secrets/default/aura-naver-search/client_secret` | 동일 |
 
 - Function YAML이 `aura-naver-search`를 `spec.secrets`에 나열한 파드만 파일을 본다.
-- Role `get` `resourceNames: [aura-naver-search]` + SA `aura-mcp-invoke` — 최소 권한 문서·후속 PodSpec 배선용.
+- Role `get` `resourceNames: [aura-naver-search]` + SA `aura-mcp-invoke` — mount 경로용.
+- SA `aura-control-admin`(ns `aura`) + Role `secrets` get/list/create/update/patch (ns `default`) — Admin list/upsert.
+
+---
+
+## Admin HTTP
+
+| Method | Path | 응답 |
+|--------|------|------|
+| `GET` | `/v1/secrets` | `{ items: [{ name, keys, secrets_ref }] }` · **값 없음** · managed label만 |
+| `PUT` | `/v1/secrets/{name}` | body `{ data: { key: value }, merge?: true }` · blank value=기존 유지 · 응답 `{ secret: { name, keys, secrets_ref } }` · audit `secret.upsert` |
+
+```text
+Admin Overlay combobox / Create·Rotate
+  → control-admin (K8s Secret · RBAC)
+  → etcd encryption at rest
+Overlay secrets_ref = k8s:secret/<name>
+resolve → secrets_ref only
+secrets-resolver → mount/map (앱 decrypt 없음)
+```
 
 ---
 
 ## Ops (랩)
 
-1. `kubectl apply -f deploy/k8s/mcp-secrets/` (+ Function 패치 apply).
-2. Secret 플레이스홀더를 **실 Naver Client Id/Secret으로 교체** (`REPLACE_ME_*` 금지).
-3. Admin Overlay: principal = Chat Settings Principal · `secrets_ref`=`k8s:secret/aura-naver-search`.
-4. 클러스터: **etcd encryption at rest** 켜기(운영 체크리스트 · 제품 YAML 비포함) — [`../SETUP.md`](../SETUP.md).
+1. 클러스터: **etcd encryption at rest** 켜기 — [`../SETUP.md`](../SETUP.md).
+2. `kubectl apply -k deploy/k8s/mcp-secrets/` · `kubectl apply -k deploy/k8s/control-admin/` (SA+RBAC).
+3. Admin Overlay: Secrets ref combobox에서 선택하거나 **Create secret**으로 write-only upsert · `secrets_ref` 자동 기입.
+4. (대안) `kubectl`로 placeholder `REPLACE_ME_*` 교체 후 동일 ref 선택.
 
 ---
 
@@ -60,9 +82,9 @@ k8s:secret/<name>
 
 ```bash
 bash deploy/scripts/check-secrets-k8s-ref.sh
+node services/control/secrets-store.selftest.js
+node services/control/admin-http.selftest.js
 node services/secrets-resolver/resolve-secrets.selftest.js
-node services/mcp-invoke/nodejs/handler.selftest.js
-cd services/mcp-invoke/python && ../../.venv/bin/pytest -q test_factory.py
-kubectl apply -f deploy/k8s/mcp-secrets/
-# edit Secret values, then Overlay secrets_ref=k8s:secret/aura-naver-search
+kubectl apply -k deploy/k8s/mcp-secrets/
+kubectl apply -k deploy/k8s/control-admin/
 ```

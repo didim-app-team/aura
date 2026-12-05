@@ -21,6 +21,8 @@ export type DrawerProps = {
   footer?: ReactNode;
   /** Default `md`. Use `xl` for Config override editors. */
   size?: DrawerSize;
+  /** Stack above another drawer (e.g. Secret write-only). */
+  elevated?: boolean;
 };
 
 export function Drawer({
@@ -30,11 +32,18 @@ export function Drawer({
   children,
   footer,
   size = 'md',
+  elevated = false,
 }: DrawerProps) {
   if (!open) return null;
 
   return (
-    <div className="fixed inset-0 z-40 flex justify-end" data-testid="drawer">
+    <div
+      className={cn(
+        'fixed inset-0 flex justify-end',
+        elevated ? 'z-50' : 'z-40'
+      )}
+      data-testid="drawer"
+    >
       <button
         type="button"
         className="absolute inset-0 bg-neutral-950/30"

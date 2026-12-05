@@ -69,6 +69,7 @@ NATS 구독은 공용 [`../nats-rpc-bridge/DESIGN.md`](../nats-rpc-bridge/DESIGN
 | bundle download | `GET …/sources/{id}/bundle` · s3 only · custom/`platform://` 거부 · base64 ≤8MiB · audit |
 | retire | `active→retired` + `reason` + audit |
 | overlays | PUT upsert · DELETE+reason · audit |
+| secrets | `GET /v1/secrets` 이름·키 메타 · `PUT /v1/secrets/{name}` write-only · injectable `secretsStore`(live=K8s) · audit `secret.upsert` |
 | audit | `GET /v1/audit` · limit·cursor·`action`(optional) · RLS SELECT |
 | tenants | `tenant_meta` ∪ DISTINCT · POST(`display_name`, `id?` 자동 UUID) · PATCH rename |
 | 콘텐츠 | UPDATE 경로 없음 |
@@ -86,6 +87,7 @@ bash deploy/scripts/check-nats-mtls-secrets.sh
 bash deploy/scripts/build-admin-images.sh
 bash deploy/scripts/check-admin-ui.sh
 bash deploy/scripts/check-admin-ui-mvp.sh
+node services/control/secrets-store.selftest.js
 node services/control/admin-http.selftest.js
 node services/object-store/get-object.selftest.js
 bash deploy/scripts/init-control-meta.sh   # lab wipe only — not part of apply-product

@@ -1,19 +1,13 @@
-/** Lab-known secrets_ref quick picks (Overlay UX). Not a live K8s catalog. */
+/** @deprecated Prefer `@/lib/secrets-ref` — kept for import compatibility. */
+export {
+  SECRETS_REF_FORMAT_HINT,
+  SECRETS_REF_PLACEHOLDER,
+} from './secrets-ref';
 
-export const SECRETS_REF_PLACEHOLDER = 'k8s:secret/aura-naver-search';
-
-export const SECRETS_REF_FORMAT_HINT =
-  'Format: k8s:secret/<name> (lab ns=default). Plaintext secrets forbidden.';
-
-export type SecretsRefPreset = {
-  ref: string;
-  label: string;
-};
-
-/** Curated lab refs — expand when more Secrets are allowlisted. */
-export const LAB_SECRETS_REF_PRESETS: SecretsRefPreset[] = [
+/** Lab fallback when `/v1/secrets` is empty (pre-label apply). */
+export const LAB_SECRETS_REF_PRESETS = [
   {
     ref: 'k8s:secret/aura-naver-search',
     label: 'aura-naver-search (Naver MCP)',
   },
-];
+] as const;

@@ -331,5 +331,6 @@ pub fn allowed_admin_paths() -> HashSet<&'static str> {
         "/v1/overlays",
         "/v1/audit",
         "/v1/quotas",
+        "/v1/secrets",
     ])
 }

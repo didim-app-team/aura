@@ -4,3 +4,4 @@ namespace: default
 resources:
   - secret-aura-naver-search.yaml
   - rbac-mcp-invoke.yaml
+  - rbac-control-admin-secrets.yaml

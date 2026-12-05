@@ -3,6 +3,7 @@
 const assert = require('assert');
 const crypto = require('crypto');
 const { createAdminHandlers, CONTENT_IMMUTABLE } = require('./admin-http');
+const { createMemorySecretsStore } = require('./secrets-store');
 
 const TENANT_A = '11111111-1111-4111-8111-111111111111';
 const TENANT_B = '22222222-2222-4222-8222-222222222222';
@@ -276,9 +277,17 @@ async function main() {
     },
   };
 
+  const secretsStore = createMemorySecretsStore({
+    'aura-naver-search': {
+      client_id: 'id',
+      client_secret: 'sec',
+    },
+  });
+
   const { dispatch } = createAdminHandlers({
     client: store,
     quotaLimiter,
+    secretsStore,
     authenticate: (t) => (t === 'Bearer ops-token' ? { ok: true, actor: 'ops@aura' } : { ok: false }),
     objectStore: {
       async getObject(uri) {
@@ -719,6 +728,54 @@ async function main() {
     blob.toString('utf8')
   );
   assert.ok(store.audits.some((a) => a.action === 'source.bundle.download'));
+
+  const secretsList = await dispatch({
+    ...auth,
+    method: 'GET',
+    path: '/v1/secrets',
+  });
+  assert.strictEqual(secretsList.status, 200);
+  assert.ok(Array.isArray(secretsList.body.items));
+  assert.ok(
+    secretsList.body.items.some((i) => i.secrets_ref === 'k8s:secret/aura-naver-search')
+  );
+  assert.ok(
+    secretsList.body.items.every(
+      (i) => i.data == null && i.values == null && Array.isArray(i.keys)
+    )
+  );
+
+  const secretPut = await dispatch({
+    ...auth,
+    method: 'PUT',
+    path: '/v1/secrets/aura-lab-demo',
+    body: {
+      data: { token: 's3cret' },
+      reason: 'lab create',
+    },
+  });
+  assert.strictEqual(secretPut.status, 200);
+  assert.strictEqual(secretPut.body.secret.secrets_ref, 'k8s:secret/aura-lab-demo');
+  assert.deepStrictEqual(secretPut.body.secret.keys, ['token']);
+  assert.strictEqual(secretPut.body.secret.data, undefined);
+  assert.ok(store.audits.some((a) => a.action === 'secret.upsert'));
+
+  const secretMerge = await dispatch({
+    ...auth,
+    method: 'PUT',
+    path: '/v1/secrets/aura-lab-demo',
+    body: { data: { token: '', extra: 'x' }, merge: true },
+  });
+  assert.strictEqual(secretMerge.status, 200);
+  assert.deepStrictEqual(secretMerge.body.secret.keys.sort(), ['extra', 'token']);
+
+  const badName = await dispatch({
+    ...auth,
+    method: 'PUT',
+    path: '/v1/secrets/Bad_Name',
+    body: { data: { a: '1' } },
+  });
+  assert.strictEqual(badName.status, 400);
 
   console.log('admin-http.selftest: PASS');
 }
