@@ -4,8 +4,8 @@
 일정: [ROADMAP.md](../../ROADMAP.md) — AG-UI 풀스택 B+.  
 와이어: [`deploy/docs/gateway-sse-ws.md`](../../deploy/docs/gateway-sse-ws.md) · [`deploy/docs/gateway-fair-queue.md`](../../deploy/docs/gateway-fair-queue.md).
 
-**이 문서 범위:** `run_id`(UUIDv7) · principal · **AG-UI pass-through(+seq/`after_seq`)** · 레거시 Aura 번역(이행기) · **`aura.control` 업링크** · Token Bucket + max_inflight · terminal/`cancel` `release`.  
-**Non-goals:** live NATS KV · F1 subject 샤딩 · live LLM · `mcp_invoke` · UX JetStream화.  
+**이 문서 범위:** `run_id`(UUIDv7) · principal · **AG-UI pass-through(+seq/`after_seq`)** · 레거시 Aura 번역(이행기) · **`aura.control` 업링크** · Token Bucket + max_inflight · terminal/`cancel` `release` · **`aura.rpc.gateway.quota` Service HTTP** (`POST /rpc` peek/reset).  
+**Non-goals:** live NATS JetStream KV · F1 subject 샤딩 · live LLM · `mcp_invoke` · UX JetStream화 · Gateway의 `aura.rpc.*` 직접 구독(브리지만).  
 우회 재확인: [`../agent-invoke/DESIGN.md`](../agent-invoke/DESIGN.md) (`rateLimiter` 주입).
 
 ---
@@ -30,6 +30,7 @@
 
 | 메서드 | 경로 | 의미 |
 |--------|------|------|
+| `POST` | `/rpc` (· `/`) | `aura.rpc.gateway.quota` · body `{op,tenant_id}` → peek/reset · rpc-bridge 전용 |
 | `POST` | `/v1/agent/invoke` | quota → `run_id` → publish → **202** / **429** |
 | `GET` | `/v1/runs/:run_id/events` | SSE · AG-UI 하향 · `?after_seq=` replay |
 | `GET` | `/v1/runs/:run_id/ws` | WebSocket · AG-UI 양방향 |
@@ -55,6 +56,7 @@
 bash deploy/scripts/build-gateway-images.sh
 bash deploy/scripts/check-gateway-sse-ws.sh
 bash deploy/scripts/check-gateway-fair-queue.sh
+bash deploy/scripts/check-gateway-quota-rpc.sh
 bash deploy/scripts/check-gateway-inflight-release.sh
 SMOKE_GATEWAY_AGENT_INVOKE_STATIC=1 bash deploy/scripts/smoke-gateway-agent-invoke.sh
 bash deploy/scripts/smoke-gateway-agent-invoke.sh

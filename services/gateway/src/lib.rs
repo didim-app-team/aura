@@ -207,6 +207,60 @@ pub struct ResolvedRuntime {
 }
 
 pub const RPC_CONTROL_RESOLVE: &str = "aura.rpc.control.resolve";
+pub const RPC_GATEWAY_QUOTA: &str = "aura.rpc.gateway.quota";
+
+/// Bridge → Gateway `POST /rpc` body for Admin Phase 2 quota get/reset.
+pub async fn handle_quota_rpc(
+    req: &Value,
+    limiter: &TenantRateLimiter,
+) -> (u16, Value) {
+    let tenant_id = req
+        .get("tenant_id")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim();
+    if tenant_id.is_empty() {
+        return (400, json!({ "error": "tenant_id_required" }));
+    }
+    let op = req.get("op").and_then(|v| v.as_str()).unwrap_or("");
+    match op {
+        "get" => match limiter.peek(tenant_id).await {
+            Ok(p) => (
+                200,
+                json!({
+                    "tenant_id": p.tenant_id,
+                    "present": p.present,
+                    "tokens": p.tokens,
+                    "inflight": p.inflight,
+                    "run_count": p.run_count,
+                    "updated_at_ms": p.updated_at_ms,
+                    "limits": {
+                        "ratePerSec": p.limits.rate_per_sec,
+                        "burst": p.limits.burst,
+                        "maxInflight": p.limits.max_inflight,
+                    }
+                }),
+            ),
+            Err(e) => (400, json!({ "error": e })),
+        },
+        "reset" => match limiter.reset_counters(tenant_id).await {
+            Ok(true) => (
+                200,
+                json!({
+                    "ok": true,
+                    "reset": true,
+                    "tenant_id": tenant_id,
+                }),
+            ),
+            Ok(false) => (503, json!({ "ok": false, "error": "quota_reset_failed" })),
+            Err(e) if e == "quota_cas_contention" => {
+                (503, json!({ "ok": false, "error": e }))
+            }
+            Err(e) => (400, json!({ "ok": false, "error": e })),
+        },
+        _ => (400, json!({ "error": "quota_op_invalid" })),
+    }
+}
 
 /// Extract `runtime` (+ optional `function` for custom) from control.resolve response.
 pub fn runtime_stamp_from_resolve(done: &Value) -> Result<ResolvedRuntime, GatewayError> {

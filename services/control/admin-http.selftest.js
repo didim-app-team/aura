@@ -270,7 +270,14 @@ async function main() {
 
   const quotaLimiter = {
     async peek(tenantId) {
-      return { tenant_id: tenantId, tokens: 10, inflight: 0 };
+      return {
+        tenant_id: tenantId,
+        present: true,
+        tokens: 10,
+        inflight: 0,
+        run_count: 0,
+        limits: { ratePerSec: 10, burst: 30, maxInflight: 20 },
+      };
     },
     async reset(tenantId) {
       return { ok: true, reset: true, tenant_id: tenantId };
@@ -553,6 +560,9 @@ async function main() {
   });
   assert.strictEqual(qGet.status, 200);
   assert.strictEqual(qGet.body.tenant_id, TENANT_A);
+  assert.strictEqual(qGet.body.present, true);
+  assert.strictEqual(qGet.body.tokens, 10);
+  assert.ok(qGet.body.limits && qGet.body.limits.ratePerSec === 10);
   const qReset = await dispatch({
     ...auth,
     method: 'POST',
@@ -562,6 +572,54 @@ async function main() {
   assert.strictEqual(qReset.status, 200);
   assert.ok(qReset.body.reset);
   assert.ok(store.audits.some((a) => a.action === 'quota.reset'));
+
+  // quotaRpc path (live NATS shape) — preferred over quotaLimiter when injected.
+  const rpcCalls = [];
+  const { dispatch: dispatchRpc } = createAdminHandlers({
+    client: store,
+    quotaRpc: async (req) => {
+      rpcCalls.push(req);
+      if (req.op === 'get') {
+        return {
+          tenant_id: req.tenant_id,
+          present: false,
+          tokens: 30,
+          inflight: 0,
+          run_count: 0,
+          limits: { ratePerSec: 10, burst: 30, maxInflight: 20 },
+        };
+      }
+      return { ok: true, reset: true, tenant_id: req.tenant_id };
+    },
+    authenticate: (t) =>
+      t === 'Bearer ops-token' ? { ok: true, actor: 'ops@aura' } : { ok: false },
+    objectStore: {
+      async getObject() {
+        return null;
+      },
+      async presignPut({ bundle_uri }) {
+        return { upload_url: 'https://rustfs.test/put', bundle_uri, headers: {} };
+      },
+    },
+  });
+  const rpcGet = await dispatchRpc({
+    ...auth,
+    method: 'GET',
+    path: `/v1/quotas/${TENANT_A}`,
+  });
+  assert.strictEqual(rpcGet.status, 200);
+  assert.strictEqual(rpcGet.body.present, false);
+  assert.strictEqual(rpcGet.body.tokens, 30);
+  assert.deepStrictEqual(rpcCalls[0], { op: 'get', tenant_id: TENANT_A });
+  const rpcReset = await dispatchRpc({
+    ...auth,
+    method: 'POST',
+    path: `/v1/quotas/${TENANT_A}/reset`,
+    body: { reason: 'rpc clear' },
+  });
+  assert.strictEqual(rpcReset.status, 200);
+  assert.ok(rpcReset.body.reset);
+  assert.deepStrictEqual(rpcCalls[1], { op: 'reset', tenant_id: TENANT_A });
 
   const audit = await dispatch({
     ...auth,

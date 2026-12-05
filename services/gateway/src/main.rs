@@ -1,12 +1,12 @@
 //! aura-gateway — HTTP surface with JetStream publish + Core SSE pump.
 
 use aura_gateway::{
-    authorize_ws, build_resolve_request, connect_with_retry, handle_submit_http_with_runtime,
-    handle_control_http, is_terminal_ag_ui, is_terminal_invoke_event, normalize_stream_to_ag_ui,
-    prepare_control_uplink, release_inflight_from_event,
-    runtime_stamp_from_resolve, stream_payload_is_terminal, InflightReleaseOnce, Limits,
-    MemoryKv, NatsConnectPolicy, Principal, RunRegistry, SseCancelRelease, TenantRateLimiter,
-    RPC_CONTROL_RESOLVE, TASK_AGENT_INVOKE,
+    authorize_ws, build_resolve_request, connect_with_retry, handle_quota_rpc,
+    handle_submit_http_with_runtime, handle_control_http, is_terminal_ag_ui,
+    is_terminal_invoke_event, normalize_stream_to_ag_ui, prepare_control_uplink,
+    release_inflight_from_event, runtime_stamp_from_resolve, stream_payload_is_terminal,
+    InflightReleaseOnce, Limits, MemoryKv, NatsConnectPolicy, Principal, RunRegistry,
+    SseCancelRelease, TenantRateLimiter, RPC_CONTROL_RESOLVE, TASK_AGENT_INVOKE,
 };
 use async_nats::jetstream;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
@@ -87,6 +87,8 @@ async fn main() {
 
     let app = Router::new()
         .route("/healthz", get(|| async { "ok" }))
+        .route("/", post(quota_rpc))
+        .route("/rpc", post(quota_rpc))
         .route("/v1/agent/invoke", post(invoke))
         .route("/v1/runs/{run_id}/events", get(sse_events))
         .route("/v1/runs/{run_id}/ws", get(ws_authorize))
@@ -101,6 +103,19 @@ async fn main() {
     let listener = tokio::net::TcpListener::bind(addr).await.unwrap();
     tracing::info!("aura-gateway listening on {addr}");
     axum::serve(listener, app).await.unwrap();
+}
+
+/// rpc-bridge → Service HTTP for `aura.rpc.gateway.quota` (peek/reset only).
+async fn quota_rpc(
+    State(state): State<Arc<AppState>>,
+    body: axum::body::Bytes,
+) -> impl IntoResponse {
+    let req: Value = serde_json::from_slice(&body).unwrap_or(json!({}));
+    let (status, payload) = handle_quota_rpc(&req, &state.limiter).await;
+    (
+        axum::http::StatusCode::from_u16(status).unwrap_or(axum::http::StatusCode::OK),
+        Json(payload),
+    )
 }
 
 fn principal_from(headers: &axum::http::HeaderMap) -> Principal {

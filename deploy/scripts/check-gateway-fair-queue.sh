@@ -29,8 +29,12 @@ grep -Eq 'ratePerSec|10' "$DOCS" || fail "docs must fix default rate"
 grep -Eq 'burst|30' "$DOCS" || fail "docs must fix default burst"
 grep -Eq 'maxInflight|20' "$DOCS" || fail "docs must fix default maxInflight"
 grep -Eqi 'NATS.*KV|JetStream KV' "$DOCS" || fail "docs must name NATS KV shape"
+grep -Eq 'aura\.rpc\.gateway\.quota' "$DOCS" || fail "docs must document aura.rpc.gateway.quota peek/reset"
+grep -Eqi 'peek|reset' "$DOCS" || fail "docs must document peek/reset"
 
 grep -Eqi 'try_acquire|TryAcquire|rate_limit' "$RL" || fail "rate_limit.rs must implement acquire"
+grep -Eqi 'fn peek|reset_counters' "$RL" || fail "rate_limit.rs must implement peek/reset_counters"
+grep -Eq 'RPC_GATEWAY_QUOTA|handle_quota_rpc' "$LIB" || fail "lib.rs must export quota RPC"
 grep -Eqi '429|rate_limited|max_inflight|inflight' "$LIB" "$RL" \
   || fail "gateway rust must surface rate/inflight limits"
 

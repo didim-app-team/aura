@@ -202,6 +202,7 @@ Fission이 KEDA로 수십~수백 파드로 늘 때 각 프로세스가 PG에 붙
 | `aura.rpc.memory.recall` | `agent_invoke` | `aura-nats-rpc-bridge` (queue `aura-rpc-bridge`) | Deployment Service `aura-memory-recall` | bridge ≥2 · recall replicas ≥ 2 |
 | `aura.rpc.mcp.tool` | `agent_invoke` | 동일 브리지 | Fission `aura-mcp-invoke-rpc` (+py) | bridge ≥2 · sync poolmgr `poolsize ≥ 2` |
 | `aura.rpc.control.resolve` | agent/mcp Function | 동일 브리지 | Deployment Service `aura-control-resolve` | bridge ≥2 · resolve replicas ≥ 2 |
+| `aura.rpc.gateway.quota` | `aura-control-admin` | 동일 브리지 | Deployment Service `aura-gateway` `POST /rpc` (peek/reset) | bridge ≥2 · gateway replicas ≥ 2 (lab=1 · MemoryKv) |
 
 스케일 아웃(상한): **Core queue-group 구독 Deployment(`aura-nats-rpc-bridge`)만** 프로세스 **in-flight** HTTP → KEDA **`metrics-api`**(Prometheus 불필요 · `minReplicaCount ≥ 2` · 멀티 파드 `aggregateFromKubeServiceEndpoints`+**sum**). sync HTTP 타깃(recall/resolve replicas · mcp poolmgr concurrency·requestsPerPod)은 브리지와 **축 분리**. JetStream lag/`nats-jetstream` ScaledObject·NATS message count를 RPC 경로에 연결하지 않는다. 매니페스트: [`deploy/k8s/nats-rpc-bridge/`](deploy/k8s/nats-rpc-bridge/) · [`deploy/k8s/runtime-envs/`](deploy/k8s/runtime-envs/) · hardcode [`deploy/docs/memory-control-hardcode.md`](deploy/docs/memory-control-hardcode.md).
 

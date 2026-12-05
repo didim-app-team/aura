@@ -3,6 +3,7 @@
 /**
  * Live entry for aura-control-admin Deployment.
  * Activate GetObject uses services/object-store (no Pod bundle cache).
+ * Phase 2 quota: NATS RR aura.rpc.gateway.quota (optional if NATS down → 501).
  */
 
 const { getObject, presignPut } = require('../object-store/get-object');
@@ -10,6 +11,7 @@ const { getObject, presignPut } = require('../object-store/get-object');
 const { Pool } = require('pg');
 const { createAdminServer } = require('./admin-server');
 const { createSecretsStoreFromEnv } = require('./secrets-store');
+const { createQuotaRpc } = require('./quota-rpc');
 
 function buildPool() {
   const password =
@@ -69,14 +71,38 @@ function buildAuthenticate() {
   };
 }
 
-function main() {
+async function connectNats() {
+  const url = process.env.NATS_URL || '';
+  if (!url.trim()) {
+    return null;
+  }
+  try {
+    const { connect } = require('nats');
+    const nc = await connect({ servers: url });
+    // eslint-disable-next-line no-console
+    console.log('aura-control-admin nats connected', url);
+    return nc;
+  } catch (err) {
+    // eslint-disable-next-line no-console
+    console.warn(
+      'aura-control-admin nats connect failed — quota RPC unavailable:',
+      String(err && err.message ? err.message : err)
+    );
+    return null;
+  }
+}
+
+async function main() {
   const pool = buildPool();
   const port = Number(process.env.PORT || 8080);
+  const nc = await connectNats();
+  const quotaRpc = nc ? createQuotaRpc({ nc }) : null;
   const server = createAdminServer({
     client: pool,
     objectStore: buildObjectStore(),
     authenticate: buildAuthenticate(),
     secretsStore: createSecretsStoreFromEnv(),
+    quotaRpc,
   });
   server.listen(port, () => {
     // eslint-disable-next-line no-console
@@ -85,7 +111,11 @@ function main() {
 }
 
 if (require.main === module) {
-  main();
+  main().catch((err) => {
+    // eslint-disable-next-line no-console
+    console.error(err);
+    process.exit(1);
+  });
 }
 
-module.exports = { main, buildPool };
+module.exports = { main, buildPool, connectNats };

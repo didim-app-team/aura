@@ -28,10 +28,12 @@ resolve wire: [`svc-control-resolve.md`](svc-control-resolve.md).
 ```text
 Admin UI
   → HTTP  GET /v1/quotas/{tenant_id}  |  POST /v1/quotas/{tenant_id}/reset
-aura-control-admin
+aura-control-admin (quotaRpc · NATS_URL)
   → NATS Core RR  aura.rpc.gateway.quota
-Gateway
-  → NATS KV  quota.{tenant_id}
+aura-nats-rpc-bridge (queue aura-rpc-bridge)
+  → POST http://aura-gateway…:8080/rpc
+Gateway TenantRateLimiter.peek|reset
+  → MemoryKv key quota.{tenant_id}  (live JetStream KV = 후속)
 ```
 
 ---
@@ -96,8 +98,8 @@ Deployment `aura-control-admin` · ns `aura` · replicas≥2.
 | `GET` | `/v1/tenants` | picker 목록 `{ id, display_name }` (`tenant_meta` ∪ DISTINCT) |
 | `POST` | `/v1/tenants` | create/upsert · body `{ display_name, id? }` · **id 생략 시 서버 UUID 생성** · audit |
 | `PATCH` | `/v1/tenants/{id}` | rename `display_name` · audit |
-| `GET` | `/v1/quotas/{tenant_id}` | Phase 2 조회 · Gateway RR injectable · 한도 수정 금지 |
-| `POST` | `/v1/quotas/{tenant_id}/reset` | Phase 2 리셋 · Gateway RR injectable |
+| `GET` | `/v1/quotas/{tenant_id}` | Phase 2 조회 · live `aura.rpc.gateway.quota` · 한도 수정 금지 |
+| `POST` | `/v1/quotas/{tenant_id}/reset` | Phase 2 리셋 · live RR · 한도 수정 금지 |
 | `POST` | `/v1/bundles/presign` | `{ upload_url, bundle_uri, headers }` |
 | `POST` | `/v1/sources` | INSERT pending · UNIQUE 409 |
 | `GET` | `/v1/sources` | 목록 |

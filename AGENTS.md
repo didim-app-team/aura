@@ -112,10 +112,11 @@ M3.6 진행: **python-env 병행** · **fastapi-env 전환** (`python-fastapi-en
 M4 진행: consolidate **실 PG 승격** · **graph write** · TTL/archive/object_gc · **CronJob only**(`aura/memory-batch`) · **OTel** · **compliance.erase** · **PITR 드릴 #1(lab)** · **live sqlx/Pooler+S3 배선** (Collector live·erase 운영화·CNPG/Barman 재드릴=M5).  
 M5 진행: **LLM Gateway Fallback + 과금** · **M5.1 `aura-auto` 라우터** · **고위험 RuntimeClass/노드풀** · **DLQ Replay** · **정기 PITR 캘린더** (NATS Account=잔여).  
 M6 진행: **관리 UI ops-only MVP** · 관리 HTTP · checksum activate · `control_audit` · resolve Pooler SELECT.  
-M6.1 진행: **Admin UI React** · Audit · PG SoR · Phase2 quota 조회·리셋(live NATS RR=후속).  
+M6.1 진행: **Admin UI React** · Audit · PG SoR · Phase2 quota 조회·리셋.  
+M6.2: **live `aura.rpc.gateway.quota`** (control-admin→rpc-bridge→Gateway `/rpc` · MemoryKv lab) · JetStream KV=`[~]`.  
 **Chat UI:** [`deploy/docs/chat-ui.md`](deploy/docs/chat-ui.md) · `check-chat-ui.sh` · `services/chat-ui` · admin-ui nginx `/chat/`+`/agent/` bake · **live SSE 게이트 PASS** · prod 셸 · **AG-UI B+(seq/`after_seq`)+A2UI**.  
 **GHCR 이미지:** [`deploy/docs/ghcr-images.md`](deploy/docs/ghcr-images.md) · `check-ghcr-images.sh` · `images.yml` (gateway/llm/bridges/admin/control-resolve/memory-{capture,recall,batch}/compliance-erase · `latest`+`sha-<short>` · keep 3 · 랩 `:local` 유지).  
 **Lab E2E:** [`lab-e2e-suite.md`](deploy/docs/lab-e2e-suite.md) · `smoke-lab-e2e.sh` (register→inject→AG-UI invoke→`after_seq`).  
-다음: async 콜드 p95 · M5 잔여(NATS Account·Opik · **LLM response cache·하드 $ budget**) · M6 live `aura.rpc.gateway.quota` RR · k8s GHCR 컷오버 · agent/MCP Function live canary([`ROADMAP.md`](ROADMAP.md)).
+다음: async 콜드 p95 · M5 잔여(NATS Account·Opik · **LLM response cache·하드 $ budget**) · Fair Queue JetStream KV · k8s GHCR 컷오버 · agent/MCP Function live canary([`ROADMAP.md`](ROADMAP.md)).
 
 요약 계약: NATS 삼원화+DLQ+control 업링크; Fair Queue; **AG-UI 풀스택 SoR(`aura.stream`+seq)**; LLM Gateway; 샌드박스/mTLS; PG Pooler+HA; GDPR erase; Warm sync SLA; `svc-memory`; 수명 파티션; iterative_scan; edges 가드. NATS Account는 출시 후.

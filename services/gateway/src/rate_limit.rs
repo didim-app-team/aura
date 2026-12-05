@@ -116,6 +116,18 @@ pub struct AcquireErr {
     pub retry_after_ms: u64,
 }
 
+/// Admin / RPC peek snapshot (ARCHITECTURE §2.2 · admin-ui Phase 2).
+#[derive(Debug, Clone)]
+pub struct QuotaPeek {
+    pub tenant_id: String,
+    pub present: bool,
+    pub tokens: f64,
+    pub inflight: u32,
+    pub run_count: u32,
+    pub updated_at_ms: u64,
+    pub limits: Limits,
+}
+
 pub struct TenantRateLimiter {
     kv: Arc<MemoryKv>,
     limits: Limits,
@@ -200,6 +212,47 @@ impl TenantRateLimiter {
             status: 503,
             retry_after_ms: 50,
         })
+    }
+
+    /// Snapshot for Admin UI / `aura.rpc.gateway.quota` get (refills tokens for display).
+    pub async fn peek(&self, tenant_id: &str) -> Result<QuotaPeek, String> {
+        let key = quota_key(tenant_id)?;
+        let now = (self.now_ms)();
+        let raw = self.kv.get(&key).await;
+        let present = raw.is_some();
+        let state = match raw {
+            Some(e) => refill(&e.value, now, &self.limits),
+            None => empty_state(self.limits.burst, now),
+        };
+        Ok(QuotaPeek {
+            tenant_id: tenant_id.to_string(),
+            present,
+            tokens: state.tokens,
+            inflight: state.inflight,
+            run_count: state.runs.len() as u32,
+            updated_at_ms: state.updated_at_ms,
+            limits: self.limits.clone(),
+        })
+    }
+
+    /// Clears usage/inflight/runs; restores tokens to burst. Does not change plan limits.
+    pub async fn reset_counters(&self, tenant_id: &str) -> Result<bool, String> {
+        let key = quota_key(tenant_id)?;
+        let now = (self.now_ms)();
+        for _ in 0..MAX_CAS_ATTEMPTS {
+            let raw = self.kv.get(&key).await;
+            let revision = raw.as_ref().map(|e| e.revision).unwrap_or(0);
+            let next = QuotaState {
+                tokens: self.limits.burst,
+                updated_at_ms: now,
+                inflight: 0,
+                runs: HashMap::new(),
+            };
+            if self.kv.cas(&key, revision, next).await {
+                return Ok(true);
+            }
+        }
+        Err("quota_cas_contention".into())
     }
 
     /// Returns (ok, released).
@@ -336,6 +389,50 @@ impl Drop for SseCancelRelease {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn peek_defaults_when_absent_and_after_acquire() {
+        let kv = Arc::new(MemoryKv::new());
+        let now: Arc<dyn Fn() -> u64 + Send + Sync> = Arc::new(|| 1_700_000_000_000u64);
+        let lim = TenantRateLimiter::new(Arc::clone(&kv), Limits::default(), Arc::clone(&now));
+        let absent = lim.peek("t-peek").await.unwrap();
+        assert!(!absent.present);
+        assert_eq!(absent.tokens, DEFAULT_BURST);
+        assert_eq!(absent.inflight, 0);
+        assert_eq!(absent.run_count, 0);
+        assert_eq!(absent.limits.rate_per_sec, DEFAULT_RATE_PER_SEC);
+
+        lim.try_acquire("t-peek", "r1").await.unwrap();
+        let present = lim.peek("t-peek").await.unwrap();
+        assert!(present.present);
+        assert_eq!(present.tokens, DEFAULT_BURST - 1.0);
+        assert_eq!(present.inflight, 1);
+        assert_eq!(present.run_count, 1);
+    }
+
+    #[tokio::test]
+    async fn reset_counters_clears_usage() {
+        let kv = Arc::new(MemoryKv::new());
+        let now: Arc<dyn Fn() -> u64 + Send + Sync> = Arc::new(|| 1_700_000_000_000u64);
+        let lim = TenantRateLimiter::new(
+            Arc::clone(&kv),
+            Limits {
+                rate_per_sec: 100.0,
+                burst: 50.0,
+                max_inflight: 10,
+            },
+            Arc::clone(&now),
+        );
+        lim.try_acquire("t-reset", "a").await.unwrap();
+        lim.try_acquire("t-reset", "b").await.unwrap();
+        assert!(lim.reset_counters("t-reset").await.unwrap());
+        let snap = lim.peek("t-reset").await.unwrap();
+        assert!(snap.present);
+        assert_eq!(snap.tokens, 50.0);
+        assert_eq!(snap.inflight, 0);
+        assert_eq!(snap.run_count, 0);
+        lim.try_acquire("t-reset", "c").await.unwrap();
+    }
 
     #[tokio::test]
     async fn acquire_and_release_idempotent() {

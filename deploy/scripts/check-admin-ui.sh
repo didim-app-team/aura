@@ -46,6 +46,7 @@ grep -Eqi 'Chat UI|tenants/ACL|과금' "$DOC" || fail "doc must exclude Chat UI 
 grep -Eqi 'PostgreSQL|PG' "$DOC" || fail "doc must lock PG as SoR"
 grep -Eqi 'NATS.*KV|JetStream KV|quota' "$DOC" || fail "doc must discuss NATS KV quota"
 grep -Eqi 'Gateway만|Gateway only|aura.rpc.gateway.quota' "$DOC" || fail "doc must lock Phase2 quota via Gateway"
+grep -Eqi 'nats-rpc-bridge|rpc-bridge' "$DOC" || fail "doc must route quota via rpc-bridge"
 grep -Eqi 'React|Vite|Tailwind|Zod|TanStack|Zustand' "$DOC" || fail "doc must lock React stack"
 
 # DDL (apply ensure · wipe = init-control-meta.sh)

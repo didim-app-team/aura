@@ -38,8 +38,21 @@ terminal `release` / `ensureAdmitted` 우회 재확인은 [`gateway-inflight-rel
 |------|------|
 | 키 | `quota.{tenant_id}` |
 | 값 | `{ tokens, updated_at_ms, inflight, runs: { [run_id]: true } }` |
-| 백엔드 | **NATS JetStream KV 권장** — 본 슬라이스는 `get`/`cas` injectable (`createMemoryKv` 테스트용) |
+| 백엔드 | **NATS JetStream KV 권장** — lab/현재는 in-process `MemoryKv` (`get`/`cas`) · Gateway replicas=1 |
 | 금지 | Redis를 큐 대용으로 쓰지 않음(§1.1) |
+
+---
+
+## Admin peek/reset (`aura.rpc.gateway.quota`)
+
+| 항목 | 계약 |
+|------|------|
+| 요청자 | `aura-control-admin` → NATS Core RR |
+| 구독 | `aura-nats-rpc-bridge`만 → Gateway `POST /rpc` |
+| body | `{ "op": "get"\|"reset", "tenant_id": "<uuid>" }` |
+| get | `{ tenant_id, present, tokens, inflight, run_count, updated_at_ms, limits:{ratePerSec,burst,maxInflight} }` |
+| reset | counters만 초기화(tokens=`burst`, inflight=0, runs={}) · 한도 불변 · `{ ok, reset, tenant_id }` |
+| 한계 | MemoryKv는 파드 로컬 — HA≥2 + 공유 JetStream KV는 후속 |
 
 ---
 

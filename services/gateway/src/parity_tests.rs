@@ -384,6 +384,61 @@ async fn fair_queue_noisy_quiet_and_release() {
 }
 
 #[tokio::test]
+async fn quota_rpc_get_and_reset() {
+    assert_eq!(RPC_GATEWAY_QUOTA, "aura.rpc.gateway.quota");
+    let kv = Arc::new(MemoryKv::new());
+    let lim = limiter(Arc::clone(&kv), Limits::default(), 1_700_000_000_000);
+
+    let (st, body) = handle_quota_rpc(&json!({ "op": "get" }), &lim).await;
+    assert_eq!(st, 400);
+    assert_eq!(body["error"], "tenant_id_required");
+
+    let (st, body) = handle_quota_rpc(
+        &json!({ "op": "nope", "tenant_id": "tenant-q" }),
+        &lim,
+    )
+    .await;
+    assert_eq!(st, 400);
+    assert_eq!(body["error"], "quota_op_invalid");
+
+    let (st, body) = handle_quota_rpc(
+        &json!({ "op": "get", "tenant_id": "tenant-q" }),
+        &lim,
+    )
+    .await;
+    assert_eq!(st, 200);
+    assert_eq!(body["tenant_id"], "tenant-q");
+    assert_eq!(body["present"], false);
+    assert_eq!(body["tokens"], DEFAULT_BURST);
+    assert_eq!(body["limits"]["ratePerSec"], DEFAULT_RATE_PER_SEC);
+    assert_eq!(body["limits"]["maxInflight"], DEFAULT_MAX_INFLIGHT);
+
+    lim.try_acquire("tenant-q", "run-1").await.unwrap();
+    let (st, body) = handle_quota_rpc(
+        &json!({ "op": "get", "tenant_id": "tenant-q" }),
+        &lim,
+    )
+    .await;
+    assert_eq!(st, 200);
+    assert_eq!(body["present"], true);
+    assert_eq!(body["inflight"], 1);
+    assert_eq!(body["run_count"], 1);
+
+    let (st, body) = handle_quota_rpc(
+        &json!({ "op": "reset", "tenant_id": "tenant-q" }),
+        &lim,
+    )
+    .await;
+    assert_eq!(st, 200);
+    assert_eq!(body["ok"], true);
+    assert_eq!(body["reset"], true);
+    let snap = lim.peek("tenant-q").await.unwrap();
+    assert_eq!(snap.inflight, 0);
+    assert_eq!(snap.run_count, 0);
+    assert_eq!(snap.tokens, DEFAULT_BURST);
+}
+
+#[tokio::test]
 async fn nats_connect_retries_then_succeeds() {
     use std::sync::atomic::{AtomicU32, Ordering};
     let calls = AtomicU32::new(0);

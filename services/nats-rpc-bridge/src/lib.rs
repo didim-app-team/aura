@@ -21,6 +21,8 @@ pub const DEFAULT_CONTROL_RESOLVE_URL: &str =
     "http://aura-control-resolve.aura.svc.cluster.local:8080/rpc";
 pub const DEFAULT_MEMORY_RECALL_URL: &str =
     "http://aura-memory-recall.aura.svc.cluster.local:8080/rpc";
+pub const DEFAULT_GATEWAY_QUOTA_URL: &str =
+    "http://aura-gateway.aura.svc.cluster.local:8080/rpc";
 
 const MCP_CUSTOM_PREFIX: &str = "aura-mcp-invoke-rpc-";
 
@@ -29,6 +31,8 @@ pub fn subject_to_function() -> HashMap<&'static str, &'static str> {
         ("aura.rpc.memory.recall", "aura-memory-recall"),
         ("aura.rpc.control.resolve", "aura-control-resolve"),
         ("aura.rpc.mcp.tool", "aura-mcp-invoke-rpc"),
+        // Placeholder name — Service HTTP via GATEWAY_QUOTA_URL (not Fission).
+        ("aura.rpc.gateway.quota", "aura-gateway"),
     ])
 }
 
@@ -112,7 +116,7 @@ pub fn router_base(router_url: Option<&str>) -> String {
     raw.trim_end_matches('/').to_string()
 }
 
-/// recall/resolve → Deployment Service HTTP; mcp.tool → Fission Router (None).
+/// recall/resolve/gateway.quota → Deployment Service HTTP; mcp.tool → Fission Router (None).
 pub fn service_url_for_subject(subject: &str) -> Option<String> {
     match subject {
         "aura.rpc.control.resolve" => Some(
@@ -122,6 +126,10 @@ pub fn service_url_for_subject(subject: &str) -> Option<String> {
         "aura.rpc.memory.recall" => Some(
             std::env::var("MEMORY_RECALL_URL")
                 .unwrap_or_else(|_| DEFAULT_MEMORY_RECALL_URL.to_string()),
+        ),
+        "aura.rpc.gateway.quota" => Some(
+            std::env::var("GATEWAY_QUOTA_URL")
+                .unwrap_or_else(|_| DEFAULT_GATEWAY_QUOTA_URL.to_string()),
         ),
         _ => None,
     }
@@ -270,7 +278,7 @@ pub async fn invoke_fission(
     invoke_http(&url, payload, fetch_timeout_ms, client).await
 }
 
-/// Route by subject: Service HTTP for recall/resolve, else Fission function name.
+/// Route by subject: Service HTTP for recall/resolve/gateway.quota, else Fission function name.
 pub async fn invoke_rpc_target(
     subject: &str,
     function_name: &str,
@@ -478,6 +486,9 @@ mod tests {
         assert!(resolve.contains("aura-control-resolve"));
         let recall = service_url_for_subject("aura.rpc.memory.recall").unwrap();
         assert!(recall.contains("aura-memory-recall"));
+        let quota = service_url_for_subject("aura.rpc.gateway.quota").unwrap();
+        assert!(quota.contains("aura-gateway"));
+        assert!(quota.ends_with("/rpc"));
         assert!(service_url_for_subject("aura.rpc.mcp.tool").is_none());
     }
 
@@ -491,6 +502,10 @@ mod tests {
         assert_eq!(
             function_for_subject("aura.rpc.control.resolve", None, None).as_deref(),
             Some("aura-control-resolve")
+        );
+        assert_eq!(
+            function_for_subject("aura.rpc.gateway.quota", None, None).as_deref(),
+            Some("aura-gateway")
         );
         assert_eq!(
             function_for_subject("aura.rpc.mcp.tool", None, None).as_deref(),
@@ -554,6 +569,7 @@ mod tests {
             keys,
             vec![
                 "aura.rpc.control.resolve",
+                "aura.rpc.gateway.quota",
                 "aura.rpc.mcp.tool",
                 "aura.rpc.memory.recall",
             ]

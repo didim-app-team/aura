@@ -14,8 +14,8 @@
 | 항목 | 값 |
 |------|-----|
 | Deployment | `aura-nats-rpc-bridge` · **ns `aura`** · **replicas ≥ 2**(lab도 ≥2 유지) |
-| queue-group | `aura-rpc-bridge` (세 subject 공유) |
-| Router / targets | **mcp.tool** → `POST {FISSION_ROUTER_URL}/fission-function/<name>` (기본 `:8889`). **recall/resolve** → Service HTTP `http://aura-memory-recall.aura.svc:8080/` · `http://aura-control-resolve.aura.svc:8080/` (`service_url_for_subject` · env override) |
+| queue-group | `aura-rpc-bridge` (네 subject 공유) |
+| Router / targets | **mcp.tool** → `POST {FISSION_ROUTER_URL}/fission-function/<name>` (기본 `:8889`). **recall/resolve/gateway.quota** → Service HTTP (`service_url_for_subject` · env override · `GATEWAY_QUOTA_URL`→`aura-gateway` `/rpc`) |
 | 동시성 | 구독 루프에서 await 금지 — 병렬 dispatch(HOL 금지) · `RPC_MAX_INFLIGHT`(기본 **64**) |
 | fetch | 타임아웃(`RPC_FETCH_TIMEOUT_MS` 기본 **25000**) |
 | 상한 스케일 | `GET /metrics/json` → `{inflight,max_inflight}` · Service `:8080` · KEDA **`metrics-api`** · `minReplicaCount ≥ 2` · `aggregateFromKubeServiceEndpoints`+**sum** · `targetValue`≈`RPC_MAX_INFLIGHT/2` |
@@ -27,6 +27,7 @@
 |---------|---------|--------|
 | `aura.rpc.memory.recall` | (무시) | Deployment Service `aura-memory-recall` |
 | `aura.rpc.control.resolve` | (무시) | Deployment Service `aura-control-resolve` |
+| `aura.rpc.gateway.quota` | (무시) | Deployment Service `aura-gateway` `/rpc` |
 | `aura.rpc.mcp.tool` | `nodejs` (기본) | Fission `aura-mcp-invoke-rpc` |
 | `aura.rpc.mcp.tool` | `python` | Fission `aura-mcp-invoke-rpc-py` |
 | `aura.rpc.mcp.tool` | `custom` | payload `function` 접두사 `aura-mcp-invoke-rpc-` |

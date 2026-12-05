@@ -9,7 +9,8 @@ COPY services/control/admin-entrypoint.js \
      services/control/admin-server.js \
      services/control/admin-http.js \
      services/control/tenant-tx.js \
-     services/control/secrets-store.js ./
+     services/control/secrets-store.js \
+     services/control/quota-rpc.js ./
 COPY services/object-store/get-object.js /app/services/object-store/get-object.js
 USER node
 EXPOSE 8080
