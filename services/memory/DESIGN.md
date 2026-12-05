@@ -243,6 +243,10 @@ bash deploy/scripts/check-memory-archive.sh
 bash deploy/scripts/check-object-store-orphan-gc.sh
 bash deploy/scripts/check-memory-live-pooler-s3.sh
 bash deploy/scripts/check-memory-control-hardcode.sh
+# lab inject E2E (Pooler seed → recall → Gateway)
+SMOKE_MEMORY_INJECT_E2E_STATIC=1 bash deploy/scripts/smoke-memory-inject-e2e.sh
+bash deploy/scripts/smoke-memory-inject-e2e.sh
+# docs: deploy/docs/memory-inject-e2e.md · lab-e2e-suite.md
 bash deploy/scripts/build-hardcoded-memory-images.sh
 docker build -f services/memory/Dockerfile.capture -t aura/memory-capture:local .
 docker build -f services/memory/Dockerfile.recall -t aura/memory-recall:local .

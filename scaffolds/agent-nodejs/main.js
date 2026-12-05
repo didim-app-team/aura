@@ -88,7 +88,17 @@ function factory(cfg, secrets_ref) {
         }
       }
 
-      const text = message ? `ack:${message}` : 'ack';
+      const mem =
+        frame.memoryText != null && String(frame.memoryText)
+          ? String(frame.memoryText).slice(0, 64)
+          : '';
+      const text = message
+        ? mem
+          ? `ack:${message}|mem:${mem}`
+          : `ack:${message}`
+        : mem
+          ? `ack|mem:${mem}`
+          : 'ack';
       if (doStream && text) {
         await publish(runId, { type: 'token', text });
       }

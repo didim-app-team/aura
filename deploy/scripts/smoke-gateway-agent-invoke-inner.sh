@@ -1,5 +1,5 @@
 #!/usr/bin/env sh
-# In-cluster probe: Gateway invoke → live SSE (tool frames + response) + 403/404.
+# In-cluster probe: Gateway invoke → live AG-UI SSE (tool frames + seq + response) + 403/404.
 # Env: GATEWAY_BASE AURA_TENANT_ID AURA_PRINCIPAL_ID AURA_PRINCIPAL_OTHER
 #      AURA_SMOKE_AGENT AURA_SMOKE_AGENT_VERSION
 set -eu
@@ -42,8 +42,7 @@ subj=$(sed -n 's/.*"stream_subject"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' 
 [ "$subj" = "aura.stream.$run_id" ] || fail "stream_subject want aura.stream.$run_id got ${subj:-empty}"
 echo "OK_STREAM_SUBJECT"
 
-echo "== GET /v1/runs/:run_id/events SSE (owner · MCP+response) =="
-# Live SSE: collect until run.completed or timeout.
+echo "== GET /v1/runs/:run_id/events SSE (owner · AG-UI MCP+response) =="
 rm -f /tmp/gw-sse.txt
 curl -sS -N --max-time 90 \
   "$GATEWAY_BASE/v1/runs/$run_id/events" \
@@ -54,17 +53,27 @@ curl -sS -N --max-time 90 \
 echo "--- SSE body ---"
 cat /tmp/gw-sse.txt
 echo
-grep -q 'tool.started' /tmp/gw-sse.txt || fail "SSE missing tool.started (MCP call)"
-grep -q 'tool.finished' /tmp/gw-sse.txt || fail "SSE missing tool.finished (MCP result)"
+
+# AG-UI preferred; legacy Aura frames still accepted (이행기).
+grep -Eq 'TOOL_CALL_START|"type"[[:space:]]*:[[:space:]]*"tool\.started"|tool\.started' /tmp/gw-sse.txt \
+  || fail "SSE missing TOOL_CALL_START|tool.started (MCP call)"
+grep -Eq 'TOOL_CALL_END|TOOL_CALL_RESULT|"type"[[:space:]]*:[[:space:]]*"tool\.finished"|tool\.finished' /tmp/gw-sse.txt \
+  || fail "SSE missing TOOL_CALL_END|RESULT|tool.finished (MCP result)"
 grep -q 'weather' /tmp/gw-sse.txt || fail "SSE missing weather tool marker"
-grep -q 'run.completed\|run.started' /tmp/gw-sse.txt || fail "SSE missing run lifecycle frame"
-grep -q 'ack:smoke-e2e-weather\|"type":"token"' /tmp/gw-sse.txt || fail "SSE missing agent response token/ack"
+grep -Eq 'RUN_FINISHED|run\.completed|run\.started|RUN_STARTED' /tmp/gw-sse.txt \
+  || fail "SSE missing run lifecycle frame"
+grep -Eq 'ack:smoke-e2e-weather|"type"[[:space:]]*:[[:space:]]*"token"|TEXT_MESSAGE_CONTENT' /tmp/gw-sse.txt \
+  || fail "SSE missing agent response token/ack"
+grep -Eq '"seq"[[:space:]]*:[[:space:]]*[0-9]+' /tmp/gw-sse.txt \
+  || fail "SSE missing seq field (AG-UI B+)"
+
 # Must not be authorize-only soft-skip JSON.
 if grep -q 'stream_pump_deferred_to_canary' /tmp/gw-sse.txt; then
   fail "SSE still authorize-only (stream_pump_deferred) — live pump required"
 fi
 echo "OK_EVENTS_OWNER"
 echo "OK_SSE_MCP_AND_RESPONSE"
+echo "OK_SSE_SEQ"
 
 echo "== GET events (other principal) =="
 forbid_code=$(curl -sS -o /tmp/gw-forbid.json -w '%{http_code}' \

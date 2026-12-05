@@ -29,7 +29,9 @@ grep -q 'admin-ui Chat' "$DOC" || fail "doc Non-goals must exclude admin-ui Chat
 grep -q 'GATEWAY_BASE' "$INNER" || fail "inner must honor GATEWAY_BASE"
 grep -q 'OK_INVOKE_202' "$INNER" || fail "inner must emit OK_INVOKE_202"
 grep -q 'OK_EVENTS_403' "$INNER" || fail "inner must emit OK_EVENTS_403"
-grep -q 'OK_SSE_MCP_AND_RESPONSE\|tool.started' "$INNER" || fail "inner must assert MCP tool frames"
+grep -Eq 'OK_SSE_MCP_AND_RESPONSE|TOOL_CALL_START|tool\.started' "$INNER" \
+  || fail "inner must assert MCP tool frames"
+grep -q 'OK_SSE_SEQ\|"seq"' "$INNER" || fail "inner must assert seq"
 ok "doc + inner contract markers"
 
 if [[ "${SMOKE_GATEWAY_AGENT_INVOKE_STATIC:-}" == "1" ]]; then

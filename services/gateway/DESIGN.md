@@ -58,6 +58,8 @@ bash deploy/scripts/check-gateway-fair-queue.sh
 bash deploy/scripts/check-gateway-inflight-release.sh
 SMOKE_GATEWAY_AGENT_INVOKE_STATIC=1 bash deploy/scripts/smoke-gateway-agent-invoke.sh
 bash deploy/scripts/smoke-gateway-agent-invoke.sh
+SMOKE_GATEWAY_AFTER_SEQ_STATIC=1 bash deploy/scripts/smoke-gateway-after-seq.sh
+bash deploy/scripts/smoke-gateway-after-seq.sh
 cargo test -p aura-gateway
 docker build -f services/gateway/Dockerfile -t aura/gateway:local .
 ```

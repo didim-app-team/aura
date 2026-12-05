@@ -50,3 +50,4 @@ NATS: Gateway는 **exact** `aura.stream.<run_id>` 구독. 페이로드 SoR = **A
 - `cargo test -p aura-gateway`
 - `deploy/scripts/check-gateway-sse-ws.sh`
 - Live E2E: [`gateway-agent-invoke-e2e.md`](gateway-agent-invoke-e2e.md)
+- `after_seq` live: `smoke-gateway-after-seq.sh` · 스위트 [`lab-e2e-suite.md`](lab-e2e-suite.md)

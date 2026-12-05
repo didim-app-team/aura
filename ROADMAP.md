@@ -21,6 +21,7 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 | 2026-12-05 | **클라이언트 SoR = AG-UI 엣지(양방향)** — 내부 `aura.stream` Aura 프레임 유지·Gateway 번역; 업링크 exact `aura.control.<run_id>`(cancel/HITL/tool_result/a2ui.action); GenUI=A2UI on AG-UI `CUSTOM`. 풀스택 B(`stream`=AG-UI)=후속 | §1 #13 · §3.5 · [`gateway-sse-ws.md`](deploy/docs/gateway-sse-ws.md) · [`chat-ui.md`](deploy/docs/chat-ui.md) |
 | 2026-12-05 | **AG-UI 풀스택 B+** — `aura.stream`=AG-UI+`seq`; agent emit START/CONTENT/END·ARGS·stable IDs; Gateway pass-through·`after_seq` buffer; RunAgentInput normalize; 202+SSE SoR | §1 #13 · §3.5 · §7 · [`gateway-sse-ws.md`](deploy/docs/gateway-sse-ws.md) · [`chat-ui.md`](deploy/docs/chat-ui.md) |
 | 2026-12-05 | **Chat UI UX = CopilotKit 패턴 참고·패키지 비도입** — Runtime/`HttpAgent`/호스티드 필수 금지; HITL 폼·툴 카드·frontend tools·`after_seq` reconnect·state 패널을 자체 `ag-ui-client`+A2UI로 | [`chat-ui.md`](deploy/docs/chat-ui.md) · 아래 Chat UI UX 슬라이스 |
+| 2026-12-05 | **Lab E2E Suite (A–D · orbstack)** — 오케스트레이터 + register→sources→invoke · memory seed→recall→inject · AG-UI SSE/`seq` · `after_seq` replay · Playwright/CI 비범위 | [`lab-e2e-suite.md`](deploy/docs/lab-e2e-suite.md) · `smoke-lab-e2e.sh` · [`memory-inject-e2e.md`](deploy/docs/memory-inject-e2e.md) |
 | 2026-11-17 | **메모리 파티션·TTL**: items=`memory_type` LIST(+ short/episodic 월 RANGE); audit=월 RANGE; short_term **비-HNSW**; 콜드 episodic=Parquet 아카이브 후 DETACH/DROP. Soft delete만으로 bloat 방치 금지 | HNSW RAM/인덱스 비대화·OOM 방지, 10년 운영 |
 | 2026-11-17 | **멀티테넌트 HNSW**: 공유 `model_key` + **pgvector ≥0.8 `hnsw.iterative_scan`** 필수; 앱 post-filter 금지. M1 왜곡 테넌트 픽스처 검증. 실패 시 T1 테넌트 해시 파티션 / T2 whale 분리 | 소형 테넌트 전역 Top-K post-filter → Recall 0 |
 | 2026-11-17 | **그래프 순회 방어**: edges out+**in** partial(`valid_until IS NULL`); max_depth=2, per_hop_limit=50, visited, supernode cap. M1 인덱스·한도 수치 고정, M4 구현 | 슈퍼노드 1–2홉 fan-out 폭발 |
@@ -499,7 +500,8 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 - [ ] **HITL 폼** — `hitl.request` → InProgress/Executing UI · 승인·거부·payload 편집 → `hitl.resume` (현재 Resume 칩 확장)
 - [ ] **툴 카드 상태머신** — `TOOL_CALL_ARGS` partial → End/Result · running/complete/error 카드
 - [ ] **Frontend tool registry** — 브라우저 allowlist 도구 · `TOOL_CALL_*` → 로컬 실행 → `tool_result` uplink (+선택 인라인 렌더)
-- [ ] **`after_seq` reconnect** — `lastSeq` 유지 · SSE drop/탭 복귀 시 동일 `run_id` 재구독
+- [x] **`after_seq` reconnect (lab smoke)** — Gateway `?after_seq=` replay · `smoke-gateway-after-seq.sh` · Chat UI `lastSeq`/탭 복귀 UX는 잔여
+- [ ] **`after_seq` Chat UX** — `lastSeq` 유지 · SSE drop/탭 복귀 시 동일 `run_id` 재구독 (SPA)
 
 ### P1 — 중기
 
@@ -510,7 +512,7 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 
 ### 검증
 
-- `check-chat-ui.sh` · vitest · (live) `smoke-gateway-agent-invoke.sh` 회귀
+- `check-chat-ui.sh` · vitest · (live) `smoke-gateway-agent-invoke.sh` · `smoke-lab-e2e.sh` 회귀
 - HITL/frontend tool이 `aura.control`까지 도달 · catalog 밖 A2UI/임의 React GenUI 거부
 
 **성공 기준**

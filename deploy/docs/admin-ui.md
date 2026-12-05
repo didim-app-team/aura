@@ -240,3 +240,6 @@ cd services/admin-ui && npm test && npm run build
 ```
 
 PASS = 문서·DDL·API·상태머신·서버 checksum·audit GET·Pooler lookup·React Admin UI 계약 일치. live Garage/Pooler = Non-goal(injectable).
+
+lab 연쇄 (register→`/v1/sources`→nginx `/agent` invoke · 브라우저 없음):  
+`bash deploy/scripts/smoke-admin-register-invoke.sh` · 스위트 [`lab-e2e-suite.md`](lab-e2e-suite.md).

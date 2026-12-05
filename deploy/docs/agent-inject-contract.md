@@ -93,3 +93,4 @@ ROADMAP M2 V2.3: *Agent 주입 슬롯·토큰 예산* → 이 문서 + ARCHITECT
 - §1 #9 · §6.3 · recall DESIGN
 - ROADMAP 결정 로그 (Agent 주입 계약 M2 고정)
 - 정적 게이트: `bash deploy/scripts/check-agent-inject-contract.sh`
+- lab live inject: [`memory-inject-e2e.md`](memory-inject-e2e.md) · `smoke-memory-inject-e2e.sh` · 스위트 [`lab-e2e-suite.md`](lab-e2e-suite.md)

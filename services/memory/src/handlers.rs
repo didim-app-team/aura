@@ -261,20 +261,42 @@ pub fn handle_recall_request(raw: &[u8]) -> Result<(u16, String), String> {
         }
     }
     let tenant = tenant_id(&v);
-    Ok((
-        200,
-        json!({
-            "type": "memory.recall.done",
-            "id": req_id(&v),
-            "tenant_id": tenant,
-            "payload": {
-                "mode": "hybrid_rrf",
-                "items": [],
-                "status": "accepted_stub"
-            }
-        })
-        .to_string(),
-    ))
+    let id = req_id(&v);
+    let query = v
+        .pointer("/payload/query")
+        .and_then(|x| x.as_str())
+        .or_else(|| v.get("query").and_then(|x| x.as_str()))
+        .unwrap_or("");
+    let session_id = v
+        .pointer("/payload/session_id")
+        .and_then(|x| x.as_str())
+        .or_else(|| v.get("session_id").and_then(|x| x.as_str()));
+    match crate::recall::recall_items_or_stub(tenant, session_id, query) {
+        Ok((items, status)) => Ok((
+            200,
+            json!({
+                "type": "memory.recall.done",
+                "id": id,
+                "tenant_id": tenant,
+                "payload": {
+                    "mode": "hybrid_rrf",
+                    "items": items,
+                    "status": status
+                }
+            })
+            .to_string(),
+        )),
+        Err(e) => Ok((
+            e.status(),
+            json!({
+                "type": "memory.recall.error",
+                "id": id,
+                "tenant_id": tenant,
+                "error": e.code()
+            })
+            .to_string(),
+        )),
+    }
 }
 
 /// Graph write: entity extract → memory_nodes/edges INSERT (+ optional expire).

@@ -1,0 +1,87 @@
+#!/usr/bin/env bash
+# Lab: register scaffolds → sources active → nginx /agent invoke (no browser).
+# Static: SMOKE_ADMIN_REGISTER_INVOKE_STATIC=1
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+NS="${AURA_NS:-aura}"
+SUITE="$ROOT/deploy/docs/lab-e2e-suite.md"
+ADMIN_DOC="$ROOT/deploy/docs/admin-ui.md"
+CHAT_DOC="$ROOT/deploy/docs/chat-ui.md"
+REGISTER="$ROOT/deploy/scripts/register-scaffold-bundles.sh"
+INNER="$ROOT/deploy/scripts/smoke-admin-register-invoke-inner.sh"
+CURL_IMAGE="${SMOKE_GATEWAY_CURL_IMAGE:-curlimages/curl:8.5.0}"
+ADMIN_BASE="${ADMIN_BASE:-http://aura-control-admin.${NS}.svc.cluster.local:8080}"
+UI_BASE="${UI_BASE:-http://aura-admin-ui.${NS}.svc.cluster.local:8080}"
+GATEWAY_BASE="${GATEWAY_BASE:-http://aura-gateway.${NS}.svc.cluster.local:8080}"
+SKIP_REGISTER="${SMOKE_ADMIN_SKIP_REGISTER:-0}"
+POD=""
+
+fail() { echo "FAIL: $*" >&2; exit 1; }
+ok() { echo "OK: $*"; }
+need() { command -v "$1" >/dev/null 2>&1 || fail "need $1"; }
+
+echo "== 0 static =="
+[[ -f "$SUITE" ]] || fail "missing $SUITE"
+[[ -f "$REGISTER" ]] || fail "missing $REGISTER"
+[[ -f "$INNER" ]] || fail "missing $INNER"
+grep -q 'smoke-admin-register-invoke' "$SUITE" || fail "suite must name admin register smoke"
+grep -q 'smoke-admin-register-invoke' "$ADMIN_DOC" || fail "admin-ui.md must link register-invoke smoke"
+grep -q 'smoke-admin-register-invoke' "$CHAT_DOC" || fail "chat-ui.md must link register-invoke smoke"
+grep -q 'OK_SOURCES_ADMIN' "$INNER" || fail "inner must emit OK_SOURCES_ADMIN"
+grep -q 'OK_INVOKE_NGINX_202' "$INNER" || fail "inner must emit OK_INVOKE_NGINX_202"
+ok "docs + scripts"
+
+if [[ "${SMOKE_ADMIN_REGISTER_INVOKE_STATIC:-}" == "1" ]]; then
+  echo "smoke-admin-register-invoke: PASS (static only)"
+  exit 0
+fi
+
+need kubectl
+[[ -x "$INNER" ]] || chmod +x "$INNER"
+
+cleanup() {
+  if [[ -n "${POD:-}" ]]; then
+    kubectl -n "$NS" delete pod "$POD" --ignore-not-found --wait=false >/dev/null 2>&1 || true
+  fi
+}
+trap cleanup EXIT
+
+echo "== 1 Ready =="
+kubectl -n "$NS" rollout status deploy/aura-control-admin --timeout=180s || fail "control-admin not Ready"
+kubectl -n "$NS" rollout status deploy/aura-admin-ui --timeout=180s || fail "admin-ui not Ready"
+kubectl -n "$NS" rollout status deploy/aura-gateway --timeout=120s || fail "gateway not Ready"
+ok "control-admin · admin-ui · gateway Ready"
+
+if [[ "$SKIP_REGISTER" != "1" ]]; then
+  echo "== 2 register scaffolds =="
+  bash "$REGISTER" || fail "register-scaffold-bundles failed"
+  ok "scaffolds registered"
+else
+  ok "skip register (SMOKE_ADMIN_SKIP_REGISTER=1)"
+fi
+
+echo "== 3 sources + nginx invoke =="
+POD="aura-smoke-admin-reg-$$"
+kubectl -n "$NS" delete pod "$POD" --ignore-not-found --wait=false >/dev/null 2>&1 || true
+kubectl -n "$NS" run "$POD" --restart=Never --image="$CURL_IMAGE" \
+  --command -- sleep 3600 >/dev/null
+kubectl -n "$NS" wait --for=condition=Ready "pod/$POD" --timeout=60s >/dev/null
+kubectl -n "$NS" cp "$INNER" "$POD:/tmp/smoke-admin-register-invoke-inner.sh"
+
+OUT=$(kubectl -n "$NS" exec "$POD" -- \
+  env ADMIN_BASE="$ADMIN_BASE" UI_BASE="$UI_BASE" GATEWAY_BASE="$GATEWAY_BASE" \
+      AURA_ADMIN_BEARER="${AURA_ADMIN_BEARER:-ops-dev-token}" \
+      AURA_TENANT_ID="${AURA_TENANT_ID:-11111111-1111-4111-8111-111111111111}" \
+      AURA_PRINCIPAL_ID="${AURA_PRINCIPAL_ID:-smoke-principal-a}" \
+      AURA_SMOKE_AGENT="${AURA_SMOKE_AGENT:-research-agent}" \
+      AURA_SMOKE_AGENT_VERSION="${AURA_SMOKE_AGENT_VERSION:-1-nodejs}" \
+  sh /tmp/smoke-admin-register-invoke-inner.sh)
+printf '%s\n' "$OUT"
+echo "$OUT" | grep -q OK_SOURCES_ADMIN || fail "missing OK_SOURCES_ADMIN"
+echo "$OUT" | grep -q OK_SOURCES_UI || fail "missing OK_SOURCES_UI"
+echo "$OUT" | grep -q OK_INVOKE_NGINX_202 || fail "missing OK_INVOKE_NGINX_202"
+echo "$OUT" | grep -q INNER_PASS || fail "missing INNER_PASS"
+
+ok "register → sources → invoke"
+echo "smoke-admin-register-invoke: PASS"

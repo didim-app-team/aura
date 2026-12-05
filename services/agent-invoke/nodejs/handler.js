@@ -387,8 +387,22 @@ async function invokeOnce(task, deps) {
       query: (task.input && task.input.text) || '',
       principal: task.principal,
     });
-    const packed = packRecallItems(recallRes && recallRes.items);
+    const recallItems =
+      (recallRes && Array.isArray(recallRes.items) && recallRes.items) ||
+      (recallRes &&
+        recallRes.payload &&
+        Array.isArray(recallRes.payload.items) &&
+        recallRes.payload.items) ||
+      [];
+    const packed = packRecallItems(recallItems);
     const memoryText = packedContextText(packed);
+    // Inject evidence on stream (lab E2E + clients) — packed short_term/episodic/… text.
+    if (stream && memoryText) {
+      await publishStream(task.run_id, {
+        type: 'token',
+        text: `mem:${memoryText.slice(0, 64)}`,
+      });
+    }
 
     let resumeState = null;
     if (checkpoints && typeof checkpoints.loadLatest === 'function' && task.resume) {

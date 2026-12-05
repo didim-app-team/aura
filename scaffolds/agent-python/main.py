@@ -99,7 +99,12 @@ def factory(cfg, secrets_ref):
         secrets = frame.get("secrets_ref")
         if secrets is None:
             secrets = secrets_ref
-        text = f"ack:{message}" if message else "ack"
+        mem_raw = frame.get("memoryText")
+        mem = str(mem_raw)[:64] if mem_raw else ""
+        if message:
+            text = f"ack:{message}|mem:{mem}" if mem else f"ack:{message}"
+        else:
+            text = f"ack|mem:{mem}" if mem else "ack"
         if do_stream and text:
             await publish(run_id, {"type": "token", "text": text})
         return {

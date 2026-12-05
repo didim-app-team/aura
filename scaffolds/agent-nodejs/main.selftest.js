@@ -24,6 +24,12 @@ async function main() {
   assert.strictEqual(plain.system, 'test-agent');
   assert.strictEqual(plain.secrets_ref, 'vault:ref');
   assert.strictEqual(plain.tools.length, 2);
+
+  const withMem = await agent.runTurn({
+    input: { text: 'hi' },
+    memoryText: 'inject-marker-xyz',
+  });
+  assert.strictEqual(withMem.text, 'ack:hi|mem:inject-marker-xyz');
   assert.deepStrictEqual(
     plain.tools.map((t) => t.name),
     DEFAULT_TOOLS.map((t) => t.name),

@@ -66,4 +66,10 @@ bash deploy/scripts/check-chat-ui.sh
 (cd services/chat-ui && npm test && npm run build)
 bash deploy/scripts/build-admin-images.sh
 bash deploy/scripts/smoke-gateway-agent-invoke.sh
+# ops 등록→sources→/agent invoke (브라우저 없음)
+bash deploy/scripts/smoke-admin-register-invoke.sh
+# lab 스위트
+bash deploy/scripts/smoke-lab-e2e.sh
 ```
+
+Live Chat wire 게이트: [`lab-e2e-suite.md`](lab-e2e-suite.md) · [`gateway-agent-invoke-e2e.md`](gateway-agent-invoke-e2e.md).

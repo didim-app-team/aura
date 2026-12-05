@@ -8,6 +8,8 @@ DOCS="$ROOT/deploy/docs/gateway-sse-ws.md"
 E2E_DOC="$ROOT/deploy/docs/gateway-agent-invoke-e2e.md"
 SMOKE="$ROOT/deploy/scripts/smoke-gateway-agent-invoke.sh"
 SMOKE_INNER="$ROOT/deploy/scripts/smoke-gateway-agent-invoke-inner.sh"
+SMOKE_AFTER="$ROOT/deploy/scripts/smoke-gateway-after-seq.sh"
+SMOKE_AFTER_INNER="$ROOT/deploy/scripts/smoke-gateway-after-seq-inner.sh"
 GW_DIR="$ROOT/services/gateway"
 LIB="$GW_DIR/src/lib.rs"
 K8S_DIR="$ROOT/deploy/k8s/gateway"
@@ -77,16 +79,28 @@ grep -Eq '\[x\].*Gateway:.*run_id' "$ROADMAP" \
 [[ -f "$E2E_DOC" ]] || fail "missing $E2E_DOC"
 [[ -f "$SMOKE" ]] || fail "missing $SMOKE"
 [[ -f "$SMOKE_INNER" ]] || fail "missing $SMOKE_INNER"
+[[ -f "$SMOKE_AFTER" ]] || fail "missing $SMOKE_AFTER"
+[[ -f "$SMOKE_AFTER_INNER" ]] || fail "missing $SMOKE_AFTER_INNER"
 grep -q 'aura-gateway.aura.svc.cluster.local:8080' "$E2E_DOC" \
   || fail "e2e doc must pin in-cluster Gateway DNS"
 grep -Eqi 'port-forward 금지|port-forward.*금지' "$E2E_DOC" \
   || fail "e2e doc must forbid port-forward"
+grep -q 'after_seq' "$E2E_DOC" || fail "e2e doc must describe after_seq"
+grep -Eq 'TOOL_CALL_START|AG-UI' "$E2E_DOC" || fail "e2e doc must assert AG-UI tool frames"
 grep -q 'gateway-agent-invoke-e2e' "$DOCS" \
   || fail "gateway-sse-ws.md must link e2e doc"
+grep -q 'smoke-gateway-after-seq' "$DOCS" \
+  || fail "gateway-sse-ws.md must link after_seq smoke"
 grep -q 'smoke-gateway-agent-invoke' "$DESIGN" \
   || fail "DESIGN Commands must name smoke-gateway-agent-invoke"
+grep -q 'smoke-gateway-after-seq' "$DESIGN" \
+  || fail "DESIGN Commands must name smoke-gateway-after-seq"
+grep -Eq 'TOOL_CALL_START|OK_SSE_SEQ' "$SMOKE_INNER" \
+  || fail "invoke inner must assert AG-UI TOOL_CALL / seq"
 SMOKE_GATEWAY_AGENT_INVOKE_STATIC=1 bash "$SMOKE" \
   || fail "static smoke-gateway-agent-invoke failed"
+SMOKE_GATEWAY_AFTER_SEQ_STATIC=1 bash "$SMOKE_AFTER" \
+  || fail "static smoke-gateway-after-seq failed"
 
 ok "gateway run_id + SSE/WS + principal auth (Rust)"
 echo "check-gateway-sse-ws: PASS"

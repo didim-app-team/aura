@@ -14,6 +14,7 @@ pub mod graph;
 pub mod handlers;
 pub mod pg_dsn;
 pub mod promote;
+pub mod recall;
 pub mod s3_env;
 pub mod sqlx_client;
 pub mod store;
