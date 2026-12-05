@@ -45,6 +45,11 @@ grep -q 'open_stream_bridge' "$LIB" || fail "gateway must implement open_stream_
 grep -q 'authorize_ws' "$LIB" || fail "gateway must implement authorize_ws"
 grep -q 'format_sse_frame' "$LIB" || fail "gateway must implement format_sse_frame"
 grep -q 'stream_wildcard' "$LIB" || fail "gateway must reject stream wildcards"
+grep -q 'normalize_run_agent_input' "$GW_DIR/src/ag_ui.rs" || fail "gateway must normalize RunAgentInput"
+grep -q 'normalize_stream_to_ag_ui' "$GW_DIR/src/ag_ui.rs" || fail "gateway must pass-through/normalize stream to AG-UI"
+grep -q 'SeqBuffer' "$GW_DIR/src/ag_ui.rs" || fail "gateway must implement SeqBuffer"
+grep -q 'after_seq' "$GW_DIR/src/main.rs" || fail "gateway SSE must support after_seq"
+grep -Eqi 'AG-UI|pass-through|풀스택|B\+' "$DOCS" || fail "docs must describe AG-UI B+"
 
 (cd "$ROOT" && cargo test -p aura-gateway --offline) || fail "aura-gateway tests failed"
 

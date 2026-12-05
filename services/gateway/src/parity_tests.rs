@@ -228,13 +228,13 @@ async fn sse_ws_authorize_403_404_and_frames() {
     assert!(ws_ok.starts_with("aura.stream."));
     assert_eq!(authorize_ws(&accepted.run_id, &other, &reg).unwrap_err().status, 403);
 
-    let sse_line = format_sse_frame(&json!({"type":"token","text":"x"}));
+    let sse_line = format_sse_frame(&json!({"type":"TEXT_MESSAGE_CONTENT","delta":"x"}));
     assert!(sse_line.starts_with("data: "));
     assert!(sse_line.ends_with("\n\n"));
     let payload: Value =
         serde_json::from_str(sse_line.trim_start_matches("data: ").trim()).unwrap();
-    assert_eq!(payload["type"], "token");
-    assert_eq!(payload["text"], "x");
+    assert_eq!(payload["type"], "TEXT_MESSAGE_CONTENT");
+    assert_eq!(payload["delta"], "x");
 
     let sse = handle_sse_http(
         &accepted.run_id,
@@ -242,13 +242,34 @@ async fn sse_ws_authorize_403_404_and_frames() {
         &reg,
         None,
         |_subject, sink| {
-            sink.push(json!({"type":"token","text":"ok"}));
+            sink.push(json!({"type":"token","text":"ok","message_id":"m1"}));
         },
     )
     .await;
     assert_eq!(sse.status, 200);
     assert_eq!(sse.content_type, "text/event-stream");
-    assert!(sse.frames.iter().any(|f| f.contains("\"type\":\"token\"")));
+    assert!(sse
+        .frames
+        .iter()
+        .any(|f| f.contains("\"type\":\"TEXT_MESSAGE_CONTENT\"")));
+    assert!(sse.frames.iter().any(|f| f.contains("\"delta\":\"ok\"")));
+    assert_eq!(accepted.protocol, "ag-ui");
+    assert!(accepted.control_subject.starts_with("aura.control."));
+
+    let (c_status, c_body) = handle_control_http(
+        &accepted.run_id,
+        &p,
+        &reg,
+        &json!({"type": "cancel"}),
+        |_subj, payload| {
+            assert_eq!(payload["type"], "cancel");
+            Ok(())
+        },
+        None,
+    )
+    .await;
+    assert_eq!(c_status, 202);
+    assert_eq!(c_body["ok"], true);
 
     let deny = handle_sse_http(&accepted.run_id, &other, &reg, None, |_, _| {}).await;
     assert_eq!(deny.status, 403);

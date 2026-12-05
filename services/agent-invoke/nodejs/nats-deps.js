@@ -76,6 +76,17 @@ async function createNatsDeps(opts) {
         await nc.flush();
       }
     },
+    async *subscribeControl(runId) {
+      const { buildControlSubject } = require('./run-control');
+      const sub = nc.subscribe(buildControlSubject(runId));
+      for await (const msg of sub) {
+        try {
+          yield JSON.parse(sc.decode(msg.data));
+        } catch {
+          /* ignore */
+        }
+      }
+    },
     async publishCapture(envelope) {
       const js = nc.jetstream ? nc.jetstream() : null;
       const payload = sc.encode(JSON.stringify(envelope || {}));

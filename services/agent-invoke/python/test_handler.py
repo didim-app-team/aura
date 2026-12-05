@@ -243,10 +243,14 @@ async def test_signed_bundle_emits_stream_frames(fixtures):
     assert out["ok"] is True
     assert out["output"]["text"] == "ack:hi"
     types = [f.get("type") for f in frames]
-    assert types[0] == "run.started"
-    assert "token" in types
-    assert types[-1] == "run.completed"
-    assert [f.get("text") for f in frames if f.get("type") == "token"] == ["ack:hi"]
+    assert types[0] == "RUN_STARTED"
+    assert "TEXT_MESSAGE_CONTENT" in types or "token" in types
+    assert types[-1] == "RUN_FINISHED"
+    assert [
+        f.get("text") or f.get("delta")
+        for f in frames
+        if f.get("type") in ("token", "TEXT_MESSAGE_CONTENT")
+    ] == ["ack:hi"]
 
 
 @pytest.mark.asyncio
@@ -299,7 +303,12 @@ async def test_signed_bundle_does_not_duplicate_streamed_token(fixtures):
         },
     )
     assert out["ok"] is True
-    assert [f.get("text") for f in frames if f.get("type") == "token"] == ["ack:hi"]
+    assert [
+        f.get("text") or f.get("delta")
+        for f in frames
+        if f.get("type") in ("token", "TEXT_MESSAGE_CONTENT")
+    ] == ["ack:hi"]
+    assert frames[-1].get("type") == "RUN_FINISHED"
 
 
 @pytest.mark.asyncio

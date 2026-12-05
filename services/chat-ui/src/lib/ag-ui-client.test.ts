@@ -1,0 +1,143 @@
+import { describe, expect, it, vi } from 'vitest';
+import {
+  applyAgUiEvent,
+  createAgUiClient,
+  parseAgUiSseChunk,
+} from './ag-ui-client';
+
+describe('ag-ui-client', () => {
+  it('parses AG-UI SSE and merges text', () => {
+    const events = parseAgUiSseChunk(
+      [
+        'data: {"type":"TEXT_MESSAGE_CONTENT","messageId":"m1","delta":"hel"}',
+        '',
+        'data: {"type":"TEXT_MESSAGE_CONTENT","messageId":"m1","delta":"lo"}',
+        '',
+        'data: {"type":"RUN_FINISHED"}',
+        '',
+      ].join('\n'),
+    );
+    expect(events).toHaveLength(3);
+    let content: ReturnType<typeof applyAgUiEvent>['content'] = [];
+    let surfaces = new Map();
+    for (const ev of events) {
+      const out = applyAgUiEvent(content, ev, surfaces, ['Text']);
+      content = out.content;
+      surfaces = out.surfaces;
+    }
+    expect(content[0]).toEqual({ type: 'text', text: 'hello' });
+  });
+
+  it('applies a2ui CUSTOM and tool lifecycle', () => {
+    let content: ReturnType<typeof applyAgUiEvent>['content'] = [];
+    let surfaces = new Map();
+    let out = applyAgUiEvent(
+      content,
+      {
+        type: 'TOOL_CALL_START',
+        toolCallId: 'c1',
+        toolCallName: 'search',
+      },
+      surfaces,
+      ['Text', 'Button'],
+    );
+    content = out.content;
+    out = applyAgUiEvent(
+      content,
+      { type: 'TOOL_CALL_END', toolCallId: 'c1' },
+      surfaces,
+      ['Text', 'Button'],
+    );
+    content = out.content;
+    expect(content[0]).toMatchObject({ type: 'tool-call', status: 'complete' });
+
+    out = applyAgUiEvent(
+      content,
+      {
+        type: 'CUSTOM',
+        name: 'a2ui',
+        value: {
+          createSurface: {
+            surfaceId: 'ui',
+            components: [
+              { id: '1', component: 'Text', text: 'x' },
+              { id: '2', component: 'Nope' },
+            ],
+          },
+        },
+      },
+      surfaces,
+      ['Text', 'Button'],
+    );
+    expect(out.content.some((p) => p.type === 'a2ui')).toBe(true);
+    const a2 = out.content.find((p) => p.type === 'a2ui');
+    if (a2 && a2.type === 'a2ui') {
+      expect(a2.surfaces[0].components).toHaveLength(1);
+      expect(a2.surfaces[0].rejected).toContain('Nope');
+    }
+  });
+
+  it('invokes then streams AG-UI and posts cancel', async () => {
+    const chunks = [
+      'data: {"type":"TEXT_MESSAGE_CONTENT","messageId":"m","delta":"hi"}\n\n',
+      'data: {"type":"RUN_FINISHED"}\n\n',
+    ];
+    let i = 0;
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (i >= chunks.length) {
+          controller.close();
+          return;
+        }
+        controller.enqueue(new TextEncoder().encode(chunks[i]));
+        i += 1;
+      },
+    });
+
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith('/v1/agent/invoke')) {
+        return new Response(
+          JSON.stringify({
+            run_id: 'run-1',
+            protocol: 'ag-ui',
+            control_subject: 'aura.control.run-1',
+          }),
+          { status: 202 },
+        );
+      }
+      if (url.includes('/events')) {
+        return new Response(stream, {
+          status: 200,
+          headers: { 'content-type': 'text/event-stream' },
+        });
+      }
+      if (url.includes('/control')) {
+        const body = JSON.parse(String(init?.body));
+        expect(body.type).toBe('cancel');
+        return new Response(JSON.stringify({ ok: true }), { status: 202 });
+      }
+      return new Response('nope', { status: 404 });
+    }) as unknown as typeof fetch;
+
+    const client = createAgUiClient({
+      gatewayBase: '/agent',
+      headers: { tenantId: 't', principalId: 'p' },
+      fetchImpl,
+    });
+
+    let last = '';
+    for await (const step of client.run({
+      agent: 'demo',
+      version: '1',
+      text: 'hi',
+      sessionId: 's',
+    })) {
+      const text = step.content.find((c) => c.type === 'text');
+      if (text && text.type === 'text') last = text.text;
+    }
+    expect(last).toBe('hi');
+    await client.cancel('run-1');
+    expect(fetchImpl).toHaveBeenCalled();
+  });
+});

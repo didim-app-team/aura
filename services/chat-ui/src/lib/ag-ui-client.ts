@@ -1,0 +1,268 @@
+/**
+ * AG-UI edge client — invoke + SSE (AG-UI events) + POST control uplink.
+ */
+
+import {
+  applyA2uiMessages,
+  extractA2uiMessages,
+  type A2uiCatalog,
+  type RenderedSurface,
+  DEFAULT_A2UI_CATALOG,
+} from './a2ui-renderer';
+
+export type AgUiHeaders = {
+  tenantId: string;
+  principalId: string;
+};
+
+export type AgUiInvokeRequest = {
+  agent: string;
+  version: string;
+  text: string;
+  sessionId: string;
+  stream?: boolean;
+  /** Resume after last seen seq (B+ buffer replay). */
+  afterSeq?: number;
+  messages?: unknown[];
+  tools?: unknown[];
+  context?: unknown[];
+  state?: unknown;
+  forwardedProps?: Record<string, unknown>;
+};
+
+export type AgUiContentPart =
+  | { type: 'text'; text: string }
+  | {
+      type: 'tool-call';
+      toolCallId: string;
+      toolName: string;
+      status: 'running' | 'complete' | 'error';
+      result?: unknown;
+    }
+  | { type: 'hitl'; interruptId: string; payload?: unknown }
+  | { type: 'a2ui'; surfaces: RenderedSurface[] };
+
+export type AgUiClientOptions = {
+  gatewayBase?: string;
+  headers: AgUiHeaders;
+  fetchImpl?: typeof fetch;
+  a2uiCatalog?: A2uiCatalog;
+};
+
+function joinUrl(base: string, path: string): string {
+  const b = base.replace(/\/$/, '');
+  const p = path.startsWith('/') ? path : `/${path}`;
+  return `${b}${p}`;
+}
+
+export function parseAgUiSseChunk(chunk: string): Record<string, unknown>[] {
+  const events: Record<string, unknown>[] = [];
+  for (const block of chunk.split(/\n\n+/)) {
+    const dataLines = block
+      .split('\n')
+      .filter((l) => l.startsWith('data:'))
+      .map((l) => l.slice(5).trimStart());
+    if (!dataLines.length) continue;
+    const raw = dataLines.join('\n');
+    if (!raw || raw === '[DONE]') continue;
+    try {
+      const parsed = JSON.parse(raw) as Record<string, unknown>;
+      if (parsed && typeof parsed === 'object') events.push(parsed);
+    } catch {
+      /* ignore */
+    }
+  }
+  return events;
+}
+
+export function applyAgUiEvent(
+  content: AgUiContentPart[],
+  event: Record<string, unknown>,
+  surfaces: Map<string, RenderedSurface>,
+  catalog: A2uiCatalog,
+): { content: AgUiContentPart[]; surfaces: Map<string, RenderedSurface>; done: boolean } {
+  const t = String(event.type || '');
+  let next = content.slice();
+  let done = false;
+
+  if (t === 'TEXT_MESSAGE_START') {
+    /* stable messageId reserved for future multi-bubble; content arrives via CONTENT */
+  } else if (t === 'TEXT_MESSAGE_CONTENT') {
+    const delta = String(event.delta ?? '');
+    const last = next[next.length - 1];
+    if (last && last.type === 'text') {
+      next[next.length - 1] = { type: 'text', text: last.text + delta };
+    } else {
+      next.push({ type: 'text', text: delta });
+    }
+  } else if (t === 'TEXT_MESSAGE_END') {
+    /* no-op for concat client */
+  } else if (t === 'TOOL_CALL_START') {
+    next.push({
+      type: 'tool-call',
+      toolCallId: String(event.toolCallId || ''),
+      toolName: String(event.toolCallName || 'tool'),
+      status: 'running',
+    });
+  } else if (t === 'TOOL_CALL_ARGS') {
+    /* args streaming — UI may ignore until END */
+  } else if (t === 'TOOL_CALL_END' || t === 'TOOL_CALL_RESULT') {
+    const id = String(event.toolCallId || '');
+    next = next.map((p) => {
+      if (p.type === 'tool-call' && p.toolCallId === id) {
+        return {
+          ...p,
+          status: 'complete' as const,
+          result: t === 'TOOL_CALL_RESULT' ? event.content : p.result,
+        };
+      }
+      return p;
+    });
+  } else if (t === 'CUSTOM' && event.name === 'hitl.request') {
+    const value = (event.value || {}) as Record<string, unknown>;
+    next.push({
+      type: 'hitl',
+      interruptId: String(value.interrupt_id || ''),
+      payload: value.payload,
+    });
+  } else if (t === 'CUSTOM' && event.name === 'a2ui') {
+    const msgs = extractA2uiMessages(event.value);
+    const updated = applyA2uiMessages(msgs, catalog, surfaces);
+    surfaces = updated;
+    const list = [...updated.values()];
+    const idx = next.findIndex((p) => p.type === 'a2ui');
+    const part: AgUiContentPart = { type: 'a2ui', surfaces: list };
+    if (idx >= 0) next[idx] = part;
+    else next.push(part);
+  } else if (t === 'RUN_FINISHED' || t === 'RUN_ERROR') {
+    done = true;
+  }
+
+  return { content: next, surfaces, done };
+}
+
+export function createAgUiClient(opts: AgUiClientOptions) {
+  const base = opts.gatewayBase ?? '/agent';
+  const fetchImpl = opts.fetchImpl ?? fetch;
+  const catalog = opts.a2uiCatalog ?? DEFAULT_A2UI_CATALOG;
+
+  async function postControl(runId: string, body: Record<string, unknown>): Promise<void> {
+    const res = await fetchImpl(joinUrl(base, `/v1/runs/${runId}/control`), {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'X-Aura-Tenant-Id': opts.headers.tenantId,
+        'X-Aura-Principal-Id': opts.headers.principalId,
+      },
+      body: JSON.stringify(body),
+    });
+    if (!res.ok) {
+      throw new Error(`control_failed:${res.status}`);
+    }
+  }
+
+  return {
+    async *run(
+      req: AgUiInvokeRequest,
+      signal?: AbortSignal,
+    ): AsyncGenerator<{ content: AgUiContentPart[]; runId: string; lastSeq: number }> {
+      const invokeRes = await fetchImpl(joinUrl(base, '/v1/agent/invoke'), {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'X-Aura-Tenant-Id': opts.headers.tenantId,
+          'X-Aura-Principal-Id': opts.headers.principalId,
+        },
+        body: JSON.stringify({
+          agent: req.agent,
+          version: req.version,
+          input: { text: req.text },
+          session_id: req.sessionId,
+          stream: req.stream !== false,
+          ...(req.afterSeq != null ? { after_seq: req.afterSeq } : {}),
+          ...(req.messages ? { messages: req.messages } : {}),
+          ...(req.tools ? { tools: req.tools } : {}),
+          ...(req.context ? { context: req.context } : {}),
+          ...(req.state ? { state: req.state } : {}),
+          ...(req.forwardedProps ? { forwardedProps: req.forwardedProps } : {}),
+        }),
+        signal,
+      });
+      if (invokeRes.status !== 202) {
+        throw new Error(`invoke_failed:${invokeRes.status}`);
+      }
+      const inv = (await invokeRes.json()) as { run_id?: string };
+      const runId = inv.run_id;
+      if (!runId) throw new Error('run_id_missing');
+
+      const sseQs =
+        req.afterSeq != null ? `?after_seq=${encodeURIComponent(String(req.afterSeq))}` : '';
+      const sseRes = await fetchImpl(joinUrl(base, `/v1/runs/${runId}/events${sseQs}`), {
+        headers: {
+          accept: 'text/event-stream',
+          'X-Aura-Tenant-Id': opts.headers.tenantId,
+          'X-Aura-Principal-Id': opts.headers.principalId,
+        },
+        signal,
+      });
+      if (!sseRes.ok || !sseRes.body) {
+        throw new Error(`sse_failed:${sseRes.status}`);
+      }
+
+      const reader = sseRes.body.getReader();
+      const decoder = new TextDecoder();
+      let buf = '';
+      let content: AgUiContentPart[] = [];
+      let surfaces = new Map<string, RenderedSurface>();
+      let lastSeq = req.afterSeq ?? 0;
+
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buf += decoder.decode(value, { stream: true });
+          const parts = buf.split(/\n\n/);
+          buf = parts.pop() || '';
+          for (const block of parts) {
+            for (const ev of parseAgUiSseChunk(block + '\n\n')) {
+              const seq = typeof ev.seq === 'number' ? ev.seq : Number(ev.seq);
+              if (Number.isFinite(seq) && seq > lastSeq) lastSeq = seq;
+              const out = applyAgUiEvent(content, ev, surfaces, catalog);
+              content = out.content;
+              surfaces = out.surfaces;
+              yield { content, runId, lastSeq };
+              if (out.done) return;
+            }
+          }
+        }
+      } finally {
+        reader.releaseLock();
+      }
+    },
+
+    cancel(runId: string) {
+      return postControl(runId, { type: 'cancel' });
+    },
+    hitlResume(runId: string, interruptId: string, payload?: unknown) {
+      return postControl(runId, {
+        type: 'hitl.resume',
+        interrupt_id: interruptId,
+        payload,
+      });
+    },
+    toolResult(runId: string, toolCallId: string, result: unknown) {
+      return postControl(runId, {
+        type: 'tool_result',
+        toolCallId,
+        result,
+      });
+    },
+    a2uiAction(runId: string, surfaceId: string, payload?: unknown) {
+      return postControl(runId, {
+        type: 'a2ui.action',
+        surfaceId,
+        payload,
+      });
+    },
+  };
+}

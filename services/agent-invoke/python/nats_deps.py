@@ -13,6 +13,12 @@ def build_stream_subject(run_id: str) -> str:
     return f"aura.stream.{run_id}"
 
 
+def build_control_subject(run_id: str) -> str:
+    from run_control import build_control_subject as _build
+
+    return _build(run_id)
+
+
 async def create_nats_deps(
     *,
     servers: str | None = None,
@@ -52,6 +58,19 @@ async def create_nats_deps(
         if hasattr(nc, "flush"):
             await nc.flush(1)
 
+    async def subscribe_control(run_id: str):
+        """Async iterator of control messages for exact aura.control.<run_id>."""
+        sub = await nc.subscribe(build_control_subject(run_id))
+        try:
+            async for msg in sub.messages:
+                try:
+                    yield json.loads(msg.data.decode("utf-8"))
+                except Exception:
+                    continue
+        finally:
+            if hasattr(sub, "unsubscribe"):
+                await sub.unsubscribe()
+
     async def close() -> None:
         if nc is not None and hasattr(nc, "drain"):
             await nc.drain()
@@ -64,6 +83,7 @@ async def create_nats_deps(
         "recall": recall,
         "mcp_tool": mcp_tool,
         "publish_stream": publish_stream,
+        "subscribe_control": subscribe_control,
         "close": close,
     }
 

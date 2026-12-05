@@ -18,6 +18,9 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 | 2026-11-17 | **임베딩 = 방안 B**: `memory_embeddings` LIST 파티션(`model_key`) + 파티션별 `halfvec(N)` 표현식 HNSW. 부모는 차원 미지정 `halfvec`. `vector` HNSW·단일 `vector(1536)` 고정 테이블 rewrite 경로 비채택 | pgvector: 무차원 컬럼 직접 HNSW 불가; vector HNSW≤2000 / halfvec≤4000; 10년 모델 교체 시 DETACH/DROP |
 | 2026-11-17 | **PG 접근 = Connection Pooler 필수** (PgBouncer 또는 CNPG Pooler, transaction pooling). RLS는 `set_config('app.tenant_id', $1, true)`만. Function→PG 직접 연결·세션 GUC 금지 | FaaS 오토스케일 시 max_connections 고갈·풀 재사용 테넌트 오염 |
 | 2026-11-17 | **UX 스트림 = `aura.stream.<run_id>`** (NATS Core, 유실 허용) + Gateway SSE/WS 브리지. 완료 정본은 `aura.events.agent.invoke.done`. 대화형 기본은 스트림 필수 | 배치 done-only는 수초~수십 초 UX 불가 |
+| 2026-12-05 | **클라이언트 SoR = AG-UI 엣지(양방향)** — 내부 `aura.stream` Aura 프레임 유지·Gateway 번역; 업링크 exact `aura.control.<run_id>`(cancel/HITL/tool_result/a2ui.action); GenUI=A2UI on AG-UI `CUSTOM`. 풀스택 B(`stream`=AG-UI)=후속 | §1 #13 · §3.5 · [`gateway-sse-ws.md`](deploy/docs/gateway-sse-ws.md) · [`chat-ui.md`](deploy/docs/chat-ui.md) |
+| 2026-12-05 | **AG-UI 풀스택 B+** — `aura.stream`=AG-UI+`seq`; agent emit START/CONTENT/END·ARGS·stable IDs; Gateway pass-through·`after_seq` buffer; RunAgentInput normalize; 202+SSE SoR | §1 #13 · §3.5 · §7 · [`gateway-sse-ws.md`](deploy/docs/gateway-sse-ws.md) · [`chat-ui.md`](deploy/docs/chat-ui.md) |
+| 2026-12-05 | **Chat UI UX = CopilotKit 패턴 참고·패키지 비도입** — Runtime/`HttpAgent`/호스티드 필수 금지; HITL 폼·툴 카드·frontend tools·`after_seq` reconnect·state 패널을 자체 `ag-ui-client`+A2UI로 | [`chat-ui.md`](deploy/docs/chat-ui.md) · 아래 Chat UI UX 슬라이스 |
 | 2026-11-17 | **메모리 파티션·TTL**: items=`memory_type` LIST(+ short/episodic 월 RANGE); audit=월 RANGE; short_term **비-HNSW**; 콜드 episodic=Parquet 아카이브 후 DETACH/DROP. Soft delete만으로 bloat 방치 금지 | HNSW RAM/인덱스 비대화·OOM 방지, 10년 운영 |
 | 2026-11-17 | **멀티테넌트 HNSW**: 공유 `model_key` + **pgvector ≥0.8 `hnsw.iterative_scan`** 필수; 앱 post-filter 금지. M1 왜곡 테넌트 픽스처 검증. 실패 시 T1 테넌트 해시 파티션 / T2 whale 분리 | 소형 테넌트 전역 Top-K post-filter → Recall 0 |
 | 2026-11-17 | **그래프 순회 방어**: edges out+**in** partial(`valid_until IS NULL`); max_depth=2, per_hop_limit=50, visited, supernode cap. M1 인덱스·한도 수치 고정, M4 구현 | 슈퍼노드 1–2홉 fan-out 폭발 |
@@ -452,14 +455,70 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 - [x] admin-ui nginx bake — `/chat/` + `/agent/`(SSE `proxy_buffering off`) · `/v1` 카탈로그 읽기
 - [x] 선행 게이트 — Gateway lab E2E **live SSE** PASS (`stream_pump_deferred_to_canary` FAIL)
 - [x] prod 셸 — Settings(localStorage) · active agent 픽커(빈 목록=Send 비활성) · 비보안 HTTP `newId()` 폴백
-- [~] (후속) — Gateway cancel RPC · OIDC · assistant-ui
+- [~] (후속) — OIDC
+- [-] assistant-ui LocalRuntime / CopilotKit 패키지 치환 — **자체 AG-UI 클라이언트 유지**(아래 UX 슬라이스)
+- [-] Gateway cancel RPC 단독 — **AG-UI 업링크 슬라이스로 흡수**(아래)
 
 **성공 기준**
 
 - 브라우저 → Gateway만; Admin Chat 탭 없음; soft-skip SSE로 Chat live 검증 금지.
 - active agent 없으면 전송 불가 · 시크릿/소스 쓰기 UI 없음.
 
-**Non-goals:** OpenAI façade · 별도 `aura/chat-ui` Deployment · Admin Chat 기능 · source activate/retire.
+**Non-goals:** OpenAI façade · 별도 `aura/chat-ui` Deployment · Admin Chat 기능 · source activate/retire · CopilotKit Runtime/`HttpAgent` 직결.
+
+---
+
+## AG-UI 풀스택 (B+) · A2UI
+
+**목표**: `aura.stream` = AG-UI+`seq`. Agent emit(START/CONTENT/END·ARGS·stable IDs). Gateway pass-through + `after_seq` buffer. 업링크=`aura.control.<run_id>`. GenUI=A2UI. **202+SSE SoR**.
+
+**작업**
+
+- [x] 계약 — ARCHITECTURE §1 #13 · §3.5 · §7 · [`gateway-sse-ws.md`](deploy/docs/gateway-sse-ws.md)
+- [x] Node RunControl 패리티 · Gateway WS 양방향 · SSE `after_seq` · RunAgentInput normalize
+- [x] `agent_invoke` AG-UI emit (`ag-ui-emit` / `ag_ui_emit`) · `emit_a2ui` catalog · wait loops
+- [x] Chat UI — updateDataModel/@path · A2UI 렌더 · a2uiAction · AG-UI client
+
+**성공 기준**
+
+- 스트림·클라이언트가 AG-UI(+seq)만 소비; cancel/HITL/A2UI action이 agent까지 도달; catalog 밖 거부.
+- terminal = `RUN_FINISHED`/`RUN_ERROR`(+ 이행기 Aura) · inflight release 정합.
+
+**Non-goals:** UX JetStream화 · 단일 POST 즉시 SSE façade(SoR 아님) · OIDC · CopilotKit 호스티드 필수.
+
+---
+
+## Chat UI UX (CopilotKit 패턴 참고 · 패키지 비도입)
+
+**목표**: CopilotKit의 HITL/툴/프론트툴/reconnect/state UX를 **자체** `ag-ui-client`+A2UI catalog로 이식. Aura **202+SSE/WS SoR**·Fair Queue·principal 인가 유지.
+
+**참고만 (계승·의존 금지):** [copilotkit.ai](https://copilotkit.ai) · `useHumanInTheLoop` · `useFrontendTool`/`useRenderTool` · thread reconnect · `agent.state` · Chat/Sidebar 슬롯.
+
+### P0 — 즉시
+
+- [ ] **HITL 폼** — `hitl.request` → InProgress/Executing UI · 승인·거부·payload 편집 → `hitl.resume` (현재 Resume 칩 확장)
+- [ ] **툴 카드 상태머신** — `TOOL_CALL_ARGS` partial → End/Result · running/complete/error 카드
+- [ ] **Frontend tool registry** — 브라우저 allowlist 도구 · `TOOL_CALL_*` → 로컬 실행 → `tool_result` uplink (+선택 인라인 렌더)
+- [ ] **`after_seq` reconnect** — `lastSeq` 유지 · SSE drop/탭 복귀 시 동일 `run_id` 재구독
+
+### P1 — 중기
+
+- [ ] **STATE_SNAPSHOT 패널** — 공유 state 사이드 뷰 · A2UI `dataModel`과 정합
+- [ ] **`messageId` 버블** — START/CONTENT/END를 메시지 단위로 묶기 (툴/HITL 끼움)
+- [ ] **Suggestions / empty CTA** — agent별 추천 프롬프트 (cfg 또는 sources 메타)
+- [ ] **레이아웃 슬롯** — thread · composer · tool rail · status 분리 (Sidebar/Popup 위젯 복제 아님)
+
+### 검증
+
+- `check-chat-ui.sh` · vitest · (live) `smoke-gateway-agent-invoke.sh` 회귀
+- HITL/frontend tool이 `aura.control`까지 도달 · catalog 밖 A2UI/임의 React GenUI 거부
+
+**성공 기준**
+
+- CopilotKit **패키지·Runtime·호스티드 없이** HITL/툴/reconnect UX가 제품 대화면에 존재.
+- GenUI SoR = A2UI catalog (필요 시 catalog만 확장).
+
+**Non-goals:** CopilotKit npm 치환 · `HttpAgent`→Gateway 직결 · Cloud 호스티드 필수 · 단일 POST 즉시 SSE SoR 승격 · 임의 React GenUI 등록 개방.
 
 ---
 

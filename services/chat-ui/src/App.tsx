@@ -4,9 +4,7 @@ import { Composer } from '@/components/Composer';
 import { MessageThread, type ChatMessage } from '@/components/MessageThread';
 import { SettingsDrawer } from '@/components/SettingsDrawer';
 import { Button } from '@/components/ui/button';
-import {
-  createAuraGatewayAdapter,
-} from '@/lib/aura-gateway-adapter';
+import { createAgUiClient } from '@/lib/ag-ui-client';
 import { newId } from '@/lib/id';
 import { formatChatError } from '@/lib/settings';
 import { listActiveAgents, type AgentSource } from '@/lib/sources';
@@ -31,6 +29,7 @@ export function App() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [abort, setAbort] = useState<AbortController | null>(null);
+  const [activeRunId, setActiveRunId] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
 
   const hasAgent = Boolean(agentName && agentVersion);
@@ -59,9 +58,9 @@ export function App() {
     };
   }, [tenantId, adminBearer]);
 
-  const adapter = useMemo(
+  const client = useMemo(
     () =>
-      createAuraGatewayAdapter({
+      createAgUiClient({
         gatewayBase: '/agent',
         headers: { tenantId, principalId },
       }),
@@ -87,8 +86,9 @@ export function App() {
     setBusy(true);
     const ac = new AbortController();
     setAbort(ac);
+    setActiveRunId(null);
     try {
-      for await (const y of adapter.run(
+      for await (const y of client.run(
         {
           agent: agentName,
           version: agentVersion,
@@ -97,6 +97,7 @@ export function App() {
         },
         ac.signal,
       )) {
+        setActiveRunId(y.runId);
         setMessages((m) =>
           m.map((row) =>
             row.id === asstId ? { ...row, content: y.content } : row,
@@ -104,11 +105,27 @@ export function App() {
         );
       }
     } catch (err) {
-      setError(formatChatError(err));
+      if ((err as Error)?.name !== 'AbortError') {
+        setError(formatChatError(err));
+      }
     } finally {
       setBusy(false);
       setAbort(null);
     }
+  }
+
+  function onA2uiAction(surfaceId: string, payload: unknown) {
+    if (!activeRunId) return;
+    void client.a2uiAction(activeRunId, surfaceId, payload).catch((err) => {
+      setError(formatChatError(err));
+    });
+  }
+
+  function onHitlResume(interruptId: string) {
+    if (!activeRunId) return;
+    void client.hitlResume(activeRunId, interruptId).catch((err) => {
+      setError(formatChatError(err));
+    });
   }
 
   function onAgentChange(value: string) {
@@ -125,13 +142,24 @@ export function App() {
   }
 
   function onNewChat() {
+    if (activeRunId) {
+      void client.cancel(activeRunId).catch(() => undefined);
+    }
     abort?.abort();
     setMessages([]);
     setError(null);
     setInput('');
     setBusy(false);
     setAbort(null);
+    setActiveRunId(null);
     setSessionId(`sess-${newId()}`);
+  }
+
+  function onStop() {
+    if (activeRunId) {
+      void client.cancel(activeRunId).catch(() => undefined);
+    }
+    abort?.abort();
   }
 
   const selectValue = hasAgent ? `${agentName}::${agentVersion}` : NONE_VALUE;
@@ -150,7 +178,7 @@ export function App() {
           <h1 className="font-[family-name:var(--font-display)] text-xl font-semibold tracking-tight text-neutral-900">
             Aura Chat
           </h1>
-          <p className="text-xs text-neutral-500">Gateway invoke + SSE</p>
+          <p className="text-xs text-neutral-500">Gateway invoke + SSE (AG-UI)</p>
         </div>
         <label className="flex items-center gap-2 text-xs text-neutral-500">
           <span className="shrink-0">Agent</span>
@@ -188,6 +216,8 @@ export function App() {
           messages={messages}
           busy={busy}
           emptyHint={emptyHint}
+          onA2uiAction={onA2uiAction}
+          onHitlResume={onHitlResume}
         />
         {error && (
           <p className={cn('px-4 text-sm text-red-600')} role="alert">
@@ -200,7 +230,7 @@ export function App() {
           disabled={!hasAgent}
           onChange={setInput}
           onSend={onSend}
-          onStop={() => abort?.abort()}
+          onStop={onStop}
         />
       </main>
 

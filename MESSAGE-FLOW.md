@@ -14,7 +14,8 @@ Aura **전체 시스템 메시지·호출 흐름** 다이어그램이다.
 |------|------|------|--------|
 | `aura.tasks.*` | JetStream WorkQueue → **Fission MQT** (memory 등) 또는 **task-bridge** (agent/mcp) | 내구 작업 | connector/bridge `min=0` OK |
 | `aura.rpc.*` | NATS **Core** Request-Reply | 동기 홉 | **공용 브리지 ≥2** + sync poolmgr Warm, MQT 금지 |
-| `aura.stream.*` | NATS **Core** pub/sub | UX 토큰/툴 (유실 허용) | Gateway 구독 |
+| `aura.stream.*` | NATS **Core** pub/sub | AG-UI 이벤트+`seq` (유실 허용; Gateway `after_seq` buffer) | Gateway 구독 |
+| `aura.control.*` | NATS **Core** pub/sub | Gateway→agent 업링크 (cancel/HITL/…) | agent exact 구독 |
 | `aura.events.*` | JetStream Limits | 완료·감사 정본 | MQT/`task-bridge` `respTopic`/`errorTopic` |
 | `aura.dlq.*` | JetStream Limits | MaxDeliver 초과 격리 | Term 경로 |
 
@@ -32,18 +33,22 @@ flowchart LR
     EVENTS["AURA_EVENTS<br/>aura.events.*"]
     RPC["Core RR<br/>aura.rpc.*"]
     STREAM["Core pub/sub<br/>aura.stream.*"]
+    CTRL["Core pub/sub<br/>aura.control.*"]
     DLQ["AURA_DLQ<br/>aura.dlq.*"]
   end
 
   GW -->|agent.invoke| TASKS
   AI -->|done/error| EVENTS
   AI -->|token/tool| STREAM
+  GW -->|cancel/HITL| CTRL
+  CTRL --> AI
   CAP -->|capture.done| EVENTS
   MEM -->|consolidated/ttl/archive/gc| EVENTS
   AI <-->|resolve/recall/mcp| RPC
   TASKS -.->|MaxDeliver Term| DLQ
   STREAM --> GW
 ```
+
 
 ---
 
@@ -56,7 +61,7 @@ flowchart TB
   Client((Client))
 
   Client -->|"POST /v1/agent/invoke"| GW[Gateway ≥2]
-  Client <-->|"SSE / WS<br/>aura.stream.run_id"| GW
+  Client <-->|"AG-UI SSE/WS<br/>pass-through + control"| GW
 
   GW -->|"quota OK · runtime stamp → publish"| NATS[(NATS)]
 
@@ -88,7 +93,9 @@ flowchart TB
   BR --> MCP_R
   BR --> RESOLVE
   AI -->|"aura.stream.run_id"| NATS
+  GW -->|"aura.control.run_id"| NATS
   NATS --> GW
+  NATS --> AI
 
   RESOLVE --> CTRL[svc-control HTTP read]
   STORE --> POOLER[CNPG Pooler]
@@ -120,6 +127,7 @@ sequenceDiagram
   participant LLM as LLM Gateway
   participant Ev as AURA_EVENTS
   participant St as aura.stream.run_id
+  participant Ctrl as aura.control.run_id
 
   Client->>GW: POST /v1/agent/invoke
   GW->>KV: tryAcquire tenant
@@ -130,9 +138,10 @@ sequenceDiagram
     GW->>RR0: resolve agent source
     RR0-->>GW: runtime (+ function if custom)
     GW->>JS: aura.tasks.agent.invoke (runtime stamp)
-    GW-->>Client: 202 + run_id
-    Client->>GW: SSE/WS subscribe
-    GW->>St: Core subscribe exact subject
+    GW-->>Client: 202 + run_id + protocol ag-ui
+    Client->>GW: AG-UI WS or SSE
+    GW->>St: Core subscribe exact
+    Note over GW,Client: AG-UI+seq pass-through (legacy Aura translated)
 
     KEDA->>JS: poll consumer lag
     KEDA->>TB: scale 0→N
@@ -143,6 +152,7 @@ sequenceDiagram
 
     AI->>RR: aura.rpc.control.resolve
     RR-->>AI: cfg + secrets_ref
+    AI->>Ctrl: subscribe exact control
     AI->>St: run.started
     AI->>RR: aura.rpc.memory.recall
     RR-->>AI: items[]
@@ -150,6 +160,11 @@ sequenceDiagram
     opt tools list
       AI->>RR: aura.rpc.mcp.tool action=list
       RR-->>AI: tools[]
+    end
+    opt cancel or HITL
+      Client->>GW: AG-UI uplink
+      GW->>Ctrl: cancel / hitl.resume / tool_result
+      Ctrl->>AI: apply
     end
     loop model tool loop
       AI->>LLM: chat/completions via Gateway only

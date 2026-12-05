@@ -1,16 +1,17 @@
 import { useEffect, useRef } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import type { ContentPart } from '@/lib/aura-gateway-adapter';
+import { A2uiSurfaceView } from '@/components/A2uiSurface';
+import type { AgUiContentPart } from '@/lib/ag-ui-client';
 import { cn } from '@/lib/utils';
 
 export type ChatMessage = {
   id: string;
   role: 'user' | 'assistant';
-  content: ContentPart[];
+  content: AgUiContentPart[];
 };
 
-function textOf(parts: ContentPart[]): string {
+function textOf(parts: AgUiContentPart[]): string {
   return parts
     .filter((p) => p.type === 'text')
     .map((p) => (p.type === 'text' ? p.text : ''))
@@ -21,12 +22,16 @@ export type MessageThreadProps = {
   messages: ChatMessage[];
   busy: boolean;
   emptyHint?: string;
+  onA2uiAction?: (surfaceId: string, payload: unknown) => void;
+  onHitlResume?: (interruptId: string) => void;
 };
 
 export function MessageThread({
   messages,
   busy,
   emptyHint = 'Start a conversation with the selected agent.',
+  onA2uiAction,
+  onHitlResume,
 }: MessageThreadProps) {
   const bottomRef = useRef<HTMLDivElement>(null);
 
@@ -47,6 +52,8 @@ export function MessageThread({
       {messages.map((m) => {
         const text = textOf(m.content);
         const tools = m.content.filter((p) => p.type === 'tool-call');
+        const a2uis = m.content.filter((p) => p.type === 'a2ui');
+        const hitls = m.content.filter((p) => p.type === 'hitl');
         return (
           <article
             key={m.id}
@@ -87,6 +94,29 @@ export function MessageThread({
                 >
                   {p.toolName}: {p.status}
                 </div>
+              ) : null,
+            )}
+            {a2uis.map((p, i) =>
+              p.type === 'a2ui'
+                ? p.surfaces.map((s) => (
+                    <A2uiSurfaceView
+                      key={`${m.id}-a2ui-${i}-${s.surfaceId}`}
+                      surface={s}
+                      onAction={onA2uiAction}
+                    />
+                  ))
+                : null,
+            )}
+            {hitls.map((p) =>
+              p.type === 'hitl' ? (
+                <button
+                  key={p.interruptId}
+                  type="button"
+                  className="mt-2 rounded-md border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs text-amber-900"
+                  onClick={() => onHitlResume?.(p.interruptId)}
+                >
+                  Resume HITL ({p.interruptId || 'interrupt'})
+                </button>
               ) : null,
             )}
           </article>

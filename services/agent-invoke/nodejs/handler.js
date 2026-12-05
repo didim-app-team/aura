@@ -12,6 +12,7 @@
 const { createAgentRunTurn } = require('./run-turn-create-agent');
 const { createCheckpointStore } = require('./checkpoints');
 const { resolveAgentRunTurn } = require('./bundle-turn');
+const { RunControl, pumpControl } = require('./run-control');
 
 const SHORT_TERM_ITEM_CAP = 4;
 /** Cluster default when Function CRD has no env (parity with NATS_URL default). */
@@ -107,6 +108,7 @@ function validateInvokeTask(task) {
     return { ok: false, error: 'principal_tenant_id_required' };
   }
   // Identifiers only — reject accidental bundle/config dumps (§1 #11).
+  // AG-UI RunAgentInput fields (messages/tools/context/state/forwardedProps) are allowed.
   if (
     task.bundle ||
     task.bundle_uri ||
@@ -114,7 +116,6 @@ function validateInvokeTask(task) {
     task.config ||
     task.secrets ||
     task.system_prompt ||
-    task.tools ||
     task.sub_agents
   ) {
     return { ok: false, error: 'identifiers_only' };
@@ -245,11 +246,18 @@ async function invokeOnce(task, deps) {
   const stream = task.stream !== false;
   const rawPublishStream = d.publishStream || noopPublish;
   const streamSeen = { token: 0, toolStarted: 0 };
+  const { createAgUiPublisher } = require('./ag-ui-emit');
+  const agUi = createAgUiPublisher(rawPublishStream, {
+    runId: task.run_id,
+    sessionId: task.session_id,
+    agent: task.agent,
+    version: task.version,
+  });
   const publishStream = async (runId, frame) => {
     const t = frame && frame.type;
-    if (t === 'token') streamSeen.token += 1;
-    if (t === 'tool.started') streamSeen.toolStarted += 1;
-    return rawPublishStream(runId, frame);
+    if (t === 'token' || t === 'TEXT_MESSAGE_CONTENT') streamSeen.token += 1;
+    if (t === 'tool.started' || t === 'TOOL_CALL_START') streamSeen.toolStarted += 1;
+    return agUi.publish(runId, frame);
   };
   const resolve = d.resolve;
   const recall = d.recall;
@@ -320,181 +328,232 @@ async function invokeOnce(task, deps) {
   const selectedTurn = await resolveAgentRunTurn(resolved, d, tenantId);
   const turnFn = selectedTurn || runTurn;
 
-  if (stream) {
-    await publishStream(task.run_id, {
-      type: 'run.started',
-      run_id: task.run_id,
-      session_id: task.session_id || null,
-      agent: task.agent,
-      version: task.version,
-    });
+  let runControl = d.runControl || null;
+  let controlAbort = null;
+  let controlPump = null;
+  if (stream && !runControl && typeof d.subscribeControl === 'function') {
+    runControl = new RunControl();
+    controlAbort = new AbortController();
+    const subCtrl = d.subscribeControl;
+    controlPump = pumpControl({
+      runId: task.run_id,
+      subscribe: async function* (_subject) {
+        yield* subCtrl(task.run_id);
+      },
+      control: runControl,
+      signal: controlAbort.signal,
+    }).catch(() => {});
   }
 
-  const recallRes = await recall({
-    tenant_id: tenantId,
-    session_id: task.session_id,
-    query: (task.input && task.input.text) || '',
-    principal: task.principal,
-  });
-  const packed = packRecallItems(recallRes && recallRes.items);
-  const memoryText = packedContextText(packed);
+  const stopControl = async () => {
+    if (controlAbort) controlAbort.abort();
+    if (controlPump) {
+      try {
+        await controlPump;
+      } catch (_) {
+        /* ignore */
+      }
+    }
+  };
 
-  let resumeState = null;
-  if (checkpoints && typeof checkpoints.loadLatest === 'function' && task.resume) {
-    resumeState = await checkpoints.loadLatest(tenantId, task.run_id);
-  }
-
-  // Inject principal + resolve MCP runtime so task-bridge routes nodejs/python correctly.
-  const mcpToolBound =
-    typeof mcpTool === 'function'
-      ? async (req) => {
-          const r = { ...(req || {}) };
-          if (!r.principal) r.principal = task.principal;
-          if (!r.runtime && r.server) {
-            try {
-              const rs = await resolve({
-                tenant_id: tenantId,
-                kind: 'mcp',
-                name: r.server,
-                version: r.version || '1',
-                principal: task.principal,
-              });
-              if (rs && typeof rs.runtime === 'string' && rs.runtime) {
-                r.runtime = rs.runtime;
-              }
-            } catch (_) {
-              /* keep default runtime */
-            }
-          }
-          return mcpTool(r);
-        }
-      : mcpTool;
-
-  let turnOut;
   try {
-    turnOut = await turnFn({
-      run_id: task.run_id,
-      agent: task.agent,
-      version: task.version,
-      session_id: task.session_id,
-      input: task.input || {},
-      principal: task.principal,
-      cfg: (resolved && resolved.cfg) || {},
-      secrets_ref: (resolved && resolved.secrets_ref) || null,
-      source,
-      resolve,
-      depth: 1,
-      agentStack: [],
-      packed,
-      memoryText,
-      stream,
-      publishStream,
-      mcpTool: mcpToolBound,
-      resumeState,
-      llmGatewayBaseUrl: resolveLlmGatewayBaseUrl(d),
-      llmTransport: d.llmTransport,
-      createAgent: d.createAgent,
-      chatModel: d.chatModel,
-    });
-  } catch (turnErr) {
     if (stream) {
       await publishStream(task.run_id, {
-        type: 'error',
-        message: String(turnErr && turnErr.message),
-      });
-    }
-    throw turnErr;
-  }
-
-  if (checkpoints && typeof checkpoints.write === 'function') {
-    const seq =
-      resumeState && resumeState.seq != null ? Number(resumeState.seq) + 1 : 1;
-    await checkpoints.write({
-      tenant_id: tenantId,
-      run_id: task.run_id,
-      session_id: task.session_id || '',
-      principal_id: task.principal.id,
-      seq,
-      parent_id: resumeState && resumeState.id ? resumeState.id : null,
-      kind: 'final',
-      state: {
-        output_text: (turnOut && turnOut.text) || '',
+        type: 'run.started',
+        run_id: task.run_id,
+        session_id: task.session_id || null,
         agent: task.agent,
         version: task.version,
-      },
-      content_ref: null,
-    });
-  }
-
-  // Bundle scaffolds that return toolResult/text without streaming still need SSE frames.
-  // Skip republish when the turn already emitted the same frame types (avoid chat-ui concat).
-  if (stream && turnOut && turnOut.toolResult != null && streamSeen.toolStarted === 0) {
-    const tr = turnOut.toolResult;
-    const toolName =
-      (task.input && task.input.tool && (task.input.tool.name || task.input.tool.tool)) ||
-      (tr && tr.tool) ||
-      'tool';
-    const server =
-      (task.input && task.input.tool && task.input.tool.server) ||
-      (tr && tr.server) ||
-      null;
-    await publishStream(task.run_id, {
-      type: 'tool.started',
-      tool: toolName,
-      server,
-    });
-    await publishStream(task.run_id, {
-      type: 'tool.finished',
-      tool: toolName,
-      server,
-      ok: !(tr && tr.ok === false),
-    });
-  }
-  if (stream && turnOut && turnOut.text && streamSeen.token === 0) {
-    await publishStream(task.run_id, { type: 'token', text: turnOut.text });
-  }
-
-  if (stream) {
-    await publishStream(task.run_id, { type: 'run.completed' });
-  }
-
-  const capturePublish = d.publishCapture;
-  if (typeof capturePublish === 'function') {
-    const text =
-      (task.input && typeof task.input.text === 'string' && task.input.text) ||
-      (turnOut && turnOut.text) ||
-      '';
-    if (text) {
-      await capturePublish({
-        id: `capture:${task.run_id}`,
-        type: 'memory.capture',
-        tenant_id: tenantId,
-        payload: {
-          session_id: task.session_id || null,
-          text,
-          messages: (task.input && task.input.messages) || undefined,
-        },
       });
     }
-  }
 
-  return {
-    id: task.run_id,
-    type: 'agent.invoke.done',
-    tenant_id: tenantId,
-    occurred_at: new Date().toISOString(),
-    payload: {
-      run_id: task.run_id,
-      session_id: task.session_id || null,
-      agent: task.agent,
-      version: task.version,
-      stream,
-      output: {
-        text: (turnOut && turnOut.text) || '',
+    if (runControl && runControl.cancelled) {
+      if (stream) {
+        await publishStream(task.run_id, {
+          type: 'error',
+          message: 'cancelled',
+          code: 'cancelled',
+        });
+      }
+      const err = new Error('cancelled');
+      err.code = 'cancelled';
+      err.status = 499;
+      throw err;
+    }
+
+    const recallRes = await recall({
+      tenant_id: tenantId,
+      session_id: task.session_id,
+      query: (task.input && task.input.text) || '',
+      principal: task.principal,
+    });
+    const packed = packRecallItems(recallRes && recallRes.items);
+    const memoryText = packedContextText(packed);
+
+    let resumeState = null;
+    if (checkpoints && typeof checkpoints.loadLatest === 'function' && task.resume) {
+      resumeState = await checkpoints.loadLatest(tenantId, task.run_id);
+    }
+
+    // Inject principal + resolve MCP runtime so task-bridge routes nodejs/python correctly.
+    const mcpToolBound =
+      typeof mcpTool === 'function'
+        ? async (req) => {
+            if (runControl) runControl.raiseIfCancelled();
+            const r = { ...(req || {}) };
+            if (!r.principal) r.principal = task.principal;
+            if (!r.runtime && r.server) {
+              try {
+                const rs = await resolve({
+                  tenant_id: tenantId,
+                  kind: 'mcp',
+                  name: r.server,
+                  version: r.version || '1',
+                  principal: task.principal,
+                });
+                if (rs && typeof rs.runtime === 'string' && rs.runtime) {
+                  r.runtime = rs.runtime;
+                }
+              } catch (_) {
+                /* keep default runtime */
+              }
+            }
+            return mcpTool(r);
+          }
+        : mcpTool;
+
+    let turnOut;
+    try {
+      if (runControl) runControl.raiseIfCancelled();
+      turnOut = await turnFn({
+        run_id: task.run_id,
+        agent: task.agent,
+        version: task.version,
+        session_id: task.session_id,
+        input: task.input || {},
+        principal: task.principal,
+        cfg: (resolved && resolved.cfg) || {},
+        secrets_ref: (resolved && resolved.secrets_ref) || null,
+        source,
+        resolve,
+        depth: 1,
+        agentStack: [],
+        packed,
+        memoryText,
+        stream,
+        publishStream,
+        mcpTool: mcpToolBound,
+        resumeState,
+        llmGatewayBaseUrl: resolveLlmGatewayBaseUrl(d),
+        llmTransport: d.llmTransport,
+        createAgent: d.createAgent,
+        chatModel: d.chatModel,
+        runControl,
+      });
+      if (runControl) runControl.raiseIfCancelled();
+    } catch (turnErr) {
+      if (stream) {
+        await publishStream(task.run_id, {
+          type: 'error',
+          message: String(turnErr && turnErr.message),
+          code: turnErr && turnErr.code,
+        });
+      }
+      throw turnErr;
+    }
+
+    if (checkpoints && typeof checkpoints.write === 'function') {
+      const seq =
+        resumeState && resumeState.seq != null ? Number(resumeState.seq) + 1 : 1;
+      await checkpoints.write({
+        tenant_id: tenantId,
+        run_id: task.run_id,
+        session_id: task.session_id || '',
+        principal_id: task.principal.id,
+        seq,
+        parent_id: resumeState && resumeState.id ? resumeState.id : null,
+        kind: 'final',
+        state: {
+          output_text: (turnOut && turnOut.text) || '',
+          agent: task.agent,
+          version: task.version,
+        },
+        content_ref: null,
+      });
+    }
+
+    // Bundle scaffolds that return toolResult/text without streaming still need SSE frames.
+    // Skip republish when the turn already emitted the same frame types (avoid chat-ui concat).
+    if (stream && turnOut && turnOut.toolResult != null && streamSeen.toolStarted === 0) {
+      const tr = turnOut.toolResult;
+      const toolName =
+        (task.input && task.input.tool && (task.input.tool.name || task.input.tool.tool)) ||
+        (tr && tr.tool) ||
+        'tool';
+      const server =
+        (task.input && task.input.tool && task.input.tool.server) ||
+        (tr && tr.server) ||
+        null;
+      await publishStream(task.run_id, {
+        type: 'tool.started',
+        tool: toolName,
+        server,
+      });
+      await publishStream(task.run_id, {
+        type: 'tool.finished',
+        tool: toolName,
+        server,
+        ok: !(tr && tr.ok === false),
+      });
+    }
+    if (stream && turnOut && turnOut.text && streamSeen.token === 0) {
+      await publishStream(task.run_id, { type: 'token', text: turnOut.text });
+    }
+
+    if (stream) {
+      await publishStream(task.run_id, { type: 'run.completed' });
+    }
+
+    const capturePublish = d.publishCapture;
+    if (typeof capturePublish === 'function') {
+      const text =
+        (task.input && typeof task.input.text === 'string' && task.input.text) ||
+        (turnOut && turnOut.text) ||
+        '';
+      if (text) {
+        await capturePublish({
+          id: `capture:${task.run_id}`,
+          type: 'memory.capture',
+          tenant_id: tenantId,
+          payload: {
+            session_id: task.session_id || null,
+            text,
+            messages: (task.input && task.input.messages) || undefined,
+          },
+        });
+      }
+    }
+
+    return {
+      id: task.run_id,
+      type: 'agent.invoke.done',
+      tenant_id: tenantId,
+      occurred_at: new Date().toISOString(),
+      payload: {
+        run_id: task.run_id,
+        session_id: task.session_id || null,
+        agent: task.agent,
+        version: task.version,
+        stream,
+        output: {
+          text: (turnOut && turnOut.text) || '',
+        },
       },
-    },
-    content_ref: null,
-  };
+      content_ref: null,
+    };
+  } finally {
+    await stopControl();
+  }
 }
 
 module.exports = async function (context) {
@@ -560,6 +619,9 @@ module.exports = async function (context) {
         if (!deps.mcpTool) deps.mcpTool = (...args) => n.mcpTool(...args);
         if (!deps.publishStream) {
           deps.publishStream = (...args) => n.publishStream(...args);
+        }
+        if (!deps.subscribeControl && typeof n.subscribeControl === 'function') {
+          deps.subscribeControl = (...args) => n.subscribeControl(...args);
         }
         if (!deps.publishCapture) {
           deps.publishCapture = (...args) => n.publishCapture(...args);

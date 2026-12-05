@@ -376,6 +376,42 @@ async function createAgentRunTurn(ctx, opts) {
     return rawPublish(id, withAgent(frame, agentName));
   };
   const allowlist = ctx.cfg && Array.isArray(ctx.cfg.tools) ? ctx.cfg.tools : undefined;
+  const { emitA2uiAndWait, DEFAULT_A2UI_CATALOG } = require('./a2ui');
+  const a2uiEnabled = !(ctx.cfg && ctx.cfg.a2ui === false);
+  const toolFn = await tryLoadTool();
+  const a2uiTools =
+    a2uiEnabled && typeof toolFn === 'function'
+      ? [
+          toolFn(
+            async (input) => {
+              const messages = (input && input.messages) || [];
+              const out = await emitA2uiAndWait(
+                { ...ctx, publishStream: publish, runControl: ctx.runControl },
+                messages,
+                {
+                  wait: !!(input && input.wait_for_action),
+                  surfaceId: input && input.surface_id,
+                  timeoutMs: (input && input.timeout_ms) || 120000,
+                  catalog: DEFAULT_A2UI_CATALOG,
+                },
+              );
+              return JSON.stringify(out);
+            },
+            {
+              name: 'emit_a2ui',
+              description:
+                'Emit A2UI surfaces (createSurface/updateComponents/…) to the client. Set wait_for_action to pause for a2ui.action.',
+              schema: z.object({
+                messages: z.array(z.record(z.any())),
+                wait_for_action: z.boolean().optional(),
+                surface_id: z.string().optional(),
+                timeout_ms: z.number().optional(),
+              }),
+            },
+          ),
+        ]
+      : [];
+
   const tools = (
     await wrapMcpTools(
       ctx.mcpTool,
@@ -385,7 +421,9 @@ async function createAgentRunTurn(ctx, opts) {
       stream,
       allowlist,
     )
-  ).concat(subAgentTools(ctx, stack, depth, publish, o));
+  )
+    .concat(subAgentTools(ctx, stack, depth, publish, o))
+    .concat(a2uiTools);
 
   let chatModel = o.chatModel || ctx.chatModel;
   if (!chatModel && ctx.llmGatewayBaseUrl) {

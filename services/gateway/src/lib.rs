@@ -1,7 +1,9 @@
-//! Aura Gateway core (ARCHITECTURE §1 #13·#16 · §2.2) — wire parity with gateway.js.
+//! Aura Gateway core (ARCHITECTURE §1 #13·#16 · §2.2) — AG-UI B+ + Fair Queue.
 
+mod ag_ui;
 mod rate_limit;
 
+pub use ag_ui::*;
 pub use rate_limit::*;
 
 use serde_json::{json, Value};
@@ -11,11 +13,30 @@ use uuid::Uuid;
 
 pub const TASK_AGENT_INVOKE: &str = "aura.tasks.agent.invoke";
 pub const STREAM_PREFIX: &str = "aura.stream.";
+pub const CONTROL_PREFIX: &str = "aura.control.";
+pub const CLIENT_PROTOCOL: &str = "ag-ui";
 pub const STREAM_FRAME_TYPES: &[&str] = &[
+    // B+ AG-UI
+    "RUN_STARTED",
+    "RUN_FINISHED",
+    "RUN_ERROR",
+    "TEXT_MESSAGE_START",
+    "TEXT_MESSAGE_CONTENT",
+    "TEXT_MESSAGE_END",
+    "TOOL_CALL_START",
+    "TOOL_CALL_ARGS",
+    "TOOL_CALL_END",
+    "TOOL_CALL_RESULT",
+    "STATE_SNAPSHOT",
+    "CUSTOM",
+    // legacy Aura (이행기)
     "run.started",
     "token",
     "tool.started",
     "tool.finished",
+    "hitl.request",
+    "a2ui",
+    "state.snapshot",
     "error",
     "run.completed",
 ];
@@ -40,14 +61,24 @@ pub fn is_uuid_v7(id: &str) -> bool {
     }
 }
 
-pub fn build_stream_subject(run_id: &str) -> Result<String, GatewayError> {
+fn validate_run_id_token(run_id: &str) -> Result<(), GatewayError> {
     if run_id.is_empty() {
         return Err(GatewayError::bad("run_id_required", 400));
     }
     if run_id.contains('*') || run_id.contains('>') || run_id.contains('.') {
         return Err(GatewayError::bad("run_id_invalid", 400));
     }
+    Ok(())
+}
+
+pub fn build_stream_subject(run_id: &str) -> Result<String, GatewayError> {
+    validate_run_id_token(run_id)?;
     Ok(format!("{STREAM_PREFIX}{run_id}"))
+}
+
+pub fn build_control_subject(run_id: &str) -> Result<String, GatewayError> {
+    validate_run_id_token(run_id)?;
+    Ok(format!("{CONTROL_PREFIX}{run_id}"))
 }
 
 pub fn assert_exact_stream_subject(subject: &str, run_id: &str) -> Result<String, GatewayError> {
@@ -57,6 +88,17 @@ pub fn assert_exact_stream_subject(subject: &str, run_id: &str) -> Result<String
     let expected = build_stream_subject(run_id)?;
     if subject != expected {
         return Err(GatewayError::bad("stream_subject_mismatch", 400));
+    }
+    Ok(expected)
+}
+
+pub fn assert_exact_control_subject(subject: &str, run_id: &str) -> Result<String, GatewayError> {
+    if subject.contains('*') || subject.contains('>') {
+        return Err(GatewayError::bad("control_wildcard_forbidden", 400));
+    }
+    let expected = build_control_subject(run_id)?;
+    if subject != expected {
+        return Err(GatewayError::bad("control_subject_mismatch", 400));
     }
     Ok(expected)
 }
@@ -151,6 +193,8 @@ pub struct SubmitResult {
     pub run_id: String,
     pub stream: bool,
     pub stream_subject: String,
+    pub control_subject: String,
+    pub protocol: &'static str,
     pub agent: String,
     pub version: String,
 }
@@ -239,6 +283,7 @@ pub async fn submit_agent_invoke_with_runtime(
     publish_task: impl FnOnce(String, Value) -> Result<(), String>,
 ) -> Result<SubmitResult, GatewayError> {
     validate_principal(Some(principal))?;
+    let body = normalize_run_agent_input(body);
     let agent = body
         .get("agent")
         .and_then(|v| v.as_str())
@@ -296,6 +341,11 @@ pub async fn submit_agent_invoke_with_runtime(
         "runtime": runtime,
         "principal": { "id": principal.id, "tenant_id": principal.tenant_id },
     });
+    for key in ["messages", "tools", "context", "state", "forwardedProps", "after_seq"] {
+        if let Some(v) = body.get(key) {
+            task[key] = v.clone();
+        }
+    }
     if let Some(fn_name) = function {
         task["function"] = json!(fn_name);
     }
@@ -309,6 +359,8 @@ pub async fn submit_agent_invoke_with_runtime(
         run_id: run_id.clone(),
         stream,
         stream_subject: build_stream_subject(&run_id)?,
+        control_subject: build_control_subject(&run_id)?,
+        protocol: CLIENT_PROTOCOL,
         agent: agent.to_string(),
         version: version.to_string(),
     })
@@ -349,6 +401,8 @@ pub async fn handle_submit_http_with_runtime(
                 "run_id": out.run_id,
                 "stream": out.stream,
                 "stream_subject": out.stream_subject,
+                "control_subject": out.control_subject,
+                "protocol": out.protocol,
                 "agent": out.agent,
                 "version": out.version,
             }),
@@ -436,6 +490,52 @@ pub fn format_sse_frame(frame: &Value) -> String {
     format!("data: {payload}\n\n")
 }
 
+/// Stream frame(s) → AG-UI SSE `data:` lines (B+ passthrough · legacy translate).
+pub fn format_sse_ag_ui_from_aura(frame: &Value) -> Vec<String> {
+    normalize_stream_to_ag_ui(frame)
+        .iter()
+        .map(format_sse_frame)
+        .collect()
+}
+
+/// Authorize + normalize control uplink for `aura.control.<run_id>`.
+pub fn prepare_control_uplink(
+    run_id: &str,
+    principal: &Principal,
+    registry: &RunRegistry,
+    body: &Value,
+) -> Result<(String, Value), GatewayError> {
+    registry.authorize(run_id, principal)?;
+    let subject = assert_exact_control_subject(&build_control_subject(run_id)?, run_id)?;
+    let payload = normalize_control_uplink(body).map_err(|e| GatewayError::bad(e, 400))?;
+    Ok((subject, payload))
+}
+
+pub async fn handle_control_http(
+    run_id: &str,
+    principal: &Principal,
+    registry: &RunRegistry,
+    body: &Value,
+    publish_control: impl FnOnce(String, Value) -> Result<(), String>,
+    rate_limiter: Option<&TenantRateLimiter>,
+) -> (u16, Value) {
+    match prepare_control_uplink(run_id, principal, registry, body) {
+        Ok((subject, payload)) => {
+            let is_cancel = payload.get("type").and_then(|v| v.as_str()) == Some("cancel");
+            if let Err(e) = publish_control(subject.clone(), payload.clone()) {
+                return (500, json!({ "error": e }));
+            }
+            if is_cancel {
+                if let (Some(rl), Some(tid)) = (rate_limiter, registry.tenant_of(run_id)) {
+                    rl.release(&tid, run_id).await;
+                }
+            }
+            (202, json!({ "ok": true, "subject": subject, "control": payload }))
+        }
+        Err(e) => (e.status, json!({ "error": e.message })),
+    }
+}
+
 #[derive(Debug)]
 pub struct SseHttpResult {
     pub status: u16,
@@ -455,7 +555,10 @@ pub async fn handle_sse_http(
         Ok((_bridge, frames)) => SseHttpResult {
             status: 200,
             content_type: "text/event-stream",
-            frames: frames.iter().map(format_sse_frame).collect(),
+            frames: frames
+                .iter()
+                .flat_map(format_sse_ag_ui_from_aura)
+                .collect(),
             body: None,
         },
         Err(e) => SseHttpResult {

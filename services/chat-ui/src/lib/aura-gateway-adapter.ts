@@ -1,6 +1,6 @@
 /**
  * Aura Gateway adapter — assistant-ui ChatModelAdapter-compatible shape.
- * POST /v1/agent/invoke → SSE /v1/runs/:run_id/events → content parts.
+ * POST /v1/agent/invoke → SSE (AG-UI events; legacy Aura frames still accepted).
  */
 
 export type AuraGatewayHeaders = {
@@ -74,41 +74,87 @@ export function parseSseChunk(chunk: string): StreamFrame[] {
   return frames;
 }
 
+type AnyFrame = StreamFrame & {
+  delta?: string;
+  toolCallId?: string;
+  toolCallName?: string;
+  message?: string;
+};
+
 export function applyFrame(
   content: ContentPart[],
   frame: StreamFrame,
   toolSeq: { n: number },
 ): ContentPart[] {
   const next = content.slice();
-  const t = frame.type;
-  if (t === 'token' && typeof frame.text === 'string') {
+  const f = frame as AnyFrame;
+  const t = f.type;
+  // AG-UI (Gateway edge translation)
+  if (t === 'TEXT_MESSAGE_CONTENT' && typeof f.delta === 'string') {
     const last = next[next.length - 1];
     if (last && last.type === 'text') {
-      next[next.length - 1] = { type: 'text', text: last.text + frame.text };
+      next[next.length - 1] = { type: 'text', text: last.text + f.delta };
     } else {
-      next.push({ type: 'text', text: frame.text });
+      next.push({ type: 'text', text: f.delta });
     }
     return next;
   }
-  if (t === 'tool.started' && typeof frame.tool === 'string') {
-    toolSeq.n += 1;
+  if (t === 'TOOL_CALL_START' && typeof f.toolCallName === 'string') {
     next.push({
       type: 'tool-call',
-      toolCallId: `tool-${toolSeq.n}`,
-      toolName: frame.tool,
-      args: frame.server ? { server: frame.server } : undefined,
+      toolCallId: String(f.toolCallId || `tool-${++toolSeq.n}`),
+      toolName: f.toolCallName,
       status: 'running',
     });
     return next;
   }
-  if (t === 'tool.finished' && typeof frame.tool === 'string') {
+  if (t === 'TOOL_CALL_END' || t === 'TOOL_CALL_RESULT') {
+    const id = String(f.toolCallId || '');
     for (let i = next.length - 1; i >= 0; i -= 1) {
       const p = next[i];
-      if (p.type === 'tool-call' && p.toolName === frame.tool && p.status === 'running') {
+      if (p.type === 'tool-call' && (p.toolCallId === id || (!id && p.status === 'running'))) {
+        next[i] = { ...p, status: 'complete' };
+        break;
+      }
+    }
+    return next;
+  }
+  if (t === 'RUN_ERROR') {
+    next.push({ type: 'text', text: `\n[error] ${f.message || 'run_error'}` });
+    return next;
+  }
+  if (t === 'RUN_FINISHED' || t === 'RUN_STARTED') {
+    return next;
+  }
+  // Legacy Aura frames
+  if (t === 'token' && typeof f.text === 'string') {
+    const last = next[next.length - 1];
+    if (last && last.type === 'text') {
+      next[next.length - 1] = { type: 'text', text: last.text + f.text };
+    } else {
+      next.push({ type: 'text', text: f.text });
+    }
+    return next;
+  }
+  if (t === 'tool.started' && typeof f.tool === 'string') {
+    toolSeq.n += 1;
+    next.push({
+      type: 'tool-call',
+      toolCallId: `tool-${toolSeq.n}`,
+      toolName: f.tool,
+      args: f.server ? { server: f.server } : undefined,
+      status: 'running',
+    });
+    return next;
+  }
+  if (t === 'tool.finished' && typeof f.tool === 'string') {
+    for (let i = next.length - 1; i >= 0; i -= 1) {
+      const p = next[i];
+      if (p.type === 'tool-call' && p.toolName === f.tool && p.status === 'running') {
         next[i] = {
           ...p,
-          status: frame.ok === false ? 'error' : 'complete',
-          result: { ok: frame.ok !== false, server: frame.server },
+          status: f.ok === false ? 'error' : 'complete',
+          result: { ok: f.ok !== false, server: f.server },
         };
         break;
       }
@@ -116,7 +162,7 @@ export function applyFrame(
     return next;
   }
   if (t === 'error') {
-    const msg = frame.message || frame.error || 'run_error';
+    const msg = f.message || f.error || 'run_error';
     next.push({ type: 'text', text: `\n[error] ${msg}` });
   }
   return next;
@@ -183,6 +229,32 @@ export function createAuraGatewayAdapter(opts: AuraGatewayAdapterOptions) {
       throw new Error(`sse_open_failed:${eventsRes.status}`);
     }
 
+    const postCancel = async () => {
+      try {
+        await fetchImpl(joinUrl(gatewayBase, `/v1/runs/${encodeURIComponent(runId)}/control`), {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            'x-aura-tenant-id': opts.headers.tenantId,
+            'x-aura-principal-id': opts.headers.principalId,
+          },
+          body: JSON.stringify({ type: 'cancel' }),
+        });
+      } catch {
+        /* best-effort */
+      }
+    };
+
+    if (signal) {
+      if (signal.aborted) {
+        await postCancel();
+        return;
+      }
+      signal.addEventListener('abort', () => {
+        void postCancel();
+      });
+    }
+
     const reader = eventsRes.body.getReader();
     const decoder = new TextDecoder();
     let buffer = '';
@@ -200,7 +272,12 @@ export function createAuraGatewayAdapter(opts: AuraGatewayAdapterOptions) {
         for (const frame of frames) {
           content = applyFrame(content, frame, toolSeq);
           yield { content: content.map((c) => ({ ...c })) };
-          if (frame.type === 'run.completed' || frame.type === 'error') {
+          if (
+            frame.type === 'run.completed' ||
+            frame.type === 'error' ||
+            frame.type === 'RUN_FINISHED' ||
+            frame.type === 'RUN_ERROR'
+          ) {
             return;
           }
         }

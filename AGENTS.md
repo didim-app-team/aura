@@ -48,12 +48,12 @@ This file provides guidance to AI coding assistants (Claude Code, Codex, Gemini,
 | `deploy/k8s/mcp-invoke/` | `mcp_invoke` Node async Function (`aura-mcp-invoke` · task-bridge; **PG 금지**) | `deploy/k8s/mcp-invoke/` |
 | `deploy/k8s/mcp-invoke-rpc/` | `mcp_invoke` Node RPC Function (`aura-mcp-invoke-rpc`, **poolmgr sync**, NATS는 공용 브리지) | `deploy/k8s/mcp-invoke-rpc/` |
 | `deploy/k8s/control-resolve/` | `aura-control-resolve` **Deployment+Service** (lab replicas=1 · rpc-bridge→Service HTTP · ns `aura`) | `deploy/k8s/control-resolve/` |
-| `deploy/k8s/gateway/` | Gateway Deployment+Service (이미지 `aura/gateway` · **ns `aura`**, `replicas≥2`, **MQT 없음**, **PG 없음**; SSE/WS 브리지) | `deploy/k8s/gateway/` |
+| `deploy/k8s/gateway/` | Gateway Deployment+Service (이미지 `aura/gateway` · **ns `aura`**, `replicas≥2`, **MQT 없음**, **PG 없음**; **AG-UI** SSE/WS + `aura.control` 업링크) | `deploy/k8s/gateway/` |
 | `services/memory/` | `svc-memory` DESIGN + Rust capture/recall/batch (`src/` · `Dockerfile.{capture,recall,batch}`) | `services/memory/` |
 | `services/control/` | `svc-control` **Rust** (`aura-control-admin` · `aura-control-resolve`) | `services/control/` |
 | `services/admin-ui/` | 플랫폼 ops Admin UI (React+TS+Tailwind · Tenant picker · sources · bundles · overlays · audit) | `services/admin-ui/` |
-| `services/chat-ui/` | 대화형 Chat SPA (Gateway invoke+SSE · agent picker · `base=/chat/` · admin-ui nginx bake) | `services/chat-ui/` |
-| `deploy/docs/chat-ui.md` | Chat UI 계약 · nginx path · live SSE 게이트 · prod 셸 | `deploy/docs/` |
+| `services/chat-ui/` | 대화형 Chat SPA (Gateway **AG-UI**+A2UI · agent picker · `base=/chat/` · admin-ui nginx bake) | `services/chat-ui/` |
+| `deploy/docs/chat-ui.md` | Chat UI 계약 · AG-UI wire · A2UI catalog · nginx path · live 게이트 | `deploy/docs/` |
 | `deploy/k8s/control-admin/` | `aura-control-admin` Deployment+Service (관리 HTTP · 이미지 `aura/control-admin` · Pooler · replicas≥2 · **ns `aura`**) | `deploy/k8s/control-admin/` |
 | `deploy/k8s/admin-ui/` | Admin UI 이미지 `aura/admin-ui` (nginx · `/` ops · `/chat/` Chat · `/v1`→control-admin · `/agent/`→gateway · replicas≥2 · **ns `aura`**) | `deploy/k8s/admin-ui/` |
 | `services/agent-invoke/` | `agent_invoke` DESIGN + `nodejs/` · `python/` · testdata · checkpoints · archive | `services/agent-invoke/` |
@@ -69,7 +69,7 @@ This file provides guidance to AI coding assistants (Claude Code, Codex, Gemini,
 | `deploy/docs/object-store-rustfs-migration.md` | Garage 제거 · RustFS 단독 이관 요건 (서비스 Rust 전환과 별개) | `deploy/docs/` |
 | `deploy/docs/service-rust-phase0.md` | 플랫폼 서비스 Rust **Phase 0** 기반 게이트 (workspace·CI·distroless·envelope/mTLS 패리티) | `deploy/docs/` |
 | `deploy/docs/service-rust-strangler-lab.md` | Rust Strangler **lab canary** 체크리스트 (shadow→canary→cutover→deprecate·롤백) | `deploy/docs/` |
-| `services/gateway/` | Gateway 내부 DESIGN + `run_id`/SSE/WS/principal (`aura-gateway` Rust) | `services/gateway/` |
+| `services/gateway/` | Gateway 내부 DESIGN + `run_id`/AG-UI B+ pass-through/`aura.control`/principal (`aura-gateway` Rust) | `services/gateway/` |
 | `deploy/scripts/` | `install-runtime.sh` · `ensure-streams.sh` · `ensure-task-bridge-consumers.sh` · `apply-product.sh` · **`init-control-meta.sh`(랩 wipe)** · `check-*.sh` · `smoke-*.sh` (… · **svc-control resolve** · **admin-ui** · **`register-scaffold-bundles`** · **`smoke-gateway-agent-invoke`** 포함) | `deploy/scripts/` |
 
 규칙:
@@ -113,8 +113,8 @@ M4 진행: consolidate **실 PG 승격** · **graph write** · TTL/archive/objec
 M5 진행: **LLM Gateway Fallback + 과금** · **M5.1 `aura-auto` 라우터** · **고위험 RuntimeClass/노드풀** · **DLQ Replay** · **정기 PITR 캘린더** (NATS Account=잔여).  
 M6 진행: **관리 UI ops-only MVP** · 관리 HTTP · checksum activate · `control_audit` · resolve Pooler SELECT.  
 M6.1 진행: **Admin UI React** · Audit · PG SoR · Phase2 quota 조회·리셋(live NATS RR=후속).  
-**Chat UI:** [`deploy/docs/chat-ui.md`](deploy/docs/chat-ui.md) · `check-chat-ui.sh` · `services/chat-ui` · admin-ui nginx `/chat/`+`/agent/` bake · **live SSE 게이트 PASS** · prod 셸(Settings·active-only picker).  
+**Chat UI:** [`deploy/docs/chat-ui.md`](deploy/docs/chat-ui.md) · `check-chat-ui.sh` · `services/chat-ui` · admin-ui nginx `/chat/`+`/agent/` bake · **live SSE 게이트 PASS** · prod 셸 · **AG-UI B+(seq/`after_seq`)+A2UI**.  
 **GHCR 이미지:** [`deploy/docs/ghcr-images.md`](deploy/docs/ghcr-images.md) · `check-ghcr-images.sh` · `images.yml` (gateway/llm/bridges/admin/control-resolve/memory-{capture,recall,batch}/compliance-erase · `latest`+`sha-<short>` · keep 3 · 랩 `:local` 유지).  
-다음: async 콜드 p95 · M5 잔여(NATS Account·Opik 후보 · **LLM response cache·하드 $ budget**) · M6 live `aura.rpc.gateway.quota` RR · k8s GHCR 컷오버(`:local`→GHCR) · 잔여 Fission=`agent`+`MCP` Function live canary **실행** · Gateway cancel RPC([`ROADMAP.md`](ROADMAP.md)).
+다음: async 콜드 p95 · M5 잔여(NATS Account·Opik · **LLM response cache·하드 $ budget**) · M6 live `aura.rpc.gateway.quota` RR · k8s GHCR 컷오버 · agent/MCP Function live canary([`ROADMAP.md`](ROADMAP.md)).
 
-요약 계약: NATS 삼원화+DLQ; Fair Queue; LLM Gateway; 샌드박스/mTLS; PG Pooler+HA; GDPR erase; Warm sync SLA; `svc-memory`; 수명 파티션; iterative_scan; edges 가드. NATS Account는 출시 후.
+요약 계약: NATS 삼원화+DLQ+control 업링크; Fair Queue; **AG-UI 풀스택 SoR(`aura.stream`+seq)**; LLM Gateway; 샌드박스/mTLS; PG Pooler+HA; GDPR erase; Warm sync SLA; `svc-memory`; 수명 파티션; iterative_scan; edges 가드. NATS Account는 출시 후.

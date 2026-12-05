@@ -1,13 +1,14 @@
-# Chat UI (대화형 SPA · Gateway 네이티브)
+# Chat UI (대화형 SPA · Gateway AG-UI)
 
 계약: [ARCHITECTURE.md](../../ARCHITECTURE.md) §1 #1 · #11 · #13 · §2 · §3.5 · §7.  
 와이어: [`gateway-sse-ws.md`](gateway-sse-ws.md) · [`agent-invoke-mqt.md`](agent-invoke-mqt.md).  
 내부: [`../../services/chat-ui/DESIGN.md`](../../services/chat-ui/DESIGN.md).  
 Admin ops: [`admin-ui.md`](admin-ui.md) (Chat **기능/탭 비범위**).  
-선행: [`gateway-agent-invoke-e2e.md`](gateway-agent-invoke-e2e.md) — live SSE pump PASS.
+선행: [`gateway-agent-invoke-e2e.md`](gateway-agent-invoke-e2e.md) — live pump PASS.
 
-**이 문서 범위:** 테넌트 대화형 Chat SPA · Gateway `invoke`+SSE · agent/version 선택 · admin-ui nginx path 합류 · prod 셸(Settings+localStorage).  
-**Non-goals:** OpenAI `chat/completions` in façade · Admin UI Chat 탭 · 별도 `aura/chat-ui` Deployment · OIDC · Gateway cancel RPC · `aura-llm-gateway` 변경 · source 쓰기(activate/retire) · assistant-ui(후속).
+**이 문서 범위:** Chat SPA · Gateway **AG-UI**(+A2UI catalog) · agent/version picker · nginx **bake**/co-located · Settings.  
+**Non-goals:** OpenAI façade · **Admin Chat** 탭 · 별도 `aura/chat-ui` Deployment · OIDC · `aura-llm-gateway` 변경 · source 쓰기.  
+co-located bake ≠ Admin Chat 기능.
 
 ---
 
@@ -15,12 +16,13 @@ Admin ops: [`admin-ui.md`](admin-ui.md) (Chat **기능/탭 비범위**).
 
 | 항목 | 값 |
 |------|-----|
-| 소스 | [`services/chat-ui/`](../../services/chat-ui/) (Admin UI와 **별 패키지**) |
-| 배포 | **같은** `aura/admin-ui` nginx 이미지에 bake — **co-located static ≠ Admin Chat feature** |
-| 실행 | Gateway만 (`/agent/` → `aura-gateway`) |
-| 카탈로그 | `GET /v1/sources` 읽기 전용 (`kind=agent` · `status=active`) |
-| 스택 | admin-ui와 동일 계열 (Tailwind 4 · zustand · zod · RHF · lucide · cva) + chat 전용 `react-markdown` |
-| out LLM | 무관 (`aura-llm-gateway`는 Function egress) |
+| 소스 | [`services/chat-ui/`](../../services/chat-ui/) |
+| 배포 | `aura/admin-ui` nginx bake (`/chat/`) |
+| 실행 | Gateway (`/agent/` → `aura-gateway`) · **AG-UI** |
+| GenUI | A2UI catalog renderer · catalog 밖 거부 |
+| 픽커 | **agent/version** (active sources only) |
+| 카탈로그 | `GET /v1/sources` (`kind=agent` · `status=active`) |
+| 스택 | Tailwind 4 · zustand · zod · RHF · lucide · cva · `react-markdown` |
 
 ---
 
@@ -30,20 +32,9 @@ Admin ops: [`admin-ui.md`](admin-ui.md) (Chat **기능/탭 비범위**).
 |------|------|
 | `/` | admin-ui ops SPA |
 | `/chat/` | chat-ui SPA (`base: '/chat/'`) |
-| `/v1/` | `aura-control-admin` (agent 목록 조회) |
-| `/agent/` | `aura-gateway` (`proxy_buffering off` · SSE) |
+| `/v1/` | `aura-control-admin` |
+| `/agent/` | `aura-gateway` (`proxy_buffering off` · SSE/WS) |
 | `/healthz` | nginx 200 |
-
----
-
-## Agent 선택 · Settings
-
-Gateway invoke에 **`agent` + `version` 필수**.
-
-1. 메인 헤더: active agent 픽커 · New chat · Settings
-2. `GET /v1/sources` → `kind=agent` · `status=active`만; **비어 있거나 실패 시 None** (가짜 lab 폴백 없음 · Send 비활성)
-3. Tenant · Principal · Admin bearer는 **Settings 드로어만** · `localStorage` 키 `aura.chat.settings`
-4. agent 변경·New chat → 새 `session_id` (New chat은 스레드 클리어)
 
 ---
 
@@ -51,28 +42,20 @@ Gateway invoke에 **`agent` + `version` 필수**.
 
 ```text
 POST /agent/v1/agent/invoke
-  Headers: X-Aura-Tenant-Id · X-Aura-Principal-Id
-  Body: { agent, version, input: { text }, session_id, stream: true }
-→ 202 { run_id }
+  → 202 { run_id, protocol: "ag-ui", ... }
 
-GET /agent/v1/runs/:run_id/events
-→ SSE data: { type: token|tool.started|tool.finished|run.completed|error, ... }
+WS /agent/v1/runs/:run_id/ws   (권장 · 양방향 AG-UI)
+  또는 SSE /events + POST /control
+
+하향: RUN_STARTED | TEXT_MESSAGE_* | TOOL_CALL_* | CUSTOM(a2ui|hitl) | RUN_FINISHED|RUN_ERROR (+seq)
+상향: cancel | hitl.resume | tool_result | a2ui.action
+재연결: GET /events?after_seq=<n>
+A2UI: updateDataModel + @path 바인딩 · Button→a2ui.action
 ```
 
-lab: Gateway replicas=1(또는 sticky) — 프로세스 로컬 `run_id` registry.  
-Stop = 클라이언트 `AbortController`만 (서버 cancel 후속).  
-비보안 HTTP(`*.svc.cluster.local`)에서도 동작 — `crypto.randomUUID` 대신 `newId()` 폴백.
+Stop = AG-UI cancel 업링크(+ Abort). lab registry sticky 유의.
 
----
-
-## 선행 게이트 (SSE)
-
-Chat UI live 검증 전:
-
-```bash
-bash deploy/scripts/smoke-gateway-agent-invoke.sh
-# stream_pump_deferred_to_canary → FAIL (live SSE 필수)
-```
+Settings(tenant/principal/admin bearer)는 브라우저 `localStorage` 키 `aura.chat.settings`에만 둔다(서버 저장 없음).
 
 ---
 
@@ -81,6 +64,6 @@ bash deploy/scripts/smoke-gateway-agent-invoke.sh
 ```bash
 bash deploy/scripts/check-chat-ui.sh
 (cd services/chat-ui && npm test && npm run build)
-bash deploy/scripts/build-admin-images.sh   # bakes /chat/ into aura/admin-ui
+bash deploy/scripts/build-admin-images.sh
 bash deploy/scripts/smoke-gateway-agent-invoke.sh
 ```

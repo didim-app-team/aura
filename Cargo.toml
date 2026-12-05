@@ -56,6 +56,6 @@ rustls-pemfile = "2.2"
 tokio-rustls = "0.26"
 futures-util = "0.3"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
-axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio", "ws", "query"] }
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "postgres", "macros", "json", "chrono", "uuid", "tls-rustls"] }
 aura-nats-rpc-bridge = { path = "services/nats-rpc-bridge" }

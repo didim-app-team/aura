@@ -234,7 +234,10 @@ impl TenantRateLimiter {
 pub fn is_terminal_stream_frame(frame: &serde_json::Value) -> bool {
     matches!(
         frame.get("type").and_then(|v| v.as_str()),
-        Some("run.completed") | Some("error")
+        Some("run.completed")
+            | Some("error")
+            | Some("RUN_FINISHED")
+            | Some("RUN_ERROR")
     )
 }
 
@@ -248,7 +251,10 @@ pub fn stream_payload_is_terminal(payload: &str) -> bool {
         return is_terminal_stream_frame(&v);
     }
     // Fall back for slightly malformed / concatenated frames.
-    payload.contains("\"run.completed\"") || payload.contains("\"type\":\"error\"")
+    payload.contains("\"run.completed\"")
+        || payload.contains("\"RUN_FINISHED\"")
+        || payload.contains("\"RUN_ERROR\"")
+        || payload.contains("\"type\":\"error\"")
 }
 
 /// One-shot inflight release shared by pump (완료), SSE Drop (취소), done/error events.

@@ -2,13 +2,15 @@
 
 use aura_gateway::{
     authorize_ws, build_resolve_request, connect_with_retry, handle_submit_http_with_runtime,
-    is_terminal_invoke_event, release_inflight_from_event, runtime_stamp_from_resolve,
-    stream_payload_is_terminal, InflightReleaseOnce, Limits, MemoryKv, NatsConnectPolicy,
-    Principal, RunRegistry, SseCancelRelease, TenantRateLimiter, RPC_CONTROL_RESOLVE,
-    TASK_AGENT_INVOKE,
+    handle_control_http, is_terminal_ag_ui, is_terminal_invoke_event, normalize_stream_to_ag_ui,
+    prepare_control_uplink, release_inflight_from_event,
+    runtime_stamp_from_resolve, stream_payload_is_terminal, InflightReleaseOnce, Limits,
+    MemoryKv, NatsConnectPolicy, Principal, RunRegistry, SseCancelRelease, TenantRateLimiter,
+    RPC_CONTROL_RESOLVE, TASK_AGENT_INVOKE,
 };
 use async_nats::jetstream;
-use axum::extract::{Path, State};
+use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+use axum::extract::{Path, Query, State};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::IntoResponse;
 use axum::routing::{get, post};
@@ -88,6 +90,7 @@ async fn main() {
         .route("/v1/agent/invoke", post(invoke))
         .route("/v1/runs/{run_id}/events", get(sse_events))
         .route("/v1/runs/{run_id}/ws", get(ws_authorize))
+        .route("/v1/runs/{run_id}/control", post(control_uplink))
         .with_state(state);
 
     let port: u16 = std::env::var("PORT")
@@ -212,9 +215,16 @@ async fn ensure_run_pump(
             while let Some(msg) = sub.next().await {
                 let data = String::from_utf8_lossy(&msg.payload).to_string();
                 let terminal = stream_payload_is_terminal(&data);
+                let client_frames: Vec<String> = match serde_json::from_str::<Value>(&data) {
+                    Ok(frame) => normalize_stream_to_ag_ui(&frame)
+                        .into_iter()
+                        .filter_map(|e| serde_json::to_string(&e).ok())
+                        .collect(),
+                    Err(_) => vec![data],
+                };
                 {
                     let mut frames = hub_bg.frames.lock().await;
-                    frames.push(data);
+                    frames.extend(client_frames);
                 }
                 hub_bg.notify.notify_waiters();
                 if terminal {
@@ -352,9 +362,15 @@ async fn invoke(
     )
 }
 
+#[derive(Debug, Default, serde::Deserialize)]
+struct SseQuery {
+    after_seq: Option<u64>,
+}
+
 async fn sse_events(
     State(state): State<Arc<AppState>>,
     Path(run_id): Path<String>,
+    Query(q): Query<SseQuery>,
     headers: axum::http::HeaderMap,
 ) -> axum::response::Response {
     let principal = principal_from(&headers);
@@ -384,12 +400,13 @@ async fn sse_events(
     // Attach cancel release if invoke already created the once-handle.
     let cancel_once = hub.release.lock().await.clone();
     let mut cancel_guard = cancel_once.map(SseCancelRelease::new);
+    let after_seq = q.after_seq.unwrap_or(0);
 
     let meta = Event::default().event("subject").data(subject);
     let frames = stream::once(async move { Ok::<Event, Infallible>(meta) }).chain(
         stream::unfold(
-            (hub, 0usize, false, cancel_guard.take()),
-            |(hub, idx, stop, mut cancel)| async move {
+            (hub, 0usize, false, cancel_guard.take(), after_seq),
+            |(hub, idx, stop, mut cancel, after_seq)| async move {
                 if stop {
                     return None;
                 }
@@ -397,15 +414,32 @@ async fn sse_events(
                 loop {
                     let next = {
                         let frames = hub.frames.lock().await;
-                        if idx < frames.len() {
-                            let data = frames[idx].clone();
-                            let terminal = stream_payload_is_terminal(&data);
-                            Some((data, terminal))
-                        } else {
-                            None
+                        let mut found = None;
+                        let mut i = idx;
+                        while i < frames.len() {
+                            let data = frames[i].clone();
+                            let parsed = serde_json::from_str::<Value>(&data).ok();
+                            let seq = parsed
+                                .as_ref()
+                                .and_then(|v| v.get("seq"))
+                                .and_then(|v| v.as_u64())
+                                .unwrap_or(0);
+                            if seq > 0 && seq <= after_seq {
+                                i += 1;
+                                continue;
+                            }
+                            let terminal = parsed
+                                .as_ref()
+                                .map(is_terminal_ag_ui)
+                                .unwrap_or_else(|| {
+                                    data.contains("RUN_FINISHED") || data.contains("RUN_ERROR")
+                                });
+                            found = Some((data, terminal, i));
+                            break;
                         }
+                        found
                     };
-                    if let Some((data, terminal)) = next {
+                    if let Some((data, terminal, used_idx)) = next {
                         if terminal {
                             // 종료: disarm cancel Drop; pump already released (or will).
                             if let Some(mut g) = cancel.take() {
@@ -416,7 +450,7 @@ async fn sse_events(
                         let ev = Event::default().data(data);
                         return Some((
                             Ok::<Event, Infallible>(ev),
-                            (hub, idx + 1, terminal, cancel),
+                            (hub, used_idx + 1, terminal, cancel, after_seq),
                         ));
                     }
                     if hub.done.load(Ordering::SeqCst) {
@@ -453,19 +487,199 @@ async fn ws_authorize(
     State(state): State<Arc<AppState>>,
     Path(run_id): Path<String>,
     headers: axum::http::HeaderMap,
+    ws: WebSocketUpgrade,
+) -> axum::response::Response {
+    let principal = principal_from(&headers);
+    let subject = match authorize_ws(&run_id, &principal, &state.registry) {
+        Ok(s) => s,
+        Err(e) => {
+            let status = axum::http::StatusCode::from_u16(e.status)
+                .unwrap_or(axum::http::StatusCode::INTERNAL_SERVER_ERROR);
+            return (status, Json(json!({ "error": e.message }))).into_response();
+        }
+    };
+
+    if state.nats.is_none() {
+        return (
+            axum::http::StatusCode::OK,
+            Json(json!({
+                "ok": true,
+                "subject": subject,
+                "protocol": "ag-ui",
+                "control": format!("aura.control.{run_id}"),
+                "note": "ws_upgrade_deferred_without_nats",
+            })),
+        )
+            .into_response();
+    }
+
+    let hub = ensure_run_pump(&state, &run_id, &subject, None).await;
+    let cancel_once = hub.release.lock().await.clone();
+    let state_ws = state.clone();
+    let run_id_ws = run_id.clone();
+    let principal_ws = principal.clone();
+
+    ws.on_upgrade(move |socket| {
+        ws_session(socket, hub, state_ws, run_id_ws, principal_ws, cancel_once)
+    })
+}
+
+async fn ws_session(
+    mut socket: WebSocket,
+    hub: Arc<RunHub>,
+    state: Arc<AppState>,
+    run_id: String,
+    principal: Principal,
+    cancel_once: Option<Arc<InflightReleaseOnce>>,
+) {
+    let mut cancel_guard = cancel_once.map(SseCancelRelease::new);
+    let mut idx = 0usize;
+    let mut stop = false;
+    loop {
+        tokio::select! {
+            incoming = socket.recv() => {
+                match incoming {
+                    Some(Ok(Message::Text(text))) => {
+                        let Ok(body) = serde_json::from_str::<Value>(&text) else {
+                            let _ = socket
+                                .send(Message::Text(
+                                    json!({"error":"invalid_json"}).to_string().into(),
+                                ))
+                                .await;
+                            continue;
+                        };
+                        match prepare_control_uplink(&run_id, &principal, &state.registry, &body) {
+                            Ok((subject, payload)) => {
+                                let is_cancel =
+                                    payload.get("type").and_then(|v| v.as_str()) == Some("cancel");
+                                if let Some(nc) = state.nats.as_ref() {
+                                    let bytes =
+                                        Bytes::from(serde_json::to_vec(&payload).unwrap_or_default());
+                                    if let Err(e) = nc.publish(subject.clone(), bytes).await {
+                                        let _ = socket
+                                            .send(Message::Text(
+                                                json!({"error": format!("control_publish_failed:{e}")})
+                                                    .to_string()
+                                                    .into(),
+                                            ))
+                                            .await;
+                                        continue;
+                                    }
+                                }
+                                if is_cancel {
+                                    if let Some(mut g) = cancel_guard.take() {
+                                        g.disarm();
+                                    }
+                                    hub_release_once(&hub).await;
+                                    if let Some(tid) = state.registry.tenant_of(&run_id) {
+                                        state.limiter.release(&tid, &run_id).await;
+                                    }
+                                }
+                                let _ = socket
+                                    .send(Message::Text(
+                                        json!({"ok": true, "control": payload}).to_string().into(),
+                                    ))
+                                    .await;
+                            }
+                            Err(e) => {
+                                let _ = socket
+                                    .send(Message::Text(
+                                        json!({"error": e.message}).to_string().into(),
+                                    ))
+                                    .await;
+                            }
+                        }
+                    }
+                    Some(Ok(Message::Close(_))) | None => break,
+                    Some(Ok(_)) => {}
+                    Some(Err(_)) => break,
+                }
+            }
+            _ = hub.notify.notified(), if !stop => {
+                let mut to_send = Vec::new();
+                let mut terminal = false;
+                {
+                    let frames = hub.frames.lock().await;
+                    while idx < frames.len() {
+                        let data = frames[idx].clone();
+                        idx += 1;
+                        let term = serde_json::from_str::<Value>(&data)
+                            .map(|v| is_terminal_ag_ui(&v))
+                            .unwrap_or(false);
+                        to_send.push(data);
+                        if term {
+                            terminal = true;
+                            break;
+                        }
+                    }
+                }
+                for data in to_send {
+                    if socket.send(Message::Text(data.into())).await.is_err() {
+                        stop = true;
+                        break;
+                    }
+                }
+                if terminal {
+                    if let Some(mut g) = cancel_guard.take() {
+                        g.disarm();
+                    }
+                    hub_release_once(&hub).await;
+                    stop = true;
+                }
+                if hub.done.load(Ordering::SeqCst) && idx >= hub.frames.lock().await.len() {
+                    stop = true;
+                }
+            }
+        }
+        if stop {
+            // Drain remaining frames once more.
+            let frames = hub.frames.lock().await;
+            while idx < frames.len() {
+                let data = frames[idx].clone();
+                idx += 1;
+                let _ = socket.send(Message::Text(data.into())).await;
+            }
+            break;
+        }
+    }
+    let _ = cancel_guard;
+}
+
+async fn control_uplink(
+    State(state): State<Arc<AppState>>,
+    Path(run_id): Path<String>,
+    headers: axum::http::HeaderMap,
+    Json(body): Json<Value>,
 ) -> (axum::http::StatusCode, Json<Value>) {
     let principal = principal_from(&headers);
-    match authorize_ws(&run_id, &principal, &state.registry) {
-        Ok(subject) => (
-            axum::http::StatusCode::OK,
-            Json(json!({ "ok": true, "subject": subject })),
-        ),
-        Err(e) => (
-            axum::http::StatusCode::from_u16(e.status)
-                .unwrap_or(axum::http::StatusCode::INTERNAL_SERVER_ERROR),
-            Json(json!({ "error": e.message })),
-        ),
-    }
+    let nats = state.nats.clone();
+    let limiter = state.limiter.clone();
+    let (status, out) = handle_control_http(
+        &run_id,
+        &principal,
+        &state.registry,
+        &body,
+        move |subject, payload| {
+            let Some(nc) = nats else {
+                return Err("nats_unavailable".into());
+            };
+            let bytes = Bytes::from(serde_json::to_vec(&payload).unwrap_or_default());
+            tokio::task::block_in_place(|| {
+                tokio::runtime::Handle::current().block_on(async {
+                    nc.publish(subject, bytes)
+                        .await
+                        .map_err(|e| format!("control_publish_failed:{e}"))
+                })
+            })
+        },
+        Some(&limiter),
+    )
+    .await;
+    (
+        axum::http::StatusCode::from_u16(status)
+            .unwrap_or(axum::http::StatusCode::INTERNAL_SERVER_ERROR),
+        Json(out),
+    )
 }
 
 #[allow(dead_code)]

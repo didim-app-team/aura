@@ -8,11 +8,12 @@ Aura의 **컴포넌트 간 계약**과 그 계약을 구현하는 **인터페이
 
 ## 1. 계약사항
 
-1. **NATS 단일 백본.** MSA 통신은 NATS만 한다. 서비스 간 HTTP/gRPC를 두지 않는다. Redis Pub/Sub·별도 사이드카 큐를 도입하지 않는다. (예외: `svc-control` 관리 API, Gateway→클라이언트 **SSE/WebSocket** 브리지, 테넌트 MCP Streamable HTTP 경계.)
+1. **NATS 단일 백본.** MSA 통신은 NATS만 한다. 서비스 간 HTTP/gRPC를 두지 않는다. Redis Pub/Sub·별도 사이드카 큐를 도입하지 않는다. (예외: `svc-control` 관리 API, Gateway↔클라이언트 **AG-UI**(SSE/WebSocket) 브리지, 테넌트 MCP Streamable HTTP 경계.)
 2. **실행 삼원화 (Fission + Core 스트림).** 프레임워크는 Fission이다. OpenFaaS·bare KEDA Deployment **폴백 없음**.
    - **비동기 파이프라인** (`aura.tasks.*`): **`agent_invoke` / `mcp_invoke` async**는 공용 **`aura-nats-task-bridge`**(JetStream pull → Fission Router · runtime→Function). 도메인 handler는 브리지에 두지 않는다. 이미지별 MQT 금지. nodejs/python Environment는 런타임×계급 공용(`aura-nodejs-async` / `aura-python-async`, `poolmgr`, `poolsize ≥ 1`). **`runtime=custom`은 Package·Environment·specialize 없는 Fission container executor 이미지**다. 브리지는 payload `function` 접두사 allowlist만 Router로 넘긴다. async container `MinScale=0` 허용. **`memory.capture` · `compliance.erase`**는 ns `aura` **Deployment** JetStream pull([`memory-control-hardcode.md`](deploy/docs/memory-control-hardcode.md)). **memory batch**(consolidate/ttl/archive/object_gc)는 **CronJob one-shot**(상시 파드 없음 · [`memory-batch-cronjobs.md`](deploy/docs/memory-batch-cronjobs.md)).
    - **동기 RPC** (`aura.rpc.*`): NATS Core Request-Reply. **구독은 공용 `aura-nats-rpc-bridge`만**(replicas ≥ 2). 브리지는 handler를 실행하지 않는다. **`aura.rpc.mcp.tool`** → Fission **router-internal**(`POST /fission-function/<name>`, 기본 `:8889`) · `runtime`→Function(기본 nodejs) · custom 접두사 `aura-mcp-invoke-rpc-`. nodejs/python Sync Environment=`aura-nodejs-sync` / `aura-python-sync` (**`poolmgr`**, `poolsize ≥ 2`). **`aura.rpc.memory.recall` / `aura.rpc.control.resolve`** → ns `aura` **Deployment Service HTTP**(목표 replicas≥2 · **lab=1**) — Fission Function 아님([`memory-control-hardcode.md`](deploy/docs/memory-control-hardcode.md)). 서비스별 NATS 직접 구독·`*-rr` 복원 **금지**. Core RR은 scale-to-zero와 **함께 쓰지 않는다**.
-   - **실시간 스트림** (`aura.stream.*`): NATS **Core** pub/sub. LLM 토큰·툴 상태 등 UX용. **유실 허용**(JetStream에 넣지 않음). 완료의 정본은 `aura.events.agent.invoke.done` / error다.
+   - **실시간 스트림** (`aura.stream.*`): NATS **Core** pub/sub. 페이로드는 **AG-UI 이벤트 + 단조 `seq`**(B+). JetStream에 넣지 않음(토큰 유실 가능). Gateway는 per-run **ring buffer**로 `after_seq` replay를 제공한다(완벽 보장 아님). 완료의 정본은 `aura.events.agent.invoke.done` / error다(§1 #13 · §3.5).
+   - **런 제어 업링크** (`aura.control.<run_id>`): NATS **Core** pub/sub. Gateway→실행 중 `agent_invoke`만. cancel · HITL resume · frontend tool result · A2UI action. **exact subject** · 와일드카드 금지. JetStream 금지(요청성·단기). rpc-bridge 경로 아님.
 3. **단일 PostgreSQL + 필수 Connection Pooler.** 관계형 + pgvector + BM25(전문) + 그래프 엣지를 한 클러스터 ACID로 다룬다. 메모리 전용 외부 DB를 두지 않는다. 임베딩 인덱스는 **`halfvec` + `(model, version)` LIST 파티션** 패턴만 쓴다(§6.2.1). 차원 미지정 컬럼에 HNSW를 직접 걸지 않는다. FaaS/런타임 파드는 PG에 **직접 붙지 않고** **CloudNativePG `Pooler`**(transaction)만 경유한다(§2.1). standalone PgBouncer는 CNPG 미도입 폴백만.
 4. **RLS 테넌트 GUC는 트랜잭션 로컬만.** `SELECT set_config('app.tenant_id', $1, true)` (세 번째 인자 `is_local = true`)만 허용한다. 세션 수명 `SET`/`set_config(..., false)` 금지 — transaction pooling에서 커넥션 재사용 시 테넌트 오염을 막는다.
 5. **`svc-memory`가 메모리 PG 유일 쓰기 소유자.** `memory_items`·임베딩/BM25 문서·`memory_nodes`/`memory_edges`·메모리 감사에 INSERT/UPDATE/DELETE 하는 프로세스는 `svc-memory`뿐이다.
@@ -23,7 +24,7 @@ Aura의 **컴포넌트 간 계약**과 그 계약을 구현하는 **인터페이
 10. **Zero Direct Write (런타임).** `agent_invoke` / `mcp_invoke` / `memory_capture`는 도메인 메모리를 PG에 쓰지 않는다. NATS 이벤트·태스크만 발행한다. 세션 체크포인트 등 런타임 예외 테이블은 §6에 명시한 것만 허용한다.
 11. **번들 계약.** invoke payload는 식별자만 담는다. 코드·config는 `svc-control` resolve로 얻는다. factory 시그니처는 `(cfg, secrets) -> instance` (하위호환 zero-arg·1-arg 허용). **func-env 권위는 `source_meta.runtime`**(nodejs|python|custom; 기본 nodejs) — `svc-control`만 쓰기. 메시지 `runtime`은 Gateway 스탬프일 뿐이며 Function·이미지는 resolve로 재검증한다. `runtime=custom`일 때 Router 이름은 **`source_meta.function`**(entrypoint와 분리)이며 Gateway는 resolve의 그 값을 payload `function`으로 스탬프한다. 클라이언트가 `runtime`/`function`을 만들지 않는다. `user_meta`/`cfg`에 runtime·function을 두지 않는다. **nodejs/python 테넌트 번들**은 Garage 객체 1개 = **소스 zip(멀티파일)** 또는 하위호환 단일 소스 파일. `entrypoint`=`path/to/module:attr`(zip 루트 기준, 확장자 생략) · zip 안 상대 import/require 허용 · `node_modules`/site-packages 업로드 금지(공유 Function deps만). 상세: [`deploy/docs/tenant-bundle-scaffold.md`](deploy/docs/tenant-bundle-scaffold.md).
 12. **MCP 대칭.** agent→mcp는 NATS Request-Reply다. Aura 컴포넌트 사이에는 MCP 프로토콜을 두지 않는다. 제3자 MCP의 Streamable HTTP는 `mcp_invoke` Function 안에서만 연다. 공유 Function은 `cfg.mcp_endpoint`면 그 HTTP를, `module.path:attr`이면서 `sig_uri`와 checksum이 맞으면 `factory(cfg, secrets_ref)`를 호출한다. 둘 다 없으면 `mcp_backend_missing`이다. 미서명 번들은 공유 풀에 로드하지 않는다. **외부 RAG**(벡터·GraphRAG 등)는 이 제3자 MCP로만 붙이며 다수 등록을 허용한다 — 턴 시작 inject/`aura.rpc.memory.recall`을 대체하지 않는다([`deploy/docs/external-rag-mcp.md`](deploy/docs/external-rag-mcp.md) · [`external_rags/`](external_rags/)).
-13. **Agent UX 스트리밍 필수.** 대화형 `agent_invoke`는 실행 중 `aura.stream.<run_id>`(NATS Core)로 토큰·툴 진행 프레임을 publish한다. 클라이언트는 Gateway SSE/WebSocket 브리지로 구독한다. **done 이벤트만 기다리는 배치 UX를 대화형 경로의 기본으로 두지 않는다.** 제품 대화면은 [`deploy/docs/chat-ui.md`](deploy/docs/chat-ui.md)(`services/chat-ui` · Gateway 네이티브 · Admin Chat 탭 아님).
+13. **Agent UX = AG-UI 풀스택(B+) · 양방향.** 대화형 `agent_invoke`는 `aura.stream.<run_id>`(NATS Core)에 **AG-UI 이벤트**를 직접 publish한다(`RUN_*` · `TEXT_MESSAGE_{START,CONTENT,END}` · `TOOL_CALL_{START,ARGS,END,RESULT}` · `CUSTOM` · `STATE_SNAPSHOT` + 단조 `seq`). Gateway는 **검증·pass-through**만 하고(레거시 Aura 프레임은 이행기 번역), per-run buffer로 `after_seq` replay를 제공한다. 업링크(cancel · HITL · frontend tool result · A2UI action)는 소유 principal만 · exact **`aura.control.<run_id>`**. **`run_id`는 Gateway 발급.** invoke HTTP는 Aura **202 + SSE/WS**가 SoR(Fair Queue·콜드스타트); AG-UI `RunAgentInput` 필드(`messages`/`tools`/`context`/`state`/`forwardedProps`)는 호환 normalize하며 단일 POST 즉시 SSE façade는 **non-SoR 선택**. GenUI는 **A2UI**를 `CUSTOM name=a2ui`로 · Chat catalog 밖 거부. 제품 대화면: [`deploy/docs/chat-ui.md`](deploy/docs/chat-ui.md).
 14. **멀티테넌트 HNSW는 post-filter 함정을 계약으로 막는다.** 공유 `model_key` HNSW에서 `tenant_id` 필터만 걸고 전역 Top-K를 자르면 소형 테넌트 Recall이 0에 수렴할 수 있다. recall 트랜잭션은 **pgvector 0.8+ `hnsw.iterative_scan`을 켠 상태**에서 테넌트 조건과 ANN을 함께 평가한다(§6.2.3). M1에서 왜곡 테넌트 픽스처로 검증하고, 실패 시 테넌트 해시/대형 테넌트 분리 파티션으로 승격한다.
 15. **그래프 순회는 방어적으로만.** `memory_edges` 1–2홉은 **유효 엣지만**, **출·입 방향 인덱스**, **홉/팬아웃 LIMIT**, **visited 사이클 방지**, **슈퍼노드 차수 캡**을 지킨다(§6.2.4). 무제한 재귀·무제한 JOIN 금지.
 16. **테넌트 Fair Queue / Rate Limit은 출시 전 필수.** NATS Account 격리와 무관하게, 공유 `AURA_TASKS`에 대한 **Gateway 진입 제어**(테넌트별 Token Bucket + 동시 실행 상한)를 둔다(§2.2). 한 테넌트의 대량 `agent.invoke`가 다른 테넌트를 기아(starvation)에 빠뜨리면 안 된다.
@@ -37,7 +38,10 @@ Aura의 **컴포넌트 간 계약**과 그 계약을 구현하는 **인터페이
 - **동일 `aura.tasks.agent.invoke` / `aura.tasks.mcp.invoke`에 언어별 MQT를 이중 구독하지 말 것** — task-bridge + `runtime` 매핑만.
 - **서비스별 NATS sync 구독(`*-rr`)을 다시 두지 말 것** — NATS 구독은 공용 rpc-bridge만. recall/resolve 로직은 Service HTTP Deployment, mcp.tool 로직은 Fission Sync Function.
 - 동기 RPC를 “깨우기용”으로 JetStream에 우회 적재하지 말 것 — 계약은 Core RR + 공용 브리지 + sync poolmgr Warm이다.
-- **`aura.stream.*`를 JetStream에 넣거나 완료 정본으로 쓰지 말 것** — 유실 가능한 UX 채널이다. 완료·감사는 `aura.events.*`.
+- **`aura.stream.*` / `aura.control.*`를 JetStream에 넣거나 완료 정본으로 쓰지 말 것** — 유실 가능한 UX·제어 채널이다. 완료·감사는 `aura.events.*`.
+- **`aura.control.*`를 와일드카드로 구독하거나 rpc-bridge에 실지 말 것** — exact `aura.control.<run_id>` · 실행 중 agent만.
+- **클라이언트에 레거시 Aura 프레임(`token`/`tool.*`)을 대화형 SoR로 노출하지 말 것** — 스트림·클라이언트 SoR는 AG-UI(+`seq`)다(레거시 Aura→번역은 이행기만).
+- **토큰·스트림 이벤트를 JetStream에 넣지 말 것** — 유실 복구는 Gateway `after_seq` buffer뿐(완벽 replay 비보장).
 - **Function/파드가 PostgreSQL 호스트·포트에 직접 연결하지 말 것** — Connection Pooler VIP만.
 - **`set_config('app.tenant_id', …, false)` 또는 세션 `SET app.tenant_id` 금지** — pool 재사용 시 RLS 오염.
 - **`short_term`/`episodic` 대량을 `long_term`과 동일 내구 HNSW에 섞고 Soft delete만 하지 말 것** — 파티션 DROP/아카이브로 수명을 닫는다.
@@ -61,13 +65,15 @@ Aura의 **컴포넌트 간 계약**과 그 계약을 구현하는 **인터페이
 
 ```
 [Client]
-   │  submit task          │  SSE / WebSocket (Gateway 브리지)
+   │  submit task          │  AG-UI SSE/WS (하향 번역 · 상향 제어)
    ▼                       ▼
 [Gateway] ──pub tasks──► NATS ◄──sub aura.stream.<run_id>── [Gateway]
+              └──pub aura.control.<run_id>──► NATS ──sub── [agent_invoke]
                               │
         │ ── async AURA_TASKS (agent/mcp: task-bridge · capture/erase: Deployment · batch: CronJob) ──
         ├── aura-nats-task-bridge → agent_invoke / mcp_invoke (runtime→Function)
         │         └── agent_invoke ──pub──► aura.stream.<run_id> (Core, 유실 허용)
+        │         └── agent_invoke ──sub──► aura.control.<run_id> (cancel/HITL/tool_result)
         ├── memory_capture   (Deployment JetStream · inline extract→embed→store)
         ├── memory batch     (CronJob one-shot · consolidate/ttl/archive/object_gc)
         ├── compliance.erase (별도 Deployment)
@@ -83,10 +89,10 @@ Aura의 **컴포넌트 간 계약**과 그 계약을 구현하는 **인터페이
 
 | 컴포넌트 | 역할 | 실행 계급 | PG |
 |----------|------|-----------|-----|
-| **Gateway** | 태스크 **쿼터 검사·resolve `runtime` 스탬프 후** publish; `aura.stream.<run_id>` → 클라이언트 SSE/WS · **ns `aura`** | 상시 ≥2 | 없음(쿼터 상태는 NATS KV 등, §2.2) |
+| **Gateway** | 태스크 **쿼터 검사·resolve `runtime` 스탬프 후** publish; `aura.stream`→**AG-UI** 번역; 업링크→`aura.control.<run_id>` · **ns `aura`** | 상시 ≥2 | 없음(쿼터 상태는 NATS KV 등, §2.2) |
 | **`aura-nats-task-bridge`** | `aura.tasks.agent.invoke` / `mcp.invoke` JetStream pull → `runtime`→Function → Fission Router · resp/error · **ns `aura`** · `TASK_MAX_INFLIGHT`(기본 32, HOL 금지) · **AckWait≥150s** + `working()` heartbeat | Bridge **replicas≥2** · Function KEDA lag · **min=0** | 없음 |
 | **`aura-nats-rpc-bridge`** | `aura.rpc.*` queue-group 구독 → Fission Router/Service HTTP 중계 · in-flight `metrics-api` · **ns `aura`** | 상시 ≥2 · KEDA **metrics-api** 상한 | 없음 |
-| `agent_invoke` | 턴 실행; recall/mcp/resolve RPC; **스트림 프레임 publish**; capture 발행; done/error 이벤트 | **async** task-bridge (0 허용) | 체크포인트만 (**Pooler**) |
+| `agent_invoke` | 턴 실행; recall/mcp/resolve RPC; **스트림 프레임 publish**; **`aura.control.<run_id>` 구독**(cancel/HITL); capture; done/error | **async** task-bridge (0 허용) | 체크포인트만 (**Pooler**) |
 | `mcp_invoke` (task) | 비동기 MCP 작업 | **async** task-bridge (0 허용) | 없음 |
 | `mcp_invoke` (rpc) | `aura.rpc.mcp.tool` → Function `aura-mcp-invoke-rpc` | **sync** poolmgr Warm | 없음 |
 | `memory_capture` | extract→embed→store 인라인 · done/error | **async** Deployment JetStream (lab replicas=1) | 메모리 **쓰기** → **Pooler** |
@@ -96,7 +102,7 @@ Aura의 **컴포넌트 간 계약**과 그 계약을 구현하는 **인터페이
 | `compliance.erase` | crypto-shred + redact | **async** **별도** Deployment (memory 파드 금지) | OpenBao · Pooler redact |
 | **`aura-control-admin`** | ops 관리 HTTP (`/v1/sources`·bundles·overlays·`/v1/audit`) · **ns `aura`** · Admin UI 전용 · Phase 2 quota는 NATS RR로 Gateway만 호출(KV 직접 금지) | 상시 ≥2 | 컨트롤 메타 쓰기 + `control_audit` → **Pooler**; RustFS GetObject(activate checksum) |
 | **Admin UI** | 플랫폼 ops 콘솔(소스·번들·overlay·audit). Chat **기능/탭**·테넌트 self-serve **비범위** · ops→Gateway HTTP 금지 | Vite SPA → `aura-control-admin`만 | 없음(API 경유) |
-| **Chat UI** | 대화형 SPA · Gateway `invoke`+SSE · agent/version 픽커 · nginx `/chat/`(+`/agent/` 프록시)로 admin-ui 이미지에 bake | Vite SPA → Gateway(+ sources 목록 읽기) | 없음 |
+| **Chat UI** | 대화형 SPA · Gateway **AG-UI**(+A2UI catalog) · agent/version 픽커 · nginx `/chat/`(+`/agent/` 프록시) bake | Vite SPA → Gateway(+ sources 목록 읽기) | 없음 |
 | **Connection Pooler** | FaaS fan-out ↔ PG `max_connections` 완충 | 상시 | **CloudNativePG `Pooler`**, **transaction** 모드 |
 
 ### 2.1 Connection Pooler · RLS GUC
@@ -153,7 +159,8 @@ Fission이 KEDA로 수십~수백 파드로 늘 때 각 프로세스가 PG에 붙
 | `AURA_EVENTS` | Limits, 90일 | `aura.events.>` | 감사·적재 완료·도메인 이벤트 |
 | `AURA_TASKS` | WorkQueue | `aura.tasks.>` | 파이프라인·invoke 작업 |
 | (없음) | Core | `aura.rpc.>` | Request-Reply (스트림에 넣지 않음) |
-| (없음) | Core | `aura.stream.>` | UX 토큰/툴 진행 (유실 허용, JetStream 금지) |
+| (없음) | Core | `aura.stream.>` | 내부 UX 프레임 (유실 허용, JetStream 금지) → Gateway AG-UI 번역 |
+| (없음) | Core | `aura.control.>` | Gateway→agent 런 제어 업링크 (exact만; JetStream 금지) |
 
 스트림은 Fission MQT / task-bridge consumer 생성 **전에** 존재해야 한다. MQT·브리지 메타의 `stream`·`consumer`(pull)는 아래 표와 맞춘다.
 
@@ -211,32 +218,42 @@ RPC 타임아웃·페이로드 상한(기본 256KB)은 구현 시 `DESIGN.md`에
 | `aura.events.memory.consolidated` | `svc-memory` | 승격/dedupe 완료 |
 | `aura.events.agent.invoke.done` | `agent_invoke` | 턴 완료 감사(정본) |
 
-### 3.5 실시간 스트림 (Core — UX)
+### 3.5 실시간 스트림 · 제어 · AG-UI 풀스택 (Core — UX, B+)
 
-대화형 턴은 태스크 수락 시 `run_id`(UUIDv7)를 할당한다. `agent_invoke`는 실행 중 아래 subject로 publish한다.
+대화형 턴은 Gateway가 `run_id`(UUIDv7)를 발급한다. **`aura.stream.<run_id>` 페이로드 = AG-UI 이벤트 + 단조 `seq`(1…)**. Gateway는 검증·pass-through + per-run ring buffer(`after_seq` replay). 레거시 Aura 프레임(`token`/`tool.*`/…)은 이행기만 번역한다.
 
 | Subject | 발행 | 구독 | 의미 |
 |---------|------|------|------|
-| `aura.stream.<run_id>` | `agent_invoke` | Gateway(→클라이언트 SSE/WS) | 해당 런의 진행 프레임 |
+| `aura.stream.<run_id>` | `agent_invoke` | Gateway | AG-UI 이벤트(+`seq`) |
+| `aura.control.<run_id>` | Gateway | `agent_invoke`(턴 중) | cancel / HITL / tool_result / a2ui.action |
 
-**프레임 타입 (payload `type`)**
+**AG-UI 스트림 이벤트 (payload `type`, + 필수 `seq`)**
 
 | `type` | 내용 |
 |--------|------|
-| `run.started` | `run_id`, `session_id`, `agent`, `version` |
-| `token` | `text` (incremental; 슬림), `agent?` |
-| `tool.started` / `tool.finished` | `tool`, `server?`, `summary?`, `agent?` |
-| `error` | 스트림상 오류 힌트(정본은 `aura.events.agent.invoke.error`) |
-| `run.completed` | 스트림 종료 신호; **내구 완료는 반드시** `aura.events.agent.invoke.done` |
+| `RUN_STARTED` | `runId`, `threadId`(=session), `agent?`, `version?` |
+| `TEXT_MESSAGE_START` / `CONTENT` / `END` | 안정 `messageId` · `delta`(CONTENT) |
+| `TOOL_CALL_START` / `ARGS` / `END` / `RESULT` | 안정 `toolCallId` · ARGS `delta` |
+| `CUSTOM` | `name=hitl.request` \| `a2ui` (A2UI JSON) |
+| `STATE_SNAPSHOT` | 재동기화 힌트 |
+| `RUN_ERROR` / `RUN_FINISHED` | 스트림 종료; **내구 완료는** `aura.events.agent.invoke.done` / error |
 
-task-bridge·프레임·RPC 순서 고정: [`deploy/docs/nats-task-bridge.md`](deploy/docs/nats-task-bridge.md) · [`deploy/docs/agent-invoke-mqt.md`](deploy/docs/agent-invoke-mqt.md) · 핸들러 [`services/agent-invoke/`](services/agent-invoke/).
+**제어 업링크 (`aura.control.<run_id>` payload `type`)**
+
+| `type` | 의미 |
+|--------|------|
+| `cancel` | 턴 중단 · inflight `release`와 정합 |
+| `hitl.resume` | `interrupt_id` + 승인/편집 payload → agent 재개 |
+| `tool_result` | frontend tool `toolCallId` + `result` |
+| `a2ui.action` | A2UI surface action → agent |
 
 규칙:
 
-- JetStream/`AURA_EVENTS`에 토큰을 쌓지 않는다. 재연결 시 Gateway는 버퍼·replay를 보장하지 않는다(유실 허용). 필요 시 클라이언트는 done 이벤트·체크포인트로 최종 문구를 맞춘다.
-- Gateway는 `run_id` 소유 principal만 구독하게 인가한다(토큰/세션 검증). subject 와일드카드 남용 금지.
-- 비대화형·배치 전용 invoke는 스트림을 생략할 수 있으나, **대화형 기본 경로는 스트림 필수**.
-- Gateway wire(`run_id` 발급 · SSE/WS · 인가): [`deploy/docs/gateway-sse-ws.md`](deploy/docs/gateway-sse-ws.md) · [`services/gateway/`](services/gateway/).
+- JetStream/`AURA_EVENTS`에 토큰·제어를 쌓지 않는다. Core 유실 가능 — Gateway ring buffer + `after_seq`(SSE query/`RunAgentInput`)로 **최선** replay; 버퍼 밖은 `STATE_SNAPSHOT` 힌트만(완벽 재현 비보장). 완료·최종 문구는 done 이벤트·체크포인트.
+- Gateway는 `run_id` 소유 principal만 AG-UI 구독·업링크를 인가한다. `aura.stream.*` / `aura.control.*` 와일드카드 **금지**.
+- `agent_invoke`는 턴 시작 시 exact `aura.control.<run_id>`를 구독하고, cancel·HITL·tool_result·a2ui.action을 협력 처리한다. 타임아웃·거부 시 `RUN_ERROR` + `aura.events.agent.invoke.error`.
+- 비대화형·배치 전용 invoke는 스트림을 생략할 수 있으나, **대화형 기본 경로는 스트림+AG-UI 필수**.
+- Gateway wire: [`deploy/docs/gateway-sse-ws.md`](deploy/docs/gateway-sse-ws.md) · [`services/gateway/`](services/gateway/). task-bridge: [`deploy/docs/nats-task-bridge.md`](deploy/docs/nats-task-bridge.md) · [`services/agent-invoke/`](services/agent-invoke/).
 
 ---
 
@@ -693,7 +710,7 @@ AND (valid_until IS NULL OR valid_until > now())
 
 참고(계승 아님): agent-runtime의 pool·factory 아이디어.
 
-**태스크 payload (`aura.tasks.agent.invoke`)** — 식별자만:
+**태스크 / HTTP invoke** — Aura 202+SSE가 SoR. Gateway는 AG-UI `RunAgentInput` 호환 필드를 normalize한다(`threadId`→`session_id`, `messages`/`tools`/`context`/`state`/`forwardedProps` 보존, `runId`는 **Gateway 발급·덮어씀**).
 
 ```json
 {
@@ -703,11 +720,17 @@ AND (valid_until IS NULL OR valid_until > now())
   "input": {},
   "session_id": "...",
   "stream": true,
+  "after_seq": 0,
+  "messages": [],
+  "tools": [],
+  "context": [],
+  "state": {},
+  "forwardedProps": {},
   "principal": { "id": "...", "tenant_id": "..." }
 }
 ```
 
-`run_id`는 Gateway(또는 제출자)가 발급한다. `stream: true`(대화형 기본)면 실행 중 `aura.stream.<run_id>`에 프레임을 낸다. 클라이언트는 태스크 publish 직후 같은 `run_id`로 Gateway SSE/WS를 연다.
+`stream: true`(대화형 기본)면 `agent_invoke`가 `aura.stream.<run_id>`에 **AG-UI+`seq`** 를 낸다. 클라이언트는 202 직후 같은 `run_id`로 Gateway SSE/WS를 연다(`?after_seq=` 지원). 업링크는 `aura.control.<run_id>`. 단일 POST→즉시 SSE façade는 non-SoR 선택(문서만).
 
 **MCP (`aura.tasks.mcp.invoke` / `aura.rpc.mcp.tool`)**:
 
