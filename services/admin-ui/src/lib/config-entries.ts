@@ -20,11 +20,12 @@ function parseValue(raw: string): unknown {
   return raw;
 }
 
-function formatValue(value: unknown): string {
+/** Display/edit form for a config value — objects/arrays as pretty JSON. */
+export function formatValue(value: unknown): string {
   if (value == null) return String(value);
   if (typeof value === 'string') return value;
   if (typeof value === 'number' || typeof value === 'boolean') return String(value);
-  return JSON.stringify(value);
+  return JSON.stringify(value, null, 2);
 }
 
 /** 키·값 행 → config 객체. 빈 키는 생략. */

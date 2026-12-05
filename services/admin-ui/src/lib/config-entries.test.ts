@@ -34,6 +34,19 @@ describe('config-entries', () => {
     ).toEqual({ tools: ['a', 'b'] });
   });
 
+  it('pretty-prints object/array values for editing', () => {
+    const rows = entriesFromConfig({
+      tools: [
+        { server: 'weather', version: '1', name: 'weather' },
+      ],
+    });
+    expect(rows[0].value).toContain('\n');
+    expect(rows[0].value).toContain('"server": "weather"');
+    expect(configFromEntries(rows)).toEqual({
+      tools: [{ server: 'weather', version: '1', name: 'weather' }],
+    });
+  });
+
   it('starts from empty object as one blank row', () => {
     expect(entriesFromConfig({})).toEqual([{ key: '', value: '' }]);
   });
