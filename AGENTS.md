@@ -37,13 +37,16 @@ This file provides guidance to AI coding assistants (Claude Code, Codex, Gemini,
 | `deploy/dev/k8s/async-smoke/` | async MQT echo (`aura.tasks.smoke` → resp/error, `minReplicaCount=0`) | `deploy/dev/k8s/async-smoke/` |
 | `deploy/dev/k8s/sync-smoke/` | sync Warm (`newdeploy` MinScale≥2) + Core RR Deployment `aura-rpc-smoke-rr` (MQT 없음) | `deploy/dev/k8s/sync-smoke/` |
 | `deploy/k8s/pg-pooler/` | CNPG `Cluster` `aura-pg` + `Pooler` `aura-pg-pooler` (transaction) + DSN ConfigMap · HA draft `cluster-ha.draft.yaml` · PITR restore draft `cluster-pitr-restore.draft.yaml` | `deploy/k8s/pg-pooler/` |
-| `deploy/k8s/memory-capture/` | `memory_capture` **Deployment** (`aura/memory-capture` Rust · extract→embed→store · ns `aura`) | `deploy/k8s/memory-capture/` |
-| `deploy/k8s/memory-consolidate/` · `memory-ttl/` · `memory-archive/` · `memory-object-gc/` | memory batch **CronJob only** (`aura/memory-batch` one-shot · 상시 Deployment 없음 · UTC 일 1회 · ns `aura`) | `deploy/k8s/` |
+| `deploy/k8s/memory-capture/` | `memory_capture` **Deployment** (`aura/memory-capture` Rust · topic LTM persist · ns `aura`) | `deploy/k8s/memory-capture/` |
+| `deploy/k8s/memory-ttl/` · `memory-archive/` · `memory-object-gc/` | memory batch **CronJob only** (`aura/memory-batch` · consolidate 승격 **퇴역** · UTC 일 1회 · ns `aura`) | `deploy/k8s/` |
+| `deploy/docs/memory-capture-topic-ltm.md` | capture topic LTM (summarize→triple→persist) · 4유형 재정의 · consolidate 흡수 | `deploy/docs/` |
+| `deploy/scripts/smoke-memory-capture-ltm-e2e.sh` | lab live: JetStream capture → topic/items/graph PG 검증 | `deploy/scripts/` |
+| `deploy/sql/memory_topic_summaries.sql` | 세션 topic 라우팅/커서 SoR DDL+RLS | `deploy/sql/` |
 | `deploy/k8s/memory-recall/` | `svc-memory` recall **Deployment+Service** (`aura/memory-recall` Rust · replicas=1 lab · rpc-bridge→Service HTTP) | `deploy/k8s/memory-recall/` |
 | `services/memory/` · `compliance/` | memory/compliance **Rust** → `aura/memory-{capture,recall,batch}` · `aura/compliance-erase` | `services/` |
 | `deploy/docs/memory-control-hardcode.md` | memory/control-resolve/compliance-erase Fission→Deployment·CronJob 런북 | `deploy/docs/` |
-| `deploy/docs/memory-capture-inline-pipeline.md` | capture in-process 순차(extract→embed→store) 통합 **계획** · 로컬 replicas=1 · 캡처/배치 이미지 분리 | `deploy/docs/` |
-| `deploy/docs/memory-batch-cronjobs.md` | memory consolidate/TTL/archive/object_gc **CronJob only**(one-shot · 상시 파드 없음) · `aura/memory-batch` | `deploy/docs/` |
+| `deploy/docs/memory-capture-inline-pipeline.md` | capture in-process store/embed 통합 **선행** 계획 · 로컬 replicas=1 | `deploy/docs/` |
+| `deploy/docs/memory-batch-cronjobs.md` | memory TTL/archive/object_gc **CronJob only**(consolidate 승격 퇴역 · `aura/memory-batch`) | `deploy/docs/` |
 | `deploy/k8s/agent-invoke/` | `agent_invoke` Node Function (`aura-agent-invoke` · `aura-nodejs-async`; subject=`aura.tasks.agent.invoke` via **task-bridge**; PG=`agent_checkpoints`만) | `deploy/k8s/agent-invoke/` |
 | `deploy/k8s/mcp-invoke/` | `mcp_invoke` Node async Function (`aura-mcp-invoke` · task-bridge; **PG 금지**) | `deploy/k8s/mcp-invoke/` |
 | `deploy/k8s/mcp-invoke-rpc/` | `mcp_invoke` Node RPC Function (`aura-mcp-invoke-rpc`, **poolmgr sync**, NATS는 공용 브리지) | `deploy/k8s/mcp-invoke-rpc/` |

@@ -10,18 +10,18 @@ Aura의 **컴포넌트 간 계약**과 그 계약을 구현하는 **인터페이
 
 1. **NATS 단일 백본.** MSA 통신은 NATS만 한다. 서비스 간 HTTP/gRPC를 두지 않는다. Redis Pub/Sub·별도 사이드카 큐를 도입하지 않는다. (예외: `svc-control` 관리 API, Gateway↔클라이언트 **AG-UI**(SSE/WebSocket) 브리지, 테넌트 MCP Streamable HTTP 경계.)
 2. **실행 삼원화 (Fission + Core 스트림).** 프레임워크는 Fission이다. OpenFaaS·bare KEDA Deployment **폴백 없음**.
-   - **비동기 파이프라인** (`aura.tasks.*`): **`agent_invoke` / `mcp_invoke` async**는 공용 **`aura-nats-task-bridge`**(JetStream pull → Fission Router · runtime→Function). 도메인 handler는 브리지에 두지 않는다. 이미지별 MQT 금지. nodejs/python Environment는 런타임×계급 공용(`aura-nodejs-async` / `aura-python-async`, `poolmgr`, `poolsize ≥ 1`). **`runtime=custom`은 Package·Environment·specialize 없는 Fission container executor 이미지**다. 브리지는 payload `function` 접두사 allowlist만 Router로 넘긴다. async container `MinScale=0` 허용. **`memory.capture` · `compliance.erase`**는 ns `aura` **Deployment** JetStream pull([`memory-control-hardcode.md`](deploy/docs/memory-control-hardcode.md)). **memory batch**(consolidate/ttl/archive/object_gc)는 **CronJob one-shot**(상시 파드 없음 · [`memory-batch-cronjobs.md`](deploy/docs/memory-batch-cronjobs.md)).
+   - **비동기 파이프라인** (`aura.tasks.*`): **`agent_invoke` / `mcp_invoke` async**는 공용 **`aura-nats-task-bridge`**(JetStream pull → Fission Router · runtime→Function). 도메인 handler는 브리지에 두지 않는다. 이미지별 MQT 금지. nodejs/python Environment는 런타임×계급 공용(`aura-nodejs-async` / `aura-python-async`, `poolmgr`, `poolsize ≥ 1`). **`runtime=custom`은 Package·Environment·specialize 없는 Fission container executor 이미지**다. 브리지는 payload `function` 접두사 allowlist만 Router로 넘긴다. async container `MinScale=0` 허용. **`memory.capture` · `compliance.erase`**는 ns `aura` **Deployment** JetStream pull([`memory-control-hardcode.md`](deploy/docs/memory-control-hardcode.md)). **memory batch**(ttl/archive/object_gc)는 **CronJob one-shot**(상시 파드 없음 · consolidate **유형 승격 퇴역** · [`memory-batch-cronjobs.md`](deploy/docs/memory-batch-cronjobs.md) · [`memory-capture-topic-ltm.md`](deploy/docs/memory-capture-topic-ltm.md)).
    - **동기 RPC** (`aura.rpc.*`): NATS Core Request-Reply. **구독은 공용 `aura-nats-rpc-bridge`만**(replicas ≥ 2). 브리지는 handler를 실행하지 않는다. **`aura.rpc.mcp.tool`** → Fission **router-internal**(`POST /fission-function/<name>`, 기본 `:8889`) · `runtime`→Function(기본 nodejs) · custom 접두사 `aura-mcp-invoke-rpc-`. nodejs/python Sync Environment=`aura-nodejs-sync` / `aura-python-sync` (**`poolmgr`**, `poolsize ≥ 2`). **`aura.rpc.memory.recall` / `aura.rpc.control.resolve`** → ns `aura` **Deployment Service HTTP**(목표 replicas≥2 · **lab=1**) — Fission Function 아님([`memory-control-hardcode.md`](deploy/docs/memory-control-hardcode.md)). 서비스별 NATS 직접 구독·`*-rr` 복원 **금지**. Core RR은 scale-to-zero와 **함께 쓰지 않는다**.
    - **실시간 스트림** (`aura.stream.*`): NATS **Core** pub/sub. 페이로드는 **AG-UI 이벤트 + 단조 `seq`**(B+). JetStream에 넣지 않음(토큰 유실 가능). Gateway는 per-run **ring buffer**로 `after_seq` replay를 제공한다(완벽 보장 아님). 완료의 정본은 `aura.events.agent.invoke.done` / error다(§1 #13 · §3.5).
    - **런 제어 업링크** (`aura.control.<run_id>`): NATS **Core** pub/sub. Gateway→실행 중 `agent_invoke`만. cancel · HITL resume · frontend tool result · A2UI action. **exact subject** · 와일드카드 금지. JetStream 금지(요청성·단기). rpc-bridge 경로 아님.
 3. **단일 PostgreSQL + 필수 Connection Pooler.** 관계형 + pgvector + BM25(전문) + 그래프 엣지를 한 클러스터 ACID로 다룬다. 메모리 전용 외부 DB를 두지 않는다. 임베딩 인덱스는 **`halfvec` + `(model, version)` LIST 파티션** 패턴만 쓴다(§6.2.1). 차원 미지정 컬럼에 HNSW를 직접 걸지 않는다. FaaS/런타임 파드는 PG에 **직접 붙지 않고** **CloudNativePG `Pooler`**(transaction)만 경유한다(§2.1). standalone PgBouncer는 CNPG 미도입 폴백만.
 4. **RLS 테넌트 GUC는 트랜잭션 로컬만.** `SELECT set_config('app.tenant_id', $1, true)` (세 번째 인자 `is_local = true`)만 허용한다. 세션 수명 `SET`/`set_config(..., false)` 금지 — transaction pooling에서 커넥션 재사용 시 테넌트 오염을 막는다.
-5. **`svc-memory`가 메모리 PG 유일 쓰기 소유자.** `memory_items`·임베딩/BM25 문서·`memory_nodes`/`memory_edges`·메모리 감사에 INSERT/UPDATE/DELETE 하는 프로세스는 `svc-memory`뿐이다.
+5. **`svc-memory`가 메모리 PG 유일 쓰기 소유자.** `memory_items`·`memory_topic_summaries`·임베딩/BM25 문서·`memory_nodes`/`memory_edges`·메모리 감사에 INSERT/UPDATE/DELETE 하는 프로세스는 `svc-memory` **persist/store/graph/embed 모듈**뿐이다. capture는 오케스트레이션만 하고 SQL을 인라인하지 않는다.
 6. **`svc-control`이 컨트롤 메타 유일 쓰기 소유자.** `source_meta`/`user_meta`/테넌트·ACL 등 메타 쓰기는 `svc-control`만. 런타임 Function은 resolve **read**만.
-7. **4유형 메모리.** `short_term` / `long_term` / `episodic` / `semantic`은 스키마·스코프·승격 규칙이 다르다. 유사도만으로 유형을 바꾸지 않는다.
+7. **4유형 메모리 (topic LTM).** `short_term` / `episodic` / `long_term` / `semantic` ENUM·LIST 파티션은 유지하되 의미는 topic 계층이다: `short_term`=세션 활성 topic 스냅샷(embed 금지) · `episodic`=topic 누적 서사 · `long_term`=원자 사실 · `semantic` 정본=`memory_nodes`/`memory_edges`(item은 파생 verbalization). 유사도만으로 유형을 바꾸지 않는다. CronJob 승격 사다리 금지(§5 · [`memory-capture-topic-ltm.md`](deploy/docs/memory-capture-topic-ltm.md)).
 8. **메모리 수명주기·파티셔닝.** `memory_items`는 **`memory_type` LIST(+ 단기 유형은 `created_at` RANGE)** 로 물리 분리한다. `memory_audit`는 **`created_at` RANGE(월)** 파티션이다. `short_term`은 내구 HNSW에 넣지 않으며 파티션 DROP/TTL로 제거한다. Soft delete(`valid_until`)만으로 단기·에피소딕 대량을 방치하지 않는다(§6.2.2). 콜드 에피소딕은 Object Storage(Parquet 등) 아카이브 후 파티션 DETACH/DROP.
-9. **메모리 파이프라인.** capture(인라인 extract→embed→store) → retrieve → consolidate(CronJob). Agent는 `aura.rpc.memory.recall`만 사용하고, 원문 전량을 프롬프트에 덤프하지 않는다.
-10. **Zero Direct Write (런타임).** `agent_invoke` / `mcp_invoke` / `memory_capture`는 도메인 메모리를 PG에 쓰지 않는다. NATS 이벤트·태스크만 발행한다. 세션 체크포인트 등 런타임 예외 테이블은 §6에 명시한 것만 허용한다.
+9. **메모리 파이프라인.** capture(인라인 topic-summarize→triple→**persist** items+graph→embed) → retrieve. 유형 승격 consolidate CronJob **퇴역**. 배치 TTL/archive/object_gc는 CronJob 유지. Agent는 `aura.rpc.memory.recall`만 사용하고, 원문 전량을 프롬프트에 덤프하지 않는다([`memory-capture-topic-ltm.md`](deploy/docs/memory-capture-topic-ltm.md)).
+10. **Zero Direct Write (런타임).** `agent_invoke` / `mcp_invoke`는 도메인 메모리를 PG에 쓰지 않는다 — NATS 태스크만 발행. `memory_capture`는 JetStream 핸들러로서 **persist 모듈만** 경유해 쓴다(capture 파일 인라인 SQL 금지). 세션 체크포인트 등 런타임 예외 테이블은 §6에 명시한 것만 허용한다.
 11. **번들 계약.** invoke payload는 식별자만 담는다. 코드·config는 `svc-control` resolve로 얻는다. factory 시그니처는 `(cfg, secrets) -> instance` (하위호환 zero-arg·1-arg 허용). **func-env 권위는 `source_meta.runtime`**(nodejs|python|custom; 기본 nodejs) — `svc-control`만 쓰기. 메시지 `runtime`은 Gateway 스탬프일 뿐이며 Function·이미지는 resolve로 재검증한다. `runtime=custom`일 때 Router 이름은 **`source_meta.function`**(entrypoint와 분리)이며 Gateway는 resolve의 그 값을 payload `function`으로 스탬프한다. 클라이언트가 `runtime`/`function`을 만들지 않는다. `user_meta`/`cfg`에 runtime·function을 두지 않는다. **nodejs/python 테넌트 번들**은 Garage 객체 1개 = **소스 zip(멀티파일)** 또는 하위호환 단일 소스 파일. `entrypoint`=`path/to/module:attr`(zip 루트 기준, 확장자 생략) · zip 안 상대 import/require 허용 · `node_modules`/site-packages 업로드 금지(공유 Function deps만). 상세: [`deploy/docs/tenant-bundle-scaffold.md`](deploy/docs/tenant-bundle-scaffold.md).
 12. **MCP 대칭.** agent→mcp는 NATS Request-Reply다. Aura 컴포넌트 사이에는 MCP 프로토콜을 두지 않는다. 제3자 MCP의 Streamable HTTP는 `mcp_invoke` Function 안에서만 연다. 공유 Function은 `cfg.mcp_endpoint`면 그 HTTP를, `module.path:attr`이면서 `sig_uri`와 checksum이 맞으면 `factory(cfg, secrets_ref)`를 호출한다. 둘 다 없으면 `mcp_backend_missing`이다. 미서명 번들은 공유 풀에 로드하지 않는다. **외부 RAG**(벡터·GraphRAG 등)는 이 제3자 MCP로만 붙이며 다수 등록을 허용한다 — 턴 시작 inject/`aura.rpc.memory.recall`을 대체하지 않는다([`deploy/docs/external-rag-mcp.md`](deploy/docs/external-rag-mcp.md) · [`external_rags/`](external_rags/)).
 13. **Agent UX = AG-UI 풀스택(B+) · 양방향.** 대화형 `agent_invoke`는 `aura.stream.<run_id>`(NATS Core)에 **AG-UI 이벤트**를 직접 publish한다(`RUN_*` · `TEXT_MESSAGE_{START,CONTENT,END}` · `TOOL_CALL_{START,ARGS,END,RESULT}` · `CUSTOM` · `STATE_SNAPSHOT` + 단조 `seq`). Gateway는 **검증·pass-through**만 하고(레거시 Aura 프레임은 이행기 번역), per-run buffer로 `after_seq` replay를 제공한다. 업링크(cancel · HITL · frontend tool result · A2UI action)는 소유 principal만 · exact **`aura.control.<run_id>`**. **`run_id`는 Gateway 발급.** invoke HTTP는 Aura **202 + SSE/WS**가 SoR(Fair Queue·콜드스타트); AG-UI `RunAgentInput` 필드(`messages`/`tools`/`context`/`state`/`forwardedProps`)는 호환 normalize하며 단일 POST 즉시 SSE façade는 **non-SoR 선택**. GenUI는 **A2UI**를 `CUSTOM name=a2ui`로 · Chat catalog 밖 거부. 제품 대화면: [`deploy/docs/chat-ui.md`](deploy/docs/chat-ui.md).
@@ -74,8 +74,8 @@ Aura의 **컴포넌트 간 계약**과 그 계약을 구현하는 **인터페이
         ├── aura-nats-task-bridge → agent_invoke / mcp_invoke (runtime→Function)
         │         └── agent_invoke ──pub──► aura.stream.<run_id> (Core, 유실 허용)
         │         └── agent_invoke ──sub──► aura.control.<run_id> (cancel/HITL/tool_result)
-        ├── memory_capture   (Deployment JetStream · inline extract→embed→store)
-        ├── memory batch     (CronJob one-shot · consolidate/ttl/archive/object_gc)
+        ├── memory_capture   (Deployment JetStream · topic LTM persist)
+        ├── memory batch     (CronJob one-shot · ttl/archive/object_gc)
         ├── compliance.erase (별도 Deployment)
         │
         │ ── sync aura.rpc.* (Core RR → aura-nats-rpc-bridge → Service HTTP | Fission mcp) ──
@@ -95,8 +95,8 @@ Aura의 **컴포넌트 간 계약**과 그 계약을 구현하는 **인터페이
 | `agent_invoke` | 턴 실행; recall/mcp/resolve RPC; **스트림 프레임 publish**; **`aura.control.<run_id>` 구독**(cancel/HITL); capture; done/error | **async** task-bridge (0 허용) | 체크포인트만 (**Pooler**) |
 | `mcp_invoke` (task) | 비동기 MCP 작업 | **async** task-bridge (0 허용) | 없음 |
 | `mcp_invoke` (rpc) | `aura.rpc.mcp.tool` → Function `aura-mcp-invoke-rpc` | **sync** poolmgr Warm | 없음 |
-| `memory_capture` | extract→embed→store 인라인 · done/error | **async** Deployment JetStream (lab replicas=1) | 메모리 **쓰기** → **Pooler** |
-| `svc-memory` batch | consolidate/ttl/archive/object_gc | **CronJob** one-shot (`aura/memory-batch`) | 메모리 **쓰기**/DDL → **Pooler** |
+| `memory_capture` | topic-summarize→triple→persist→embed · done/error | **async** Deployment JetStream (lab replicas=1) | 메모리 **쓰기**(persist 모듈) → **Pooler** |
+| `svc-memory` batch | ttl/archive/object_gc | **CronJob** one-shot (`aura/memory-batch`) | 메모리 **쓰기**/DDL → **Pooler** |
 | `svc-memory` recall | hybrid Top-K → Service `aura-memory-recall` | **sync** Deployment (lab replicas=1 · 목표≥2) | 메모리 SELECT → **Pooler** |
 | `svc-control` + resolve | 메타 쓰기(HTTP); `aura.rpc.control.resolve` → Service `aura-control-resolve` | 관리 HTTP + **sync** Deployment (lab replicas=1 · 목표≥2) | 컨트롤 메타 **유일 쓰기** → **Pooler** |
 | `compliance.erase` | crypto-shred + redact | **async** **별도** Deployment (memory 파드 금지) | OpenBao · Pooler redact |
@@ -170,17 +170,17 @@ Fission이 KEDA로 수십~수백 파드로 늘 때 각 프로세스가 PG에 붙
 |---------|---------------|-------------|----------------------|
 | `aura.tasks.agent.invoke` | `aura_task_bridge_agent` | **task-bridge** → `agent_invoke` | `aura.events.agent.invoke.done` / `aura.events.agent.invoke.error` |
 | `aura.tasks.mcp.invoke` | `aura_task_bridge_mcp` | **task-bridge** → `mcp_invoke` | `aura.events.mcp.invoke.done` / `aura.events.mcp.invoke.error` |
-| `aura.tasks.memory.capture` | `aura_memory_capture` | Deployment → `memory_capture` (in-process extract→embed→store) | `aura.events.memory.capture.done` / `aura.events.memory.capture.error` |
-| `aura.tasks.memory.store` | — | **퇴역** (모듈 `services/memory/store` · capture in-process) | — |
+| `aura.tasks.memory.capture` | `aura_memory_capture` | Deployment → `memory_capture` (topic-summarize→triple→persist→embed) | `aura.events.memory.capture.done` / `aura.events.memory.capture.error` |
+| `aura.tasks.memory.store` | — | **퇴역** (모듈 `services/memory/store` · capture persist) | — |
 | `aura.tasks.memory.embed` | — | **퇴역** (모듈 `services/memory/embed` · capture in-process) | — |
-| `aura.tasks.memory.consolidate` | — | **CronJob** → `aura-memory-consolidate` one-shot (`aura/memory-batch`) | `aura.events.memory.consolidated` / `aura.events.memory.consolidate.error` |
+| `aura.tasks.memory.consolidate` | — | **퇴역** (유형 승격 → capture persist 흡수 · [`memory-capture-topic-ltm.md`](deploy/docs/memory-capture-topic-ltm.md)) | — |
 | `aura.tasks.memory.ttl` | — | **CronJob** → `aura-memory-ttl` one-shot | `aura.events.memory.ttl.done` / `aura.events.memory.ttl.error` |
 | `aura.tasks.memory.archive` | — | **CronJob** → `aura-memory-archive` one-shot | `aura.events.memory.archived` / `aura.events.memory.archive.error` |
 | `aura.tasks.memory.object_gc` | — | **CronJob** → `aura-memory-object-gc` one-shot | `aura.events.memory.object_gc.done` / `aura.events.memory.object_gc.error` |
 | `aura.tasks.compliance.erase` | `aura_compliance_erase` | **별도** Deployment → `compliance` erase | `aura.events.compliance.erase.done` / `…error` |
 
 **memory capture / compliance.erase**: stream `AURA_TASKS` · durable consumer · JetStream Deployment — [`memory-control-hardcode.md`](deploy/docs/memory-control-hardcode.md).  
-**memory batch**(consolidate/ttl/archive/object_gc): **CronJob only**(상시 파드 없음) — [`memory-batch-cronjobs.md`](deploy/docs/memory-batch-cronjobs.md).  
+**memory batch**(ttl/archive/object_gc): **CronJob only**(상시 파드 없음) — [`memory-batch-cronjobs.md`](deploy/docs/memory-batch-cronjobs.md). consolidate 유형 승격 **퇴역**.  
 **task-bridge**(agent/mcp): 언어별 MQT 금지 — [`deploy/docs/nats-task-bridge.md`](deploy/docs/nats-task-bridge.md).
 
 **MaxDeliver · DLQ (독약 메시지)**
@@ -212,11 +212,11 @@ RPC 타임아웃·페이로드 상한(기본 256KB)은 구현 시 `DESIGN.md`에
 
 | Subject | 발행 | 의미 |
 |---------|------|------|
-| `aura.events.memory.capture.done` | `memory_capture` | extract+embed+store 요약 (구 `candidates` 대체) |
+| `aura.events.memory.capture.done` | `memory_capture` | topic+items+graph+embed 요약 |
 | `aura.events.memory.candidates` | — | **deprecated** (inline capture 이전) |
-| `aura.events.memory.stored` | `svc-memory` | item 적재 완료 |
-| `aura.events.memory.embedded` | `svc-memory` | 인덱스 갱신 완료 |
-| `aura.events.memory.consolidated` | `svc-memory` | 승격/dedupe 완료 |
+| `aura.events.memory.stored` | `svc-memory` | item 적재 완료 (capture persist 내부; 단독 hop 비제품) |
+| `aura.events.memory.embedded` | `svc-memory` | 인덱스 갱신 완료 (capture 내부) |
+| `aura.events.memory.consolidated` | — | **deprecated** (승격 CronJob 퇴역) |
 | `aura.events.agent.invoke.done` | `agent_invoke` | 턴 완료 감사(정본) |
 
 ### 3.5 실시간 스트림 · 제어 · AG-UI 풀스택 (Core — UX, B+)
@@ -265,7 +265,7 @@ RPC 타임아웃·페이로드 상한(기본 256KB)은 구현 시 `DESIGN.md`에
 ### 4.1 비동기 — JetStream Deployment / task-bridge (+ dev MQT smoke)
 
 - **대상(Deployment JetStream)**: §3.2 `memory.capture` · `compliance.erase` — ns `aura` **Deployment**가 stream/durable로 pull → handler → resp/error. Fission MQT **아님**. 상세: [`memory-control-hardcode.md`](deploy/docs/memory-control-hardcode.md).
-- **대상(CronJob one-shot)**: consolidate / ttl / archive / object_gc — **상시 파드 없음** · UTC 일 1회 Job이 `aura/memory-batch` 바이너리 실행. [`memory-batch-cronjobs.md`](deploy/docs/memory-batch-cronjobs.md).
+- **대상(CronJob one-shot)**: ttl / archive / object_gc — **상시 파드 없음** · UTC 일 1회 Job이 `aura/memory-batch` 바이너리 실행. consolidate 승격 **퇴역**. [`memory-batch-cronjobs.md`](deploy/docs/memory-batch-cronjobs.md).
 - **대상(task-bridge)**: `aura.tasks.agent.invoke` · `aura.tasks.mcp.invoke` — **`aura-nats-task-bridge`**가 JetStream pull 후 `runtime`→Function → Fission Router. 언어별 MQT 금지. Bridge **replicas≥2** + `TASK_MAX_INFLIGHT`(HOL 금지) + **AckWait≥150s**/`msg.working()`. Function 스케일=KEDA lag · **`minReplicaCount = 0` 허용**. 상세: [`deploy/docs/nats-task-bridge.md`](deploy/docs/nats-task-bridge.md).
 - **스케일**: capture/compliance/recall/resolve=Deployment replicas(lab=1). batch=CronJob. agent/mcp=KEDA lag.
 - **콜드스타트 SLA (async만)**: 워밍 없이 p95 **< 15s** 베이스라인(M0 측정). 대화 턴의 **체감 지연 정본이 아님**.
@@ -292,30 +292,29 @@ RPC 타임아웃·페이로드 상한(기본 256KB)은 구현 시 `DESIGN.md`에
 
 ## 5. 4유형 메모리와 파이프라인
 
-Alibaba Cloud Agentic Memory 유형 모델을 따른다.
+topic LTM 계층. ENUM 이름은 유지 · 의미 재정의. 정본 [`deploy/docs/memory-capture-topic-ltm.md`](deploy/docs/memory-capture-topic-ltm.md).
 
 | `memory_type` | 질문 | 저장 요지 | 검색 |
 |---------------|------|-----------|------|
-| `short_term` | 지금 세션에서 무엇이 진행 중인가 | session 스코프, **월 파티션 TTL DROP**; **내구 HNSW 금지** | `session_id` 최근순(relational)만 |
-| `episodic` | 어떤 상호작용·사건이 있었나 | run/시간 스코프 | 시간 필터 + vector + BM25 |
-| `semantic` | 개념·관계는 무엇인가 | `memory_nodes` / `memory_edges` (+ embedding) | ego/k-hop + vector |
-| `long_term` | 오래 참인 사실·선호 | durable item, Mem0식 CRUD | hybrid: vector + BM25 + scalar(scope) + graph 신호 |
+| `short_term` | 이 세션에서 **지금 열린 주제**는? | 활성 topic **스냅샷**; **월 파티션 TTL DROP**; **embed/HNSW 금지** | `session_id` 최근순만 |
+| `episodic` | 이 **주제 서사**는? | topic 누적 요약 · `metadata.topic_id` | vector + BM25 |
+| `long_term` | **주제 무관** 오래 참인 사실·선호는? | 원자 사실 item · supersede/`valid_until` | hybrid |
+| `semantic` | **엔티티·관계**는? | **정본** `memory_nodes`/`memory_edges`; item=파생 verbalization | 시드+방어적 1–2홉 + vector |
 
-**승격 규칙 (요약)** — 본문 [`deploy/docs/memory-consolidate-promotion.md`](deploy/docs/memory-consolidate-promotion.md)
+**유형 부여 (승격 사다리 퇴역)**
 
-- capture 후보는 기본적으로 `short_term` 또는 `episodic` 후보로 태깅한다.
-- `aura.tasks.memory.consolidate`만 `short_term`→`episodic`→`long_term` / `semantic` 승격·병합·삭제(soft)를 수행한다.
-- 허용 전이(M4 고정): `short_term`→`episodic` · `episodic`→`long_term` · `episodic`→`semantic`. 건너뛰기·역방향 금지.
-- 유사도 점수만으로 `memory_type`을 바꾸지 않는다(`similarity_only` 거부). LIST 파티션이므로 in-place `UPDATE memory_type` 금지 — `soft_close` + `insert_promoted`(`supersedes_id`).
-- `recurrence` 사유는 `evidence_count` **≥ 3**.
+- capture LLM+`persist_capture_result`가 유형을 **한 번에** 기록한다 (같은 TX에 여러 타입 가능).
+- CronJob/`promote_once` `short_term`→`episodic`→… 사다리 **금지** ([`memory-consolidate-promotion.md`](deploy/docs/memory-consolidate-promotion.md) deprecated).
+- 유사도 점수만으로 `memory_type`을 바꾸지 않는다.
+- `memory_topic_summaries`는 라우팅/커서 SoR이며 inject 직접 소스가 아니다.
 
 **파이프라인**
 
-1. Agent 턴 종료 → `aura.tasks.memory.capture` (agent_invoke publish)
-2. `memory_capture` **한 프로세스**: extract → Gateway embed(`short_term` 스킵) → **store 모듈** PG → `aura.events.memory.capture.done`
-3. 단독 `aura.tasks.memory.store` / `.embed` **퇴역**
-4. **K8s CronJob** (UTC 일 1회) → `/aura-memory-{consolidate,ttl,archive,object-gc}` one-shot (NATS publish→상시 consumer **아님**)
-5. 다음 턴 전 → `aura.rpc.memory.recall` → Agent 컨텍스트 주입
+1. Agent 턴 종료 → `aura.tasks.memory.capture` (`recent_turns` · `session_id` · turn cursor)
+2. `memory_capture` **한 프로세스**: load topics → Gateway summarize → triple extract → **`persist_capture_result`**(topic+items+graph 단일 TX) → embed(`short_term` 스킵) → `aura.events.memory.capture.done`
+3. 단독 `aura.tasks.memory.store` / `.embed` / `.consolidate` **퇴역**
+4. **K8s CronJob** (UTC 일 1회) → `/aura-memory-{ttl,archive,object-gc}` only
+5. 다음 턴 전 → `aura.rpc.memory.recall` → Agent 컨텍스트 주입 (graph=시드+1–2홉; 온디맨드 drill-down=후속)
 
 ---
 
@@ -334,7 +333,7 @@ Alibaba Cloud Agentic Memory 유형 모델을 따른다.
 
 | 테이블 | 쓰기 소유 |
 |--------|-----------|
-| `memory_items`, `memory_embeddings`, `memory_nodes`, `memory_edges`, `memory_audit` | **`svc-memory`만** |
+| `memory_items`, `memory_topic_summaries`, `memory_embeddings`, `memory_nodes`, `memory_edges`, `memory_audit` | **`svc-memory`만** |
 | `tenant_meta`, `source_meta`, `user_meta`, `control_audit` (DDL·resolve/admin wire: [`deploy/docs/svc-control-resolve.md`](deploy/docs/svc-control-resolve.md) · [`deploy/docs/admin-ui.md`](deploy/docs/admin-ui.md) · [`deploy/sql/control_meta.sql`](deploy/sql/control_meta.sql)) | **`svc-control`만** |
 | ACL/membership (후속) | **`svc-control`만** |
 | `agent_checkpoints` (DDL·소유: [`deploy/docs/agent-checkpoints.md`](deploy/docs/agent-checkpoints.md) · [`deploy/sql/agent_checkpoints.sql`](deploy/sql/agent_checkpoints.sql)) | **`agent_invoke`만** (예외) |

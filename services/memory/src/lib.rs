@@ -1,7 +1,6 @@
 //! svc-memory handlers — Phase 4 Rust cutover.
-//! memory_items / memory_embeddings INSERT/UPSERT live in `store` / `embed`;
-//! consolidate soft_close+insert_promoted in `promote`;
-//! memory_nodes/edges write in `graph`.
+//! capture topic LTM: summarize→triple→[`persist`](+store/graph)→embed.
+//! consolidate type-promotion CronJob **retired** (`promote` kept as library).
 //! Live Pooler: [`pg_dsn`] + [`sqlx_client`]; lab without password → RecordingClient.
 
 use aura_tenant_tx::SET_TENANT_GUC_SQL;
@@ -12,12 +11,14 @@ pub mod capture;
 pub mod embed;
 pub mod graph;
 pub mod handlers;
+pub mod persist;
 pub mod pg_dsn;
 pub mod promote;
 pub mod recall;
 pub mod s3_env;
 pub mod sqlx_client;
 pub mod store;
+pub mod topic_summaries;
 
 #[cfg(test)]
 mod parity_tests;

@@ -534,15 +534,28 @@ async function invokeOnce(task, deps) {
         (task.input && typeof task.input.text === 'string' && task.input.text) ||
         (turnOut && turnOut.text) ||
         '';
+      const messages =
+        (task.input && Array.isArray(task.input.messages) && task.input.messages) ||
+        undefined;
+      const recent_turns = [];
       if (text) {
+        recent_turns.push({ role: 'user', content: text });
+      }
+      if (turnOut && typeof turnOut.text === 'string' && turnOut.text) {
+        recent_turns.push({ role: 'assistant', content: turnOut.text });
+      }
+      if (text || (messages && messages.length) || recent_turns.length) {
+        const turnId = `turn:${task.run_id}`;
         await capturePublish({
           id: `capture:${task.run_id}`,
           type: 'memory.capture',
           tenant_id: tenantId,
           payload: {
             session_id: task.session_id || null,
-            text,
-            messages: (task.input && task.input.messages) || undefined,
+            turn_id: turnId,
+            text: text || undefined,
+            recent_turns: recent_turns.length ? recent_turns : undefined,
+            messages,
           },
         });
       }

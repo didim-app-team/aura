@@ -31,7 +31,6 @@ grep -q 'AURA_S3_ENDPOINT' "$MEM/src/s3_env.rs" || fail "s3_env must read AURA_S
 for MAN in \
   "$ROOT/deploy/k8s/memory-capture/deployment.yaml" \
   "$ROOT/deploy/k8s/memory-recall/deployment.yaml" \
-  "$ROOT/deploy/k8s/memory-consolidate/cronjob.yaml" \
   "$ROOT/deploy/k8s/memory-ttl/cronjob.yaml" \
   "$ROOT/deploy/k8s/memory-archive/cronjob.yaml" \
   "$ROOT/deploy/k8s/memory-object-gc/cronjob.yaml"

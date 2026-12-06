@@ -18,11 +18,15 @@ for d in memory-capture memory-recall control-resolve compliance-erase; do
   fi
 done
 
-for d in memory-consolidate memory-ttl memory-archive memory-object-gc; do
+for d in memory-ttl memory-archive memory-object-gc; do
   [[ -f "$ROOT/deploy/k8s/$d/cronjob.yaml" ]] || fail "missing cronjob.yaml in $d"
   [[ ! -f "$ROOT/deploy/k8s/$d/deployment.yaml" ]] || fail "$d must not keep always-on Deployment"
   [[ -f "$ROOT/deploy/k8s/$d/kustomization.yaml" ]] || fail "missing kustomization in $d"
 done
+# consolidate type-promotion CronJob retired — must not be in apply-product
+if grep -Eq '^\s*memory-consolidate\s*$' "$ROOT/deploy/scripts/apply-product.sh"; then
+  fail "apply-product must not list memory-consolidate (topic LTM)"
+fi
 
 grep -q 'deployment.yaml' "$ROOT/deploy/k8s/compliance-erase/kustomization.yaml" \
   || fail "compliance-erase must apply Deployment"

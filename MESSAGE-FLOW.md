@@ -261,9 +261,9 @@ sequenceDiagram
 
 ---
 
-## 5. 메모리 파이프라인 (inline capture + batch CronJob)
+## 5. 메모리 파이프라인 (topic LTM capture + batch CronJob)
 
-`agent_invoke`는 `memory_*`에 직접 쓰지 않는다. 턴 종료 시 `aura.tasks.memory.capture` publish → capture 파드가 extract→embed→store 모듈을 **in-process** 실행. 배치(consolidate/ttl/archive/object_gc)는 **K8s CronJob**이 `/aura-memory-*` one-shot 실행(상시 파드 없음 · ARCHITECTURE §3.2 · §5 · [`memory-batch-cronjobs.md`](deploy/docs/memory-batch-cronjobs.md)).
+`agent_invoke`는 `memory_*`에 직접 쓰지 않는다. 턴 종료 시 `aura.tasks.memory.capture` publish → capture가 topic-summarize→triple→**persist**(items+graph 단일 TX)→embed를 **in-process** 실행. 배치(ttl/archive/object_gc)는 **K8s CronJob** one-shot (consolidate 승격 **퇴역** · ARCHITECTURE §3.2 · §5 · [`memory-capture-topic-ltm.md`](deploy/docs/memory-capture-topic-ltm.md)).
 
 ```mermaid
 sequenceDiagram
@@ -276,11 +276,12 @@ sequenceDiagram
   participant Cron as K8s CronJob
 
   AI->>T: aura.tasks.memory.capture
-  Note over Cap: extract → embed → storeOnce
+  Note over Cap: load topics → summarize → triples → persist_capture_result
+  Cap->>GW: chat summarize + triple extract
+  Cap->>PG: persist topic+items+graph one TX
   Cap->>GW: POST /v1/embeddings (skip short_term)
-  Cap->>PG: store 모듈 withTenantTx
   Cap->>Ev: aura.events.memory.capture.done
-  Note over Cron: one-shot /aura-memory-{consolidate,ttl,archive,object-gc} (UTC daily · no always-on pod)
+  Note over Cron: one-shot /aura-memory-{ttl,archive,object-gc} (UTC daily · no promote)
 ```
 
 대화 턴 중 **읽기**는 sync: `agent_invoke` → `aura.rpc.memory.recall` → bridge → `aura-memory-recall` → Pooler.

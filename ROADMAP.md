@@ -10,8 +10,9 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 
 | 날짜 | 결정 | 근거 |
 |------|------|------|
+| 2026-12-06 | **Capture topic LTM v1.0** — capture=topic route→summarize→triple→`persist_capture_result`(items+graph 단일 TX)→embed; 4유형 의미 재정의(ENUM 유지); consolidate **유형 승격 CronJob 퇴역**; `memory_topic_summaries` 라우팅 SoR; graph drill-down tool=후속 | §1 #7/#9 · §5 · [`memory-capture-topic-ltm.md`](deploy/docs/memory-capture-topic-ltm.md) |
 | 2026-11-17 | 제품 = Agent/MCP Serverless Runtime reboot (헬프데스크 계승 아님) | 기획 확정 |
-| 2026-11-17 | 메모리 = Alibaba 4유형 (`short_term`/`long_term`/`episodic`/`semantic`), 단일 PG + vector + BM25 + graph | 기획 확정 |
+| 2026-11-17 | 메모리 = Alibaba 4유형 (`short_term`/`long_term`/`episodic`/`semantic`), 단일 PG + vector + BM25 + graph | 기획 확정 · **2026-12-06 topic LTM으로 의미 재정의**(ENUM 유지) |
 | 2026-11-17 | 메모리 PG 유일 쓰기 = `svc-memory`; 컨트롤 메타 = `svc-control` | 기획 확정 |
 | 2026-11-17 | **Serverless = Fission + KEDA NATS JetStream MQT** (OpenFaaS·bare KEDA Deployment 폴백 없음) | 기획 확정 |
 | 2026-11-17 | **실행 이원화**: `aura.tasks.*` = MQT + scale-to-zero; `aura.rpc.*` = Core RR + **minReplicas ≥ 2** (RPC에 scale-to-zero 금지) | P0: Core RR은 JetStream lag로 깨울 수 없음 → No Responders |

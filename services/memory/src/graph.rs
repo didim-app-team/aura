@@ -412,6 +412,115 @@ fn validate_extraction(ex: &GraphExtraction) -> Result<(), GraphError> {
     Ok(())
 }
 
+/// Graph write body — caller must already be inside `with_tenant_tx`.
+pub fn write_graph_in_tx<C: PgClient>(
+    client: &mut C,
+    tenant_id: &str,
+    extraction: &GraphExtraction,
+) -> Result<Value, StoreError> {
+    validate_extraction(extraction).map_err(|e| StoreError::QueryFailed(e.code().into()))?;
+    let mut id_by_key: HashMap<String, String> = HashMap::new();
+    let mut nodes_out = Vec::new();
+    for ent in &extraction.entities {
+        let params = vec![
+            json!(tenant_id),
+            json!(ent.entity_type),
+            json!(ent.name),
+            ent.props.clone(),
+            json!(ent.item_id),
+        ];
+        let rows = client.query(UPSERT_NODE_SQL, &params)?;
+        let id = rows
+            .first()
+            .and_then(|r| r.get("id"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        id_by_key.insert(node_key(&ent.entity_type, &ent.name), id.clone());
+        nodes_out.push(json!({
+            "id": id,
+            "entity_type": ent.entity_type,
+            "name": ent.name
+        }));
+    }
+    for e in &extraction.edges {
+        for (t, n) in [
+            (e.source_type.as_str(), e.source_name.as_str()),
+            (e.target_type.as_str(), e.target_name.as_str()),
+        ] {
+            let k = node_key(t, n);
+            if id_by_key.contains_key(&k) {
+                continue;
+            }
+            let params = vec![
+                json!(tenant_id),
+                json!(t),
+                json!(n),
+                json!({}),
+                Value::Null,
+            ];
+            let rows = client.query(UPSERT_NODE_SQL, &params)?;
+            let id = rows
+                .first()
+                .and_then(|r| r.get("id"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            id_by_key.insert(k, id.clone());
+            nodes_out.push(json!({
+                "id": id,
+                "entity_type": t,
+                "name": n
+            }));
+        }
+    }
+    let mut edges_out = Vec::new();
+    for e in &extraction.edges {
+        let src = id_by_key
+            .get(&node_key(&e.source_type, &e.source_name))
+            .cloned()
+            .ok_or_else(|| StoreError::QueryFailed("endpoint_missing".into()))?;
+        let tgt = id_by_key
+            .get(&node_key(&e.target_type, &e.target_name))
+            .cloned()
+            .ok_or_else(|| StoreError::QueryFailed("endpoint_missing".into()))?;
+        if src == tgt {
+            return Err(StoreError::QueryFailed("self_loop_forbidden".into()));
+        }
+        let params = vec![
+            json!(tenant_id),
+            json!(src),
+            json!(tgt),
+            json!(e.relation_type),
+            e.props.clone(),
+            json!(e.valid_from),
+            json!(e.valid_until),
+        ];
+        let rows = client.query(INSERT_EDGE_SQL, &params)?;
+        edges_out.push(json!({
+            "id": rows.first().and_then(|r| r.get("id")).cloned().unwrap_or(Value::Null),
+            "source_node_id": src,
+            "target_node_id": tgt,
+            "relation_type": e.relation_type,
+            "valid_until": rows.first().and_then(|r| r.get("valid_until")).cloned().unwrap_or(Value::Null)
+        }));
+    }
+    let mut expired_out = Vec::new();
+    for id in &extraction.expire_edge_ids {
+        let rows = client.query(EXPIRE_EDGE_SQL, &[json!(id)])?;
+        expired_out.push(json!({
+            "id": id,
+            "valid_until": rows.first().and_then(|r| r.get("valid_until")).cloned().unwrap_or(Value::Null)
+        }));
+    }
+    Ok(json!({
+        "status": "accepted",
+        "nodes": nodes_out,
+        "edges": edges_out,
+        "expired": expired_out
+    }))
+}
+
 /// Upsert nodes, insert edges, expire edges under tenant GUC in one transaction.
 pub fn write_graph<C: PgClient>(
     client: &mut C,
@@ -419,116 +528,15 @@ pub fn write_graph<C: PgClient>(
     extraction: &GraphExtraction,
 ) -> Result<Value, GraphError> {
     validate_extraction(extraction)?;
-    with_tenant_tx(client, tenant_id, |c| {
-        let mut id_by_key: HashMap<String, String> = HashMap::new();
-        let mut nodes_out = Vec::new();
-        for ent in &extraction.entities {
-            let params = vec![
-                json!(tenant_id),
-                json!(ent.entity_type),
-                json!(ent.name),
-                ent.props.clone(),
-                json!(ent.item_id),
-            ];
-            let rows = c.query(UPSERT_NODE_SQL, &params)?;
-            let id = rows
-                .first()
-                .and_then(|r| r.get("id"))
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_string();
-            id_by_key.insert(node_key(&ent.entity_type, &ent.name), id.clone());
-            nodes_out.push(json!({
-                "id": id,
-                "entity_type": ent.entity_type,
-                "name": ent.name
-            }));
-        }
-        // ensure edge endpoints exist even if omitted from entities[]
-        for e in &extraction.edges {
-            for (t, n) in [
-                (e.source_type.as_str(), e.source_name.as_str()),
-                (e.target_type.as_str(), e.target_name.as_str()),
-            ] {
-                let k = node_key(t, n);
-                if id_by_key.contains_key(&k) {
-                    continue;
-                }
-                let params = vec![
-                    json!(tenant_id),
-                    json!(t),
-                    json!(n),
-                    json!({}),
-                    Value::Null,
-                ];
-                let rows = c.query(UPSERT_NODE_SQL, &params)?;
-                let id = rows
-                    .first()
-                    .and_then(|r| r.get("id"))
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("")
-                    .to_string();
-                id_by_key.insert(k, id.clone());
-                nodes_out.push(json!({
-                    "id": id,
-                    "entity_type": t,
-                    "name": n
-                }));
+    with_tenant_tx(client, tenant_id, |c| write_graph_in_tx(c, tenant_id, extraction)).map_err(
+        |e| match e {
+            StoreError::QueryFailed(ref s) if s == "self_loop_forbidden" => {
+                GraphError::SelfLoopForbidden
             }
-        }
-        let mut edges_out = Vec::new();
-        for e in &extraction.edges {
-            let src = id_by_key
-                .get(&node_key(&e.source_type, &e.source_name))
-                .cloned()
-                .ok_or_else(|| StoreError::QueryFailed("endpoint_missing".into()))?;
-            let tgt = id_by_key
-                .get(&node_key(&e.target_type, &e.target_name))
-                .cloned()
-                .ok_or_else(|| StoreError::QueryFailed("endpoint_missing".into()))?;
-            if src == tgt {
-                return Err(StoreError::QueryFailed("self_loop_forbidden".into()));
-            }
-            let params = vec![
-                json!(tenant_id),
-                json!(src),
-                json!(tgt),
-                json!(e.relation_type),
-                e.props.clone(),
-                json!(e.valid_from),
-                json!(e.valid_until),
-            ];
-            let rows = c.query(INSERT_EDGE_SQL, &params)?;
-            edges_out.push(json!({
-                "id": rows.first().and_then(|r| r.get("id")).cloned().unwrap_or(Value::Null),
-                "source_node_id": src,
-                "target_node_id": tgt,
-                "relation_type": e.relation_type,
-                "valid_until": rows.first().and_then(|r| r.get("valid_until")).cloned().unwrap_or(Value::Null)
-            }));
-        }
-        let mut expired_out = Vec::new();
-        for id in &extraction.expire_edge_ids {
-            let rows = c.query(EXPIRE_EDGE_SQL, &[json!(id)])?;
-            expired_out.push(json!({
-                "id": id,
-                "valid_until": rows.first().and_then(|r| r.get("valid_until")).cloned().unwrap_or(Value::Null)
-            }));
-        }
-        Ok(json!({
-            "status": "accepted",
-            "nodes": nodes_out,
-            "edges": edges_out,
-            "expired": expired_out
-        }))
-    })
-    .map_err(|e| match e {
-        StoreError::QueryFailed(ref s) if s == "self_loop_forbidden" => {
-            GraphError::SelfLoopForbidden
-        }
-        StoreError::QueryFailed(ref s) if s == "endpoint_missing" => GraphError::EndpointMissing,
-        other => other.into(),
-    })
+            StoreError::QueryFailed(ref s) if s == "endpoint_missing" => GraphError::EndpointMissing,
+            other => other.into(),
+        },
+    )
 }
 
 /// Extract + write in one step (entity path → graph reflection).

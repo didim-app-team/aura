@@ -1,0 +1,322 @@
+//! Unified capture persist — topic + memory_items + nodes/edges in one tenant TX.
+//! Contract: deploy/docs/memory-capture-topic-ltm.md · ARCHITECTURE §1 #5/#9
+
+use crate::graph::{write_graph_in_tx, EdgeSpec, EntitySpec, GraphError, GraphExtraction};
+use crate::store::{upsert_item_in_tx, with_tenant_tx, PgClient, StoreError, StoreItem};
+use crate::topic_summaries::{upsert_topic_summary, TopicSummaryRow};
+use serde_json::{json, Value};
+use thiserror::Error;
+use uuid::Uuid;
+
+#[derive(Debug, Error, PartialEq, Eq)]
+pub enum PersistError {
+    #[error("tenant_id_required")]
+    TenantIdRequired,
+    #[error("persist_failed:{0}")]
+    Failed(String),
+}
+
+impl PersistError {
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::TenantIdRequired => "tenant_id_required",
+            Self::Failed(_) => "persist_failed",
+        }
+    }
+}
+
+impl From<StoreError> for PersistError {
+    fn from(e: StoreError) -> Self {
+        match e {
+            StoreError::TenantIdRequired => Self::TenantIdRequired,
+            other => Self::Failed(other.to_string()),
+        }
+    }
+}
+
+impl From<GraphError> for PersistError {
+    fn from(e: GraphError) -> Self {
+        match e {
+            GraphError::TenantIdRequired => Self::TenantIdRequired,
+            other => Self::Failed(other.to_string()),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct PersistCaptureInput {
+    pub topic: Option<TopicSummaryRow>,
+    pub items: Vec<Value>,
+    pub triples: Vec<Value>,
+    pub session_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PersistCaptureResult {
+    pub topic: Option<Value>,
+    pub items: Vec<Value>,
+    pub graph: Value,
+}
+
+fn verbalization(triple: &Value) -> String {
+    let s = triple
+        .get("subject")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let p = triple
+        .get("predicate")
+        .and_then(|v| v.as_str())
+        .unwrap_or("relates_to");
+    let o = triple
+        .get("object")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    format!("{s} {p} {o}")
+}
+
+fn triples_to_extraction(triples: &[Value], semantic_item_ids: &[String]) -> GraphExtraction {
+    let mut entities: Vec<EntitySpec> = Vec::new();
+    let mut edges: Vec<EdgeSpec> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+
+    for (i, t) in triples.iter().enumerate() {
+        let st = t
+            .get("subject_type")
+            .and_then(|v| v.as_str())
+            .unwrap_or("Entity")
+            .to_string();
+        let sn = t
+            .get("subject")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        let ot = t
+            .get("object_type")
+            .and_then(|v| v.as_str())
+            .unwrap_or("Entity")
+            .to_string();
+        let on = t
+            .get("object")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        let pred = t
+            .get("predicate")
+            .and_then(|v| v.as_str())
+            .unwrap_or("relates_to")
+            .to_string();
+        if sn.is_empty() || on.is_empty() {
+            continue;
+        }
+        let sk = format!("{st}\0{sn}");
+        let ok = format!("{ot}\0{on}");
+        let item_id = semantic_item_ids.get(i).cloned();
+        if seen.insert(sk) {
+            entities.push(EntitySpec {
+                entity_type: st.clone(),
+                name: sn.clone(),
+                props: json!({}),
+                item_id: item_id.clone(),
+            });
+        }
+        if seen.insert(ok) {
+            entities.push(EntitySpec {
+                entity_type: ot.clone(),
+                name: on.clone(),
+                props: json!({}),
+                item_id: None,
+            });
+        }
+        edges.push(EdgeSpec {
+            source_type: st,
+            source_name: sn,
+            target_type: ot,
+            target_name: on,
+            relation_type: pred,
+            props: t.get("metadata").cloned().unwrap_or_else(|| json!({})),
+            valid_from: None,
+            valid_until: None,
+        });
+    }
+
+    GraphExtraction {
+        entities,
+        edges,
+        expire_edge_ids: vec![],
+    }
+}
+
+/// Single-TX persist: topic row + items + graph derived from triples.
+pub fn persist_capture_result<C: PgClient>(
+    client: &mut C,
+    tenant_id: &str,
+    input: &PersistCaptureInput,
+) -> Result<PersistCaptureResult, PersistError> {
+    if tenant_id.trim().is_empty() {
+        return Err(PersistError::TenantIdRequired);
+    }
+
+    with_tenant_tx(client, tenant_id, |c| {
+        let mut out = PersistCaptureResult::default();
+        let mut semantic_ids: Vec<String> = Vec::new();
+
+        // 1) items first so graph can link item_id
+        for raw in &input.items {
+            let mut item_val = raw.clone();
+            if item_val.get("id").and_then(|v| v.as_str()).unwrap_or("").is_empty() {
+                item_val["id"] = json!(Uuid::now_v7().to_string());
+            }
+            let mt = item_val
+                .get("memory_type")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            if mt == "semantic" {
+                if let Some(id) = item_val.get("id").and_then(|v| v.as_str()) {
+                    semantic_ids.push(id.to_string());
+                }
+            }
+            let item = StoreItem::from_value(&item_val, None)?;
+            let stored = upsert_item_in_tx(c, tenant_id, &item)?;
+            out.items.push(stored);
+        }
+
+        // Derive semantic verbalizations from triples if not already supplied
+        if semantic_ids.is_empty() {
+            for t in &input.triples {
+                let id = Uuid::now_v7().to_string();
+                let content = verbalization(t);
+                if content.trim().is_empty() {
+                    continue;
+                }
+                let mut meta = t.get("metadata").cloned().unwrap_or_else(|| json!({}));
+                if let Some(obj) = meta.as_object_mut() {
+                    if let Some(tid) = t.pointer("/metadata/topic_id").and_then(|v| v.as_str()) {
+                        obj.insert("topic_id".into(), json!(tid));
+                    }
+                    obj.insert("from_triple".into(), json!(true));
+                }
+                let item = StoreItem::from_value(
+                    &json!({
+                        "id": id,
+                        "memory_type": "semantic",
+                        "content": content,
+                        "session_id": input.session_id,
+                        "metadata": meta,
+                    }),
+                    None,
+                )?;
+                semantic_ids.push(item.id.clone());
+                let stored = upsert_item_in_tx(c, tenant_id, &item)?;
+                out.items.push(stored);
+            }
+        }
+
+        // 2) graph from triples
+        let extraction = triples_to_extraction(&input.triples, &semantic_ids);
+        if !extraction.entities.is_empty() || !extraction.edges.is_empty() {
+            let g = write_graph_in_tx(c, tenant_id, &extraction)?;
+            out.graph = g;
+        } else {
+            out.graph = json!({"nodes": [], "edges": [], "status": "empty"});
+        }
+
+        // 3) topic cursor last (after episodic id known)
+        if let Some(mut topic) = input.topic.clone() {
+            if topic.episodic_item_id.is_none() {
+                for it in &out.items {
+                    if it.get("memory_type").and_then(|v| v.as_str()) == Some("episodic") {
+                        if let Some(id) = it.get("id").and_then(|v| v.as_str()) {
+                            topic.episodic_item_id = Some(id.to_string());
+                            break;
+                        }
+                    }
+                }
+            }
+            let row = upsert_topic_summary(c, tenant_id, &topic)?;
+            out.topic = Some(row);
+        }
+
+        Ok(out)
+    })
+    .map_err(PersistError::from)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::RecordingClient;
+
+    #[test]
+    fn persist_items_and_graph_one_tx() {
+        let mut client = RecordingClient::default();
+        let topic = TopicSummaryRow {
+            topic_id: "11111111-1111-1111-1111-111111111111".into(),
+            session_id: "sess-1".into(),
+            topic_title: "Travel".into(),
+            summary_text: "User plans Tokyo trip".into(),
+            turn_count: 1,
+            last_processed_turn_id: Some("turn-1".into()),
+            episodic_item_id: None,
+        };
+        let input = PersistCaptureInput {
+            topic: Some(topic),
+            items: vec![
+                json!({
+                    "id": "22222222-2222-2222-2222-222222222222",
+                    "memory_type": "short_term",
+                    "content": "Travel: User plans Tokyo trip",
+                    "session_id": "sess-1",
+                    "metadata": {"topic_id": "11111111-1111-1111-1111-111111111111"}
+                }),
+                json!({
+                    "id": "33333333-3333-3333-3333-333333333333",
+                    "memory_type": "episodic",
+                    "content": "User plans Tokyo trip",
+                    "session_id": "sess-1",
+                    "metadata": {"topic_id": "11111111-1111-1111-1111-111111111111"}
+                }),
+            ],
+            triples: vec![json!({
+                "subject": "User",
+                "subject_type": "Person",
+                "predicate": "plans",
+                "object": "Tokyo",
+                "object_type": "Place",
+                "metadata": {"topic_id": "11111111-1111-1111-1111-111111111111"}
+            })],
+            session_id: Some("sess-1".into()),
+        };
+        let out = persist_capture_result(&mut client, "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", &input)
+            .expect("persist");
+        assert!(out.topic.is_some());
+        assert!(out.items.len() >= 2);
+        assert!(client
+            .calls
+            .iter()
+            .any(|(sql, _)| sql.contains("INSERT INTO memory_topic_summaries")));
+        assert!(client
+            .calls
+            .iter()
+            .any(|(sql, _)| sql.contains("INSERT INTO memory_items")));
+        assert!(client
+            .calls
+            .iter()
+            .any(|(sql, _)| sql.contains("INSERT INTO memory_nodes")));
+        assert!(client
+            .calls
+            .iter()
+            .any(|(sql, _)| sql.contains("BEGIN")));
+        assert!(client
+            .calls
+            .iter()
+            .any(|(sql, _)| sql.contains("COMMIT")));
+    }
+
+    #[test]
+    fn persist_rejects_empty_tenant() {
+        let mut client = RecordingClient::default();
+        let err = persist_capture_result(&mut client, "", &PersistCaptureInput::default())
+            .unwrap_err();
+        assert_eq!(err, PersistError::TenantIdRequired);
+    }
+}

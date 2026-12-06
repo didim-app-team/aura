@@ -210,6 +210,16 @@ async function main() {
   assert.strictEqual(capturePubs[0].type, 'memory.capture');
   assert.strictEqual(capturePubs[0].tenant_id, '11111111-1111-1111-1111-111111111111');
   assert.ok(capturePubs[0].payload && capturePubs[0].payload.text);
+  assert.ok(capturePubs[0].payload.turn_id, 'capture payload must include turn_id cursor');
+  assert.ok(
+    Array.isArray(capturePubs[0].payload.recent_turns) &&
+      capturePubs[0].payload.recent_turns.length >= 1,
+    'capture payload must include recent_turns',
+  );
+  assert.ok(
+    capturePubs[0].payload.session_id != null ||
+      capturePubs[0].payload.session_id === null,
+  );
 
   const types = frames.map((f) => f.frame.type);
   // B+: aura.stream payload is AG-UI (+seq)

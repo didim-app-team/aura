@@ -182,7 +182,7 @@ fn capture_subjects_and_no_inline_sql() {
 }
 
 #[test]
-fn capture_extract_embed_store_sequence() {
+fn capture_topic_ltm_sequence() {
     use crate::capture::*;
     let _g = crate::test_env_lock::lock();
     crate::test_env_lock::clear_database_env();
@@ -199,18 +199,26 @@ fn capture_extract_embed_store_sequence() {
     let env = handle_capture("tenant-a", "remember the meeting").unwrap();
     assert_eq!(env.event_type, "memory.capture.done");
     assert_eq!(env.tenant_id, "tenant-a");
-    let cands = env.payload["candidates"].as_array().unwrap();
+    let items = env.payload["items"].as_array().unwrap();
     let emb = env.payload["embedded"].as_array().unwrap();
-    let stored = env.payload["stored"].as_array().unwrap();
-    assert_eq!(cands.len(), 1);
-    assert_eq!(cands[0]["memory_type"], "short_term");
-    assert_eq!(emb.len(), 1);
-    assert_eq!(emb[0]["status"], "skipped_short_term");
-    assert_eq!(stored.len(), 1);
-    assert_eq!(stored[0]["status"], "accepted");
+    assert!(items.len() >= 2);
+    assert!(items.iter().any(|i| i["memory_type"] == "short_term"));
+    assert!(items.iter().any(|i| i["memory_type"] == "episodic"));
+    assert_eq!(emb.len(), items.len());
+    assert!(emb.iter().any(|e| e["status"] == "skipped_short_term"));
+    assert!(env.payload.get("topic").is_some());
+    assert!(env.payload.get("triples").is_some());
     assert_eq!(handle_capture("t", "").unwrap_err(), CaptureError::TextRequired);
     assert_eq!(
-        build_capture_done_envelope("", vec![], vec![], vec![]).unwrap_err(),
+        build_capture_done_envelope(
+            "",
+            json!({}),
+            vec![],
+            vec![],
+            json!({}),
+            vec![]
+        )
+        .unwrap_err(),
         CaptureError::TenantIdRequired
     );
 }

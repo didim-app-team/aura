@@ -1,4 +1,4 @@
-//! aura-memory-capture — JetStream Deployment binary (inline extract→embed→store stub).
+//! aura-memory-capture — JetStream Deployment binary (topic LTM → persist).
 
 use aura_js_worker::{run_jetstream_worker, Handler, WorkerConfig};
 use aura_memory::capture::handle_capture_request;

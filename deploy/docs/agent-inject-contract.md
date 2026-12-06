@@ -37,9 +37,9 @@ recall 기본과 동일. Agent는 이 상한을 넘긴 items를 추가로 요청
 
 | 슬롯 | `memory_type` | 아이템 상한 (default) | 비고 |
 |------|---------------|----------------------|------|
-| short_term | `short_term` | **4** | HNSW 없음 · 최근순 · `min(4, top_k)` |
-| episodic | `episodic` | hybrid 잔여 중 타입별 분리 | RRF 점수순 |
-| long_term+semantic | `long_term`, `semantic` | hybrid 잔여 중 타입별 분리 | RRF 점수순 · 한 슬롯으로 합산 예산 |
+| short_term | `short_term` | **4** | 세션 활성 **topic 스냅샷** · HNSW 없음 · 최근순 · `min(4, top_k)` ([`memory-capture-topic-ltm.md`](memory-capture-topic-ltm.md)) |
+| episodic | `episodic` | hybrid 잔여 중 타입별 분리 | topic **누적 서사** · RRF 점수순 |
+| long_term+semantic | `long_term`, `semantic` | hybrid 잔여 중 타입별 분리 | 원자 사실 + 그래프 파생 verbalization/walk · RRF · 한 슬롯 합산 예산 |
 | (전체) | — | `top_k` default **12** | short + hybrid ≤ 12 |
 
 패킹 시 `items[]`를 `memory_type`으로 세 슬롯에 재분배한다. hybrid 혼합 순서는 보존하되 **토큰 절삭은 슬롯별**.

@@ -103,6 +103,15 @@ impl PgClient for RecordingClient {
                 "valid_until": "2026-11-28T12:00:00.000Z"
             })]);
         }
+        if sql.contains("INSERT INTO memory_topic_summaries") {
+            return Ok(vec![json!({
+                "topic_id": params.first().cloned().unwrap_or(Value::Null),
+                "session_id": params.get(2).cloned().unwrap_or(Value::Null),
+                "topic_title": params.get(3).cloned().unwrap_or(Value::Null),
+                "turn_count": params.get(5).cloned().unwrap_or(json!(0)),
+                "last_processed_turn_id": params.get(6).cloned().unwrap_or(Value::Null)
+            })]);
+        }
         if sql.contains("INSERT INTO memory_items") {
             // store UPSERT passes id as $1; promote INSERT omits id (tenant is $1).
             let id = if sql.contains("supersedes_id") {
@@ -315,35 +324,42 @@ where
     }
 }
 
+/// Upsert one row — caller must already be inside `with_tenant_tx`.
+pub fn upsert_item_in_tx<C: PgClient>(
+    client: &mut C,
+    tenant_id: &str,
+    item: &StoreItem,
+) -> Result<Value, StoreError> {
+    let meta = item.resolved_metadata();
+    let params = vec![
+        json!(item.id),
+        json!(tenant_id),
+        json!(item.memory_type),
+        json!(item.resolved_content()),
+        meta,
+        json!(item.session_id),
+        json!(item.principal_id),
+        json!(item.agent_id),
+        json!(item.run_id),
+        json!(item.source_event_id),
+        json!(item.created_at),
+    ];
+    let rows = client.query(UPSERT_MEMORY_ITEM_SQL, &params)?;
+    Ok(json!({
+        "id": item.id,
+        "memory_type": item.memory_type,
+        "status": "accepted",
+        "has_tsv": rows.first().and_then(|r| r.get("has_tsv")).cloned().unwrap_or(json!(true))
+    }))
+}
+
 /// Upsert one memory_items row under tenant GUC.
 pub fn store_once<C: PgClient>(
     client: &mut C,
     tenant_id: &str,
     item: &StoreItem,
 ) -> Result<Value, StoreError> {
-    with_tenant_tx(client, tenant_id, |c| {
-        let meta = item.resolved_metadata();
-        let params = vec![
-            json!(item.id),
-            json!(tenant_id),
-            json!(item.memory_type),
-            json!(item.resolved_content()),
-            meta,
-            json!(item.session_id),
-            json!(item.principal_id),
-            json!(item.agent_id),
-            json!(item.run_id),
-            json!(item.source_event_id),
-            json!(item.created_at),
-        ];
-        let rows = c.query(UPSERT_MEMORY_ITEM_SQL, &params)?;
-        Ok(json!({
-            "id": item.id,
-            "memory_type": item.memory_type,
-            "status": "accepted",
-            "has_tsv": rows.first().and_then(|r| r.get("has_tsv")).cloned().unwrap_or(json!(true))
-        }))
-    })
+    with_tenant_tx(client, tenant_id, |c| upsert_item_in_tx(c, tenant_id, item))
 }
 
 /// Upsert many items in one tenant transaction (capture batch).

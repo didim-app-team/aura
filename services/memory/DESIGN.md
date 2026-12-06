@@ -85,10 +85,11 @@ DDL: [`deploy/sql/`](../../deploy/sql/) · 활성 핀: [`deploy/docs/memory-embe
 | replicas | **1** (lab) |
 | 매니페스트 | [`deploy/k8s/memory-capture/`](../../deploy/k8s/memory-capture/) |
 
-한 프로세스에서 extract → embed(Gateway) → store(모듈) **순차** (NATS store/embed hop **없음**).  
-입력: §8 envelope (`id` · `tenant_id` · `payload.text`|`messages`).  
-성공: `type: memory.capture.done` · `payload.{candidates,embedded,stored}`.  
-금지: capture 파일에 SQL 인라인 · 캡처 이미지에 consolidate/ttl/archive/object_gc · Fission MQT.
+한 프로세스에서 **topic LTM**: load topics → summarize → triple → **`persist_capture_result`**(topic+items+graph 단일 TX) → embed (`short_term` 스킵).  
+정본: [`memory-capture-topic-ltm.md`](../../deploy/docs/memory-capture-topic-ltm.md).  
+입력: §8 envelope (`tenant_id` · `payload.session_id` · `text`|`recent_turns`|`messages` · 선택 `turn_id`/`existing_summaries`/`triples`).  
+성공: `type: memory.capture.done` · `payload.{topic,items,triples,graph,embedded}`.  
+금지: capture 파일에 SQL 인라인 · 캡처 이미지에 ttl/archive/object_gc · Fission MQT · 유형 승격 CronJob.
 
 ---
 
@@ -152,16 +153,19 @@ DDL: [`deploy/sql/`](../../deploy/sql/) · 활성 핀: [`deploy/docs/memory-embe
 
 ---
 
-## Consolidate CronJob (§3.2 · §5 · M4)
+## Consolidate (유형 승격) — **DEPRECATED / 퇴역**
+
+유형 승격은 capture topic LTM `persist_capture_result`에 **흡수**. CronJob·제품 subject **퇴역**.  
+역사: [`deploy/docs/memory-consolidate-promotion.md`](../../deploy/docs/memory-consolidate-promotion.md) · 라이브러리 `promote.rs` 잔존.  
+정본: [`memory-capture-topic-ltm.md`](../../deploy/docs/memory-capture-topic-ltm.md).
 
 | 필드 | 값 |
 |------|-----|
-| task id | `aura.tasks.memory.consolidate` (식별용 · JetStream durable **아님**) |
-| 실행 | **CronJob** `aura-memory-consolidate-cron` → `/aura-memory-consolidate` (`aura/memory-batch`) |
-| 이벤트 | `aura.events.memory.consolidated` / `.error` |
-| 매니페스트 | [`deploy/k8s/memory-consolidate/`](../../deploy/k8s/memory-consolidate/) · **deployment 없음** |
+| task id | `aura.tasks.memory.consolidate` — **퇴역** |
+| 실행 | ~~CronJob~~ **제거** |
+| 이벤트 | `aura.events.memory.consolidated` — **deprecated** |
 
-**승격 규칙 (정본):** [`deploy/docs/memory-consolidate-promotion.md`](../../deploy/docs/memory-consolidate-promotion.md)
+**구 승격 규칙 (참고 only):**
 
 | 항목 | 규칙 |
 |------|------|
@@ -235,9 +239,11 @@ S3: `s3_env` (`AURA_S3_*` · archive/object_gc CronJob 배선; PutObject 본구�
 ```bash
 cargo test -p aura-memory
 bash deploy/scripts/check-memory-capture.sh
+bash deploy/scripts/check-memory-topic-ltm.sh
 bash deploy/scripts/check-memory-recall.sh
 bash deploy/scripts/check-memory-ttl.sh
 bash deploy/scripts/check-memory-consolidate.sh
+# consolidate check now asserts CronJob retirement (topic LTM)
 bash deploy/scripts/check-memory-graph-write.sh
 bash deploy/scripts/check-memory-archive.sh
 bash deploy/scripts/check-object-store-orphan-gc.sh

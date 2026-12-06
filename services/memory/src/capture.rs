@@ -1,13 +1,25 @@
-//! memory_capture — inline pipeline (extract → embed → store).
-//! PG writes go through store/embed modules (`open_pg_client`); no SQL in this file.
+//! memory_capture — topic LTM pipeline (summarize → triple → persist → embed).
+//! PG writes go through persist/store/graph modules; no SQL in this file.
+//! Contract: deploy/docs/memory-capture-topic-ltm.md
 
+use crate::persist::{persist_capture_result, PersistCaptureInput, PersistError};
+use crate::sqlx_client::open_pg_client;
+use crate::store::PgClient;
+use crate::topic_summaries::{
+    should_skip_turn, TopicSummaryRow, LIST_TOPICS_BY_SESSION_SQL,
+};
 use aura_envelope::{Envelope, EnvelopeError};
 use serde_json::{json, Value};
 use std::str;
+use uuid::Uuid;
 
 pub const TASK_SUBJECT: &str = "aura.tasks.memory.capture";
 pub const DONE_SUBJECT: &str = "aura.events.memory.capture.done";
 pub const ERROR_SUBJECT: &str = "aura.events.memory.capture.error";
+
+/// Topic count above which title-only / embedding Top-N should be used (lab default).
+pub const TOPIC_CANDIDATE_TOP_N_THRESHOLD: usize = 12;
+pub const TOPIC_CANDIDATE_TOP_N: usize = 8;
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum CaptureError {
@@ -19,18 +31,24 @@ pub enum CaptureError {
     TenantIdRequired,
     #[error("invalid_candidate_memory_type")]
     InvalidCandidateMemoryType,
+    #[error("turn_already_processed")]
+    TurnAlreadyProcessed,
+    #[error("persist_failed:{0}")]
+    PersistFailed(String),
 }
 
-/// Heuristic extract (Node `defaultExtractCandidates` parity: short_term default).
-pub fn extract_candidates(text: &str) -> Vec<Value> {
-    let trimmed = text.trim();
-    if trimmed.is_empty() {
-        return vec![];
+impl From<PersistError> for CaptureError {
+    fn from(e: PersistError) -> Self {
+        match e {
+            PersistError::TenantIdRequired => Self::TenantIdRequired,
+            PersistError::Failed(s) => Self::PersistFailed(s),
+        }
     }
-    vec![json!({
-        "memory_type": "short_term",
-        "content": trimmed
-    })]
+}
+
+/// Heuristic legacy extract — maps into short_term/episodic for tests; prefer `plan_topic_ltm`.
+pub fn extract_candidates(text: &str) -> Vec<Value> {
+    extract_candidates_with_kind(text, None)
 }
 
 pub fn extract_candidates_with_kind(text: &str, kind: Option<&str>) -> Vec<Value> {
@@ -49,7 +67,6 @@ pub fn extract_candidates_with_kind(text: &str, kind: Option<&str>) -> Vec<Value
     })]
 }
 
-/// Plan embed step: short_term skipped; episodic accepted (Gateway dims checked at live wire).
 pub fn plan_embed(memory_type: &str) -> Value {
     if memory_type == "short_term" {
         return json!({
@@ -64,23 +81,208 @@ pub fn plan_embed(memory_type: &str) -> Value {
     })
 }
 
-/// Plan store step after embed (store module owns PG INSERT/UPSERT).
 pub fn plan_store(memory_type: &str) -> Value {
     crate::store::plan_store_status(memory_type)
 }
 
+/// Deterministic topic route+summarize (lab / offline). Live LLM Gateway = follow-up wire.
+pub fn route_and_summarize(
+    existing: &[Value],
+    recent_text: &str,
+    session_id: &str,
+    turn_id: Option<&str>,
+) -> Result<TopicSummaryRow, CaptureError> {
+    let trimmed = recent_text.trim();
+    if trimmed.is_empty() {
+        return Err(CaptureError::TextRequired);
+    }
+
+    // Match existing topic by title substring or summary overlap (simple).
+    for ex in existing {
+        let title = ex
+            .get("topic_title")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        let summary = ex
+            .get("summary_text")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        let topic_id = ex
+            .get("topic_id")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        if topic_id.is_empty() {
+            continue;
+        }
+        let last = ex
+            .get("last_processed_turn_id")
+            .and_then(|v| v.as_str());
+        if should_skip_turn(last, turn_id) {
+            return Err(CaptureError::TurnAlreadyProcessed);
+        }
+        let hay = format!("{title} {summary}").to_lowercase();
+        let needle = title.to_lowercase();
+        let overlap = !needle.is_empty()
+            && (trimmed.to_lowercase().contains(&needle)
+                || hay
+                    .split_whitespace()
+                    .take(3)
+                    .any(|w| w.len() > 3 && trimmed.to_lowercase().contains(w)));
+        if overlap {
+            let prev_count = ex.get("turn_count").and_then(|v| v.as_i64()).unwrap_or(0);
+            let merged = if summary.is_empty() {
+                trimmed.to_string()
+            } else {
+                format!("{summary}\n{trimmed}")
+            };
+            // Compaction: keep last ~2k chars
+            let compacted = if merged.len() > 2000 {
+                merged[merged.len() - 2000..].to_string()
+            } else {
+                merged
+            };
+            return Ok(TopicSummaryRow {
+                topic_id: topic_id.to_string(),
+                session_id: session_id.to_string(),
+                topic_title: if title.is_empty() {
+                    title_from_text(trimmed)
+                } else {
+                    title.to_string()
+                },
+                summary_text: compacted,
+                turn_count: prev_count + 1,
+                last_processed_turn_id: turn_id.map(|s| s.to_string()),
+                episodic_item_id: ex
+                    .get("episodic_item_id")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string()),
+            });
+        }
+    }
+
+    Ok(TopicSummaryRow {
+        topic_id: Uuid::now_v7().to_string(),
+        session_id: session_id.to_string(),
+        topic_title: title_from_text(trimmed),
+        summary_text: trimmed.to_string(),
+        turn_count: 1,
+        last_processed_turn_id: turn_id.map(|s| s.to_string()),
+        episodic_item_id: None,
+    })
+}
+
+fn title_from_text(text: &str) -> String {
+    let t = text.trim();
+    let end = t
+        .char_indices()
+        .nth(48)
+        .map(|(i, _)| i)
+        .unwrap_or(t.len());
+    let mut title = t[..end].to_string();
+    if end < t.len() {
+        title.push('…');
+    }
+    if title.is_empty() {
+        "topic".into()
+    } else {
+        title
+    }
+}
+
+/// Schema-less triple extract (deterministic lab). Prefer structured `triples` in payload.
+pub fn extract_triples(summary: &str, topic_id: &str, session_id: &str) -> Vec<Value> {
+    let g = crate::graph::extract_entities(summary);
+    if !g.edges.is_empty() {
+        return g
+            .edges
+            .iter()
+            .map(|e| {
+                json!({
+                    "subject": e.source_name,
+                    "subject_type": e.source_type,
+                    "predicate": e.relation_type,
+                    "object": e.target_name,
+                    "object_type": e.target_type,
+                    "metadata": {
+                        "topic_id": topic_id,
+                        "session_id": session_id
+                    }
+                })
+            })
+            .collect();
+    }
+    // Fallback: single soft fact about the topic summary head
+    let head = summary.lines().next().unwrap_or(summary).trim();
+    if head.is_empty() {
+        return vec![];
+    }
+    vec![json!({
+        "subject": "Session",
+        "subject_type": "Context",
+        "predicate": "notes",
+        "object": title_from_text(head),
+        "object_type": "Fact",
+        "metadata": {
+            "topic_id": topic_id,
+            "session_id": session_id
+        }
+    })]
+}
+
+/// Build items for persist from a topic summary row.
+pub fn items_from_topic(topic: &TopicSummaryRow) -> Vec<Value> {
+    let snap = format!("{}: {}", topic.topic_title, topic.summary_text);
+    let snap_trim = if snap.len() > 280 {
+        format!("{}…", &snap[..277])
+    } else {
+        snap
+    };
+    let epi_id = topic
+        .episodic_item_id
+        .clone()
+        .unwrap_or_else(|| Uuid::now_v7().to_string());
+    vec![
+        json!({
+            "id": Uuid::now_v7().to_string(),
+            "memory_type": "short_term",
+            "content": snap_trim,
+            "session_id": topic.session_id,
+            "metadata": {"topic_id": topic.topic_id}
+        }),
+        json!({
+            "id": epi_id,
+            "memory_type": "episodic",
+            "content": topic.summary_text,
+            "session_id": topic.session_id,
+            "metadata": {"topic_id": topic.topic_id}
+        }),
+    ]
+}
+
+pub fn select_topic_candidates(existing: &[Value]) -> Vec<Value> {
+    if existing.len() <= TOPIC_CANDIDATE_TOP_N_THRESHOLD {
+        return existing.to_vec();
+    }
+    existing.iter().take(TOPIC_CANDIDATE_TOP_N).cloned().collect()
+}
+
 pub fn build_capture_done_envelope(
     tenant_id: &str,
-    candidates: Vec<Value>,
+    topic: Value,
+    items: Vec<Value>,
+    triples: Vec<Value>,
+    graph: Value,
     embedded: Vec<Value>,
-    stored: Vec<Value>,
 ) -> Result<Envelope, CaptureError> {
     if tenant_id.trim().is_empty() {
         return Err(CaptureError::TenantIdRequired);
     }
-    for c in &candidates {
-        let mt = c.get("memory_type").and_then(|v| v.as_str()).unwrap_or("");
-        if mt != "short_term" && mt != "episodic" {
+    for it in &items {
+        let mt = it.get("memory_type").and_then(|v| v.as_str()).unwrap_or("");
+        if !matches!(
+            mt,
+            "short_term" | "episodic" | "long_term" | "semantic"
+        ) {
             return Err(CaptureError::InvalidCandidateMemoryType);
         }
     }
@@ -88,40 +290,150 @@ pub fn build_capture_done_envelope(
         "memory.capture.done",
         tenant_id,
         json!({
-            "candidates": candidates,
+            "topic": topic,
+            "items": items,
+            "triples": triples,
+            "graph": graph,
             "embedded": embedded,
-            "stored": stored
+            // legacy aliases for older gates
+            "candidates": items,
+            "stored": items.iter().map(|i| plan_store(
+                i.get("memory_type").and_then(|v| v.as_str()).unwrap_or("episodic")
+            )).collect::<Vec<_>>(),
         }),
     );
     env.validate()?;
     Ok(env)
 }
 
-/// In-process sequential plan: extract → embed → store (no NATS hop).
-pub fn handle_capture(tenant_id: &str, text: &str) -> Result<Envelope, CaptureError> {
-    handle_capture_with_kind(tenant_id, text, None)
+#[derive(Debug, Clone)]
+pub struct CapturePlan {
+    pub topic: TopicSummaryRow,
+    pub items: Vec<Value>,
+    pub triples: Vec<Value>,
 }
 
-pub fn handle_capture_with_kind(
+/// Offline plan: route → triples → items (no PG).
+pub fn handle_capture(tenant_id: &str, text: &str) -> Result<Envelope, CaptureError> {
+    let plan = plan_capture_ltm(tenant_id, text, "session", None, &[], None)?;
+    let embedded: Vec<Value> = plan
+        .items
+        .iter()
+        .map(|i| {
+            plan_embed(
+                i.get("memory_type")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("episodic"),
+            )
+        })
+        .collect();
+    build_capture_done_envelope(
+        tenant_id,
+        plan.topic.to_value(),
+        plan.items,
+        plan.triples,
+        json!({"status": "planned", "triple_count": plan.topic.turn_count}),
+        embedded,
+    )
+}
+
+pub fn plan_capture_ltm(
     tenant_id: &str,
     text: &str,
-    kind: Option<&str>,
-) -> Result<Envelope, CaptureError> {
+    session_id: &str,
+    turn_id: Option<&str>,
+    existing_summaries: &[Value],
+    triples_override: Option<Vec<Value>>,
+) -> Result<CapturePlan, CaptureError> {
+    if tenant_id.trim().is_empty() {
+        return Err(CaptureError::TenantIdRequired);
+    }
     if text.trim().is_empty() {
         return Err(CaptureError::TextRequired);
     }
-    let candidates = extract_candidates_with_kind(text, kind);
-    let mut embedded = Vec::new();
-    let mut stored = Vec::new();
-    for c in &candidates {
-        let mt = c
-            .get("memory_type")
-            .and_then(|v| v.as_str())
-            .ok_or(CaptureError::InvalidCandidateMemoryType)?;
-        embedded.push(plan_embed(mt));
-        stored.push(plan_store(mt));
-    }
-    build_capture_done_envelope(tenant_id, candidates, embedded, stored)
+    let candidates = select_topic_candidates(existing_summaries);
+    let topic = route_and_summarize(&candidates, text, session_id, turn_id)?;
+    let triples = triples_override.unwrap_or_else(|| {
+        extract_triples(&topic.summary_text, &topic.topic_id, session_id)
+    });
+    let items = items_from_topic(&topic);
+    Ok(CapturePlan {
+        topic,
+        items,
+        triples,
+    })
+}
+
+/// Plan + optional live persist (Pooler when `AURA_DATABASE_PASSWORD` set).
+pub fn handle_capture_ltm(
+    tenant_id: &str,
+    text: &str,
+    session_id: &str,
+    turn_id: Option<&str>,
+    existing_summaries: &[Value],
+    triples_override: Option<Vec<Value>>,
+) -> Result<Envelope, CaptureError> {
+    let plan = plan_capture_ltm(
+        tenant_id,
+        text,
+        session_id,
+        turn_id,
+        existing_summaries,
+        triples_override,
+    )?;
+    let embedded: Vec<Value> = plan
+        .items
+        .iter()
+        .map(|i| {
+            plan_embed(
+                i.get("memory_type")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("episodic"),
+            )
+        })
+        .collect();
+
+    let mut client = open_pg_client().map_err(|e| CaptureError::PersistFailed(e.to_string()))?;
+    let persisted = persist_capture_result(
+        &mut client,
+        tenant_id,
+        &PersistCaptureInput {
+            topic: Some(plan.topic.clone()),
+            items: plan.items.clone(),
+            triples: plan.triples.clone(),
+            session_id: Some(session_id.to_string()),
+        },
+    )?;
+
+    let topic_out = persisted
+        .topic
+        .clone()
+        .unwrap_or_else(|| plan.topic.to_value());
+    let items_out = if persisted.items.is_empty() {
+        plan.items
+    } else {
+        persisted.items
+    };
+    build_capture_done_envelope(
+        tenant_id,
+        topic_out,
+        items_out,
+        plan.triples,
+        persisted.graph,
+        embedded,
+    )
+}
+
+fn load_existing_topics<C: PgClient>(
+    client: &mut C,
+    tenant_id: &str,
+    session_id: &str,
+) -> Vec<Value> {
+    use crate::store::with_tenant_tx;
+    with_tenant_tx(client, tenant_id, |c| {
+        c.query(LIST_TOPICS_BY_SESSION_SQL, &[json!(session_id)])
+    })
+    .unwrap_or_default()
 }
 
 /// Parse JetStream / HTTP body → `(status, json body)`.
@@ -141,23 +453,132 @@ pub fn handle_capture_request(raw: &[u8]) -> Result<(u16, String), CaptureError>
         return Err(CaptureError::TenantIdRequired);
     }
     let payload = v.get("payload").cloned().unwrap_or(json!({}));
-    let kind = payload.get("kind").and_then(|x| x.as_str());
-    let body_text = payload
+    let session_id = payload
+        .get("session_id")
+        .and_then(|x| x.as_str())
+        .unwrap_or("session");
+    let turn_id = payload
+        .get("turn_id")
+        .or_else(|| payload.get("last_processed_turn_id"))
+        .and_then(|x| x.as_str())
+        .or_else(|| v.get("id").and_then(|x| x.as_str()));
+
+    let body_owned = payload
         .get("text")
         .and_then(|x| x.as_str())
+        .map(|s| s.to_string())
+        .or_else(|| {
+            payload
+                .get("recent_turns")
+                .and_then(|m| m.as_array())
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|t| {
+                            t.get("content")
+                                .or_else(|| t.get("text"))
+                                .and_then(|c| c.as_str())
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                })
+                .filter(|s| !s.is_empty())
+        })
         .or_else(|| {
             payload
                 .get("messages")
                 .and_then(|m| m.as_array())
-                .and_then(|arr| arr.last())
-                .and_then(|m| m.get("content"))
-                .and_then(|c| c.as_str())
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|m| m.get("content").and_then(|c| c.as_str()))
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                })
+                .filter(|s| !s.is_empty())
         })
-        .unwrap_or("");
-    let env = handle_capture_with_kind(&tenant_id, body_text, kind)?;
+        .unwrap_or_default();
+    let body_text = body_owned.as_str();
+
+    let mut existing = payload
+        .get("existing_summaries")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+    if existing.is_empty() {
+        if let Ok(mut client) = open_pg_client() {
+            existing = load_existing_topics(&mut client, &tenant_id, session_id);
+        }
+    }
+    let triples_override = payload
+        .get("triples")
+        .and_then(|v| v.as_array())
+        .cloned();
+
+    let env = match handle_capture_ltm(
+        &tenant_id,
+        body_text,
+        session_id,
+        turn_id,
+        &existing,
+        triples_override,
+    ) {
+        Ok(e) => e,
+        Err(CaptureError::TurnAlreadyProcessed) => {
+            let noop = json!({
+                "type": "memory.capture.done",
+                "tenant_id": tenant_id,
+                "payload": {"status": "noop", "reason": "turn_already_processed"}
+            });
+            return Ok((200, noop.to_string()));
+        }
+        Err(e) => return Err(e),
+    };
     let mut out = serde_json::to_value(&env).map_err(|_| CaptureError::TextRequired)?;
     if let Some(id) = v.get("id") {
         out["id"] = id.clone();
     }
     Ok((200, out.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn topic_merge_on_title_overlap() {
+        let existing = vec![json!({
+            "topic_id": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+            "topic_title": "Tokyo",
+            "summary_text": "Planning Tokyo",
+            "turn_count": 1
+        })];
+        let row = route_and_summarize(&existing, "Tokyo hotels next week", "s1", Some("t2"))
+            .unwrap();
+        assert_eq!(row.topic_id, "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
+        assert_eq!(row.turn_count, 2);
+        assert!(row.summary_text.contains("hotels"));
+    }
+
+    #[test]
+    fn topic_ltm_handle_capture_shape() {
+        let env = handle_capture("tenant-a", "remember the meeting").unwrap();
+        assert_eq!(env.event_type, "memory.capture.done");
+        assert!(env.payload.get("topic").is_some());
+        let items = env.payload["items"].as_array().unwrap();
+        assert!(items.iter().any(|i| i["memory_type"] == "short_term"));
+        assert!(items.iter().any(|i| i["memory_type"] == "episodic"));
+        assert!(env.payload.get("triples").is_some());
+    }
+
+    #[test]
+    fn cursor_idempotent_skip() {
+        let existing = vec![json!({
+            "topic_id": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+            "topic_title": "Tokyo",
+            "summary_text": "Planning Tokyo",
+            "turn_count": 1,
+            "last_processed_turn_id": "turn-1"
+        })];
+        let err = route_and_summarize(&existing, "Tokyo again", "s1", Some("turn-1")).unwrap_err();
+        assert_eq!(err, CaptureError::TurnAlreadyProcessed);
+    }
 }

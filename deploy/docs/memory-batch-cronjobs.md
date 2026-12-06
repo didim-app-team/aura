@@ -3,16 +3,16 @@
 계약 현행: [ARCHITECTURE.md](../../ARCHITECTURE.md) §3.2 · §6.2.2 · [ROADMAP.md](../../ROADMAP.md) M4.  
 관련: [`memory-ttl-policy.md`](memory-ttl-policy.md) · [`memory-ttl-drop.md`](memory-ttl-drop.md) · [`object-store-orphan-gc.md`](object-store-orphan-gc.md) · [`memory-archive.md`](memory-archive.md) · [`memory-consolidate-promotion.md`](memory-consolidate-promotion.md).
 
-**이 문서 범위:** consolidate / TTL / archive / object_gc를 **Kubernetes CronJob이 하루 1회 핸들러를 직접 실행**하는 형태.  
-**Non-goals:** NATS JetStream native schedule · 상시 Deployment consumer · Fission MQT.
+**이 문서 범위:** TTL / archive / object_gc를 **Kubernetes CronJob이 하루 1회 핸들러를 직접 실행**하는 형태.  
+**Non-goals:** NATS JetStream native schedule · 상시 Deployment consumer · Fission MQT · consolidate **유형 승격**(→ capture topic LTM · [`memory-capture-topic-ltm.md`](memory-capture-topic-ltm.md)).
 
 **결정:** 배치 = **CronJob only**. NATS 스케줄러 비채택. **상시 파드 없음** — Job이 `aura/memory-batch` 바이너리를 돌리고 종료한다.
 
 | 이미지 | 역할 |
 |--------|------|
-| **`aura/memory-capture`** | capture만 (상시 Deployment) |
+| **`aura/memory-capture`** | topic LTM capture (상시 Deployment) |
 | **`aura/memory-recall`** | recall sync (상시 Deployment) |
-| **`aura/memory-batch`** | consolidate · ttl · archive · object_gc **one-shot** 바이너리 |
+| **`aura/memory-batch`** | ttl · archive · object_gc **one-shot** (consolidate promote **퇴역**) |
 
 ---
 
@@ -27,10 +27,10 @@ Job Pod (수명=실행 시간만) → handler stub/실배선 → 종료
 
 | CronJob | command |
 |---------|---------|
-| `aura-memory-consolidate-cron` | `/aura-memory-consolidate` |
 | `aura-memory-ttl-cron` | `/aura-memory-ttl` |
 | `aura-memory-archive-cron` | `/aura-memory-archive` |
 | `aura-memory-object-gc-cron` | `/aura-memory-object-gc` |
+| ~~`aura-memory-consolidate-cron`~~ | **퇴역** (유형 승격 → capture persist) |
 
 ---
 

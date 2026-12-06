@@ -91,7 +91,6 @@ PRODUCT=(
   llm-gateway
   memory-capture
   memory-recall
-  memory-consolidate
   memory-archive
   memory-ttl
   memory-object-gc
@@ -108,6 +107,8 @@ kubectl -n aura delete deploy/aura-memory-store deploy/aura-memory-embed \
   deploy/aura-memory-ttl deploy/aura-memory-consolidate \
   deploy/aura-memory-archive deploy/aura-memory-object-gc \
   --ignore-not-found --wait=false
+# consolidate type-promotion CronJob retired (capture topic LTM)
+kubectl -n aura delete cronjob/aura-memory-consolidate-cron --ignore-not-found --wait=false
 
 echo "== rustfs (aura-content) =="
 kubectl apply -k "$ROOT/deploy/k8s/rustfs"

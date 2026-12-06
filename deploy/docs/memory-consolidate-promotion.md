@@ -1,14 +1,15 @@
-# memory_type 승격 규칙 (M4)
+# memory_type 승격 규칙 (M4) — **DEPRECATED**
 
-계약: [ARCHITECTURE.md](../../ARCHITECTURE.md) §1 #7 · **§5** · §3.2 `aura.tasks.memory.consolidate`.  
-일정: [ROADMAP.md](../../ROADMAP.md) M4.  
-코드: [`services/memory/src/promote.rs`](../../services/memory/src/promote.rs).
+> **2026-12-06 퇴역:** 유형 승격 CronJob/`promote_once` 사다리는 capture topic LTM(`persist_capture_result`)에 **흡수**됐다. 정본: [`memory-capture-topic-ltm.md`](memory-capture-topic-ltm.md) · ARCHITECTURE §5. 본 문서는 역사·게이트 잔여용.
 
-**이 문서 범위:** 허용 전이·사유·물리 연산(soft_close+INSERT)·유사도 단독 금지 수치/규칙을 **고정**.  
-코드 쓰기: `promote_once` → `SOFT_CLOSE_SQL` + `INSERT_PROMOTED_SQL` (`withTenantTx` · RecordingClient; live sqlx=후속).  
+계약(구): [ARCHITECTURE.md](../../ARCHITECTURE.md) §1 #7 · **§5** · §3.2 `aura.tasks.memory.consolidate`.  
+일정: [ROADMAP.md](../../ROADMAP.md) M4 · **결정 로그 2026-12-06**.  
+코드: [`services/memory/src/promote.rs`](../../services/memory/src/promote.rs) (라이브러리 잔존 · 제품 CronJob 경로 제거).
+
+**이 문서 범위(구):** 허용 전이·사유·물리 연산(soft_close+INSERT)·유사도 단독 금지 수치/규칙을 **고정**.  
 **Non-goals:** LLM extract 본문 · graph node/edge 쓰기 · TTL/archive · live Pooler DSN.
 
-수치·전이 출처: ARCHITECTURE §5. 운영 튜닝은 결정 로그 1행 + 이 문서·§5를 **같이** 고친다.
+수치·전이 출처: ARCHITECTURE §5 (topic LTM 재정의 후 승격 사다리 **비적용**).
 
 ---
 
