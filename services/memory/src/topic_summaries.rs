@@ -54,10 +54,10 @@ impl TopicSummaryRow {
 
 /// Skip re-summarize when cursor already advanced past this turn.
 pub fn should_skip_turn(last_processed: Option<&str>, turn_id: Option<&str>) -> bool {
-    match (last_processed, turn_id) {
-        (Some(prev), Some(cur)) if !cur.is_empty() && prev == cur => true,
-        _ => false,
-    }
+    matches!(
+        (last_processed, turn_id),
+        (Some(prev), Some(cur)) if !cur.is_empty() && prev == cur
+    )
 }
 
 pub fn upsert_topic_summary<C: PgClient>(
