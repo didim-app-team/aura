@@ -63,5 +63,6 @@ GHCR 자동 보존 없음 → 워크플로 cleanup:
 ## 운영 메모
 
 1. 패키지 Settings → Actions에 저장소 `GITHUB_TOKEN` write 허용.
-2. 첫 푸시 후 Packages에 `aura-*` 11개가 생긴다.
-3. Repo secrets: `AURA_KUBECONFIG` (필수 for Actions apply) · `GHCR_READ_TOKEN` (권장; packages:read PAT).
+2. 첫 푸시 후 Packages에 `aura-*` 11개가 생긴다. **repo public ≠ package public** — GHCR는 기본 `private`. 익명 pull: (a) org Settings → Packages → Package creation → **Public** 허용, (b) 각 패키지 Package settings → Danger Zone → Change visibility → **Public**(원타임; REST visibility API 없음).
+3. Repo secrets: `AURA_KUBECONFIG` (필수 for Actions apply) · `GHCR_READ_TOKEN` (권장; packages:read PAT · private 패키지/랩 Secret `ghcr-pull`용). public 패키지면 익명 pull 가능.
+4. 랩 핀 태그: 매니페스트·`DEFAULT_GHCR_PIN_TAG`는 게시된 `sha-<short>`만(존재하지 않는 핀 → `manifest unknown`). orbstack(arm64)은 GHCR amd64-only면 `no matching manifest` — multi-arch 또는 `:local` 비상.
