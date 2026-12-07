@@ -1,10 +1,10 @@
 # GHCR 제품 이미지 게시 · 클러스터 핀 (GHA)
 
-**이 문서 범위:** `main` 푸시 시 제품 이미지를 GHCR에 빌드·푸시 · 플랫폼 **`linux/amd64` + `linux/arm64`** 매니페스트 리스트 · 태그 `latest` + `sha-<short>` · `sha` 계열 **최근 3**개 유지 · 랩/프로드 매니페스트 **GHCR `sha-<short>` 핀** + `imagePullSecrets: ghcr-pull` · factory **tenant_cd** (`.factory/cd.yaml` → `deploy.yml`).  
-**Non-goals:** Fission Function archive 게시 · live pull 스모크를 images.yml 필수 조건으로 두지 않음.
+**이 문서 범위:** `main` 푸시 시 제품 이미지를 GHCR에 빌드·푸시 · 플랫폼 **`linux/amd64` + `linux/arm64`** 매니페스트 리스트 · 태그 `latest` + `sha-<short>` · `sha` 계열 **최근 3**개 유지 · 랩/프로드 매니페스트 **GHCR `sha-<short>` 핀** + `imagePullSecrets: ghcr-pull` · factory **tenant_cd** (`.factory/cd.yaml` `driver: host` → 호스트 `apply-ghcr-pin.sh`).  
+**Non-goals:** Fission Function archive 게시 · live pull 스모크를 images.yml 필수 조건으로 두지 않음 · GitHub-hosted runner에서 클러스터 kubectl (`deploy.yml` 없음).
 
 게이트: `bash deploy/scripts/check-ghcr-images.sh` · `bash deploy/scripts/check-tenant-cd.sh`  
-워크플로: [`.github/workflows/images.yml`](../../.github/workflows/images.yml) · [`.github/workflows/deploy.yml`](../../.github/workflows/deploy.yml)  
+워크플로: [`.github/workflows/images.yml`](../../.github/workflows/images.yml)  
 CD 계약: [`.factory/cd.yaml`](../../.factory/cd.yaml) · `deploy/scripts/apply-ghcr-pin.sh`  
 로컬 비상 빌드(DinD): `deploy/scripts/build-*-images.sh` → `aura/*:local` (클러스터 SoR 아님)
 
@@ -63,9 +63,9 @@ GHCR 자동 보존 없음 → 워크플로 cleanup:
 
 1. 매니페스트(`deploy/k8s/**`)는 `ghcr.io/<owner>/aura-*:sha-<short>` + `imagePullSecrets: [ghcr-pull]` + `IfNotPresent`.
 2. Secret `ghcr-pull` (ns `aura`) = docker-registry → `ghcr.io`. 없으면 ImagePullBackOff(노드에 해당 태그 캐시가 없을 때).
-3. factory TA `tenant_cd`: `.factory/cd.yaml` → `gh workflow run deploy.yml -f environment=test|production -f image_tag=<merge_sha>`.
-4. `deploy.yml`은 secret `AURA_KUBECONFIG`로 kubectl 적용 후 `apply-ghcr-pin.sh` → gateway rollout + in-cluster `/healthz` 스모크. 선택 secret `GHCR_READ_TOKEN`(없으면 job `github.token`).
-5. 호스트/랩에서 동일 핀: `GHCR_READ_TOKEN=… bash deploy/scripts/apply-ghcr-pin.sh <sha>`.
+3. factory TA `tenant_cd`: `.factory/cd.yaml`은 `driver: host` · `script: deploy/scripts/apply-ghcr-pin.sh` · `image_input: image_tag`. `workflow:` 키는 없다(Actions dispatch 아님).
+4. 서버에서 호스트 kubectl로 `bash deploy/scripts/apply-ghcr-pin.sh <git-sha|sha-short>` 를 실행한다. 태그는 GHCR에 있는 `sha-<short>`만. 롤아웃과 `/healthz`는 같은 호스트에서 확인한다. 노드 DNS가 `*.svc.cluster.local`을 못 풀면 Service ClusterIP로 스모크한다.
+5. `ghcr-pull`이 이미 있으면 `GHCR_READ_TOKEN`은 필요 없다. 없으면 스크립트가 그 토큰으로 secret을 만들고, 토큰도 없으면 ImagePullBackOff 경고만 낸다.
 
 ---
 
@@ -73,5 +73,5 @@ GHCR 자동 보존 없음 → 워크플로 cleanup:
 
 1. 패키지 Settings → Actions에 저장소 `GITHUB_TOKEN` write 허용.
 2. 첫 푸시 후 Packages에 `aura-*` 11개가 생긴다. **repo public ≠ package public** — GHCR는 기본 `private`. 익명 pull: (a) org Settings → Packages → Package creation → **Public** 허용, (b) 각 패키지 Package settings → Danger Zone → Change visibility → **Public**(원타임; REST visibility API 없음).
-3. Repo secrets: `AURA_KUBECONFIG` (필수 for Actions apply) · `GHCR_READ_TOKEN` (권장; packages:read PAT · private 패키지/랩 Secret `ghcr-pull`용). public 패키지면 익명 pull 가능.
+3. 클러스터 적용은 GitHub Actions가 하지 않는다. 호스트에 `kubectl`이 있고 ns `aura`에 `ghcr-pull`이 있으면 추가 repo secret 없이 핀한다. private 패키지인데 secret이 없을 때만 `GHCR_READ_TOKEN`. public 패키지면 익명 pull 가능.
 4. 랩 핀 태그: 매니페스트·`DEFAULT_GHCR_PIN_TAG`는 게시된 `sha-<short>`만(존재하지 않는 핀 → `manifest unknown`). multi-arch 게시 후 orbstack(arm64)·amd64 노드는 동일 `sha-<short>`/`latest`로 pull된다. 구 amd64-only 태그·레지스트리 장애 시만 `:local` 비상.

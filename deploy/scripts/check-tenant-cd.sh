@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Static gate: factory tenant_cd (.factory/cd.yaml + deploy.yml + pin script).
+# Static gate: tenant_cd host apply (.factory/cd.yaml + apply-ghcr-pin.sh).
+# GitHub-hosted runners cannot reach the lab cluster — no deploy.yml.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -15,19 +16,17 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 ok() { echo "OK: $*"; }
 
 [[ -f "$CD" ]] || fail "missing $CD"
-[[ -f "$WF" ]] || fail "missing $WF"
+[[ ! -f "$WF" ]] || fail "deploy.yml must not exist (host kubectl; cloud runners cannot reach the cluster)"
 [[ -f "$APPLY" ]] || fail "missing $APPLY"
 [[ -f "$LIB" ]] || fail "missing $LIB"
 
-grep -Eq '^workflow:\s*deploy\.yml\s*$' "$CD" || fail "cd.yaml workflow must be deploy.yml"
+grep -Eq '^driver:\s*host\s*$' "$CD" || fail "cd.yaml driver must be host"
+grep -Eq '^script:\s*deploy/scripts/apply-ghcr-pin\.sh\s*$' "$CD" || fail "cd.yaml script must be apply-ghcr-pin.sh"
 grep -Eq '^ref:\s*main\s*$' "$CD" || fail "cd.yaml ref must be main"
 grep -Eq '^image_input:\s*image_tag\s*$' "$CD" || fail "cd.yaml image_input must be image_tag"
-
-grep -q 'workflow_dispatch' "$WF" || fail "deploy.yml must be workflow_dispatch"
-grep -q 'environment' "$WF" || fail "deploy.yml must accept environment input"
-grep -q 'image_tag' "$WF" || fail "deploy.yml must accept image_tag input"
-grep -q 'apply-ghcr-pin.sh' "$WF" || fail "deploy.yml must call apply-ghcr-pin.sh"
-grep -q 'AURA_KUBECONFIG' "$WF" || fail "deploy.yml must document/use AURA_KUBECONFIG"
+if grep -Eq '^workflow:' "$CD"; then
+  fail "cd.yaml must not set workflow: (workflow_dispatch contract)"
+fi
 
 # shellcheck source=ghcr-pin-lib.sh
 source "$LIB"
@@ -36,9 +35,17 @@ TAG="$(normalize_image_tag 0c08a5298fc9d0b5454178c10bfeeadd646e10a8)"
 TAG2="$(normalize_image_tag sha-9c784b4)"
 [[ "$TAG2" == "sha-9c784b4" ]] || fail "normalize_image_tag sha- short (got $TAG2)"
 
-grep -q 'tenant_cd\|cd.yaml\|deploy.yml' "$DOC" || fail "ghcr-images.md must describe tenant_cd / deploy"
-grep -q 'cd.yaml\|tenant.cd\|deploy.yml' "$AGENTS" || fail "AGENTS must list cd.yaml or deploy.yml"
-grep -q 'GHCR.*컷오버\|tenant_cd\|cd.yaml' "$ROADMAP" || fail "ROADMAP must record GHCR cutover / tenant_cd"
+grep -q 'driver: host' "$DOC" || fail "ghcr-images.md must describe driver: host"
+grep -q 'apply-ghcr-pin.sh' "$DOC" || fail "ghcr-images.md must name apply-ghcr-pin.sh"
+if grep -q 'AURA_KUBECONFIG' "$DOC"; then
+  fail "ghcr-images.md must not require AURA_KUBECONFIG"
+fi
+grep -q 'cd.yaml' "$AGENTS" || fail "AGENTS must list cd.yaml"
+grep -q 'apply-ghcr-pin.sh' "$AGENTS" || fail "AGENTS must name apply-ghcr-pin.sh"
+if grep -q 'deploy.yml' "$AGENTS"; then
+  fail "AGENTS must not list deploy.yml"
+fi
+grep -Eq 'driver: host|호스트 kubectl' "$ROADMAP" || fail "ROADMAP must record host apply"
 
-ok "tenant_cd cd.yaml + deploy.yml + pin normalize"
+ok "tenant_cd host apply + pin normalize"
 echo "check-tenant-cd: PASS"
