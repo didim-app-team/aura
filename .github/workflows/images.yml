@@ -275,9 +275,10 @@ jobs:
           IMAGE: ghcr.io/${{ github.repository_owner }}/${{ matrix.name }}
         run: |
           set -euo pipefail
+          # shellcheck disable=SC2046,SC2086
           docker buildx imagetools create \
             $(jq -cr '.tags | map("-t " + .) | join(" ")' <<< "$DOCKER_METADATA_OUTPUT_JSON") \
-            $(printf '%s@sha256:%s ' "$IMAGE" *)
+            $(printf "${IMAGE}@sha256:%s " *)
 
       - name: Inspect
         run: |
