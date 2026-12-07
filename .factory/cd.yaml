@@ -1,4 +1,8 @@
-# factory tenant_cd dispatch (TA skill tenant-cd / dispatch.md)
-workflow: deploy.yml
+# Host apply. GitHub-hosted runners cannot reach the lab cluster.
+# Do not set `workflow:` — that key is the factory workflow_dispatch contract.
+# TA runs on the server (host kubectl):
+#   bash deploy/scripts/apply-ghcr-pin.sh <git-sha|sha-short>
+driver: host
+script: deploy/scripts/apply-ghcr-pin.sh
 ref: main
 image_input: image_tag
