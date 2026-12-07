@@ -37,9 +37,15 @@ export type AgUiContentPart =
       toolCallId: string;
       toolName: string;
       status: 'running' | 'complete' | 'error';
+      argsText?: string;
       result?: unknown;
     }
-  | { type: 'hitl'; interruptId: string; payload?: unknown }
+  | {
+      type: 'hitl';
+      interruptId: string;
+      payload?: unknown;
+      status?: 'pending' | 'approved' | 'rejected';
+    }
   | { type: 'a2ui'; surfaces: RenderedSurface[] };
 
 export type AgUiClientOptions = {
@@ -105,14 +111,26 @@ export function applyAgUiEvent(
       status: 'running',
     });
   } else if (t === 'TOOL_CALL_ARGS') {
-    /* args streaming — UI may ignore until END */
-  } else if (t === 'TOOL_CALL_END' || t === 'TOOL_CALL_RESULT') {
     const id = String(event.toolCallId || '');
+    const delta = String(event.delta ?? event.args ?? '');
     next = next.map((p) => {
       if (p.type === 'tool-call' && p.toolCallId === id) {
         return {
           ...p,
-          status: 'complete' as const,
+          argsText: (p.argsText || '') + delta,
+          status: 'running' as const,
+        };
+      }
+      return p;
+    });
+  } else if (t === 'TOOL_CALL_END' || t === 'TOOL_CALL_RESULT') {
+    const id = String(event.toolCallId || '');
+    next = next.map((p) => {
+      if (p.type === 'tool-call' && p.toolCallId === id) {
+        const err = event.error != null;
+        return {
+          ...p,
+          status: err ? ('error' as const) : ('complete' as const),
           result: t === 'TOOL_CALL_RESULT' ? event.content : p.result,
         };
       }
@@ -124,6 +142,7 @@ export function applyAgUiEvent(
       type: 'hitl',
       interruptId: String(value.interrupt_id || ''),
       payload: value.payload,
+      status: 'pending',
     });
   } else if (t === 'CUSTOM' && event.name === 'a2ui') {
     const msgs = extractA2uiMessages(event.value);

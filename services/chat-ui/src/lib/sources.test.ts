@@ -33,6 +33,37 @@ describe('listActiveAgents', () => {
     expect(agents[0].name).toBe('research-agent');
   });
 
+  it('hides ephemeral agents by default', async () => {
+    const agents = await listActiveAgents({
+      tenantId: 't1',
+      fetchImpl: async () =>
+        new Response(
+          JSON.stringify({
+            sources: [
+              {
+                id: 'a1',
+                kind: 'agent',
+                name: 'pub',
+                version: '1',
+                status: 'active',
+                ephemeral: false,
+              },
+              {
+                id: 'a2',
+                kind: 'agent',
+                name: 'tmp',
+                version: '1',
+                status: 'active',
+                ephemeral: true,
+              },
+            ],
+          }),
+          { status: 200 },
+        ),
+    });
+    expect(agents.map((a) => a.name)).toEqual(['pub']);
+  });
+
   it('returns empty when catalog missing or error (no fake agent)', async () => {
     await expect(
       listActiveAgents({

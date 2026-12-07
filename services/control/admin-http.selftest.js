@@ -97,6 +97,7 @@ function createMemoryStore() {
           config: JSON.parse(params[10]),
           runtime: params[11],
           status: 'pending',
+          ephemeral: params[12] === true,
           created_at: new Date().toISOString(),
         };
         if (
@@ -126,6 +127,12 @@ function createMemoryStore() {
         });
         return { rows: [] };
       }
+      if (/FROM source_meta WHERE tenant_id = \$1::uuid AND ephemeral = false/.test(text)) {
+        assert.strictEqual(guc, params[0]);
+        return {
+          rows: sources.filter((s) => s.tenant_id === params[0] && s.ephemeral !== true),
+        };
+      }
       if (/FROM source_meta WHERE tenant_id = \$1::uuid\s+ORDER BY kind/.test(text)) {
         assert.strictEqual(guc, params[0]);
         return { rows: sources.filter((s) => s.tenant_id === params[0]) };
@@ -145,11 +152,40 @@ function createMemoryStore() {
         /SELECT id, status, bundle_uri, checksum(?:, runtime, entrypoint(?:, function)?)?(?:, kind, name, version)?\s+FROM source_meta/.test(
           text
         ) ||
+        /SELECT id, status, ephemeral FROM source_meta/.test(text) ||
         /SELECT id, status FROM source_meta/.test(text) ||
         /SELECT id FROM source_meta WHERE tenant_id/.test(text)
       ) {
         const row = sources.find((s) => s.tenant_id === params[0] && s.id === params[1]);
         return { rows: row ? [row] : [] };
+      }
+      if (/UPDATE source_meta SET ephemeral = false/.test(text)) {
+        const row = sources.find(
+          (s) => s.tenant_id === params[0] && s.id === params[1] && s.ephemeral === true
+        );
+        if (!row) return { rows: [] };
+        row.ephemeral = false;
+        return { rows: [{ id: row.id, ephemeral: false }] };
+      }
+      if (
+        /UPDATE source_meta SET status = 'retired'[\s\S]*ephemeral = true/.test(text) ||
+        (/UPDATE source_meta SET status = 'retired'/.test(text) && /ephemeral = true/.test(text))
+      ) {
+        const maxDays = Number(params[1]);
+        const cutoff = Date.now() - maxDays * 86400000;
+        const retired = [];
+        for (const s of sources) {
+          if (
+            s.tenant_id === params[0] &&
+            s.ephemeral === true &&
+            s.status === 'active' &&
+            new Date(s.created_at).getTime() < cutoff
+          ) {
+            s.status = 'retired';
+            retired.push({ id: s.id });
+          }
+        }
+        return { rows: retired };
       }
       if (/UPDATE source_meta SET status = 'active'/.test(text)) {
         const row = sources.find(
@@ -834,6 +870,79 @@ async function main() {
     body: { data: { a: '1' } },
   });
   assert.strictEqual(badName.status, 400);
+
+  const ephemeralCreated = await dispatch({
+    ...auth,
+    method: 'POST',
+    path: '/v1/sources',
+    body: {
+      kind: 'agent',
+      name: 'ephemeral-demo',
+      version: '0.0.1',
+      entrypoint: PLATFORM_CREATE_AGENT,
+      runtime: 'nodejs',
+      ephemeral: true,
+      config: { system_prompt: 'test' },
+    },
+  });
+  assert.strictEqual(ephemeralCreated.status, 201);
+  assert.strictEqual(ephemeralCreated.body.source.ephemeral, true);
+  const ephemeralId = ephemeralCreated.body.source.id;
+  assert.strictEqual(
+    (await dispatch({ ...auth, method: 'POST', path: `/v1/sources/${ephemeralId}/activate` }))
+      .status,
+    200
+  );
+  const listedDefault = await dispatch({ ...auth, method: 'GET', path: '/v1/sources' });
+  assert.strictEqual(listedDefault.status, 200);
+  assert.ok(
+    !(listedDefault.body.sources || []).some((s) => s.id === ephemeralId),
+    'default list hides ephemeral'
+  );
+  const listedAll = await dispatch({
+    ...auth,
+    method: 'GET',
+    path: '/v1/sources',
+    query: { ephemeral: 'true' },
+  });
+  assert.ok((listedAll.body.sources || []).some((s) => s.id === ephemeralId));
+  const published = await dispatch({
+    ...auth,
+    method: 'POST',
+    path: `/v1/sources/${ephemeralId}/publish`,
+  });
+  assert.strictEqual(published.status, 200);
+  assert.strictEqual(published.body.source.ephemeral, false);
+  assert.ok(store.audits.some((a) => a.action === 'source.publish'));
+  const listedAfter = await dispatch({ ...auth, method: 'GET', path: '/v1/sources' });
+  assert.ok((listedAfter.body.sources || []).some((s) => s.id === ephemeralId));
+
+  const aged = await dispatch({
+    ...auth,
+    method: 'POST',
+    path: '/v1/sources',
+    body: {
+      kind: 'agent',
+      name: 'ephemeral-aged',
+      version: '0.0.1',
+      entrypoint: PLATFORM_CREATE_AGENT,
+      runtime: 'nodejs',
+      ephemeral: true,
+    },
+  });
+  const agedId = aged.body.source.id;
+  await dispatch({ ...auth, method: 'POST', path: `/v1/sources/${agedId}/activate` });
+  const agedRow = store.sources.find((s) => s.id === agedId);
+  agedRow.created_at = new Date(Date.now() - 8 * 86400000).toISOString();
+  const gc = await dispatch({
+    ...auth,
+    method: 'POST',
+    path: '/v1/sources/ephemeral/gc',
+    body: { max_age_days: 7 },
+  });
+  assert.strictEqual(gc.status, 200);
+  assert.ok(gc.body.retired.includes(agedId));
+  assert.strictEqual(agedRow.status, 'retired');
 
   console.log('admin-http.selftest: PASS');
 }

@@ -86,7 +86,7 @@ UNIQUE `(source_meta_id, principal_id)`. FORCE RLS.
 |------|------|
 | `kind` | `agent` \| `mcp` |
 | `principal.tenant_id` | 반드시 요청 `tenant_id`와 **동일** (불일치 → 거부) |
-| 조회 | `status = 'active'` 만 성공. `pending`/`retired` → error |
+| 조회 | `status = 'active'` 만 성공(`ephemeral` true/false 무관). `pending`/`retired` → error |
 
 ### 응답 (성공)
 

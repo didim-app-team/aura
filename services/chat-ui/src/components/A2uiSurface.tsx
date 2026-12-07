@@ -58,6 +58,26 @@ function renderNode(
       />
     );
   }
+  if (name === 'Citation') {
+    const title = String(c.title ?? c.label ?? 'Source');
+    const url = String(c.url ?? c.href ?? '');
+    const excerpt = String(c.excerpt ?? c.text ?? '');
+    return (
+      <aside
+        key={c.id}
+        className="mt-1 rounded border border-[var(--aura-chat-border)] bg-white/90 px-2 py-1.5 text-left text-[11px] text-[var(--aura-chat-ink)]"
+        data-citation
+      >
+        <div className="font-medium">{title}</div>
+        {excerpt ? <p className="mt-0.5 opacity-80">{excerpt}</p> : null}
+        {url ? (
+          <span className="mt-0.5 block truncate text-[var(--aura-chat-accent)]">
+            {url}
+          </span>
+        ) : null}
+      </aside>
+    );
+  }
   if (name === 'Card' || name === 'Column' || name === 'Row') {
     const kids = Array.isArray(c.children) ? (c.children as A2uiComponent[]) : [];
     return (

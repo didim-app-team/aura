@@ -41,6 +41,7 @@ CREATE TABLE IF NOT EXISTS source_meta (
   config       JSONB NOT NULL DEFAULT '{}'::jsonb,
   runtime      TEXT NOT NULL DEFAULT 'nodejs',
   status       TEXT NOT NULL DEFAULT 'active',
+  ephemeral    BOOLEAN NOT NULL DEFAULT false,
   created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
   CONSTRAINT chk_source_meta_kind CHECK (kind IN ('agent', 'mcp')),
   CONSTRAINT chk_source_meta_runtime CHECK (runtime IN ('nodejs', 'python', 'custom')),
@@ -66,6 +67,11 @@ CREATE INDEX IF NOT EXISTS idx_source_meta_lookup
   ON source_meta (tenant_id, kind, name, version);
 CREATE INDEX IF NOT EXISTS idx_source_meta_status
   ON source_meta (tenant_id, status);
+
+-- Existing clusters: CREATE TABLE IF NOT EXISTS skips new columns — ALTER first.
+ALTER TABLE source_meta ADD COLUMN IF NOT EXISTS ephemeral BOOLEAN NOT NULL DEFAULT false;
+CREATE INDEX IF NOT EXISTS idx_source_meta_ephemeral_created
+  ON source_meta (tenant_id, ephemeral, created_at);
 
 ALTER TABLE source_meta ENABLE ROW LEVEL SECURITY;
 ALTER TABLE source_meta FORCE ROW LEVEL SECURITY;

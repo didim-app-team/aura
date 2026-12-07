@@ -225,6 +225,20 @@ API·세션 값은 그대로 UUID / `bundle_uri` / checksum. UI 첫 줄만 사�
 | Config | 키·값 행 폼 → 객체 · 빈 행=생략 · `runtime` 키 금지(스키마) |
 | 시크릿 | combobox=`GET /v1/secrets` · Create/Rotate=`PUT /v1/secrets/{name}` · PG 평문 금지 · at-rest=etcd · 값 재조회 금지 · [`secrets-k8s-ref.md`](secrets-k8s-ref.md) |
 
+### Secrets 페이지 (MCP/API Key · 연결 테스트)
+
+Chat UI 빌더는 Key를 받지 않는다. Admin **Secrets** 화면에서:
+
+| 동작 | API |
+|------|-----|
+| 목록 | `GET /v1/secrets` (이름·키 메타만) |
+| 생성/교체 | `PUT /v1/secrets/{name}` write-only |
+| 연결 테스트 | UI: 저장 성공=형식·upsert OK 표시 · **원격 MCP ping RPC는 후속**(없으면 안내 문구만) |
+
+Overlays의 `secrets_ref` combobox는 동일 list/put를 재사용.
+
+**후속(비 MVP):** 부서 ACL · 스케줄 · ops KPI 대시보드 · Session History.
+
 ---
 
 ## DDL apply vs lab wipe

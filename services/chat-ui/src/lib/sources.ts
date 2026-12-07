@@ -4,6 +4,8 @@ export type AgentSource = {
   version: string;
   status: string;
   kind: string;
+  ephemeral?: boolean;
+  config?: Record<string, unknown>;
 };
 
 export type ListAgentsOpts = {
@@ -11,20 +13,34 @@ export type ListAgentsOpts = {
   adminBearer?: string;
   sourcesBase?: string;
   fetchImpl?: typeof fetch;
+  /** Include ephemeral=true rows (builder). Default gallery = false. */
+  includeEphemeral?: boolean;
 };
 
-/** Active agents only. Empty catalog / error → [] (no lab fake fallback). */
-export async function listActiveAgents(opts: ListAgentsOpts): Promise<AgentSource[]> {
-  const base = (opts.sourcesBase ?? '/v1').replace(/\/$/, '');
+function headers(opts: {
+  tenantId: string;
+  adminBearer?: string;
+}): Record<string, string> {
+  return {
+    'x-aura-tenant-id': opts.tenantId,
+    ...(opts.adminBearer ? { authorization: `Bearer ${opts.adminBearer}` } : {}),
+  };
+}
+
+function baseUrl(sourcesBase?: string): string {
+  return (sourcesBase ?? '/v1').replace(/\/$/, '');
+}
+
+/** Active non-ephemeral agents by default. */
+export async function listActiveAgents(
+  opts: ListAgentsOpts,
+): Promise<AgentSource[]> {
+  const base = baseUrl(opts.sourcesBase);
   const fetchImpl = opts.fetchImpl ?? fetch;
+  const qs = opts.includeEphemeral ? '?ephemeral=true' : '';
   try {
-    const res = await fetchImpl(`${base}/sources`, {
-      headers: {
-        'x-aura-tenant-id': opts.tenantId,
-        ...(opts.adminBearer
-          ? { authorization: `Bearer ${opts.adminBearer}` }
-          : {}),
-      },
+    const res = await fetchImpl(`${base}/sources${qs}`, {
+      headers: headers(opts),
     });
     if (!res.ok) return [];
     const body = (await res.json()) as {
@@ -37,7 +53,8 @@ export async function listActiveAgents(opts: ListAgentsOpts): Promise<AgentSourc
           r.kind === 'agent' &&
           r.status === 'active' &&
           typeof r.name === 'string' &&
-          typeof r.version === 'string',
+          typeof r.version === 'string' &&
+          (opts.includeEphemeral || r.ephemeral !== true),
       )
       .map((r) => ({
         id: String(r.id ?? `${r.name}@${r.version}`),
@@ -45,8 +62,147 @@ export async function listActiveAgents(opts: ListAgentsOpts): Promise<AgentSourc
         version: String(r.version),
         status: 'active',
         kind: 'agent',
+        ephemeral: r.ephemeral === true,
       }));
   } catch {
     return [];
+  }
+}
+
+export type CreateAgentBody = {
+  name: string;
+  version: string;
+  systemPrompt?: string;
+  goal?: string;
+  temperature?: number;
+  tools?: string[];
+  model?: string;
+  reasoning?: string;
+  ephemeral?: boolean;
+};
+
+export async function createCreateAgentSource(
+  opts: ListAgentsOpts & { body: CreateAgentBody },
+): Promise<{ ok: true; source: AgentSource } | { ok: false; error: string }> {
+  const base = baseUrl(opts.sourcesBase);
+  const fetchImpl = opts.fetchImpl ?? fetch;
+  const b = opts.body;
+  const config: Record<string, unknown> = {};
+  const promptParts = [b.goal, b.systemPrompt].filter(Boolean);
+  if (promptParts.length) config.system_prompt = promptParts.join('\n\n');
+  if (b.model) config.model = b.model;
+  if (b.temperature != null) config.temperature = b.temperature;
+  if (b.tools?.length) config.tools = b.tools;
+  if (b.reasoning) config.reasoning = b.reasoning;
+
+  try {
+    const res = await fetchImpl(`${base}/sources`, {
+      method: 'POST',
+      headers: {
+        ...headers(opts),
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({
+        kind: 'agent',
+        name: b.name,
+        version: b.version,
+        entrypoint: 'aura:createAgent',
+        runtime: 'nodejs',
+        ephemeral: b.ephemeral !== false,
+        config,
+      }),
+    });
+    const body = (await res.json().catch(() => ({}))) as {
+      source?: Record<string, unknown>;
+      error?: string;
+    };
+    if (!res.ok || !body.source) {
+      return { ok: false, error: body.error || `create_failed:${res.status}` };
+    }
+    const s = body.source;
+    return {
+      ok: true,
+      source: {
+        id: String(s.id),
+        name: String(s.name),
+        version: String(s.version),
+        status: String(s.status || 'pending'),
+        kind: 'agent',
+        ephemeral: s.ephemeral === true,
+        config: (s.config as Record<string, unknown>) || config,
+      },
+    };
+  } catch (err) {
+    return { ok: false, error: String(err) };
+  }
+}
+
+export async function activateSource(
+  opts: ListAgentsOpts & { sourceId: string },
+): Promise<{ ok: boolean; error?: string }> {
+  const base = baseUrl(opts.sourcesBase);
+  const fetchImpl = opts.fetchImpl ?? fetch;
+  try {
+    const res = await fetchImpl(`${base}/sources/${opts.sourceId}/activate`, {
+      method: 'POST',
+      headers: headers(opts),
+    });
+    if (!res.ok) {
+      const body = (await res.json().catch(() => ({}))) as { error?: string };
+      return { ok: false, error: body.error || `activate_failed:${res.status}` };
+    }
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: String(err) };
+  }
+}
+
+export async function publishSource(
+  opts: ListAgentsOpts & { sourceId: string },
+): Promise<{ ok: boolean; error?: string }> {
+  const base = baseUrl(opts.sourcesBase);
+  const fetchImpl = opts.fetchImpl ?? fetch;
+  try {
+    const res = await fetchImpl(`${base}/sources/${opts.sourceId}/publish`, {
+      method: 'POST',
+      headers: headers(opts),
+    });
+    if (!res.ok) {
+      const body = (await res.json().catch(() => ({}))) as { error?: string };
+      return { ok: false, error: body.error || `publish_failed:${res.status}` };
+    }
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: String(err) };
+  }
+}
+
+export async function getSource(
+  opts: ListAgentsOpts & { sourceId: string },
+): Promise<AgentSource | null> {
+  const base = baseUrl(opts.sourcesBase);
+  const fetchImpl = opts.fetchImpl ?? fetch;
+  try {
+    const res = await fetchImpl(`${base}/sources/${opts.sourceId}`, {
+      headers: headers(opts),
+    });
+    if (!res.ok) return null;
+    const body = (await res.json()) as { source?: Record<string, unknown> };
+    const s = body.source;
+    if (!s) return null;
+    return {
+      id: String(s.id),
+      name: String(s.name),
+      version: String(s.version),
+      status: String(s.status),
+      kind: String(s.kind || 'agent'),
+      ephemeral: s.ephemeral === true,
+      config:
+        s.config && typeof s.config === 'object'
+          ? (s.config as Record<string, unknown>)
+          : {},
+    };
+  } catch {
+    return null;
   }
 }

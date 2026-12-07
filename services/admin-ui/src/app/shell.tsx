@@ -17,6 +17,7 @@ const nav = [
   { to: '/sources', label: 'Sources' },
   { to: '/bundles', label: 'Bundles' },
   { to: '/overlays', label: 'Overlays' },
+  { to: '/secrets', label: 'Secrets' },
   { to: '/quotas', label: 'Quotas' },
   { to: '/audit', label: 'Audit' },
 ];

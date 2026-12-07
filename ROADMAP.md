@@ -22,6 +22,7 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 | 2026-12-05 | **클라이언트 SoR = AG-UI 엣지(양방향)** — 내부 `aura.stream` Aura 프레임 유지·Gateway 번역; 업링크 exact `aura.control.<run_id>`(cancel/HITL/tool_result/a2ui.action); GenUI=A2UI on AG-UI `CUSTOM`. 풀스택 B(`stream`=AG-UI)=후속 | §1 #13 · §3.5 · [`gateway-sse-ws.md`](deploy/docs/gateway-sse-ws.md) · [`chat-ui.md`](deploy/docs/chat-ui.md) |
 | 2026-12-05 | **AG-UI 풀스택 B+** — `aura.stream`=AG-UI+`seq`; agent emit START/CONTENT/END·ARGS·stable IDs; Gateway pass-through·`after_seq` buffer; RunAgentInput normalize; 202+SSE SoR | §1 #13 · §3.5 · §7 · [`gateway-sse-ws.md`](deploy/docs/gateway-sse-ws.md) · [`chat-ui.md`](deploy/docs/chat-ui.md) |
 | 2026-12-05 | **Chat UI UX = CopilotKit 패턴 참고·패키지 비도입** — Runtime/`HttpAgent`/호스티드 필수 금지; HITL 폼·툴 카드·frontend tools·`after_seq` reconnect·state 패널을 자체 `ag-ui-client`+A2UI로 | [`chat-ui.md`](deploy/docs/chat-ui.md) · 아래 Chat UI UX 슬라이스 |
+| 2026-12-07 | **Aura Chat = 갤러리+CreateAgent 빌더+AG-UI** — 참고 출처 DidimAgentBuilder 소개서(문서만·코드/UI `Didim*` 금지). secrets/Key UI=admin. `source_meta.ephemeral`+publish+7일 retire GC. ACL·스케줄·ops 대시보드·History UI=후속. Suggestions/첨부=won't-do(MVP) | [`chat-ui.md`](deploy/docs/chat-ui.md) · §6.1.1 · 아래 Chat UI UX |
 | 2026-12-05 | **Lab E2E Suite (A–D · orbstack)** — 오케스트레이터 + register→sources→invoke · memory seed→recall→inject · AG-UI SSE/`seq` · `after_seq` replay · Playwright/CI 비범위 | [`lab-e2e-suite.md`](deploy/docs/lab-e2e-suite.md) · `smoke-lab-e2e.sh` · [`memory-inject-e2e.md`](deploy/docs/memory-inject-e2e.md) |
 | 2026-12-05 | **Overlay `secrets_ref` UX** — 1차=placeholder+형식 힌트+랩 quick-pick(`k8s:secret/aura-naver-search`). **후속**=Secret 이름 combobox(list API) → M6.2 | [`admin-ui.md`](deploy/docs/admin-ui.md) · [`secrets-k8s-ref.md`](deploy/docs/secrets-k8s-ref.md) · 아래 M6.2 |
 | 2026-12-05 | **시크릿 SoR = K8s Secret + etcd encryption** — OpenBao 값 스토어 비도입 · 앱 암복호화 없음 · Admin combobox=`GET /v1/secrets` · write-only=`PUT /v1/secrets/{name}` · resolve=`secrets_ref` only · materialize=`secrets-resolver` | §9.2 · [`secrets-k8s-ref.md`](deploy/docs/secrets-k8s-ref.md) · 아래 M6.2 |
@@ -470,10 +471,10 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 
 **성공 기준**
 
-- 브라우저 → Gateway만; Admin Chat 탭 없음; soft-skip SSE로 Chat live 검증 금지.
-- active agent 없으면 전송 불가 · 시크릿/소스 쓰기 UI 없음.
+- 브라우저 → Gateway + control-admin `/v1`(빌더); Admin Chat 탭 없음; soft-skip SSE로 Chat live 검증 금지.
+- 갤러리=`ephemeral=false` active · 시크릿 Key UI는 admin만.
 
-**Non-goals:** OpenAI façade · 별도 `aura/chat-ui` Deployment · Admin Chat 기능 · source activate/retire · CopilotKit Runtime/`HttpAgent` 직결.
+**Non-goals:** OpenAI façade · 별도 `aura/chat-ui` Deployment · Admin Chat 기능 · CopilotKit Runtime/`HttpAgent` 직결.
 
 ---
 
@@ -497,38 +498,43 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 
 ---
 
-## Chat UI UX (CopilotKit 패턴 참고 · 패키지 비도입)
+## Chat UI UX (갤러리+빌더 · CopilotKit 채팅 패턴)
 
-**목표**: CopilotKit의 HITL/툴/프론트툴/reconnect/state UX를 **자체** `ag-ui-client`+A2UI catalog로 이식. Aura **202+SSE/WS SoR**·Fair Queue·principal 인가 유지.
+**목표**: Aura Chat = 소개서 IA(갤러리·CreateAgent·테스트 채팅) + CopilotKit식 HITL/툴/reconnect를 **자체** `ag-ui-client`+A2UI로. **202+SSE/WS SoR**. 참고 출처는 문서만(`Didim*` 코드/UI 금지).
 
-**참고만 (계승·의존 금지):** [copilotkit.ai](https://copilotkit.ai) · `useHumanInTheLoop` · `useFrontendTool`/`useRenderTool` · thread reconnect · `agent.state` · Chat/Sidebar 슬롯.
+**참고만 (계승·의존 금지):** 소개서 UX · [copilotkit.ai](https://copilotkit.ai) · `useHumanInTheLoop` · `useFrontendTool` · thread reconnect.
 
-### P0 — 즉시
+### P0 — MVP
 
-- [ ] **HITL 폼** — `hitl.request` → InProgress/Executing UI · 승인·거부·payload 편집 → `hitl.resume` (현재 Resume 칩 확장)
-- [ ] **툴 카드 상태머신** — `TOOL_CALL_ARGS` partial → End/Result · running/complete/error 카드
-- [ ] **Frontend tool registry** — 브라우저 allowlist 도구 · `TOOL_CALL_*` → 로컬 실행 → `tool_result` uplink (+선택 인라인 렌더)
-- [x] **`after_seq` reconnect (lab smoke)** — Gateway `?after_seq=` replay · `smoke-gateway-after-seq.sh` · Chat UI `lastSeq`/탭 복귀 UX는 잔여
-- [ ] **`after_seq` Chat UX** — `lastSeq` 유지 · SSE drop/탭 복귀 시 동일 `run_id` 재구독 (SPA)
+- [x] **Gallery** — 검색+에이전트 카드 · `ephemeral=false` · Aura Chat 브랜드/비주얼 토큰
+- [x] **CreateAgentModal** — 이름/목표/지시/창의성/도구 체크 + 테스트 채팅 · Key는 Admin 안내
+- [x] **`source_meta.ephemeral`** — DDL · create/list/publish · 7일 CronJob retire
+- [x] **HITL 폼** — 승인·거부·payload → `hitl.resume`
+- [x] **툴 카드** — ARGS partial → End/Result · running/complete/error
+- [x] **Frontend tool registry** — allowlist → `tool_result`
+- [x] **`after_seq` reconnect (lab smoke)** — `smoke-gateway-after-seq.sh`
+- [x] **`after_seq` Chat UX** — SPA `lastSeq` 재구독 (visibilitychange)
+- [x] **A2UI Citation** — catalog 확장
+- [x] **admin-ui secrets** — Key·연결 테스트 UX 슬라이스
+- [x] cfg **reasoning** 필드 있을 때만 UI
 
-### P1 — 중기
+### P1 / 후속
 
-- [ ] **STATE_SNAPSHOT 패널** — 공유 state 사이드 뷰 · A2UI `dataModel`과 정합
-- [ ] **`messageId` 버블** — START/CONTENT/END를 메시지 단위로 묶기 (툴/HITL 끼움)
-- [ ] **Suggestions / empty CTA** — agent별 추천 프롬프트 (cfg 또는 sources 메타)
-- [ ] **레이아웃 슬롯** — thread · composer · tool rail · status 분리 (Sidebar/Popup 위젯 복제 아님)
+- [ ] **Session History** SoR + UI
+- [ ] admin: 부서 ACL · 스케줄 · ops 대시보드
+- [ ] **STATE_SNAPSHOT** 패널 · `messageId` 버블 · 레이아웃 슬롯
+- [-] Suggestions / 첨부 — MVP won't-do
 
 ### 검증
 
-- `check-chat-ui.sh` · vitest · (live) `smoke-gateway-agent-invoke.sh` · `smoke-lab-e2e.sh` 회귀
-- HITL/frontend tool이 `aura.control`까지 도달 · catalog 밖 A2UI/임의 React GenUI 거부
+- `check-chat-ui.sh` · vitest · smoke · `smoke-lab-e2e.sh` · 소스에 `Didim` 문자열 0
 
 **성공 기준**
 
-- CopilotKit **패키지·Runtime·호스티드 없이** HITL/툴/reconnect UX가 제품 대화면에 존재.
-- GenUI SoR = A2UI catalog (필요 시 catalog만 확장).
+- 갤러리/빌더/publish/테스트 채팅 + CopilotKit식 HITL/툴/`after_seq` · secrets는 admin.
+- GenUI SoR = A2UI catalog(+Citation).
 
-**Non-goals:** CopilotKit npm 치환 · `HttpAgent`→Gateway 직결 · Cloud 호스티드 필수 · 단일 POST 즉시 SSE SoR 승격 · 임의 React GenUI 등록 개방.
+**Non-goals:** CopilotKit npm · `HttpAgent` 직결 · ACL/스케줄/대시보드/History(UI) · chat-ui Key UI.
 
 ---
 

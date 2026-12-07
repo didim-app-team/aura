@@ -30,6 +30,7 @@ export const DEFAULT_A2UI_CATALOG = [
   'Row',
   'Card',
   'Image',
+  'Citation',
 ] as const;
 
 export type A2uiCatalog = ReadonlySet<string> | readonly string[];

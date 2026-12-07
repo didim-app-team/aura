@@ -1,0 +1,53 @@
+# Retire active ephemeral sources older than 7 days (per-tenant via control-admin HTTP).
+# Lab: curl from a Job using in-cluster admin; product may wire service account + CronJob.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: aura-control-ephemeral-gc
+  namespace: aura
+  labels:
+    app.kubernetes.io/name: aura-control-ephemeral-gc
+spec:
+  schedule: "15 3 * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      template:
+        spec:
+          restartPolicy: Never
+          containers:
+            - name: gc
+              image: curlimages/curl:8.5.0
+              env:
+                - name: CONTROL_ADMIN_URL
+                  value: http://aura-control-admin.aura.svc.cluster.local:8080
+                - name: AURA_ADMIN_BEARER
+                  valueFrom:
+                    secretKeyRef:
+                      name: aura-admin-bearer
+                      key: token
+                      optional: true
+                - name: AURA_GC_TENANT_ID
+                  value: "" # set per-lab; empty → Job no-ops
+              command:
+                - /bin/sh
+                - -c
+                - |
+                  set -eu
+                  if [ -z "${AURA_GC_TENANT_ID}" ]; then
+                    echo "AURA_GC_TENANT_ID empty; skip"
+                    exit 0
+                  fi
+                  AUTH=""
+                  if [ -n "${AURA_ADMIN_BEARER:-}" ]; then
+                    AUTH="Authorization: Bearer ${AURA_ADMIN_BEARER}"
+                  fi
+                  curl -fsS -X POST \
+                    -H "content-type: application/json" \
+                    -H "x-aura-tenant-id: ${AURA_GC_TENANT_ID}" \
+                    ${AUTH:+-H "$AUTH"} \
+                    -d '{"max_age_days":7}' \
+                    "${CONTROL_ADMIN_URL}/v1/sources/ephemeral/gc"

@@ -25,7 +25,9 @@ This file provides guidance to AI coding assistants (Claude Code, Codex, Gemini,
 | `.factory/cd.yaml` · `.github/workflows/deploy.yml` | factory **tenant_cd** dispatch · GHCR `sha-<short>` 클러스터 핀 | `.factory/` · `.github/workflows/` |
 | `scaffolds/` | 테넌트 agent/MCP **로컬 번들 샘플** + [`ALLOWED_PACKAGES.md`](scaffolds/ALLOWED_PACKAGES.md) allowlist (핀=`services/*/package.json`·`requirements.txt`) | 루트 |
 | `external_rags/` | 외부 RAG **통합 팩 카탈로그** (`<name>/{docs,install,register}/`) — 엔진 설치는 테넌트/업스트림 · 제품 `deploy/k8s` 비포함 · 계약 [`deploy/docs/external-rag-mcp.md`](deploy/docs/external-rag-mcp.md) | 루트 |
-| `deploy/sql/` | 메모리·컨트롤·런타임 PG DDL (… · **`control_meta.sql` ensure** · **`control_meta_reset.sql` 랩 wipe** · **`agent_checkpoints`**) | `deploy/sql/` |
+| `deploy/sql/` | 메모리·컨트롤·런타임 PG DDL (… · **`control_meta.sql` ensure**(+`ephemeral`) · **`control_meta_reset.sql` 랩 wipe** · **`agent_checkpoints`**) | `deploy/sql/` |
+| `deploy/k8s/control-ephemeral-gc/` | ephemeral source **CronJob** (7일 retire · ns `aura`) | `deploy/k8s/control-ephemeral-gc/` |
+| `deploy/docs/source-ephemeral.md` | `source_meta.ephemeral` · publish · GC | `deploy/docs/` |
 | `deploy/k8s/` | **제품** 매니페스트 (NATS base · PG · memory/agent/mcp/gateway …) — 프로덕션 후보 | `deploy/k8s/` |
 | `deploy/k8s/base/` | NATS JetStream Kustomize | `deploy/k8s/base/` |
 | `deploy/k8s/runtime-envs/` | Fission 런타임×계급 공용 Environment — `aura-nodejs-async|sync` · `aura-python-async|sync` (후속 custom) | `deploy/k8s/runtime-envs/` |
@@ -56,8 +58,8 @@ This file provides guidance to AI coding assistants (Claude Code, Codex, Gemini,
 | `services/memory/` | `svc-memory` DESIGN + Rust capture/recall/batch (`src/` · `Dockerfile.{capture,recall,batch}`) | `services/memory/` |
 | `services/control/` | `svc-control` **Rust** (`aura-control-admin` · `aura-control-resolve`) | `services/control/` |
 | `services/admin-ui/` | 플랫폼 ops Admin UI (React+TS+Tailwind · Tenant picker · sources · bundles · overlays · audit) | `services/admin-ui/` |
-| `services/chat-ui/` | 대화형 Chat SPA (Gateway **AG-UI**+A2UI · agent picker · `base=/chat/` · admin-ui nginx bake) | `services/chat-ui/` |
-| `deploy/docs/chat-ui.md` | Chat UI 계약 · AG-UI wire · A2UI catalog · nginx path · live 게이트 | `deploy/docs/` |
+| `services/chat-ui/` | Aura Chat SPA (갤러리·CreateAgent 빌더·Gateway **AG-UI**+A2UI · `base=/chat/` · admin-ui nginx bake) | `services/chat-ui/` |
+| `deploy/docs/chat-ui.md` | Chat UI 계약 · ephemeral · 빌더 · AG-UI/A2UI · nginx · live 게이트 | `deploy/docs/` |
 | `deploy/k8s/control-admin/` | `aura-control-admin` Deployment+Service (관리 HTTP · 이미지 `aura/control-admin` · Pooler · replicas≥2 · **ns `aura`**) | `deploy/k8s/control-admin/` |
 | `deploy/k8s/admin-ui/` | Admin UI 이미지 `aura/admin-ui` (nginx · `/` ops · `/chat/` Chat · `/v1`→control-admin · `/agent/`→gateway · replicas≥2 · **ns `aura`**) | `deploy/k8s/admin-ui/` |
 | `services/agent-invoke/` | `agent_invoke` DESIGN + `nodejs/` · `python/` · testdata · checkpoints · archive | `services/agent-invoke/` |
@@ -118,7 +120,7 @@ M5 진행: **LLM Gateway Fallback + 과금** · **M5.1 `aura-auto` 라우터** �
 M6 진행: **관리 UI ops-only MVP** · 관리 HTTP · checksum activate · `control_audit` · resolve Pooler SELECT.  
 M6.1 진행: **Admin UI React** · Audit · PG SoR · Phase2 quota 조회·리셋.  
 M6.2: **live `aura.rpc.gateway.quota`** (control-admin→rpc-bridge→Gateway `/rpc` · MemoryKv lab) · JetStream KV=`[~]`.  
-**Chat UI:** [`deploy/docs/chat-ui.md`](deploy/docs/chat-ui.md) · `check-chat-ui.sh` · `services/chat-ui` · admin-ui nginx `/chat/`+`/agent/` bake · **live SSE 게이트 PASS** · prod 셸 · **AG-UI B+(seq/`after_seq`)+A2UI**.  
+**Chat UI:** [`deploy/docs/chat-ui.md`](deploy/docs/chat-ui.md) · `check-chat-ui.sh` · `services/chat-ui` · 갤러리+빌더+`ephemeral` · admin-ui nginx `/chat/`+`/agent/` bake · **live SSE 게이트 PASS** · **AG-UI B+(seq/`after_seq`)+A2UI** · secrets Key UI=admin.  
 **GHCR 이미지:** [`deploy/docs/ghcr-images.md`](deploy/docs/ghcr-images.md) · `check-ghcr-images.sh` · `images.yml` (gateway/llm/bridges/admin/control-resolve/memory-{capture,recall,batch}/compliance-erase · `latest`+`sha-<short>` · keep 3 · 랩 `:local` 유지).  
 **Lab E2E:** [`lab-e2e-suite.md`](deploy/docs/lab-e2e-suite.md) · `smoke-lab-e2e.sh` (register→inject→AG-UI invoke→`after_seq`).  
 다음: async 콜드 p95 · M5 잔여(NATS Account·Opik · **LLM response cache·하드 $ budget**) · Fair Queue JetStream KV · k8s GHCR 컷오버 · agent/MCP Function live canary([`ROADMAP.md`](ROADMAP.md)).

@@ -102,7 +102,7 @@ Aura의 **컴포넌트 간 계약**과 그 계약을 구현하는 **인터페이
 | `compliance.erase` | crypto-shred + redact | **async** **별도** Deployment (memory 파드 금지) | OpenBao · Pooler redact |
 | **`aura-control-admin`** | ops 관리 HTTP (`/v1/sources`·bundles·overlays·`/v1/audit`) · **ns `aura`** · Admin UI 전용 · Phase 2 quota는 NATS RR로 Gateway만 호출(KV 직접 금지) | 상시 ≥2 | 컨트롤 메타 쓰기 + `control_audit` → **Pooler**; RustFS GetObject(activate checksum) |
 | **Admin UI** | 플랫폼 ops 콘솔(소스·번들·overlay·audit). Chat **기능/탭**·테넌트 self-serve **비범위** · ops→Gateway HTTP 금지 | Vite SPA → `aura-control-admin`만 | 없음(API 경유) |
-| **Chat UI** | 대화형 SPA · Gateway **AG-UI**(+A2UI catalog) · agent/version 픽커 · nginx `/chat/`(+`/agent/` 프록시) bake | Vite SPA → Gateway(+ sources 목록 읽기) | 없음 |
+| **Chat UI** | Aura Chat · **갤러리+CreateAgent 빌더**+대화 · Gateway **AG-UI**(+A2UI) · nginx `/chat/`(+`/agent/` 프록시) bake · sources 쓰기(admin과 중복 허용) · secrets UI 비범위 | Vite SPA → Gateway + control-admin `/v1` | 없음 |
 | **Connection Pooler** | FaaS fan-out ↔ PG `max_connections` 완충 | 상시 | **CloudNativePG `Pooler`**, **transaction** 모드 |
 
 ### 2.1 Connection Pooler · RLS GUC
@@ -342,7 +342,7 @@ topic LTM 계층. ENUM 이름은 유지 · 의미 재정의. 정본 [`deploy/doc
 
 정본 DDL: [`deploy/sql/control_meta.sql`](deploy/sql/control_meta.sql). resolve: [`deploy/docs/svc-control-resolve.md`](deploy/docs/svc-control-resolve.md). 관리 HTTP·Admin UI: [`deploy/docs/admin-ui.md`](deploy/docs/admin-ui.md) (MVP 스냅샷 [`admin-ui-mvp.md`](deploy/docs/admin-ui-mvp.md)).
 
-**`source_meta` 불변 vs status:** `entrypoint`/`function`/`bundle_uri`/`checksum`/`sig_uri`/`config`/`runtime`/`kind`/`name`/`version` 은 INSERT 후 **UPDATE 금지**(새 version만). **`status`만** `pending→active`(activate)·`active→retired`(retire) 전이 UPDATE 허용. INSERT 초기값=`pending`. `config`에 `runtime`/`function` 키 금지. custom은 `function` NOT NULL·`entrypoint` NULL, nodejs/python은 그 반대.
+**`source_meta` 불변 vs mutable:** `entrypoint`/`function`/`bundle_uri`/`checksum`/`sig_uri`/`config`/`runtime`/`kind`/`name`/`version` 은 INSERT 후 **UPDATE 금지**(새 version만). **UPDATE 허용:** (1) **`status`** — `pending→active`(activate)·`active→retired`(retire); INSERT 초기값=`pending`. (2) **`ephemeral`** — `BOOLEAN NOT NULL DEFAULT false` · 빌더 테스트=`true` · **publish**=`false`만(true 재전환 금지) · 갤러리 기본=`false` · `created_at+7d`이고 `ephemeral=true`면 control CronJob **retire**. resolve는 `status=active`이면 ephemeral이어도 성공. `config`에 `runtime`/`function` 키 금지. custom은 `function` NOT NULL·`entrypoint` NULL, nodejs/python은 그 반대.
 
 **activate checksum:** 클라이언트 제출 checksum은 기대값. `POST …/activate` 시 `svc-control`이 RustFS 객체를 읽어 sha256을 **서버에서** 계산·대조한 뒤에만 `pending→active`.
 
@@ -366,6 +366,7 @@ CREATE TABLE source_meta (
   version TEXT NOT NULL,
   entrypoint TEXT,             -- module.path:attr (nodejs/python); NULL when custom
   function TEXT,               -- Fission Router name; custom only (NULL otherwise)
+  ephemeral BOOLEAN NOT NULL DEFAULT false,  -- mutable; publish→false; +7d GC retire
   bundle_uri TEXT NOT NULL,    -- s3://… or custom://fission-function/{function}
   checksum TEXT NOT NULL,
   sig_uri TEXT,

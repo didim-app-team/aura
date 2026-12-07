@@ -111,7 +111,7 @@ function createAdminHandlers(opts = {}) {
       return createSource(client, tenantId, actor, req.body || {});
     }
     if (method === 'GET' && path === '/v1/sources') {
-      return listSources(client, tenantId);
+      return listSources(client, tenantId, req.query || {});
     }
     if (method === 'GET' && path === '/v1/audit') {
       return listAudit(client, tenantId, req.query || {});
@@ -162,6 +162,13 @@ function createAdminHandlers(opts = {}) {
     const retire = path.match(/^\/v1\/sources\/([^/]+)\/retire$/);
     if (method === 'POST' && retire) {
       return retireSource(client, tenantId, actor, retire[1], req.body || {});
+    }
+    const publish = path.match(/^\/v1\/sources\/([^/]+)\/publish$/);
+    if (method === 'POST' && publish) {
+      return publishSource(client, tenantId, actor, publish[1]);
+    }
+    if (method === 'POST' && path === '/v1/sources/ephemeral/gc') {
+      return gcEphemeralSources(client, tenantId, actor, req.body || {});
     }
 
     if (method === 'GET' && path === '/v1/secrets') {
@@ -495,11 +502,12 @@ async function createSource(client, tenantId, actor, body) {
   try {
     const row = await withTenantTx(client, tenantId, async (c) => {
       const id = body.id || crypto.randomUUID();
+      const ephemeral = body.ephemeral === true;
       const ins = await c.query(
         `INSERT INTO source_meta
-           (id, tenant_id, kind, name, version, entrypoint, function, bundle_uri, checksum, sig_uri, config, runtime, status)
-         VALUES ($1,$2::uuid,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb,$12,'pending')
-         RETURNING id, tenant_id, kind, name, version, entrypoint, function, bundle_uri, checksum, sig_uri, config, runtime, status, created_at`,
+           (id, tenant_id, kind, name, version, entrypoint, function, bundle_uri, checksum, sig_uri, config, runtime, status, ephemeral)
+         VALUES ($1,$2::uuid,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb,$12,'pending',$13)
+         RETURNING id, tenant_id, kind, name, version, entrypoint, function, bundle_uri, checksum, sig_uri, config, runtime, status, ephemeral, created_at`,
         [
           id,
           tenantId,
@@ -513,6 +521,7 @@ async function createSource(client, tenantId, actor, body) {
           body.sig_uri || null,
           JSON.stringify(config),
           runtime,
+          ephemeral,
         ]
       );
       await insertAudit(c, {
@@ -534,12 +543,20 @@ async function createSource(client, tenantId, actor, body) {
   }
 }
 
-async function listSources(client, tenantId) {
+async function listSources(client, tenantId, query = {}) {
+  const includeEphemeral =
+    query.ephemeral === 'true' ||
+    query.ephemeral === '1' ||
+    query.ephemeral === true;
   const rows = await withTenantTx(client, tenantId, async (c) => {
     const res = await c.query(
-      `SELECT id, tenant_id, kind, name, version, runtime, status, created_at
-         FROM source_meta WHERE tenant_id = $1::uuid
-         ORDER BY kind, name, created_at DESC`,
+      includeEphemeral
+        ? `SELECT id, tenant_id, kind, name, version, runtime, status, ephemeral, created_at
+             FROM source_meta WHERE tenant_id = $1::uuid
+             ORDER BY kind, name, created_at DESC`
+        : `SELECT id, tenant_id, kind, name, version, runtime, status, ephemeral, created_at
+             FROM source_meta WHERE tenant_id = $1::uuid AND ephemeral = false
+             ORDER BY kind, name, created_at DESC`,
       [tenantId]
     );
     return res.rows;
@@ -551,7 +568,7 @@ async function getSource(client, tenantId, sourceId) {
   const row = await withTenantTx(client, tenantId, async (c) => {
     const res = await c.query(
       `SELECT id, tenant_id, kind, name, version, entrypoint, function, bundle_uri,
-              checksum, config, runtime, status, created_at
+              checksum, config, runtime, status, ephemeral, created_at
          FROM source_meta
         WHERE tenant_id = $1::uuid AND id = $2::uuid LIMIT 1`,
       [tenantId, sourceId]
@@ -749,6 +766,70 @@ async function retireSource(client, tenantId, actor, sourceId, body) {
       reason: String(reason),
     });
     return { status: 200, body: { source: { id: sourceId, status: 'retired' } } };
+  });
+}
+
+/** Publish: ephemeral true → false only (gallery visibility). */
+async function publishSource(client, tenantId, actor, sourceId) {
+  return withTenantTx(client, tenantId, async (c) => {
+    const cur = await c.query(
+      `SELECT id, status, ephemeral FROM source_meta
+        WHERE tenant_id = $1::uuid AND id = $2::uuid LIMIT 1`,
+      [tenantId, sourceId]
+    );
+    const row = cur.rows && cur.rows[0];
+    if (!row) return { status: 404, body: { error: 'source_not_found' } };
+    if (row.status !== 'active') {
+      return { status: 409, body: { error: 'status_not_active' } };
+    }
+    if (row.ephemeral !== true && row.ephemeral !== 't') {
+      return { status: 200, body: { source: { id: sourceId, ephemeral: false } } };
+    }
+    await c.query(
+      `UPDATE source_meta SET ephemeral = false
+        WHERE tenant_id = $1::uuid AND id = $2::uuid AND ephemeral = true`,
+      [tenantId, sourceId]
+    );
+    await insertAudit(c, {
+      tenantId,
+      actor,
+      action: 'source.publish',
+      resource_type: 'source_meta',
+      resource_id: sourceId,
+      reason: null,
+    });
+    return { status: 200, body: { source: { id: sourceId, ephemeral: false } } };
+  });
+}
+
+/** Retire ephemeral sources older than maxAgeDays (default 7). */
+async function gcEphemeralSources(client, tenantId, actor, body) {
+  const maxAgeDays = Number(body.max_age_days != null ? body.max_age_days : 7);
+  if (!Number.isFinite(maxAgeDays) || maxAgeDays < 1) {
+    return { status: 400, body: { error: 'max_age_days_invalid' } };
+  }
+  return withTenantTx(client, tenantId, async (c) => {
+    const res = await c.query(
+      `UPDATE source_meta SET status = 'retired'
+         WHERE tenant_id = $1::uuid
+           AND ephemeral = true
+           AND status = 'active'
+           AND created_at < now() - ($2::int * interval '1 day')
+         RETURNING id`,
+      [tenantId, Math.floor(maxAgeDays)]
+    );
+    const ids = (res.rows || []).map((r) => r.id);
+    for (const id of ids) {
+      await insertAudit(c, {
+        tenantId,
+        actor,
+        action: 'source.ephemeral.gc',
+        resource_type: 'source_meta',
+        resource_id: id,
+        reason: `ephemeral_ttl_${Math.floor(maxAgeDays)}d`,
+      });
+    }
+    return { status: 200, body: { retired: ids, count: ids.length } };
   });
 }
 

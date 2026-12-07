@@ -10,6 +10,10 @@ export type ComposerProps = {
   onChange: (value: string) => void;
   onSend: () => void;
   onStop: () => void;
+  /** cfg.reasoning options — hidden when empty */
+  reasoningOptions?: string[];
+  reasoning?: string;
+  onReasoningChange?: (value: string) => void;
 };
 
 export function Composer({
@@ -19,10 +23,14 @@ export function Composer({
   onChange,
   onSend,
   onStop,
+  reasoningOptions,
+  reasoning,
+  onReasoningChange,
 }: ComposerProps) {
   const canSend = !disabled && !busy && Boolean(value.trim());
+  const showReasoning = Boolean(reasoningOptions?.length);
   return (
-    <section className="composer-press border-t border-neutral-200 bg-white/80 px-4 py-3 backdrop-blur">
+    <section className="composer-press border-t border-[var(--aura-chat-border)] bg-[var(--aura-chat-surface)] px-4 py-3 backdrop-blur">
       <Textarea
         value={value}
         placeholder={
@@ -39,7 +47,23 @@ export function Composer({
           if (canSend) onSend();
         }}
       />
-      <div className="mt-2 flex items-center justify-end gap-2">
+      <div className="mt-2 flex flex-wrap items-center justify-end gap-2">
+        {showReasoning ? (
+          <label className="mr-auto flex items-center gap-2 text-xs text-[var(--aura-chat-muted)]">
+            Reasoning
+            <select
+              className="h-8 rounded-md border border-[var(--aura-chat-border)] bg-white px-2 text-sm text-[var(--aura-chat-ink)]"
+              value={reasoning || reasoningOptions![0]}
+              onChange={(e) => onReasoningChange?.(e.target.value)}
+            >
+              {reasoningOptions!.map((o) => (
+                <option key={o} value={o}>
+                  {o}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : null}
         <Button
           type="button"
           variant="outline"

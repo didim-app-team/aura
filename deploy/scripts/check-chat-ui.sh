@@ -42,8 +42,14 @@ grep -Eq 'aura\.chat\.settings|localStorage' "$DOC" || fail "chat-ui.md must doc
 grep -Eqi 'Non-goals' "$DOC" || fail "chat-ui.md must state Non-goals"
 grep -Eq '/chat/' "$DOC" || fail "chat-ui.md must lock /chat/ path"
 grep -Eq '/agent/' "$DOC" || fail "chat-ui.md must lock /agent/ path"
-grep -Eqi 'agent.*version|version.*agent' "$DOC" || fail "chat-ui.md must require agent/version picker"
+grep -Eqi 'Gallery|CreateAgent|ephemeral' "$DOC" || fail "chat-ui.md must document Gallery/CreateAgent/ephemeral"
 grep -Eqi 'co-located|bake|Admin Chat' "$DOC" || fail "chat-ui.md must distinguish co-locate ≠ Admin Chat"
+if grep -RInE 'Didim|didim|DidimAgentBuilder' "$UI/src" 2>/dev/null | head -1 | grep -q .; then
+  fail "chat-ui src must not contain Didim*"
+fi
+[[ -f "$UI/src/components/Gallery.tsx" ]] || fail "missing Gallery"
+[[ -f "$UI/src/components/CreateAgentModal.tsx" ]] || fail "missing CreateAgentModal"
+grep -Eq 'Citation' "$UI/src/lib/a2ui-renderer.ts" || fail "A2UI catalog must include Citation"
 grep -Eq 'smoke-gateway-agent-invoke|SSE' "$DOC" || fail "chat-ui.md must gate on live SSE"
 # Main surface must not expose lab bearer field (Settings drawer only)
 if grep -Eq 'Admin bearer \(catalog\)' "$UI/src/App.tsx"; then
