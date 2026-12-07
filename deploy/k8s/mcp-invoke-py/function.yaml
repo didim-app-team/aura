@@ -34,3 +34,4 @@ spec:
   functionTimeout: 60
   idletimeout: 120
   concurrency: 2
+  requestsPerPod: 4

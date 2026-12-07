@@ -10,6 +10,7 @@ DOC="$ROOT/deploy/docs/fission-poolmgr-leak-mitigation.md"
 [[ -f "$DOC" ]] || fail "missing fission-poolmgr-leak-mitigation.md"
 grep -Eq '3596|#3596' "$DOC" || fail "doc must cite Fission #3596"
 grep -Eq 'concurrency:\s*2|concurrency.*2' "$DOC" || fail "doc must record concurrency 2"
+grep -Eq 'requestsPerPod:\s*4|requestsPerPod.*4' "$DOC" || fail "doc must record requestsPerPod 4"
 grep -Eq 'poolsize:\s*3|poolsize.*3' "$DOC" || fail "doc must record async poolsize 3"
 
 for envf in aura-nodejs-async.yaml aura-python-async.yaml; do
@@ -32,6 +33,9 @@ do
   grep -Eq '^[[:space:]]*concurrency:[[:space:]]*2[[:space:]]*$' \
     "$ROOT/deploy/k8s/$fn" \
     || fail "$fn must set concurrency: 2"
+  grep -Eq '^[[:space:]]*requestsPerPod:[[:space:]]*4[[:space:]]*$' \
+    "$ROOT/deploy/k8s/$fn" \
+    || fail "$fn must set requestsPerPod: 4"
 done
 
 grep -Eq '^[[:space:]]*concurrency:' \
@@ -40,6 +44,12 @@ grep -Eq '^[[:space:]]*concurrency:' \
 grep -Eq '^[[:space:]]*concurrency:' \
   "$ROOT/deploy/k8s/mcp-invoke-rpc-py/function.yaml" \
   && fail "mcp-invoke-rpc-py must omit concurrency (default 1)"
+grep -Eq '^[[:space:]]*requestsPerPod:' \
+  "$ROOT/deploy/k8s/mcp-invoke-rpc/function.yaml" \
+  && fail "mcp-invoke-rpc must omit requestsPerPod (default 1)"
+grep -Eq '^[[:space:]]*requestsPerPod:' \
+  "$ROOT/deploy/k8s/mcp-invoke-rpc-py/function.yaml" \
+  && fail "mcp-invoke-rpc-py must omit requestsPerPod (default 1)"
 
-ok "async concurrency=2 · async poolsize=3 · sync poolsize≥2"
+ok "async concurrency=2 · requestsPerPod=4 · poolsize=3 · sync defaults"
 echo "check-fission-poolmgr-mitigation: PASS"

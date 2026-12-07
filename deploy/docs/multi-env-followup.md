@@ -29,7 +29,7 @@ archive: [`fission-node-archive.md`](fission-node-archive.md) · [`fission-pytho
 | Runtime | `ghcr.io/fission/python-fastapi-env:1.35.0` |
 | Builder | `ghcr.io/fission/python-fastapi-builder:1.35.0` |
 | 엔트리 | Flask `main()` → FastAPI `async def main(request: Request)` (`handler.main`) |
-| concurrency | `aura-agent-invoke-py` · `aura-mcp-invoke-py` = `2` (poolmgr Untap mitigation) · `aura-mcp-invoke-rpc-py` = 기본 1 |
+| concurrency / rpp | async py `concurrency:2` · `requestsPerPod:4` (Untap mitigation) · rpc-py 기본(1/1) |
 | 패키징 | archive 유지 — env에 agent/MCP package bake 금지 |
 | 검증 | `check-python-env-parity.sh` · Router 경유 python runtime 스모크 |
 | 롤백 | Environment 이미지를 `python-env`로 되돌리고 handler 엔트리 git revert |

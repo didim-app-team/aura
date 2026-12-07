@@ -34,3 +34,5 @@ spec:
   idletimeout: 120
   # Cap concurrency to cut specialize/Untap races on Fission 1.27.0 (leak mitigation; not a root fix).
   concurrency: 2
+  # Pack more concurrent requests per specialized pod (fewer specializes → fewer Untap races).
+  requestsPerPod: 4

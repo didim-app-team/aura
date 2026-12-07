@@ -10,7 +10,7 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 
 | 날짜 | 결정 | 근거 |
 |------|------|------|
-| 2026-12-07 | **인프라 핀** — NATS `2.15.3` · RustFS `1.0.7` · KEDA **2.20.2 유지**(Fission compat; 2.21 보류) · CNPG `0.29.2`/PG16 유지 · Fission **1.27.0 유지**(#3596 Untap 픽스 미릴리스). **완화:** async `concurrency:2` · async `poolsize:3` (근본 대체 아님). 게이트=`#3596` 포함 태그 후 router+executor 업 | [`infra-version-pins.md`](deploy/docs/infra-version-pins.md) · [`fission-poolmgr-leak-mitigation.md`](deploy/docs/fission-poolmgr-leak-mitigation.md) · `check-fission-poolmgr-mitigation.sh` |
+| 2026-12-07 | **인프라 핀** — NATS `2.15.3` · RustFS `1.0.7` · KEDA **2.20.2 유지**(Fission compat; 2.21 보류) · CNPG `0.29.2`/PG16 유지 · Fission **1.27.0 유지**(#3596 Untap 픽스 미릴리스). **완화:** async `concurrency:2` · async `requestsPerPod:4` · async `poolsize:3` (근본 대체 아님; sync rpp 기본 1). 게이트=`#3596` 포함 태그 후 router+executor 업 | [`infra-version-pins.md`](deploy/docs/infra-version-pins.md) · [`fission-poolmgr-leak-mitigation.md`](deploy/docs/fission-poolmgr-leak-mitigation.md) · `check-fission-poolmgr-mitigation.sh` |
 | 2026-12-06 | **Capture topic LTM v1.0** — capture=topic route→summarize→triple→`persist_capture_result`(items+graph 단일 TX)→embed; 4유형 의미 재정의(ENUM 유지); consolidate **유형 승격 CronJob 퇴역**; `memory_topic_summaries` 라우팅 SoR; graph drill-down tool=후속 | §1 #7/#9 · §5 · [`memory-capture-topic-ltm.md`](deploy/docs/memory-capture-topic-ltm.md) |
 | 2026-11-17 | 제품 = Agent/MCP Serverless Runtime reboot (헬프데스크 계승 아님) | 기획 확정 |
 | 2026-11-17 | 메모리 = Alibaba 4유형 (`short_term`/`long_term`/`episodic`/`semantic`), 단일 PG + vector + BM25 + graph | 기획 확정 · **2026-12-06 topic LTM으로 의미 재정의**(ENUM 유지) |

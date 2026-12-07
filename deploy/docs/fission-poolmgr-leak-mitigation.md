@@ -9,10 +9,11 @@ Pin matrix / upgrade gate: [`infra-version-pins.md`](infra-version-pins.md).
 | 축 | 값 | 대상 |
 |----|-----|------|
 | async Function `concurrency` | **2** | `aura-agent-invoke` · `aura-mcp-invoke` · `*-py` async |
+| async Function `requestsPerPod` | **4** | 동일 async Functions (Pod당 동시 요청; specialize↓) |
 | async Environment `poolsize` | **3** | `aura-nodejs-async` · `aura-python-async` |
-| sync | 불변 | `aura-*-sync` `poolsize ≥ 2` · RPC Function concurrency 기본 1 |
+| sync | 불변 | `aura-*-sync` `poolsize ≥ 2` · RPC concurrency/rpp 기본(1) |
 
-Goal: lower specialize storms / router timeout races that *trigger* Untap misses so orphan **growth rate** drops. Does not clear already-stuck accounting.
+Goal: lower specialize storms / router timeout races that *trigger* Untap misses so orphan **growth rate** drops. Does not clear already-stuck accounting. Theoretical in-flight ≈ `concurrency × requestsPerPod` = **8**/async Function.
 
 ## Ops runbook (temporary)
 

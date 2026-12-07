@@ -21,7 +21,7 @@ multi-env: [`multi-env-followup.md`](multi-env-followup.md).
 | 소스 | `services/agent-invoke/python/` · `services/mcp-invoke/python/` |
 | Functions | `aura-agent-invoke-py` · `aura-mcp-invoke-py` · `aura-mcp-invoke-rpc-py` |
 | Environment | async=`aura-python-async` · sync=`aura-python-sync` |
-| concurrency | async Functions `2` (Fission 1.27.0 Untap mitigation) · sync RPC 기본 `1` |
+| concurrency / rpp | async `concurrency:2` · `requestsPerPod:4` (Untap mitigation) · sync RPC 기본 `1`/`1` |
 | MQT | **없음** — task/rpc 브리지만 |
 
 ---
