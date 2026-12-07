@@ -36,6 +36,26 @@ pub fn normalize_stream_to_ag_ui(frame: &Value) -> Vec<Value> {
     }
 }
 
+/// Ensure each AG-UI event has a monotonic `seq` (ARCHITECTURE §1 #13 / §3.5).
+/// Keeps an existing positive `seq` and advances `next_seq` to `max(next_seq, seq)`.
+/// Missing/`0` seq gets `*next_seq += 1` then stamped (covers legacy translate + stale agents).
+pub fn stamp_missing_seqs(events: Vec<Value>, next_seq: &mut u64) -> Vec<Value> {
+    let mut out = Vec::with_capacity(events.len());
+    for mut event in events {
+        let existing = event.get("seq").and_then(|v| v.as_u64()).unwrap_or(0);
+        if existing == 0 {
+            *next_seq = next_seq.saturating_add(1);
+            if let Some(obj) = event.as_object_mut() {
+                obj.insert("seq".into(), json!(*next_seq));
+            }
+        } else if existing > *next_seq {
+            *next_seq = existing;
+        }
+        out.push(event);
+    }
+    out
+}
+
 /// Per-run ring buffer for `after_seq` replay (Core lossy mitigation).
 #[derive(Debug, Clone)]
 pub struct SeqBuffer {
@@ -407,6 +427,54 @@ mod tests {
         let replay = buf.after(1);
         assert_eq!(replay.len(), 2);
         assert_eq!(replay[0]["seq"], 2);
+    }
+
+    #[test]
+    fn stamps_missing_seq_on_legacy_translate() {
+        let legacy = normalize_stream_to_ag_ui(&json!({
+            "type": "run.started",
+            "run_id": "r1",
+            "session_id": "s1",
+            "agent": "demo",
+            "version": "1",
+        }));
+        assert!(legacy[0].get("seq").is_none());
+        let mut next = 0u64;
+        let stamped = stamp_missing_seqs(legacy, &mut next);
+        assert_eq!(stamped[0]["seq"], 1);
+        assert_eq!(next, 1);
+
+        let token = normalize_stream_to_ag_ui(&json!({
+            "type": "token",
+            "text": "hi",
+            "message_id": "m1",
+        }));
+        let stamped2 = stamp_missing_seqs(token, &mut next);
+        assert_eq!(stamped2[0]["seq"], 2);
+        assert_eq!(next, 2);
+
+        let done = normalize_stream_to_ag_ui(&json!({"type": "run.completed"}));
+        let stamped3 = stamp_missing_seqs(done, &mut next);
+        assert_eq!(stamped3[0]["type"], "RUN_FINISHED");
+        assert_eq!(stamped3[0]["seq"], 3);
+        assert_eq!(next, 3);
+    }
+
+    #[test]
+    fn keeps_agent_seq_and_advances_cursor() {
+        let mut next = 0u64;
+        let kept = stamp_missing_seqs(
+            vec![json!({"type": "RUN_STARTED", "seq": 5})],
+            &mut next,
+        );
+        assert_eq!(kept[0]["seq"], 5);
+        assert_eq!(next, 5);
+        let filled = stamp_missing_seqs(
+            vec![json!({"type": "RUN_FINISHED"})],
+            &mut next,
+        );
+        assert_eq!(filled[0]["seq"], 6);
+        assert_eq!(next, 6);
     }
 
     #[test]
