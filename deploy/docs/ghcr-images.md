@@ -1,7 +1,7 @@
 # GHCR 제품 이미지 게시 · 클러스터 핀 (GHA)
 
-**이 문서 범위:** `main` 푸시 시 제품 이미지를 GHCR에 빌드·푸시 · 태그 `latest` + `sha-<short>` · `sha` 계열 **최근 3**개 유지 · 랩/프로드 매니페스트 **GHCR `sha-<short>` 핀** + `imagePullSecrets: ghcr-pull` · factory **tenant_cd** (`.factory/cd.yaml` → `deploy.yml`).  
-**Non-goals:** multi-arch · Fission Function archive 게시 · live pull 스모크를 images.yml 필수 조건으로 두지 않음.
+**이 문서 범위:** `main` 푸시 시 제품 이미지를 GHCR에 빌드·푸시 · 플랫폼 **`linux/amd64` + `linux/arm64`** 매니페스트 리스트 · 태그 `latest` + `sha-<short>` · `sha` 계열 **최근 3**개 유지 · 랩/프로드 매니페스트 **GHCR `sha-<short>` 핀** + `imagePullSecrets: ghcr-pull` · factory **tenant_cd** (`.factory/cd.yaml` → `deploy.yml`).  
+**Non-goals:** Fission Function archive 게시 · live pull 스모크를 images.yml 필수 조건으로 두지 않음.
 
 게이트: `bash deploy/scripts/check-ghcr-images.sh` · `bash deploy/scripts/check-tenant-cd.sh`  
 워크플로: [`.github/workflows/images.yml`](../../.github/workflows/images.yml) · [`.github/workflows/deploy.yml`](../../.github/workflows/deploy.yml)  
@@ -18,6 +18,15 @@ CD 계약: [`.factory/cd.yaml`](../../.factory/cd.yaml) · `deploy/scripts/apply
 | `sha-<short>` | 불변 핀 · 롤백·감사 (Git `GITHUB_SHA` 7자) |
 
 배포 핀은 `sha-<short>`(또는 digest)를 쓴다. `latest`만으로 프로드 고정 금지.
+
+## Platforms (multi-arch)
+
+| 플랫폼 | 빌드 러너 |
+|--------|-----------|
+| `linux/amd64` | `ubuntu-latest` (네이티브) |
+| `linux/arm64` | `ubuntu-24.04-arm` (네이티브 · QEMU 없음) |
+
+이미지×플랫폼별 digest push 후 `docker buildx imagetools create`로 동일 태그(`latest` · `sha-<short>`)에 매니페스트 리스트를 묶는다. 노드 arch에 맞는 레이어만 pull된다.
 
 ---
 
@@ -65,4 +74,4 @@ GHCR 자동 보존 없음 → 워크플로 cleanup:
 1. 패키지 Settings → Actions에 저장소 `GITHUB_TOKEN` write 허용.
 2. 첫 푸시 후 Packages에 `aura-*` 11개가 생긴다. **repo public ≠ package public** — GHCR는 기본 `private`. 익명 pull: (a) org Settings → Packages → Package creation → **Public** 허용, (b) 각 패키지 Package settings → Danger Zone → Change visibility → **Public**(원타임; REST visibility API 없음).
 3. Repo secrets: `AURA_KUBECONFIG` (필수 for Actions apply) · `GHCR_READ_TOKEN` (권장; packages:read PAT · private 패키지/랩 Secret `ghcr-pull`용). public 패키지면 익명 pull 가능.
-4. 랩 핀 태그: 매니페스트·`DEFAULT_GHCR_PIN_TAG`는 게시된 `sha-<short>`만(존재하지 않는 핀 → `manifest unknown`). orbstack(arm64)은 GHCR amd64-only면 `no matching manifest` — multi-arch 또는 `:local` 비상.
+4. 랩 핀 태그: 매니페스트·`DEFAULT_GHCR_PIN_TAG`는 게시된 `sha-<short>`만(존재하지 않는 핀 → `manifest unknown`). multi-arch 게시 후 orbstack(arm64)·amd64 노드는 동일 `sha-<short>`/`latest`로 pull된다. 구 amd64-only 태그·레지스트리 장애 시만 `:local` 비상.

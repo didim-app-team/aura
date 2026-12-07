@@ -35,6 +35,13 @@ grep -q 'latest' "$WF" || fail "workflow must tag latest"
 grep -Eq 'sha-|type=sha' "$WF" || fail "workflow must tag sha-<short>"
 grep -Eq 'keep-n-tagged:\s*['\''\"]?3['\''\"]?' "$WF" \
   || fail "workflow cleanup must keep-n-tagged: 3"
+grep -q 'linux/amd64' "$WF" || fail "workflow must build linux/amd64"
+grep -q 'linux/arm64' "$WF" || fail "workflow must build linux/arm64"
+grep -q 'ubuntu-24.04-arm' "$WF" || fail "workflow must use ubuntu-24.04-arm for arm64"
+grep -Eq 'imagetools create|push-by-digest' "$WF" \
+  || fail "workflow must merge multi-arch via imagetools / push-by-digest"
+grep -q 'linux/amd64' "$DOC" || fail "doc must name linux/amd64"
+grep -q 'linux/arm64' "$DOC" || fail "doc must name linux/arm64"
 
 grep -q 'services/control/Dockerfile.resolve' "$WF" || fail "workflow must build control-resolve"
 grep -q 'services/memory/Dockerfile.capture' "$WF" || fail "workflow must build memory-capture"
