@@ -14,7 +14,7 @@
 
 | 항목 | 값 |
 |------|-----|
-| 역할 | 쿼터 → resolve `runtime` stamp → `run_id` → `aura.tasks.agent.invoke` publish; `aura.stream` AG-UI(+seq) pass-through; 업링크→`aura.control.<run_id>` |
+| 역할 | 쿼터 → resolve `runtime` stamp → `run_id` → `aura.tasks.agent.invoke` publish; `aura.stream` AG-UI(+seq) pass-through(누락 `seq`는 pump에서 단조 스탬프); 업링크→`aura.control.<run_id>` |
 | 클라이언트 SoR | AG-UI (WS 양방향 권장 · SSE+POST · `?after_seq=`) |
 | 하향 | Agent AG-UI emit 검증/중계 · 레거시 Aura는 이행기 번역 |
 | 제어 | exact `aura.control.<run_id>` · cancel → agent + inflight release |
@@ -43,7 +43,7 @@
 | 파일 | 역할 |
 |------|------|
 | `src/lib.rs` | submit/SSE/WS/control · authorize · release |
-| `src/ag_ui.rs` | AG-UI pass-through · SeqBuffer · RunAgentInput normalize · 레거시 번역 · uplink |
+| `src/ag_ui.rs` | AG-UI pass-through · `stamp_missing_seqs` · SeqBuffer · RunAgentInput normalize · 레거시 번역 · uplink |
 | `src/rate_limit.rs` | TenantRateLimiter · InflightReleaseOnce · SseCancelRelease |
 | `src/main.rs` | axum · pump · NATS pub control |
 | `src/parity_tests.rs` | UUIDv7 · 인가 · AG-UI 번역 · control · 429 |

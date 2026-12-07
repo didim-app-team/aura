@@ -4,9 +4,10 @@ use aura_gateway::{
     authorize_ws, build_resolve_request, connect_with_retry, handle_quota_rpc,
     handle_submit_http_with_runtime, handle_control_http, is_terminal_ag_ui,
     is_terminal_invoke_event, normalize_stream_to_ag_ui, prepare_control_uplink,
-    release_inflight_from_event, runtime_stamp_from_resolve, stream_payload_is_terminal,
-    InflightReleaseOnce, Limits, MemoryKv, NatsConnectPolicy, Principal, RunRegistry,
-    SseCancelRelease, TenantRateLimiter, RPC_CONTROL_RESOLVE, TASK_AGENT_INVOKE,
+    release_inflight_from_event, runtime_stamp_from_resolve, stamp_missing_seqs,
+    stream_payload_is_terminal, InflightReleaseOnce, Limits, MemoryKv, NatsConnectPolicy,
+    Principal, RunRegistry, SseCancelRelease, TenantRateLimiter, RPC_CONTROL_RESOLVE,
+    TASK_AGENT_INVOKE,
 };
 use async_nats::jetstream;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
@@ -32,6 +33,8 @@ struct RunHub {
     done: AtomicBool,
     /// Shared one-shot release for stream terminal + SSE cancel.
     release: Mutex<Option<Arc<InflightReleaseOnce>>>,
+    /// Monotonic seq cursor for SSE/WS when upstream omits `seq` (legacy / stale archive).
+    next_seq: Mutex<u64>,
 }
 
 struct AppState {
@@ -205,6 +208,7 @@ async fn ensure_run_pump(
         notify: Notify::new(),
         done: AtomicBool::new(false),
         release: Mutex::new(release),
+        next_seq: Mutex::new(0),
     });
     {
         let mut guard = state.streams.lock().await;
@@ -231,10 +235,14 @@ async fn ensure_run_pump(
                 let data = String::from_utf8_lossy(&msg.payload).to_string();
                 let terminal = stream_payload_is_terminal(&data);
                 let client_frames: Vec<String> = match serde_json::from_str::<Value>(&data) {
-                    Ok(frame) => normalize_stream_to_ag_ui(&frame)
-                        .into_iter()
-                        .filter_map(|e| serde_json::to_string(&e).ok())
-                        .collect(),
+                    Ok(frame) => {
+                        let events = normalize_stream_to_ag_ui(&frame);
+                        let mut next = hub_bg.next_seq.lock().await;
+                        stamp_missing_seqs(events, &mut next)
+                            .into_iter()
+                            .filter_map(|e| serde_json::to_string(&e).ok())
+                            .collect()
+                    }
                     Err(_) => vec![data],
                 };
                 {
