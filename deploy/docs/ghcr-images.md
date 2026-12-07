@@ -1,11 +1,12 @@
-# GHCR 제품 이미지 게시 (GHA)
+# GHCR 제품 이미지 게시 · 클러스터 핀 (GHA)
 
-**이 문서 범위:** `main` 푸시 시 제품 이미지를 GHCR에 빌드·푸시 · 태그 `latest` + `sha-<short>` · `sha` 계열 **최근 3**개 유지.  
-**Non-goals:** 매니페스트 `:local` → GHCR 컷오버 · multi-arch · Fission Function archive 게시 · live pull 스모크 필수.
+**이 문서 범위:** `main` 푸시 시 제품 이미지를 GHCR에 빌드·푸시 · 태그 `latest` + `sha-<short>` · `sha` 계열 **최근 3**개 유지 · 랩/프로드 매니페스트 **GHCR `sha-<short>` 핀** + `imagePullSecrets: ghcr-pull` · factory **tenant_cd** (`.factory/cd.yaml` → `deploy.yml`).  
+**Non-goals:** multi-arch · Fission Function archive 게시 · live pull 스모크를 images.yml 필수 조건으로 두지 않음.
 
-게이트: `bash deploy/scripts/check-ghcr-images.sh`  
-워크플로: [`.github/workflows/images.yml`](../../.github/workflows/images.yml)  
-로컬 빌드(랩): `deploy/scripts/build-*-images.sh` · `build-hardcoded-memory-images.sh` → `aura/*:local`
+게이트: `bash deploy/scripts/check-ghcr-images.sh` · `bash deploy/scripts/check-tenant-cd.sh`  
+워크플로: [`.github/workflows/images.yml`](../../.github/workflows/images.yml) · [`.github/workflows/deploy.yml`](../../.github/workflows/deploy.yml)  
+CD 계약: [`.factory/cd.yaml`](../../.factory/cd.yaml) · `deploy/scripts/apply-ghcr-pin.sh`  
+로컬 비상 빌드(DinD): `deploy/scripts/build-*-images.sh` → `aura/*:local` (클러스터 SoR 아님)
 
 ---
 
@@ -22,8 +23,8 @@
 
 ## 이미지 ↔ 빌드
 
-| GHCR 패키지 | context | Dockerfile | 로컬 대응 |
-|-------------|---------|------------|-----------|
+| GHCR 패키지 | context | Dockerfile | 로컬 비상 태그 |
+|-------------|---------|------------|----------------|
 | `ghcr.io/<owner>/aura-gateway` | 저장소 루트 | `services/gateway/Dockerfile` | `aura/gateway:local` |
 | `ghcr.io/<owner>/aura-llm-gateway` | 저장소 루트 | `services/llm-gateway/Dockerfile` | `aura/llm-gateway:local` |
 | `ghcr.io/<owner>/aura-nats-rpc-bridge` | 저장소 루트 | `services/nats-rpc-bridge/Dockerfile` | `aura/nats-rpc-bridge:local` |
@@ -36,7 +37,7 @@
 | `ghcr.io/<owner>/aura-memory-batch` | 저장소 루트 | `services/memory/Dockerfile.batch` | `aura/memory-batch:local` |
 | `ghcr.io/<owner>/aura-compliance-erase` | 저장소 루트 | `services/compliance/Dockerfile` | `aura/compliance-erase:local` |
 
-`<owner>` = `github.repository_owner`.
+`<owner>` = `github.repository_owner` (랩 핀 기본 `didim-app-team`).
 
 ---
 
@@ -46,7 +47,16 @@ GHCR 자동 보존 없음 → 워크플로 cleanup:
 
 - 태그된 버전 **최근 3**개 유지 (`keep-n-tagged: 3`) — 최신 버전은 보통 `latest`+`sha-*` 공존
 - untagged 삭제
-- 랩 k8s는 당분간 **`aura/*:local`** + `IfNotPresent` 유지 (컷오버 후속)
+
+---
+
+## 클러스터 핀 · tenant_cd
+
+1. 매니페스트(`deploy/k8s/**`)는 `ghcr.io/<owner>/aura-*:sha-<short>` + `imagePullSecrets: [ghcr-pull]` + `IfNotPresent`.
+2. Secret `ghcr-pull` (ns `aura`) = docker-registry → `ghcr.io`. 없으면 ImagePullBackOff(노드에 해당 태그 캐시가 없을 때).
+3. factory TA `tenant_cd`: `.factory/cd.yaml` → `gh workflow run deploy.yml -f environment=test|production -f image_tag=<merge_sha>`.
+4. `deploy.yml`은 secret `AURA_KUBECONFIG`로 kubectl 적용 후 `apply-ghcr-pin.sh` → gateway rollout + in-cluster `/healthz` 스모크. 선택 secret `GHCR_READ_TOKEN`(없으면 job `github.token`).
+5. 호스트/랩에서 동일 핀: `GHCR_READ_TOKEN=… bash deploy/scripts/apply-ghcr-pin.sh <sha>`.
 
 ---
 
@@ -54,4 +64,4 @@ GHCR 자동 보존 없음 → 워크플로 cleanup:
 
 1. 패키지 Settings → Actions에 저장소 `GITHUB_TOKEN` write 허용.
 2. 첫 푸시 후 Packages에 `aura-*` 11개가 생긴다.
-3. 클러스터가 GHCR을 쓸 때는 `imagePullSecrets` + 태그/`sha-*` 핀을 매니페스트에 반영(별 티켓).
+3. Repo secrets: `AURA_KUBECONFIG` (필수 for Actions apply) · `GHCR_READ_TOKEN` (권장; packages:read PAT).

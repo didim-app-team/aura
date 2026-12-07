@@ -80,7 +80,7 @@ grep -q 'app: aura-llm-gateway' "$DEP" || fail "Deployment must label app: aura-
 grep -Eq 'replicas:[[:space:]]*[1-9]' "$DEP" \
   || fail "Deployment replicas must be ≥ 1 (lab; prod target ≥2)"
 grep -q 'aura-llm-gateway' "$SVC" || fail "Service must be aura-llm-gateway"
-grep -q 'image: aura/llm-gateway:local' "$DEP" || fail "llm-gateway image must be aura/llm-gateway:local"
+grep -Eq 'image: ghcr.io/.*/aura-llm-gateway:sha-*' "$DEP" || fail "llm-gateway image must be ghcr.io/.../aura-llm-gateway:sha-**"
 grep -q 'aura-llm-gateway-providers' "$DEP" || fail "Deployment must mount provider ConfigMap"
 grep -q 'AURA_LLM_PROVIDERS_FILE' "$DEP" || fail "Deployment must set AURA_LLM_PROVIDERS_FILE"
 grep -q 'providers-configmap.yaml' "$KUST" || fail "kustomization must include providers ConfigMap"

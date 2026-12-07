@@ -22,9 +22,11 @@ spec:
         app.kubernetes.io/part-of: aura
         app.kubernetes.io/name: aura-memory-recall
     spec:
+      imagePullSecrets:
+        - name: ghcr-pull
       containers:
         - name: recall
-          image: aura/memory-recall:local
+          image: ghcr.io/didim-app-team/aura-memory-recall:sha-0c08a52
           imagePullPolicy: IfNotPresent
           ports:
             - name: http

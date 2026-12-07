@@ -91,7 +91,7 @@ NATS **subject 자체는 관리 대상이 아님**. 관리하는 것은 subject�
 ## 관리 HTTP
 
 Deployment `aura-control-admin` · ns `aura` · replicas≥2.  
-이미지 `aura/control-admin:local` · `aura/admin-ui:local` (`deploy/scripts/build-admin-images.sh`). 앱 소스와 SPA `dist/`는 이미지에 굽는다.
+이미지 클러스터 핀 `ghcr.io/didim-app-team/aura-control-admin:sha-*` · `aura-admin-ui:sha-*` · 로컬 빌드 `aura/control-admin:local` · `aura/admin-ui:local` (`deploy/scripts/build-admin-images.sh`). 앱 소스와 SPA `dist/`는 이미지에 굽는다.
 
 | 메서드 | 경로 | 용도 |
 |--------|------|------|

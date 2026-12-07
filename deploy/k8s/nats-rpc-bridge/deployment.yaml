@@ -24,9 +24,11 @@ spec:
         app.kubernetes.io/part-of: aura
         app.kubernetes.io/name: aura-nats-rpc-bridge
     spec:
+      imagePullSecrets:
+        - name: ghcr-pull
       containers:
         - name: bridge
-          image: aura/nats-rpc-bridge:local
+          image: ghcr.io/didim-app-team/aura-nats-rpc-bridge:sha-0c08a52
           imagePullPolicy: IfNotPresent
           ports:
             - name: metrics

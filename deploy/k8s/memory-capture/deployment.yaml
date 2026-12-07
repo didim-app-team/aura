@@ -22,9 +22,11 @@ spec:
         app.kubernetes.io/part-of: aura
         app.kubernetes.io/name: aura-memory-capture
     spec:
+      imagePullSecrets:
+        - name: ghcr-pull
       containers:
         - name: worker
-          image: aura/memory-capture:local
+          image: ghcr.io/didim-app-team/aura-memory-capture:sha-0c08a52
           imagePullPolicy: IfNotPresent
           env:
             - name: NATS_URL

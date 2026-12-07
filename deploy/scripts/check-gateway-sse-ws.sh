@@ -68,7 +68,7 @@ if grep -Eqi 'MessageQueueTrigger|ScaledObject' "$DEP" "$KUST" "$SVC"; then
   fail "Gateway must not use MessageQueueTrigger / ScaledObject"
 fi
 grep -q 'aura-gateway' "$DEP" || fail "deployment must name aura-gateway"
-grep -q 'image: aura/gateway:local' "$DEP" || fail "gateway image must be aura/gateway:local"
+grep -Eq 'image: ghcr.io/.*/aura-gateway:sha-' "$DEP" || fail "gateway image must be ghcr.io/.../aura-gateway:sha-*"
 [[ -f "$GW_DIR/Dockerfile" ]] || fail "missing gateway Dockerfile"
 grep -q 'dev.orbstack.icon=' "$GW_DIR/Dockerfile" || fail "gateway image must set dev.orbstack.icon"
 grep -Eq 'aura/gateway' "$DESIGN" || fail "DESIGN must name aura/gateway image"

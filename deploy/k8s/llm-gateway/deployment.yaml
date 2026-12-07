@@ -1,5 +1,5 @@
 # LLM Gateway — always-on HA (ARCHITECTURE §9.4). Sole Function→provider exit.
-# Image: aura/llm-gateway:local (deploy/scripts/build-gateway-images.sh).
+# Image: ghcr.io/didim-app-team/aura-llm-gateway:sha-<short>.
 # Provider catalog: ConfigMap aura-llm-gateway-providers (default ollama gemma4:e2b).
 # Kinds: stub | ollama | openai | vllm | sglang. Keys via Secret env, not this file.
 # HTTP: POST /v1/chat/completions · POST /v1/embeddings · GET /v1/billing/usage · GET /healthz
@@ -27,9 +27,11 @@ spec:
         app.kubernetes.io/name: aura-llm-gateway
         app: aura-llm-gateway
     spec:
+      imagePullSecrets:
+        - name: ghcr-pull
       containers:
         - name: llm-gateway
-          image: aura/llm-gateway:local
+          image: ghcr.io/didim-app-team/aura-llm-gateway:sha-0c08a52
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
