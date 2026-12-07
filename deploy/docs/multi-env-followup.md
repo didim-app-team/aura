@@ -16,7 +16,7 @@ archive: [`fission-node-archive.md`](fission-node-archive.md) · [`fission-pytho
 | 권위 | `source_meta.runtime` (`nodejs`\|`python`\|`custom`, 기본 `nodejs`) — `svc-control`만 쓰기 |
 | 메시지 | Gateway가 resolve `runtime` **스탬프** · Function은 resolve 재검증 |
 | 라우팅 | task-bridge / rpc-bridge: `runtime` → Function 이름 |
-| Environment | `aura-python-async` (poolsize 3 · leak mitigation) · `aura-python-sync` (poolsize ≥ 2) |
+| Environment | `aura-python-async` (poolsize 1) · `aura-python-sync` (poolsize 2) |
 | 소스 | `services/agent-invoke/{nodejs,python}` · `services/mcp-invoke/{nodejs,python}` |
 | 인지 루프 | Python `langchain.agents.create_agent` |
 | 검증 | `check-python-env-parity.sh` · Node 회귀 + Python 동일 픽스처 |

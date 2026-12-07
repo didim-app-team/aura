@@ -20,6 +20,6 @@ spec:
           value: "false"
   builder:
     image: ghcr.io/fission/node-builder:latest
-  # poolsize 3: reduce specialize storms / router Untap races on Fission 1.27.0 (see fission-poolmgr-leak-mitigation.md)
-  poolsize: 3
+  # poolsize 1: cold-leaning async; specialize storm mitigated via concurrency=2 + requestsPerPod=4
+  poolsize: 1
   resources: {}

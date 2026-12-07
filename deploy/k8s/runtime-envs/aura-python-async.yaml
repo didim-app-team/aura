@@ -15,6 +15,6 @@ spec:
     image: ghcr.io/fission/python-fastapi-env:1.35.0
   builder:
     image: ghcr.io/fission/python-fastapi-builder:1.35.0
-  # poolsize 3: reduce specialize storms / router Untap races on Fission 1.27.0 (see fission-poolmgr-leak-mitigation.md)
-  poolsize: 3
+  # poolsize 1: cold-leaning async; specialize storm mitigated via concurrency=2 + requestsPerPod=4
+  poolsize: 1
   resources: {}

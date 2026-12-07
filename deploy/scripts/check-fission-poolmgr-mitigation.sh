@@ -11,17 +11,20 @@ DOC="$ROOT/deploy/docs/fission-poolmgr-leak-mitigation.md"
 grep -Eq '3596|#3596' "$DOC" || fail "doc must cite Fission #3596"
 grep -Eq 'concurrency:\s*2|concurrency.*2' "$DOC" || fail "doc must record concurrency 2"
 grep -Eq 'requestsPerPod:\s*4|requestsPerPod.*4' "$DOC" || fail "doc must record requestsPerPod 4"
-grep -Eq 'poolsize:\s*3|poolsize.*3' "$DOC" || fail "doc must record async poolsize 3"
+grep -Eq 'poolsize:\s*1|poolsize.*\*\*1\*\*|async Environment `poolsize` \| \*\*1\*\*' "$DOC" \
+  || fail "doc must record async poolsize 1"
+grep -Eq 'poolsize:\s*2|sync Environment `poolsize` \| \*\*2\*\*|sync.*poolsize.*2' "$DOC" \
+  || fail "doc must record sync poolsize 2"
 
 for envf in aura-nodejs-async.yaml aura-python-async.yaml; do
-  grep -Eq '^[[:space:]]*poolsize:[[:space:]]*3[[:space:]]*$' \
+  grep -Eq '^[[:space:]]*poolsize:[[:space:]]*1[[:space:]]*$' \
     "$ROOT/deploy/k8s/runtime-envs/$envf" \
-    || fail "$envf must set poolsize: 3"
+    || fail "$envf must set poolsize: 1"
 done
 for envf in aura-nodejs-sync.yaml aura-python-sync.yaml; do
-  grep -Eq '^[[:space:]]*poolsize:[[:space:]]*[2-9][0-9]*[[:space:]]*$' \
+  grep -Eq '^[[:space:]]*poolsize:[[:space:]]*2[[:space:]]*$' \
     "$ROOT/deploy/k8s/runtime-envs/$envf" \
-    || fail "$envf must keep poolsize ≥ 2"
+    || fail "$envf must set poolsize: 2"
 done
 
 for fn in \
@@ -51,5 +54,5 @@ grep -Eq '^[[:space:]]*requestsPerPod:' \
   "$ROOT/deploy/k8s/mcp-invoke-rpc-py/function.yaml" \
   && fail "mcp-invoke-rpc-py must omit requestsPerPod (default 1)"
 
-ok "async concurrency=2 · requestsPerPod=4 · poolsize=3 · sync defaults"
+ok "async concurrency=2 · requestsPerPod=4 · poolsize=1 · sync poolsize=2"
 echo "check-fission-poolmgr-mitigation: PASS"

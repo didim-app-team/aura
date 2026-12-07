@@ -27,8 +27,8 @@ Related: [`fission-poolmgr-leak-mitigation.md`](fission-poolmgr-leak-mitigation.
 |------|-----|
 | async Function `concurrency` | `2` |
 | async Function `requestsPerPod` | `4` |
-| async Environment `poolsize` | `3` |
-| sync | unchanged (`poolsize ≥ 2`, RPC concurrency/rpp default 1) |
+| async Environment `poolsize` | `1` |
+| sync Environment `poolsize` | `2` (RPC concurrency/rpp default 1) |
 
 See [`fission-poolmgr-leak-mitigation.md`](fission-poolmgr-leak-mitigation.md).
 
