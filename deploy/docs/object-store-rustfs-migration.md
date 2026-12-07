@@ -19,7 +19,7 @@
 | 목표 | **RustFS 단독** · **Apache-2.0** · S3/SigV4 · path-style |
 | 금지 | Garage+RustFS 이중 endpoint · cutover 후 Garage replicas 유지 · 어플라이언스에 `dxflrs/garage` 잔존 |
 | 앱 계약 | `scheme=s3` · `aura-content` · `refs/`·`archive/`·`bundles/` · Secret/env **키 이름** 불변 |
-| 이미지 핀 (검증 전 후보) | `rustfs/rustfs:1.0.3` — `latest` 금지. lab PASS 태그만 ROADMAP 확정 |
+| 이미지 핀 | `rustfs/rustfs:1.0.7` (+ digest in StatefulSet) — `latest` 금지 · [`infra-version-pins.md`](infra-version-pins.md) |
 | 롤백 | Garage로 되돌리지 **않음**. 실패 시 RustFS 볼륨/백업에서 복구하거나 창을 열어 **재mirror 후** 다시 철거 절차만 반복 |
 
 ---

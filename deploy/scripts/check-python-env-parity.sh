@@ -17,8 +17,8 @@ for envf in aura-python-async.yaml aura-python-sync.yaml; do
     || fail "$envf must use python-fastapi-builder:1.35.0"
 done
 for fn in agent-invoke-py/function.yaml mcp-invoke-py/function.yaml; do
-  grep -q 'concurrency: 4' "$ROOT/deploy/k8s/$fn" \
-    || fail "$fn must set concurrency: 4"
+  grep -q 'concurrency: 2' "$ROOT/deploy/k8s/$fn" \
+    || fail "$fn must set concurrency: 2"
   grep -q 'functionName: handler.main' "$ROOT/deploy/k8s/$fn" \
     || fail "$fn must set functionName: handler.main"
 done

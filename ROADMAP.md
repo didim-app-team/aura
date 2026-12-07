@@ -10,6 +10,7 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 
 | 날짜 | 결정 | 근거 |
 |------|------|------|
+| 2026-12-07 | **인프라 핀** — NATS `2.15.3` · RustFS `1.0.7` · KEDA **2.20.2 유지**(Fission compat; 2.21 보류) · CNPG `0.29.2`/PG16 유지 · Fission **1.27.0 유지**(#3596 Untap 픽스 미릴리스). **완화:** async `concurrency:2` · async `poolsize:3` (근본 대체 아님). 게이트=`#3596` 포함 태그 후 router+executor 업 | [`infra-version-pins.md`](deploy/docs/infra-version-pins.md) · [`fission-poolmgr-leak-mitigation.md`](deploy/docs/fission-poolmgr-leak-mitigation.md) · `check-fission-poolmgr-mitigation.sh` |
 | 2026-12-06 | **Capture topic LTM v1.0** — capture=topic route→summarize→triple→`persist_capture_result`(items+graph 단일 TX)→embed; 4유형 의미 재정의(ENUM 유지); consolidate **유형 승격 CronJob 퇴역**; `memory_topic_summaries` 라우팅 SoR; graph drill-down tool=후속 | §1 #7/#9 · §5 · [`memory-capture-topic-ltm.md`](deploy/docs/memory-capture-topic-ltm.md) |
 | 2026-11-17 | 제품 = Agent/MCP Serverless Runtime reboot (헬프데스크 계승 아님) | 기획 확정 |
 | 2026-11-17 | 메모리 = Alibaba 4유형 (`short_term`/`long_term`/`episodic`/`semantic`), 단일 PG + vector + BM25 + graph | 기획 확정 · **2026-12-06 topic LTM으로 의미 재정의**(ENUM 유지) |
@@ -46,7 +47,7 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 | 2026-11-19 | **Agent 주입 계약 M2 고정** — recall `items[]`만 주입; 원문/`content_ref` 덤프 금지; 슬롯 short_term **512** · episodic **768** · long_term+semantic **768**(합 **2048**); 아이템 short **4** · `top_k` **12**; 패킹 구현=M3 | §1 #9·§6.3 · [`deploy/docs/agent-inject-contract.md`](deploy/docs/agent-inject-contract.md)·`check-agent-inject-contract.sh` |
 | 2026-11-19 | **Object Store = Garage** (S3/SigV4). 버킷 `aura-content` · … — **2026-11-28 RustFS 단독으로 대체(아래)** | V2.1 역사 · §8 |
 | 2026-11-28 | **Object Store = RustFS 단독** (Apache-2.0 · S3/SigV4). Garage **AGPL 제거** — 병행 금지 · `deploy/k8s/garage` 이관 후 삭제 · mirror 후 클러스터·git·이미지 0. 버킷 `aura-content` · prefix·Secret/env 이름 불변 · Barman=`aura-pg` 비공유. 서비스 Rust 전환과 **별 트랙** | [`deploy/docs/object-store-content-ref.md`](deploy/docs/object-store-content-ref.md) · [`deploy/docs/object-store-rustfs-migration.md`](deploy/docs/object-store-rustfs-migration.md) · `check-object-store-content-ref.sh` |
-| 2026-11-28 | **랩 RustFS cutover** — 이미지 `rustfs/rustfs:1.0.3` · S3 `:9000` · region `us-east-1` · PVC `local-path` · `check-object-store-rustfs.sh` · Garage 클러스터·git 0 | [`deploy/k8s/rustfs/`](deploy/k8s/rustfs/) · `bootstrap.sh` |
+| 2026-11-28 | **랩 RustFS cutover** — 이미지 `rustfs/rustfs:1.0.3`(→ **2026-12-07 `1.0.7`**) · S3 `:9000` · region `us-east-1` · PVC `local-path` · `check-object-store-rustfs.sh` · Garage 클러스터·git 0 | [`deploy/k8s/rustfs/`](deploy/k8s/rustfs/) · `bootstrap.sh` · [`infra-version-pins.md`](deploy/docs/infra-version-pins.md) |
 | 2026-11-28 | **플랫폼 서비스 Rust 전환 범위** — 브리지·Gateway·LLM Gateway·control·`svc-memory`·**`memory_capture` 포함**·agent/mcp **오케스트레이터**. Admin UI·테넌트 agent/MCP 번들은 Node/Python 유지. capture는 **성능 이득 낮음**(병목=LLM Gateway)이나 **Node 단독 잔존 방지(관리 일관성)** 로 포함. Object Store RustFS와 **별 트랙** | 캔버스 `service-rust-migration` · 아래 「플랫폼 서비스 Rust 전환」 |
 | 2026-11-28 | **Rust lab cutover (Deployment)** — Gateway·LLM·control-admin·nats-rpc/task-bridge → `*:rust-local` replicas=2 · Node RS desired=0 (orbstack). Function(`memory_*`·`control-resolve`·`agent/mcp-invoke`)는 Node/Python 유지 · Rust Function 이미지 **미배선**. Pooler/PG live·S3·sqlx 본배선=후속. Object Store(**RustFS 단독**·Garage 제거)=**별 인프라 트랙** | [`deploy/docs/service-rust-strangler-lab.md`](deploy/docs/service-rust-strangler-lab.md) · 아래 「플랫폼 서비스 Rust 전환」 |
 | 2026-11-28 | ~~**메모리 본구현 미완 재표기**~~ — store/embed/consolidate **스켈레톤만**이었음 → **2026-11-29 실 SQL로 승격**(아래 행·M1/M2/M4 `[x]`) | 역사 · 코드 실측 |
@@ -105,10 +106,10 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 | 2026-11-19 | **`agent_checkpoints` 예외 테이블 DDL M3 고정** — 이름=`agent_checkpoints` · FORCE RLS · UNIQUE(tenant,run,seq) · kind turn/tool/final · state JSONB+`content_ref`(256KB+) · writer=`agent_invoke` only · Pooler+`set_config` · writer/resume=후속 | §1 #10·§6.1.2 · [`deploy/docs/agent-checkpoints.md`](deploy/docs/agent-checkpoints.md)·`agent_checkpoints.sql`·`check-agent-checkpoints.sh` |
 | 2026-11-19 | **M3.5 Agent/MCP 본구현 (Node 먼저)** — `runTurn`=`createAgent`(LangChain.js) · Package=`node-builder`+**archive**(literal 폐기) · LLM=`assertFunctionLlmEgress`+Gateway client · `tools/list` 계약 · live NATS RR/stream · mcp-rr Node 워커 · `agent_checkpoints` writer/resume · **후속** python-env(M3.6)·rust-env PoC | [`deploy/docs/agent-invoke-create-agent.md`](deploy/docs/agent-invoke-create-agent.md) · [`deploy/docs/mcp-tools-list.md`](deploy/docs/mcp-tools-list.md) · [`deploy/docs/fission-node-archive.md`](deploy/docs/fission-node-archive.md) · [`deploy/docs/multi-env-followup.md`](deploy/docs/multi-env-followup.md) |
 | 2026-11-20 | **M3.6 python-env 병행** — Node agent/MCP 유지 · `source_meta.runtime` 권위+메시지 스탬프 · 동일 NATS subject · task-bridge+rpc runtime→Function · `aura-python-async|sync` · `services/*/nodejs|python` · 브리지 deps 이미지 · custom-env 후속 | [`deploy/docs/multi-env-followup.md`](deploy/docs/multi-env-followup.md) · [`deploy/docs/nats-task-bridge.md`](deploy/docs/nats-task-bridge.md) · [`deploy/docs/fission-python-archive.md`](deploy/docs/fission-python-archive.md) |
-| 2026-11-21 | **M3.6 후속 fastapi-env** — `aura-python-*` → `python-fastapi-env:1.35.0`+builder · `async def main(request)` · async Function `concurrency:4` · archive 유지 | [`deploy/docs/multi-env-followup.md`](deploy/docs/multi-env-followup.md) · [`deploy/docs/fission-python-archive.md`](deploy/docs/fission-python-archive.md) · `check-python-env-parity.sh` |
+| 2026-11-21 | **M3.6 후속 fastapi-env** — `aura-python-*` → `python-fastapi-env:1.35.0`+builder · `async def main(request)` · async Function concurrency(당시 `4` → **2026-12-07 완화 `2`**) · archive 유지 | [`deploy/docs/multi-env-followup.md`](deploy/docs/multi-env-followup.md) · [`deploy/docs/fission-python-archive.md`](deploy/docs/fission-python-archive.md) · `check-python-env-parity.sh` |
 | 2026-11-22 | **공유 `agent_invoke` + cfg별 에이전트** — 조회 키 유지 · `cfg.system_prompt`/`model`/`tools` allowlist/`sub_agents` 참조 · 같은 `run_id` 깊이 2 · 스트림 `agent` · payload 스펙 거부 · 번들 factory는 GetObject 슬라이스 | §1 #18 · [`deploy/docs/agent-invoke-create-agent.md`](deploy/docs/agent-invoke-create-agent.md) · [`services/agent-invoke/DESIGN.md`](services/agent-invoke/DESIGN.md) |
 | 2026-11-22 | **MCP 코드·cfg 선별** — 제3자 HTTP는 Function 안 Streamable HTTP · 서명 번들은 `factory(cfg, secrets_ref)` · 없으면 `mcp_backend_missing` · 미서명은 `bundle_untrusted` · Router/agent 직접 HTTP 없음 | §1 #12 · [`services/mcp-invoke/DESIGN.md`](services/mcp-invoke/DESIGN.md) · [`deploy/docs/mcp-invoke-dual.md`](deploy/docs/mcp-invoke-dual.md) |
-| 2026-11-23 | **번들 GetObject + Pod LRU** — `aura-content`만 · 키=`checksum` · 값은 검증 바이트 · activate는 캐시 없음 · agent `module.path:attr` factory · `aura:createAgent`는 GetObject 스킵 · **RustFS 단독** StatefulSet(`rustfs/rustfs:1.0.3`) · CI는 이름 게이트만 · (Garage 매니페스트·`check-object-store-garage`는 2026-11-28 제거) | §8 · [`services/object-store/DESIGN.md`](services/object-store/DESIGN.md) · `check-object-store-rustfs.sh` · [`deploy/k8s/rustfs/`](deploy/k8s/rustfs/) |
+| 2026-11-23 | **번들 GetObject + Pod LRU** — `aura-content`만 · 키=`checksum` · 값은 검증 바이트 · activate는 캐시 없음 · agent `module.path:attr` factory · `aura:createAgent`는 GetObject 스킵 · **RustFS 단독** StatefulSet(현재 `1.0.7`) · CI는 이름 게이트만 · (Garage 매니페스트·`check-object-store-garage`는 2026-11-28 제거) | §8 · [`services/object-store/DESIGN.md`](services/object-store/DESIGN.md) · `check-object-store-rustfs.sh` · [`deploy/k8s/rustfs/`](deploy/k8s/rustfs/) |
 | 2026-11-20 | **관리 UI 1차 MVP (ops-only) M6 고정** — Admin UI→`svc-control` HTTP→Pooler/**RustFS** · 런타임 resolve는 NATS 유지 · `source_meta` 콘텐츠 불변·`status`만 `pending→active`/`active→retired` · activate 시 **서버 object-store sha256** · Tenant picker=`DISTINCT`∪`AURA_ADMIN_TENANT_IDS`∪UUID 입력 · `control_audit` append-only · resolve Pooler SELECT 동슬라이스 · tenants/ACL·과금 SPA·Chat UI 비범위 | §2·§6.1 · [`deploy/docs/admin-ui-mvp.md`](deploy/docs/admin-ui-mvp.md)·`check-admin-ui-mvp.sh` · [`services/control/`](services/control/) · [`services/admin-ui/`](services/admin-ui/) |
 | 2026-11-20 | **Admin UI React 재설계 M6.1** — Vite+React+TS+Tailwind+shadcn · TanStack Query+Zustand+RHF/Zod · 전수 인벤토리 · PG=SoR · KV=`quota.*`는 Gateway만 · Phase2=control-admin HTTP→`aura.rpc.gateway.quota` · `GET /v1/audit` · Audit 화면 | §2·§6.1 · [`deploy/docs/admin-ui.md`](deploy/docs/admin-ui.md)·`check-admin-ui.sh` · [`services/admin-ui/`](services/admin-ui/) |
 | 2026-11-25 | **Admin UI quota 한도 수정 = 이번 범위 밖** — Phase 2 UI는 **조회+리셋만**(KV 카운터 · Gateway RR). `rate/burst/maxInflight` 등 **한도 수정**은 PG `tenant_plan`(후보) SoR + Gateway 재로드 후속. OIDC/SSO 제외 유지 · Tenant alias=`tenant_meta` DDL 방향 | [`deploy/docs/admin-ui.md`](deploy/docs/admin-ui.md) · 아래 M6.2 후보 |
@@ -309,7 +310,7 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 - [x] M3.6 — python-env **병행** (Node 유지·동일 subject·resolve `runtime`·task/rpc 브리지) — 아래 §M3.6
 - [x] 공유 Function + cfg별 에이전트 — `system_prompt`·툴 allowlist·서브에이전트 깊이 2 · 스트림 `agent` (§1 #18)
 - [x] MCP 코드·cfg 선별 — HTTP / 서명 factory / `mcp_backend_missing` (§1 #12)
-- [x] 번들 GetObject + Pod LRU — `aura-content` · agent/mcp 기본 `loadBundle` · **RustFS 단독** (`deploy/k8s/rustfs/` · `rustfs/rustfs:1.0.3`) · `check-object-store-rustfs.sh` ([`services/object-store/DESIGN.md`](services/object-store/DESIGN.md))
+- [x] 번들 GetObject + Pod LRU — `aura-content` · agent/mcp 기본 `loadBundle` · **RustFS 단독** (`deploy/k8s/rustfs/` · `rustfs/rustfs:1.0.7`) · `check-object-store-rustfs.sh` ([`services/object-store/DESIGN.md`](services/object-store/DESIGN.md))
 - [x] createAgent → **LLM Gateway(ollama lab)** + MCP tool 스트림(Node/Python 패리티 · archive 재빌드)
 - [~] (후속) — `rust-env` 핫패스 PoC · `custom-env`
 
@@ -332,7 +333,7 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 - [x] `aura-python-async|sync` · apply allowlist · Python archive/Function
 - [x] resolve/Gateway stamp · rpc/task bridge `runtime`→Function · 브리지 deps 이미지
 - [x] 패리티 check (`check-python-env-parity.sh`)
-- [x] fastapi-env 전환 — `python-fastapi-env:1.35.0` · `handler.main(request)` · async `concurrency:4`
+- [x] fastapi-env 전환 — `python-fastapi-env:1.35.0` · `handler.main(request)` · async `concurrency:2` (Untap mitigation)
 - [~] (후속) custom-env Function 슬롯 · rust-env PoC
 
 **성공 기준**
@@ -340,7 +341,7 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 - 동일 subject로 `runtime=nodejs|python` invoke; 메시지 단독 언어 선택 없음.
 - agent/mcp 언어별 MQT 이중 구독 없음; task-bridge는 handler 미포함.
 - Node 회귀 smoke + Python 패리티 selftest 합격.
-- Python Environment가 `python-fastapi-env:1.35.0`이며 async Function concurrency=4.
+- Python Environment가 `python-fastapi-env:1.35.0`이며 async Function concurrency=2.
 
 ---
 

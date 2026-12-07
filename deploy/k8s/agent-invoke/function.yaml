@@ -32,3 +32,5 @@ spec:
   # NATS_URL: Function CRD has no env; handler defaults to nats://nats.aura.svc.cluster.local:4222.
   functionTimeout: 120
   idletimeout: 120
+  # Cap concurrency to cut specialize/Untap races on Fission 1.27.0 (leak mitigation; not a root fix).
+  concurrency: 2

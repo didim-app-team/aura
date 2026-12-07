@@ -33,4 +33,4 @@ spec:
       namespace: default
   functionTimeout: 60
   idletimeout: 120
-  concurrency: 4
+  concurrency: 2
