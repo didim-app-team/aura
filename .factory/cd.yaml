@@ -1,0 +1,4 @@
+# factory tenant_cd dispatch (TA skill tenant-cd / dispatch.md)
+workflow: deploy.yml
+ref: main
+image_input: image_tag

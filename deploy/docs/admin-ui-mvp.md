@@ -34,7 +34,7 @@
 ## 관리 HTTP
 
 Deployment `aura-control-admin` · ns `aura` · replicas≥2.  
-이미지 `aura/control-admin:local` (소스 ConfigMap 금지). SPA는 `aura/admin-ui:local`.
+이미지 클러스터 핀 `ghcr.io/.../aura-control-admin:sha-*` (소스 ConfigMap 금지). SPA `aura-admin-ui:sha-*` · 로컬 빌드 `:local`.
 
 | 메서드 | 경로 | 용도 |
 |--------|------|------|

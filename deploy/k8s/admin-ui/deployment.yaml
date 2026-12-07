@@ -22,9 +22,11 @@ spec:
         app.kubernetes.io/name: aura-admin-ui
         app: aura-admin-ui
     spec:
+      imagePullSecrets:
+        - name: ghcr-pull
       containers:
         - name: admin-ui
-          image: aura/admin-ui:local
+          image: ghcr.io/didim-app-team/aura-admin-ui:sha-0c08a52
           imagePullPolicy: IfNotPresent
           ports:
             - name: http

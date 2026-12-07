@@ -23,9 +23,11 @@ spec:
         app.kubernetes.io/part-of: aura
         app.kubernetes.io/name: aura-nats-task-bridge
     spec:
+      imagePullSecrets:
+        - name: ghcr-pull
       containers:
         - name: bridge
-          image: aura/nats-task-bridge:local
+          image: ghcr.io/didim-app-team/aura-nats-task-bridge:sha-0c08a52
           imagePullPolicy: IfNotPresent
           env:
             - name: NATS_URL

@@ -87,8 +87,8 @@ grep -q 'dev.orbstack.icon=' "$UI/Dockerfile" || fail "admin-ui image must set d
 grep -q 'aura-logo.jpg' "$UI/Dockerfile" || fail "admin-ui image build must require aura-logo.jpg"
 grep -q 'aura-logo.jpg' "$UI/index.html" || fail "favicon must use aura-logo.jpg"
 grep -q 'aura-logo.jpg' "$UI/src/app/shell.tsx" || fail "header must use aura-logo.jpg"
-grep -q 'image: aura/control-admin:local' "$DEP" || fail "control-admin image must be aura/control-admin:local"
-grep -q 'image: aura/admin-ui:local' "$UI_DEP" || fail "admin-ui image must be aura/admin-ui:local"
+grep -Eq 'image: ghcr.io/.*/aura-control-admin:sha-*' "$DEP" || fail "control-admin image must be ghcr.io/.../aura-control-admin:sha-**"
+grep -Eq 'image: ghcr.io/.*/aura-admin-ui:sha-*' "$UI_DEP" || fail "admin-ui image must be ghcr.io/.../aura-admin-ui:sha-**"
 if grep -Eq 'aura-control-admin-app|npm install' "$DEP"; then
   fail "control-admin must not mount source ConfigMap or npm install at start"
 fi

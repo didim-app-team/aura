@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Static gate: GHCR image publish policy (latest + sha-<short>, retain 3).
+# Static gate: GHCR image publish + lab/cluster pin policy (sha-<short>).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -7,6 +7,8 @@ DOC="$ROOT/deploy/docs/ghcr-images.md"
 WF="$ROOT/.github/workflows/images.yml"
 AGENTS="$ROOT/AGENTS.md"
 ROADMAP="$ROOT/ROADMAP.md"
+# shellcheck source=ghcr-pin-lib.sh
+source "$ROOT/deploy/scripts/ghcr-pin-lib.sh"
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
 ok() { echo "OK: $*"; }
@@ -18,7 +20,8 @@ grep -q 'latest' "$DOC" || fail "doc must name latest tag"
 grep -q 'sha-' "$DOC" || fail "doc must name sha-<short> tag"
 grep -Eq '최근 3|keep.?3|retain.?3|keep-n-tagged:\s*3' "$DOC" \
   || fail "doc must retain last 3 sha tags"
-grep -q ':local' "$DOC" || fail "doc must keep k8s :local for lab"
+grep -q 'ghcr-pull\|imagePullSecrets' "$DOC" || fail "doc must name ghcr-pull / imagePullSecrets"
+grep -Eq '컷오버|cutover|tenant_cd|deploy\.yml' "$DOC" || fail "doc must describe GHCR cutover / tenant_cd"
 
 for img in gateway llm-gateway control-admin control-resolve admin-ui \
   nats-rpc-bridge nats-task-bridge memory-capture memory-recall memory-batch \
@@ -43,7 +46,8 @@ grep -q 'services/admin-ui/Dockerfile' "$WF" || fail "admin-ui must use root con
 
 grep -q 'ghcr-images.md' "$AGENTS" || fail "AGENTS §1 must list ghcr-images.md"
 grep -q 'images.yml' "$AGENTS" || fail "AGENTS must name .github/workflows/images.yml"
-grep -q 'ghcr-images' "$ROADMAP" || fail "ROADMAP must record ghcr-images decision"
+grep -q 'deploy.yml\|cd.yaml' "$AGENTS" || fail "AGENTS must name deploy.yml or cd.yaml"
+grep -q 'ghcr-images\|GHCR\|tenant_cd\|cd.yaml' "$ROADMAP" || fail "ROADMAP must record ghcr / tenant_cd"
 
 for dep in \
   "$ROOT/deploy/k8s/gateway/deployment.yaml" \
@@ -58,8 +62,13 @@ for dep in \
   "$ROOT/deploy/k8s/compliance-erase/deployment.yaml" \
   "$ROOT/deploy/k8s/memory-ttl/cronjob.yaml"
 do
-  grep -q ':local' "$dep" || fail "$(basename "$(dirname "$dep")")/$(basename "$dep") must remain :local"
+  grep -q "ghcr.io/${GHCR_OWNER}/aura-" "$dep" \
+    || fail "$(basename "$(dirname "$dep")")/$(basename "$dep") must pin ghcr.io/${GHCR_OWNER}/aura-*"
+  grep -q 'sha-' "$dep" || fail "$(basename "$(dirname "$dep")") must use sha-<short> tag"
+  grep -q 'imagePullSecrets' "$dep" || fail "$(basename "$(dirname "$dep")") must set imagePullSecrets"
+  grep -q "$GHCR_PULL_SECRET" "$dep" || fail "$(basename "$(dirname "$dep")") must reference ${GHCR_PULL_SECRET}"
+  grep -q ':local' "$dep" && fail "$(basename "$(dirname "$dep")") must not use :local after cutover"
 done
 
-ok "ghcr-images policy + workflow + :local lab pin"
+ok "ghcr-images policy + workflow + GHCR lab pin"
 echo "check-ghcr-images: PASS"
