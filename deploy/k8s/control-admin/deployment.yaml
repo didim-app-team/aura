@@ -1,6 +1,6 @@
 # aura-control-admin — ops 관리 HTTP (ARCHITECTURE §2 · admin-ui.md).
 # replicas ≥ 2 · ns aura · MQT 없음. Pooler via aura-pg-dsn + aura-pg-app.
-# Image: aura/control-admin:local (deploy/scripts/build-admin-images.sh).
+# Image: ghcr.io/didim-app-team/aura-control-admin:sha-<short>.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -24,9 +24,11 @@ spec:
         app: aura-control-admin
     spec:
       serviceAccountName: aura-control-admin
+      imagePullSecrets:
+        - name: ghcr-pull
       containers:
         - name: control-admin
-          image: aura/control-admin:local
+          image: ghcr.io/didim-app-team/aura-control-admin:sha-0c08a52
           imagePullPolicy: IfNotPresent
           ports:
             - name: http

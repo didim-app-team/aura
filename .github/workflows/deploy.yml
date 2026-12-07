@@ -1,0 +1,78 @@
+# tenant_cd: pin cluster workloads to GHCR sha-<short>.
+# Dispatch: .factory/cd.yaml (workflow=deploy.yml, image_input=image_tag)
+# Secrets: AURA_KUBECONFIG (kubeconfig text), optional GHCR_READ_TOKEN (pull secret).
+name: deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: "test | production (lab currently shares one cluster)"
+        required: true
+        type: choice
+        options:
+          - test
+          - production
+      image_tag:
+        description: "git sha or sha-<short> (images.yml tag)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  packages: read
+
+concurrency:
+  group: deploy-${{ inputs.environment }}
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Record phase
+        run: |
+          echo "environment=${{ inputs.environment }}"
+          echo "image_tag=${{ inputs.image_tag }}"
+
+      - uses: actions/checkout@v5
+
+      - name: Require AURA_KUBECONFIG
+        env:
+          AURA_KUBECONFIG: ${{ secrets.AURA_KUBECONFIG }}
+        run: |
+          if [ -z "${AURA_KUBECONFIG}" ]; then
+            echo "FAIL: repo secret AURA_KUBECONFIG missing (kubeconfig for aura lab/prod apply)" >&2
+            exit 1
+          fi
+
+      - name: Setup kubeconfig
+        env:
+          AURA_KUBECONFIG: ${{ secrets.AURA_KUBECONFIG }}
+        run: |
+          mkdir -p "$HOME/.kube"
+          printf '%s\n' "$AURA_KUBECONFIG" > "$HOME/.kube/config"
+          chmod 600 "$HOME/.kube/config"
+          kubectl cluster-info
+          kubectl -n aura get deploy aura-gateway
+
+      - name: Apply GHCR pin
+        env:
+          GHCR_READ_TOKEN: ${{ secrets.GHCR_READ_TOKEN || github.token }}
+          GHCR_READ_USERNAME: ${{ github.actor }}
+          GITHUB_ACTOR: ${{ github.actor }}
+          GHCR_OWNER: ${{ github.repository_owner }}
+        run: bash deploy/scripts/apply-ghcr-pin.sh "${{ inputs.image_tag }}"
+
+      - name: Smoke gateway /healthz
+        run: |
+          set -euo pipefail
+          pod="aura-cd-smoke-${GITHUB_RUN_ID}"
+          kubectl -n aura delete pod "$pod" --ignore-not-found --wait=false
+          kubectl -n aura run "$pod" --restart=Never --image=curlimages/curl:8.5.0 --command -- \
+            curl -sfS -o /tmp/body -w "%{http_code}" \
+            http://aura-gateway.aura.svc.cluster.local:8080/healthz
+          kubectl -n aura wait --for=jsonpath='{.status.phase}'=Succeeded "pod/$pod" --timeout=120s
+          code="$(kubectl -n aura logs "$pod")"
+          kubectl -n aura delete pod "$pod" --ignore-not-found --wait=false
+          test "$code" = "200"

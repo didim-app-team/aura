@@ -22,9 +22,11 @@ spec:
         app.kubernetes.io/part-of: aura
         app.kubernetes.io/name: aura-control-resolve
     spec:
+      imagePullSecrets:
+        - name: ghcr-pull
       containers:
         - name: resolve
-          image: aura/control-resolve:local
+          image: ghcr.io/didim-app-team/aura-control-resolve:sha-0c08a52
           imagePullPolicy: IfNotPresent
           ports:
             - name: http

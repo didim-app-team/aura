@@ -1,5 +1,5 @@
 # Gateway — always-on HA (ARCHITECTURE §2). Not Fission MQT / not scale-to-zero.
-# Image: aura/gateway:local (deploy/scripts/build-gateway-images.sh).
+# Image: ghcr.io/didim-app-team/aura-gateway:sha-<short> (tenant_cd / apply-ghcr-pin.sh).
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -21,9 +21,11 @@ spec:
         app.kubernetes.io/part-of: aura
         app.kubernetes.io/name: aura-gateway
     spec:
+      imagePullSecrets:
+        - name: ghcr-pull
       containers:
         - name: gateway
-          image: aura/gateway:local
+          image: ghcr.io/didim-app-team/aura-gateway:sha-0c08a52
           imagePullPolicy: IfNotPresent
           ports:
             - name: http

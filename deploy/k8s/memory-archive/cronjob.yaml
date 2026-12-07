@@ -25,9 +25,11 @@ spec:
             app.kubernetes.io/name: aura-memory-archive-cron
         spec:
           restartPolicy: OnFailure
+          imagePullSecrets:
+            - name: ghcr-pull
           containers:
             - name: archive
-              image: aura/memory-batch:local
+              image: ghcr.io/didim-app-team/aura-memory-batch:sha-0c08a52
               imagePullPolicy: IfNotPresent
               command: ["/aura-memory-archive"]
               env:

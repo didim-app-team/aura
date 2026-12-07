@@ -22,9 +22,11 @@ spec:
         app.kubernetes.io/part-of: aura
         app.kubernetes.io/name: aura-compliance-erase
     spec:
+      imagePullSecrets:
+        - name: ghcr-pull
       containers:
         - name: worker
-          image: aura/compliance-erase:local
+          image: ghcr.io/didim-app-team/aura-compliance-erase:sha-0c08a52
           imagePullPolicy: IfNotPresent
           env:
             - name: NATS_URL
