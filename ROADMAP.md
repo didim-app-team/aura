@@ -25,6 +25,7 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 | 2026-12-05 | **Chat UI UX = CopilotKit 패턴 참고·패키지 비도입** — Runtime/`HttpAgent`/호스티드 필수 금지; HITL 폼·툴 카드·frontend tools·`after_seq` reconnect·state 패널을 자체 `ag-ui-client`+A2UI로 | [`chat-ui.md`](deploy/docs/chat-ui.md) · 아래 Chat UI UX 슬라이스 |
 | 2026-12-07 | **Aura Chat = 갤러리+CreateAgent 빌더+AG-UI** — 참고 출처 DidimAgentBuilder 소개서(문서만·코드/UI `Didim*` 금지). secrets/Key UI=admin. `source_meta.ephemeral`+publish+7일 retire GC. ACL·스케줄·ops 대시보드·History UI=후속. Suggestions/첨부=won't-do(MVP) | [`chat-ui.md`](deploy/docs/chat-ui.md) · §6.1.1 · 아래 Chat UI UX |
 | 2026-12-08 | **Chat UI Prod 고도화** — AuthN/ACL/History **코어**(`[x]`) · **본배선**은 Prod 잔여(`[ ]`: 엣지 live·ACL enforce·History HTTP·favorites·첨부 upload·피드백 영속·Chat 셀프서비스·Admin ACL CRUD·STATE_SNAPSHOT). 스케줄/ops·Suggestions=won't-do | [`chat-ui.md`](deploy/docs/chat-ui.md) · [`chat-authn-edge.md`](deploy/docs/chat-authn-edge.md) · [`chat-identity-acl.md`](deploy/docs/chat-identity-acl.md) · [`chat-history-memory.md`](deploy/docs/chat-history-memory.md) · 아래 Chat UI UX |
+| 2026-12-08 | **Chat UI Prod 안정성·정합성 (아키텍처 권고)** — P0: `subscribeRun`/`after_seq` 재구독 수정 · frontend tool `complete`만 · `listActiveAgents` config 매핑 · CreateAgent dirty→새 ephemeral · Lab settings DEV 격리. P1: 401/403 토스트 · Pretendard 로컬 · 내 agent 수정/retire · RTL. 본배선 순서는 아래 Prod 절 | 아래 Chat UI UX · [`chat-ui.md`](deploy/docs/chat-ui.md) |
 | 2026-12-05 | **Lab E2E Suite (A–D · orbstack)** — 오케스트레이터 + register→sources→invoke · memory seed→recall→inject · AG-UI SSE/`seq` · `after_seq` replay · Playwright/CI 비범위 | [`lab-e2e-suite.md`](deploy/docs/lab-e2e-suite.md) · `smoke-lab-e2e.sh` · [`memory-inject-e2e.md`](deploy/docs/memory-inject-e2e.md) |
 | 2026-12-05 | **Overlay `secrets_ref` UX** — 1차=placeholder+형식 힌트+랩 quick-pick(`k8s:secret/aura-naver-search`). **후속**=Secret 이름 combobox(list API) → M6.2 | [`admin-ui.md`](deploy/docs/admin-ui.md) · [`secrets-k8s-ref.md`](deploy/docs/secrets-k8s-ref.md) · 아래 M6.2 |
 | 2026-12-05 | **시크릿 SoR = K8s Secret + etcd encryption** — OpenBao 값 스토어 비도입 · 앱 암복호화 없음 · Admin combobox=`GET /v1/secrets` · write-only=`PUT /v1/secrets/{name}` · resolve=`secrets_ref` only · materialize=`secrets-resolver` | §9.2 · [`secrets-k8s-ref.md`](deploy/docs/secrets-k8s-ref.md) · 아래 M6.2 |
@@ -517,7 +518,7 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 - [x] **툴 카드** — ARGS partial → End/Result · running/complete/error
 - [x] **Frontend tool registry** — allowlist → `tool_result`
 - [x] **`after_seq` reconnect (lab smoke)** — `smoke-gateway-after-seq.sh`
-- [x] **`after_seq` Chat UX** — SPA `lastSeq` 재구독 (visibilitychange)
+- [x] **`after_seq` Chat UX** — SPA `lastSeq` 재구독 (visibilitychange) · **재invoke 버그 → 아래 P0에서 수정**
 - [x] **A2UI Citation** — catalog 확장
 - [x] **admin-ui secrets** — Key·연결 테스트 UX 슬라이스
 - [x] cfg **reasoning** 필드 있을 때만 UI
@@ -534,30 +535,50 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 - [x] **첨부·피드백 UI** — attachments 가드 · Composer 첨부 · 👍👎 · 오류 토스트 복사
 - [x] **체크** — `check-chat-authn-edge` · `check-chat-identity-acl` · `check-chat-history-memory` · chat-ui 게이트 연동
 
-**본배선 (live) — 잔여**
+**Prod 안정성·정합성 (P0 · Prod 차단) — 잔여**
+
+- [ ] **`subscribeRun(runId, afterSeq)`** — GET events만 재구독 · `visibilitychange`가 `client.run`/새 invoke 금지 · (선택/`[~]`) WS `/agent/v1/runs/:run_id/ws`
+- [ ] **Frontend tool** — `TOOL_CALL_END`/`status === 'complete'` 이후에만 `runFrontendTool`
+- [ ] **`listActiveAgents` 매핑** — `config`(goal·visibility·owner) 보존 · 갤러리 `includeEphemeral`로 초안 필터
+- [ ] **CreateAgent dirty** — 설정 변경 시 새 ephemeral 버전 · MCP=`GET /v1/sources?kind=mcp` · 모달 close(X/ESC) UX
+- [ ] **Lab settings 격리** — `LAB_DEFAULTS`/SettingsDrawer = `import.meta.env.DEV` 또는 명시 lab 플래그 · Prod는 엣지 쿠키/JWT만
+
+**본배선 (live) — 잔여 · 권장 순서**
+
+1. Pretendard 로컬 번들(아래 P1) · Lab settings 격리(위 P0) 후
+2. 엣지 AuthN → ACL enforce → History HTTP → favorites → 첨부 upload → 피드백 영속 → Chat 셀프서비스 → Admin ACL CRUD
 
 - [ ] 엣지 oauth2-proxy/`aura-auth` 매니페스트 live · nginx `/oauth2/`·쿠키/JWT 전달
 - [ ] list/resolve/invoke · MCP tool **ACL enforce live** (`AURA_ACL_ENFORCE`)
 - [ ] History HTTP live — `list`/`rename`/`hide`/`hydrate` + capture/턴 종료 title·summary upsert
 - [ ] 즐겨찾기 SoR — `control_favorites`(또는 동등) ↔ Gallery 토글
-- [ ] 첨부 `content_ref` 업로드 · DragOverlay(선택) · invoke 배선
+- [ ] 첨부 `content_ref` 업로드 · DragOverlay · invoke 배선
 - [ ] 피드백 영속/감사(👍👎) — UI 이외 SoR
-- [ ] Chat 셀프서비스 쓰기 — 프로필·내 그룹 · 내 에이전트 공개범위
+- [ ] Chat 셀프서비스 쓰기 — 프로필·내 그룹 · 공개범위 · **헤더 유저/로그아웃**(벨=후속) · **내 agent 수정/retire**
 - [ ] Admin ACL CRUD UI — 유저/그룹 · agent/MCP grant
-- [ ] **STATE_SNAPSHOT** 패널 · `messageId` 버블
+- [ ] **STATE_SNAPSHOT** 패널 · **`messageId` 버블 분리**(단일 concat 금지)
 - [-] 스케줄 · ops 대시보드 — won't-do(이 슬라이스; Non-goals)
 - [-] Suggestions — won't-do
+
+**P1 운영성 · UX — 잔여**
+
+- [ ] API 관측 — sources/history 등 `[]` 삼키지 말고 401/403(재로그인)·5xx·빈 목록 구분 토스트
+- [ ] Pretendard **로컬 번들**(`@fontsource` 등) — CDN(`cdn.jsdelivr.net`) 제거
+- [ ] 핵심 RTL — 갤러리 필터 · CreateAgent dirty 재적용 · HITL/`subscribeRun` 재연결
+- [~] App 훅/스토어 분리 · `/chat/:sessionId` 라우팅 · 미사용 `aura-gateway-adapter` 제거 (P2)
 
 ### 검증
 
 - `check-chat-ui.sh` · authn/acl/history checks · vitest · smoke · `Didim` 문자열 0 · GW에 IdP 클라이언트 부재
+- P0: reconnect가 새 `run_id`를 만들지 않음 · tool은 complete만 · 갤러리 goal/visibility/초안 · dirty→새 version
 
 **성공 기준**
 
 - **코어:** 계약·principal·ACL 평가·History/Gallery UI·첨부 가드 · secrets는 admin · GenUI=A2UI.
+- **P0:** 재구독·tool 가드·sources 매핑·빌더 dirty·Lab 격리.
 - **본배선 완료 시:** 엣지 AuthN live + ACL enforce + History/favorites/첨부/피드백 SoR + Chat 셀프서비스·Admin ACL CRUD.
 
-**Non-goals:** CopilotKit npm · `HttpAgent` 직결 · GW/control OIDC 내장 · 스케줄/ops 대시보드 · chat-ui Key UI · verbatim transcript.
+**Non-goals:** CopilotKit npm · `HttpAgent` 직결 · GW/control OIDC 내장 · 스케줄/ops 대시보드 · chat-ui Key UI · verbatim transcript · Highcharts/Lottie/탭바/`Didim*` 재도입.
 
 ---
 
