@@ -10,6 +10,7 @@ COPY services/llm-gateway ./services/llm-gateway
 COPY services/control ./services/control
 COPY services/memory ./services/memory
 COPY services/compliance ./services/compliance
+COPY services/auth ./services/auth
 RUN cargo build -p aura-nats-rpc-bridge --release
 
 FROM gcr.io/distroless/cc-debian12:nonroot

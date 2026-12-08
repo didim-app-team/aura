@@ -60,12 +60,15 @@ This file provides guidance to AI coding assistants (Claude Code, Codex, Gemini,
 | `services/admin-ui/` | 플랫폼 ops Admin UI (React+TS+Tailwind · Tenant picker · sources · bundles · overlays · audit) | `services/admin-ui/` |
 | `services/chat-ui/` | Aura Chat SPA (갤러리·CreateAgent 빌더·Gateway **AG-UI**+A2UI · `base=/chat/` · admin-ui nginx bake) | `services/chat-ui/` |
 | `deploy/docs/chat-ui.md` | Chat UI 계약 · ephemeral · 빌더 · AG-UI/A2UI · nginx · live 게이트 | `deploy/docs/` |
-| `deploy/docs/chat-authn-edge.md` | AuthN 엣지 분리 · `verify_principal` · IdP 교체 범위 | `deploy/docs/` |
+| `deploy/docs/chat-authn-edge.md` | AuthN 엣지 분리 · `local`/`oidc`/`bypass` · `verify_principal` · IdP 교체 범위 | `deploy/docs/` |
 | `deploy/docs/chat-identity-acl.md` | 유저·그룹 · agent 가시성 · MCP grant · Chat/Admin 경계 | `deploy/docs/` |
 | `deploy/docs/chat-history-memory.md` | `memory_chat_sessions` · hydrate vs checkpoints | `deploy/docs/` |
 | `deploy/sql/control_acl.sql` | ACL/membership DDL (FORCE RLS) | `deploy/sql/` |
+| `deploy/sql/control_local_auth.sql` | 로컬 AuthN `local_auth_credentials` (bcrypt hash · RLS) | `deploy/sql/` |
 | `deploy/sql/memory_chat_sessions.sql` | Chat History 카탈로그 DDL | `deploy/sql/` |
 | `crates/aura-principal` | 공유 `verify_principal` → Principal | `crates/` |
+| `services/auth/` | `aura-auth` 엣지 (local bcrypt 로그인 · HMAC mint · `Dockerfile`) | `services/auth/` |
+| `deploy/k8s/auth/` | `aura-auth` Deployment+Service (`aura/auth` · ns `aura`) | `deploy/k8s/auth/` |
 | `deploy/k8s/control-admin/` | `aura-control-admin` Deployment+Service (관리 HTTP · 이미지 `aura/control-admin` · Pooler · replicas≥2 · **ns `aura`**) | `deploy/k8s/control-admin/` |
 | `deploy/k8s/admin-ui/` | Admin UI 이미지 `aura/admin-ui` (nginx · `/` ops · `/chat/` Chat · `/v1`→control-admin · `/agent/`→gateway · replicas≥2 · **ns `aura`**) | `deploy/k8s/admin-ui/` |
 | `services/agent-invoke/` | `agent_invoke` DESIGN + `nodejs/` · `python/` · testdata · checkpoints · archive | `services/agent-invoke/` |
@@ -94,7 +97,7 @@ This file provides guidance to AI coding assistants (Claude Code, Codex, Gemini,
 - **`deploy/k8s/` = 제품**, **`deploy/dev/` = smoke·로컬 하네스**. 스모크 매니페스트를 `deploy/k8s/`에 두지 않는다. 프로덕션 apply 경로에 `deploy/dev/`·`apply-split-deploy.sh`·`smoke-*.sh`를 넣지 않는다.
 - **Fission Environment는 `deploy/k8s/runtime-envs/` 런타임×계급 공용** (`aura-nodejs-*` · `aura-python-*`; 후속 custom). 서비스별 Environment·서비스별 `*-rr` Deployment를 추가하지 않는다. **제품 Fission Function = agent 2 + MCP 4만.** memory capture/recall · control-resolve · compliance-erase는 ns `aura` Deployment; memory batch는 CronJob([`memory-control-hardcode.md`](deploy/docs/memory-control-hardcode.md) · [`memory-batch-cronjobs.md`](deploy/docs/memory-batch-cronjobs.md)). sync RPC: `aura-nats-rpc-bridge` → recall/resolve는 **Service HTTP**, mcp는 Fission Router(`poolmgr`). agent/mcp async는 `aura-nats-task-bridge` → Router(언어별 MQT 금지).
 - 파일이 새로 생기거나 용도가 바뀌면 위 표를 즉시 갱신한다.
-- 배포 런북은 `deploy/SETUP.md`, Kustomize는 `deploy/k8s/base/`, CI는 [`.github/workflows/rust.yml`](.github/workflows/rust.yml)(cargo test/clippy)·[`.github/workflows/images.yml`](.github/workflows/images.yml)(GHCR 이미지 11종). **빈 stub을 만들지 않는다** — 실제 절차·매니페스트가 생길 때 작성한다.
+- 배포 런북은 `deploy/SETUP.md`, Kustomize는 `deploy/k8s/base/`, CI는 [`.github/workflows/rust.yml`](.github/workflows/rust.yml)(cargo test/clippy)·[`.github/workflows/images.yml`](.github/workflows/images.yml)(GHCR 이미지 12종). **빈 stub을 만들지 않는다** — 실제 절차·매니페스트가 생길 때 작성한다.
 
 ## 2. 수행 방법 (How we work in this repo)
 

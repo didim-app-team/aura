@@ -1,0 +1,88 @@
+# aura-auth — AuthN edge local login (chat-authn-edge.md).
+# replicas ≥ 2 prod · lab=1 · ns aura · MQT 없음.
+# Image: ghcr.io/didim-app-team/aura-auth:sha-<short>.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: aura-auth
+  namespace: aura
+  labels:
+    aura.runtime/class: auth
+    app.kubernetes.io/part-of: aura
+    app.kubernetes.io/name: aura-auth
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: aura-auth
+  template:
+    metadata:
+      labels:
+        aura.runtime/class: auth
+        app.kubernetes.io/part-of: aura
+        app.kubernetes.io/name: aura-auth
+        app: aura-auth
+    spec:
+      imagePullSecrets:
+        - name: ghcr-pull
+      containers:
+        - name: auth
+          image: ghcr.io/didim-app-team/aura-auth:sha-pending000
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            - name: PORT
+              value: "8080"
+            - name: AURA_AUTH_STORE
+              value: "postgres"
+            - name: AURA_HMAC_SECRET
+              value: "aura-dev-hmac-change-me"
+            - name: AURA_ADMIN_BEARER
+              value: "ops-dev-token"
+            - name: AURA_AUTH_TTL_SECS
+              value: "3600"
+            - name: AURA_DATABASE_HOST
+              valueFrom:
+                configMapKeyRef:
+                  name: aura-pg-dsn
+                  key: AURA_DATABASE_HOST
+            - name: AURA_DATABASE_PORT
+              valueFrom:
+                configMapKeyRef:
+                  name: aura-pg-dsn
+                  key: AURA_DATABASE_PORT
+            - name: AURA_DATABASE_NAME
+              valueFrom:
+                configMapKeyRef:
+                  name: aura-pg-dsn
+                  key: AURA_DATABASE_NAME
+            - name: AURA_DATABASE_USER
+              valueFrom:
+                configMapKeyRef:
+                  name: aura-pg-dsn
+                  key: AURA_DATABASE_USER
+            - name: AURA_DATABASE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: aura-pg-app
+                  key: password
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 2
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              memory: 256Mi

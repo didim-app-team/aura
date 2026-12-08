@@ -25,7 +25,7 @@ grep -Eq '컷오버|cutover|tenant_cd|deploy\.yml' "$DOC" || fail "doc must desc
 
 for img in gateway llm-gateway control-admin control-resolve admin-ui \
   nats-rpc-bridge nats-task-bridge memory-capture memory-recall memory-batch \
-  compliance-erase; do
+  compliance-erase auth; do
   grep -q "$img" "$DOC" || fail "doc must list $img"
   grep -q "aura-$img\|aura-${img}" "$WF" || fail "workflow must build aura-$img"
 done
@@ -67,6 +67,7 @@ for dep in \
   "$ROOT/deploy/k8s/memory-capture/deployment.yaml" \
   "$ROOT/deploy/k8s/memory-recall/deployment.yaml" \
   "$ROOT/deploy/k8s/compliance-erase/deployment.yaml" \
+  "$ROOT/deploy/k8s/auth/deployment.yaml" \
   "$ROOT/deploy/k8s/memory-ttl/cronjob.yaml"
 do
   grep -q "ghcr.io/${GHCR_OWNER}/aura-" "$dep" \

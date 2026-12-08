@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# AuthN edge contract + aura-principal tests (no IdP client in gateway).
+# AuthN edge contract + aura-principal + aura-auth (local bcrypt) tests.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 fail() { echo "FAIL: $*" >&2; exit 1; }
@@ -10,9 +10,23 @@ DOC="$ROOT/deploy/docs/chat-authn-edge.md"
 grep -Eq 'verify_principal' "$DOC" || fail "doc must name verify_principal"
 grep -Eq 'IdP|OIDC|엣지' "$DOC" || fail "doc must describe edge AuthN"
 grep -Eq 'AURA_AUTHN_BYPASS' "$DOC" || fail "doc must document lab bypass"
+grep -Eq 'local' "$DOC" || fail "doc must name local mode"
+grep -Eq 'bcrypt' "$DOC" || fail "doc must name bcrypt"
+grep -Eq 'local_auth_credentials|control_local_auth' "$DOC" || fail "doc must name local_auth DDL"
+grep -Eq 'aura-auth' "$DOC" || fail "doc must name aura-auth"
+
+SQL="$ROOT/deploy/sql/control_local_auth.sql"
+[[ -f "$SQL" ]] || fail "missing $SQL"
+grep -Eq 'local_auth_credentials' "$SQL" || fail "DDL must create local_auth_credentials"
+grep -Eq 'password_hash' "$SQL" || fail "DDL must have password_hash"
+grep -Eq 'ROW LEVEL SECURITY' "$SQL" || fail "DDL must enable RLS"
 
 [[ -f "$ROOT/crates/aura-principal/src/lib.rs" ]] || fail "missing aura-principal"
 grep -Eq 'verify_principal' "$ROOT/crates/aura-principal/src/lib.rs" || fail "crate must export verify_principal"
+
+[[ -f "$ROOT/services/auth/src/lib.rs" ]] || fail "missing aura-auth"
+grep -Eq 'bcrypt|hash_password' "$ROOT/services/auth/src/lib.rs" || fail "aura-auth must use bcrypt"
+grep -Eq 'mint_hmac_token' "$ROOT/services/auth/src/lib.rs" || fail "aura-auth must mint HMAC token"
 
 # Gateway must consume principal — not embed OIDC client SDKs
 if grep -RInE 'openidconnect|oauth2::|openid::' "$ROOT/services/gateway/src" 2>/dev/null | head -1 | grep -q .; then
@@ -21,5 +35,14 @@ fi
 grep -Eq 'aura_principal|resolve_http_principal' "$ROOT/services/gateway/src/main.rs" \
   || fail "gateway must call aura-principal"
 
+# aura-auth must not embed OIDC client either (local mode only in this slice)
+if grep -RInE 'openidconnect|oauth2::' "$ROOT/services/auth/src" 2>/dev/null | head -1 | grep -q .; then
+  fail "aura-auth must not contain OIDC client in local slice"
+fi
+
+grep -Eq 'location /auth/' "$ROOT/services/admin-ui/nginx.conf" \
+  || fail "nginx must proxy /auth/ to aura-auth"
+
 (cd "$ROOT" && cargo test -p aura-principal --quiet) || fail "aura-principal tests"
+(cd "$ROOT" && cargo test -p aura-auth --quiet) || fail "aura-auth tests"
 ok "chat-authn-edge"

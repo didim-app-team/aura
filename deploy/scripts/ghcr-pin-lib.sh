@@ -20,6 +20,7 @@ ghcr_package_for_local() {
     memory-recall) echo aura-memory-recall ;;
     memory-batch) echo aura-memory-batch ;;
     compliance-erase) echo aura-compliance-erase ;;
+    auth) echo aura-auth ;;
     *) return 1 ;;
   esac
 }

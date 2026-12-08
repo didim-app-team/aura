@@ -15,6 +15,7 @@ members = [
   "services/control",
   "services/memory",
   "services/compliance",
+  "services/auth",
 ]
 default-members = [
   "crates/aura-envelope",
@@ -31,6 +32,7 @@ default-members = [
   "services/control",
   "services/memory",
   "services/compliance",
+  "services/auth",
 ]
 
 [workspace.package]

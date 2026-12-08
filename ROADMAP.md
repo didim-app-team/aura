@@ -25,6 +25,7 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 | 2026-12-05 | **Chat UI UX = CopilotKit 패턴 참고·패키지 비도입** — Runtime/`HttpAgent`/호스티드 필수 금지; HITL 폼·툴 카드·frontend tools·`after_seq` reconnect·state 패널을 자체 `ag-ui-client`+A2UI로 | [`chat-ui.md`](deploy/docs/chat-ui.md) · 아래 Chat UI UX 슬라이스 |
 | 2026-12-07 | **Aura Chat = 갤러리+CreateAgent 빌더+AG-UI** — 참고 출처 DidimAgentBuilder 소개서(문서만·코드/UI `Didim*` 금지). secrets/Key UI=admin. `source_meta.ephemeral`+publish+7일 retire GC. ACL·스케줄·ops 대시보드·History UI=후속. Suggestions/첨부=won't-do(MVP) | [`chat-ui.md`](deploy/docs/chat-ui.md) · §6.1.1 · 아래 Chat UI UX |
 | 2026-12-08 | **Chat UI Prod 고도화** — AuthN/ACL/History **코어**(`[x]`) · **본배선**은 Prod 잔여(`[ ]`: 엣지 live·ACL enforce·History HTTP·favorites·첨부 upload·피드백 영속·Chat 셀프서비스·Admin ACL CRUD·STATE_SNAPSHOT). 스케줄/ops·Suggestions=won't-do | [`chat-ui.md`](deploy/docs/chat-ui.md) · [`chat-authn-edge.md`](deploy/docs/chat-authn-edge.md) · [`chat-identity-acl.md`](deploy/docs/chat-identity-acl.md) · [`chat-history-memory.md`](deploy/docs/chat-history-memory.md) · 아래 Chat UI UX |
+| 2026-12-08 | **AuthN local 기본** — Dex 비동봉 · PG `local_auth_credentials`+bcrypt · `aura-auth` 엣지 · 고객 SSO=oidc 후속 · etcd 자격 SoR 비사용 | [`chat-authn-edge.md`](deploy/docs/chat-authn-edge.md) · `services/auth/` · `smoke-local-auth.sh` |
 | 2026-12-08 | **Chat UI Prod 안정성·정합성 (아키텍처 권고)** — P0: `subscribeRun`/`after_seq` 재구독 수정 · frontend tool `complete`만 · `listActiveAgents` config 매핑 · CreateAgent dirty→새 ephemeral · Lab settings DEV 격리. P1: 401/403 토스트 · Pretendard 로컬 · 내 agent 수정/retire · RTL. 본배선 순서는 아래 Prod 절 | 아래 Chat UI UX · [`chat-ui.md`](deploy/docs/chat-ui.md) |
 | 2026-12-05 | **Lab E2E Suite (A–D · orbstack)** — 오케스트레이터 + register→sources→invoke · memory seed→recall→inject · AG-UI SSE/`seq` · `after_seq` replay · Playwright/CI 비범위 | [`lab-e2e-suite.md`](deploy/docs/lab-e2e-suite.md) · `smoke-lab-e2e.sh` · [`memory-inject-e2e.md`](deploy/docs/memory-inject-e2e.md) |
 | 2026-12-05 | **Overlay `secrets_ref` UX** — 1차=placeholder+형식 힌트+랩 quick-pick(`k8s:secret/aura-naver-search`). **후속**=Secret 이름 combobox(list API) → M6.2 | [`admin-ui.md`](deploy/docs/admin-ui.md) · [`secrets-k8s-ref.md`](deploy/docs/secrets-k8s-ref.md) · 아래 M6.2 |
@@ -548,7 +549,8 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 1. Pretendard 로컬 번들(아래 P1) · Lab settings 격리(위 P0) 후
 2. 엣지 AuthN → ACL enforce → History HTTP → favorites → 첨부 upload → 피드백 영속 → Chat 셀프서비스 → Admin ACL CRUD
 
-- [ ] 엣지 oauth2-proxy/`aura-auth` 매니페스트 live · nginx `/oauth2/`·쿠키/JWT 전달
+- [x] 엣지 **`aura-auth` local** (PG `local_auth_credentials` · bcrypt · HMAC mint · nginx `/auth/` · `check-chat-authn-edge` · `smoke-local-auth`) — oidc/oauth2-proxy·쿠키 세션은 후속
+- [ ] 엣지 oauth2-proxy / `oidc` 모드 · 쿠키/JWT 전달 (고객 SSO)
 - [ ] list/resolve/invoke · MCP tool **ACL enforce live** (`AURA_ACL_ENFORCE`)
 - [ ] History HTTP live — `list`/`rename`/`hide`/`hydrate` + capture/턴 종료 title·summary upsert
 - [ ] 즐겨찾기 SoR — `control_favorites`(또는 동등) ↔ Gallery 토글

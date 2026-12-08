@@ -19,6 +19,7 @@
 | `aura-nats-smoke` | Phase 0 성공 바이너리: Core RR echo + JetStream pull echo · **distroless** 이미지 템플릿 |
 | `aura-js-worker` | memory/compliance JetStream pull 워커 (Node `jetstream-worker.js` 패리티) |
 | `aura-principal` | 공유 `verify_principal` / HMAC mint · AuthN 엣지 계약([`chat-authn-edge.md`](../deploy/docs/chat-authn-edge.md)) · IdP SDK 없음 |
+| `services/auth` (`aura-auth`) | AuthN 엣지 local bcrypt → mint · PG `local_auth_credentials` · ([`services/auth/DESIGN.md`](../services/auth/DESIGN.md)) |
 | `services/<name>/` | 플랫폼 서비스 **Rust 루트** (`Cargo.toml`·`src/`) · agent/mcp는 `nodejs/`/`python/` · LLM egress client는 `clients/` |
 
 스택 핀: `tokio` · `async-nats` · `serde`/`serde_json` · `reqwest` · `axum` · `sqlx`(control-resolve Pooler live; memory=후속). Object Store RustFS 트랙과 **별개**.

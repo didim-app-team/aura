@@ -45,6 +45,7 @@ CD 계약: [`.factory/cd.yaml`](../../.factory/cd.yaml) · `deploy/scripts/apply
 | `ghcr.io/<owner>/aura-memory-recall` | 저장소 루트 | `services/memory/Dockerfile.recall` | `aura/memory-recall:local` |
 | `ghcr.io/<owner>/aura-memory-batch` | 저장소 루트 | `services/memory/Dockerfile.batch` | `aura/memory-batch:local` |
 | `ghcr.io/<owner>/aura-compliance-erase` | 저장소 루트 | `services/compliance/Dockerfile` | `aura/compliance-erase:local` |
+| `ghcr.io/<owner>/aura-auth` | 저장소 루트 | `services/auth/Dockerfile` | `aura/auth:local` |
 
 `<owner>` = `github.repository_owner` (랩 핀 기본 `didim-app-team`).
 

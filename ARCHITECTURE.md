@@ -17,7 +17,7 @@ Aura의 **컴포넌트 간 계약**과 그 계약을 구현하는 **인터페이
 3. **단일 PostgreSQL + 필수 Connection Pooler.** 관계형 + pgvector + BM25(전문) + 그래프 엣지를 한 클러스터 ACID로 다룬다. 메모리 전용 외부 DB를 두지 않는다. 임베딩 인덱스는 **`halfvec` + `(model, version)` LIST 파티션** 패턴만 쓴다(§6.2.1). 차원 미지정 컬럼에 HNSW를 직접 걸지 않는다. FaaS/런타임 파드는 PG에 **직접 붙지 않고** **CloudNativePG `Pooler`**(transaction)만 경유한다(§2.1). standalone PgBouncer는 CNPG 미도입 폴백만.
 4. **RLS 테넌트 GUC는 트랜잭션 로컬만.** `SELECT set_config('app.tenant_id', $1, true)` (세 번째 인자 `is_local = true`)만 허용한다. 세션 수명 `SET`/`set_config(..., false)` 금지 — transaction pooling에서 커넥션 재사용 시 테넌트 오염을 막는다.
 5. **`svc-memory`가 메모리 PG 유일 쓰기 소유자.** `memory_items`·`memory_topic_summaries`·임베딩/BM25 문서·`memory_nodes`/`memory_edges`·메모리 감사에 INSERT/UPDATE/DELETE 하는 프로세스는 `svc-memory` **persist/store/graph/embed 모듈**뿐이다. capture는 오케스트레이션만 하고 SQL을 인라인하지 않는다.
-6. **`svc-control`이 컨트롤 메타 유일 쓰기 소유자.** `source_meta`/`user_meta`/테넌트·**ACL/membership**(유저·그룹·agent 가시성·MCP grant) 등 메타 쓰기는 `svc-control`만. 런타임 Function은 resolve **read**만. **AuthN(로그인/OIDC)은 엣지 분리** — Gateway/`control-admin`에 IdP 클라이언트 내장 금지; 서비스는 `verify_principal` → `Principal{tenant_id,principal_id}`만 소비([`deploy/docs/chat-authn-edge.md`](deploy/docs/chat-authn-edge.md) · [`deploy/docs/chat-identity-acl.md`](deploy/docs/chat-identity-acl.md)).
+6. **`svc-control`이 컨트롤 메타 유일 쓰기 소유자.** `source_meta`/`user_meta`/테넌트·**ACL/membership**(유저·그룹·agent 가시성·MCP grant) 등 메타 쓰기는 `svc-control`만. 런타임 Function은 resolve **read**만. **AuthN(로그인/OIDC)은 엣지 분리** — Gateway/`control-admin`에 IdP 클라이언트 내장 금지; 서비스는 `verify_principal` → `Principal{tenant_id,principal_id}`만 소비. repo 기본 AuthN=`local`(PG `local_auth_credentials`+bcrypt · `aura-auth`); 실고객 SSO=`oidc`(고객 IdP) — [`deploy/docs/chat-authn-edge.md`](deploy/docs/chat-authn-edge.md) · [`deploy/docs/chat-identity-acl.md`](deploy/docs/chat-identity-acl.md).
 7. **4유형 메모리 (topic LTM).** `short_term` / `episodic` / `long_term` / `semantic` ENUM·LIST 파티션은 유지하되 의미는 topic 계층이다: `short_term`=세션 활성 topic 스냅샷(embed 금지) · `episodic`=topic 누적 서사 · `long_term`=원자 사실 · `semantic` 정본=`memory_nodes`/`memory_edges`(item은 파생 verbalization). 유사도만으로 유형을 바꾸지 않는다. CronJob 승격 사다리 금지(§5 · [`memory-capture-topic-ltm.md`](deploy/docs/memory-capture-topic-ltm.md)).
 8. **메모리 수명주기·파티셔닝.** `memory_items`는 **`memory_type` LIST(+ 단기 유형은 `created_at` RANGE)** 로 물리 분리한다. `memory_audit`는 **`created_at` RANGE(월)** 파티션이다. `short_term`은 내구 HNSW에 넣지 않으며 파티션 DROP/TTL로 제거한다. Soft delete(`valid_until`)만으로 단기·에피소딕 대량을 방치하지 않는다(§6.2.2). 콜드 에피소딕은 Object Storage(Parquet 등) 아카이브 후 파티션 DETACH/DROP.
 9. **메모리 파이프라인.** capture(인라인 topic-summarize→triple→**persist** items+graph→embed) → retrieve. 유형 승격 consolidate CronJob **퇴역**. 배치 TTL/archive/object_gc는 CronJob 유지. Agent는 `aura.rpc.memory.recall`만 사용하고, 원문 전량을 프롬프트에 덤프하지 않는다([`memory-capture-topic-ltm.md`](deploy/docs/memory-capture-topic-ltm.md)).
@@ -349,7 +349,7 @@ topic LTM 계층. ENUM 이름은 유지 · 의미 재정의. 정본 [`deploy/doc
 
 **Agent visibility / MCP grant (요약):** visibility=`public|group|private` · MCP는 source→group/user grant · list/resolve/invoke·`mcp.tool`는 cfg.tools ∩ grants. Chat=셀프서비스 · Admin=CRUD.
 
-**Principal:** `crates/aura-principal` `verify_principal` — GW/`control-admin` 공유. IdP 클라이언트 코드 금지.
+**Principal:** `crates/aura-principal` `verify_principal` — GW/`control-admin` 공유. IdP 클라이언트 코드 금지. **Local AuthN:** `aura-auth` · DDL [`deploy/sql/control_local_auth.sql`](deploy/sql/control_local_auth.sql) · k8s [`deploy/k8s/auth/`](deploy/k8s/auth/).
 
 ```sql
 -- 요약. tenant_meta = ops catalog (FORCE RLS · policy ALL true; grants=control-admin).

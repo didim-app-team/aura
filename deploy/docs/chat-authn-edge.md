@@ -1,46 +1,74 @@
 # Chat AuthN (엣지 분리)
 
 계약: [ARCHITECTURE.md](../../ARCHITECTURE.md) §1 AuthN/AuthZ · Chat: [`chat-ui.md`](chat-ui.md) · ACL: [`chat-identity-acl.md`](chat-identity-acl.md).  
-공유 검증: `crates/aura-principal`.
+공유 검증: `crates/aura-principal`.  
+로컬 자격: [`../sql/control_local_auth.sql`](../sql/control_local_auth.sql) · 서비스 [`../../services/auth/`](../../services/auth/).
 
-**이 문서 범위:** OIDC/SSO **로그인·토큰 교환·갱신·로그아웃**을 Gateway/control **바깥**에 두고, 서비스는 `Principal`만 소비하는 계약.  
-**Non-goals:** Gateway/control에 IdP SDK·OIDC discovery·PKCE 내장 · AuthZ(ACL) · NATS Account.
+**이 문서 범위:** 로그인·토큰 발급을 Gateway/control **바깥(엣지)** 에 두고, 서비스는 `Principal`만 소비하는 계약.  
+**Non-goals:** Gateway/control에 IdP SDK·OIDC discovery·PKCE 내장 · AuthZ(ACL) · NATS Account · Dex/Keycloak를 제품 기본 IdP로 동봉.
+
+---
+
+## 모드
+
+| 모드 | 용도 | 엣지 |
+|------|------|------|
+| **`local`** (repo 기본) | 랩·부트스트랩 · 고객 IdP 없음 | `aura-auth` · user/password → bcrypt 검증 → 내부 HMAC JWT |
+| **`oidc`** | 실고객 SSO | oauth2-proxy / `aura-auth` OIDC 클라이언트 → 동일 내부 JWT (고객 IdP) |
+| **`bypass`** | 랩만 | `AURA_AUTHN_BYPASS=1` + `X-Aura-Tenant-Id` / `X-Aura-Principal-Id` · Prod 기본 off |
+
+`local` SoR = PG `local_auth_credentials` (일방향 **bcrypt** 해시만 · 평문·앱 계층 암복호화 없음 · etcd/K8s Secret 경로 비사용).  
+`user_meta`는 agent overlay이며 로그인 자격과 **분리**.
 
 ---
 
 ## 계약
 
 1. **AuthN ≠ AuthZ.** AuthN=누구인지(엣지). AuthZ=agent/MCP 권한(`svc-control`만 · [`chat-identity-acl.md`](chat-identity-acl.md)).
-2. **IdP 플로우는 엣지만.** BFF · `oauth2-proxy` · 또는 얇은 `aura-auth`(replicas≥2). Gateway·`aura-control-admin` 소스에 `openid`/`oauth2` **클라이언트** 코드 금지.
+2. **로그인 플로우는 엣지만.** `aura-auth`(replicas≥2) · (oidc 시) BFF/`oauth2-proxy`. Gateway·`aura-control-admin`에 `openid`/`oauth2` **클라이언트** 코드 금지. **로컬 비밀번호 검증은 `aura-auth`만.**
 3. **서비스 입력 = 검증된 Principal.** 공유 `verify_principal(token) -> Principal { tenant_id, principal_id }` (`crates/aura-principal`). 서명·만료·issuer(또는 lab HMAC)만 검증.
-4. **IdP 교체 터치 범위 = AuthN 어댑터만.** SAML/패스키 등으로 바꿔도 GW/control/ACL 경로 불변.
+4. **IdP/모드 교체 터치 범위 = AuthN 어댑터만.** `local`↔`oidc`↔SAML 등으로 바꿔도 GW/control/ACL 경로 불변.
 5. **IdP groups claim = sync 입력.** 멤버십 SoR는 control 디렉터리([`chat-identity-acl.md`](chat-identity-acl.md)).
-6. **Lab bypass.** `AURA_AUTHN_BYPASS=1` + 헤더 `X-Aura-Tenant-Id` / `X-Aura-Principal-Id` 만(문서·체크에 명시). Prod 기본 off.
+6. **Lab bypass.** `AURA_AUTHN_BYPASS=1` + 헤더만(문서·체크에 명시). Prod 기본 off.
 
 ---
 
 ## 흐름
 
 ```text
-Browser → Edge AuthN (OIDC login/callback)
-       → session cookie 또는 short-lived 내부 JWT
+# local
+Browser → POST /auth/login {tenant_id,username,password}
+       → aura-auth: bcrypt verify → mint_hmac_token
+       → Authorization: Bearer <internal JWT>
        → /chat/ · /v1/ · /agent/
 Gateway / control-admin → verify_principal → Principal
-                       → (AuthZ는 control ACL)
+
+# oidc (고객)
+Browser → Edge OIDC login/callback → 동일 내부 JWT → …
 ```
 
-nginx bake (`admin-ui`): `/oauth2/` 또는 `/auth/` → 엣지 · `/chat/`·`/v1/`·`/agent/`는 기존과 동일 프록시(+쿠키/Authorization 전달).
+nginx bake (`admin-ui`): `/auth/` → `aura-auth` · `/chat/`·`/v1/`·`/agent/`는 기존 프록시(+Authorization 전달).
 
 ---
 
-## Principal wire
+## Wire
+
+### Principal
 
 | 필드 | 출처 |
 |------|------|
 | `tenant_id` | JWT claim `tenant_id` 또는 lab 헤더 |
-| `principal_id` | JWT `sub` 또는 lab 헤더 |
+| `principal_id` | JWT `principal_id`(≡`sub` 역할) 또는 lab 헤더 |
 
-Gateway는 기존처럼 invoke 소유 principal만 SSE/WS·`aura.control` 인가.
+### `aura-auth` HTTP
+
+| Method | Path | 설명 |
+|--------|------|------|
+| `GET` | `/healthz` | liveness |
+| `POST` | `/auth/login` | body `{ tenant_id, username, password }` → `{ token, tenant_id, principal_id, exp }` |
+| `PUT` | `/auth/users` | Admin upsert(자격) · `Authorization: Bearer $AURA_ADMIN_BEARER` · body `{ tenant_id, username, principal_id, password }` · 응답에 password 없음 |
+
+잘못된 비밀번호·없는 유저 → `401` (`invalid_credentials`). disabled → `403`.
 
 ---
 
@@ -49,4 +77,6 @@ Gateway는 기존처럼 invoke 소유 principal만 SSE/WS·`aura.control` 인가
 ```bash
 bash deploy/scripts/check-chat-authn-edge.sh
 cargo test -p aura-principal
+cargo test -p aura-auth
+bash deploy/scripts/smoke-local-auth.sh
 ```

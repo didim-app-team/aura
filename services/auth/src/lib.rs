@@ -1,0 +1,437 @@
+//! aura-auth — local AuthN edge (chat-authn-edge.md).
+//!
+//! bcrypt verify → [`aura_principal::mint_hmac_token`]. No OIDC client.
+
+use aura_principal::{mint_hmac_token, Principal, PrincipalError};
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use thiserror::Error;
+
+/// Default bcrypt cost for prod/lab. Tests may override via [`hash_password_with_cost`].
+pub const BCRYPT_COST: u32 = 12;
+/// Fast cost for unit tests only.
+pub const BCRYPT_COST_TEST: u32 = 4;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Credential {
+    pub tenant_id: String,
+    pub username: String,
+    pub principal_id: String,
+    pub password_hash: String,
+    pub status: CredentialStatus,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CredentialStatus {
+    Active,
+    Disabled,
+}
+
+impl CredentialStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Active => "active",
+            Self::Disabled => "disabled",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "active" => Some(Self::Active),
+            "disabled" => Some(Self::Disabled),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Error, PartialEq, Eq)]
+pub enum AuthError {
+    #[error("invalid_credentials")]
+    InvalidCredentials,
+    #[error("disabled")]
+    Disabled,
+    #[error("empty_field:{0}")]
+    EmptyField(&'static str),
+    #[error("hash_failed")]
+    HashFailed,
+    #[error("token_failed")]
+    TokenFailed,
+    #[error("store:{0}")]
+    Store(&'static str),
+}
+
+impl From<PrincipalError> for AuthError {
+    fn from(_: PrincipalError) -> Self {
+        Self::TokenFailed
+    }
+}
+
+pub fn hash_password(password: &str) -> Result<String, AuthError> {
+    hash_password_with_cost(password, BCRYPT_COST)
+}
+
+pub fn hash_password_with_cost(password: &str, cost: u32) -> Result<String, AuthError> {
+    if password.is_empty() {
+        return Err(AuthError::EmptyField("password"));
+    }
+    bcrypt::hash(password, cost).map_err(|_| AuthError::HashFailed)
+}
+
+pub fn verify_password(password: &str, hash: &str) -> Result<bool, AuthError> {
+    bcrypt::verify(password, hash).map_err(|_| AuthError::HashFailed)
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct LoginRequest {
+    pub tenant_id: String,
+    pub username: String,
+    pub password: String,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct LoginResponse {
+    pub token: String,
+    pub tenant_id: String,
+    pub principal_id: String,
+    pub exp: i64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct UpsertUserRequest {
+    pub tenant_id: String,
+    pub username: String,
+    pub principal_id: String,
+    pub password: String,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct UpsertUserResponse {
+    pub tenant_id: String,
+    pub username: String,
+    pub principal_id: String,
+    pub status: String,
+}
+
+pub trait CredentialStore: Send + Sync {
+    fn get(&self, tenant_id: &str, username: &str) -> Result<Option<Credential>, AuthError>;
+    fn upsert(&self, cred: Credential) -> Result<(), AuthError>;
+}
+
+#[derive(Default)]
+pub struct MemoryStore {
+    inner: Mutex<HashMap<(String, String), Credential>>,
+}
+
+impl MemoryStore {
+    pub fn new() -> Self {
+        Self::default()
+    }
+}
+
+impl CredentialStore for MemoryStore {
+    fn get(&self, tenant_id: &str, username: &str) -> Result<Option<Credential>, AuthError> {
+        let map = self.inner.lock().map_err(|_| AuthError::Store("lock"))?;
+        Ok(map
+            .get(&(tenant_id.to_string(), username.to_string()))
+            .cloned())
+    }
+
+    fn upsert(&self, cred: Credential) -> Result<(), AuthError> {
+        let mut map = self.inner.lock().map_err(|_| AuthError::Store("lock"))?;
+        map.insert(
+            (cred.tenant_id.clone(), cred.username.clone()),
+            cred,
+        );
+        Ok(())
+    }
+}
+
+fn now_unix() -> i64 {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+/// Login: bcrypt verify → HMAC mint. Default TTL 3600s.
+pub fn login(
+    store: &dyn CredentialStore,
+    hmac_secret: &str,
+    req: &LoginRequest,
+    ttl_secs: i64,
+) -> Result<LoginResponse, AuthError> {
+    let tenant_id = req.tenant_id.trim();
+    let username = req.username.trim();
+    if tenant_id.is_empty() {
+        return Err(AuthError::EmptyField("tenant_id"));
+    }
+    if username.is_empty() {
+        return Err(AuthError::EmptyField("username"));
+    }
+    if req.password.is_empty() {
+        return Err(AuthError::EmptyField("password"));
+    }
+    let cred = store
+        .get(tenant_id, username)?
+        .ok_or(AuthError::InvalidCredentials)?;
+    if cred.status == CredentialStatus::Disabled {
+        return Err(AuthError::Disabled);
+    }
+    if !verify_password(&req.password, &cred.password_hash)? {
+        return Err(AuthError::InvalidCredentials);
+    }
+    let exp = now_unix().saturating_add(ttl_secs.max(60));
+    let token = mint_hmac_token(hmac_secret, tenant_id, &cred.principal_id, Some(exp))?;
+    Ok(LoginResponse {
+        token,
+        tenant_id: tenant_id.to_string(),
+        principal_id: cred.principal_id,
+        exp,
+    })
+}
+
+/// Admin upsert: hash password · store. Never returns hash/password.
+pub fn upsert_user(
+    store: &dyn CredentialStore,
+    req: &UpsertUserRequest,
+    bcrypt_cost: u32,
+) -> Result<UpsertUserResponse, AuthError> {
+    let tenant_id = req.tenant_id.trim();
+    let username = req.username.trim();
+    let principal_id = req.principal_id.trim();
+    if tenant_id.is_empty() {
+        return Err(AuthError::EmptyField("tenant_id"));
+    }
+    if username.is_empty() {
+        return Err(AuthError::EmptyField("username"));
+    }
+    if principal_id.is_empty() {
+        return Err(AuthError::EmptyField("principal_id"));
+    }
+    let password_hash = hash_password_with_cost(&req.password, bcrypt_cost)?;
+    store.upsert(Credential {
+        tenant_id: tenant_id.to_string(),
+        username: username.to_string(),
+        principal_id: principal_id.to_string(),
+        password_hash,
+        status: CredentialStatus::Active,
+    })?;
+    Ok(UpsertUserResponse {
+        tenant_id: tenant_id.to_string(),
+        username: username.to_string(),
+        principal_id: principal_id.to_string(),
+        status: CredentialStatus::Active.as_str().to_string(),
+    })
+}
+
+/// Verify minted token round-trip helper for tests/smoke.
+pub fn principal_from_login(
+    hmac_secret: &str,
+    resp: &LoginResponse,
+) -> Result<Principal, PrincipalError> {
+    aura_principal::verify_principal(
+        &aura_principal::VerifyMode::Hmac {
+            secret: hmac_secret.to_string(),
+        },
+        Some(&format!("Bearer {}", resp.token)),
+        None,
+        None,
+    )
+}
+
+pub type SharedStore = Arc<dyn CredentialStore>;
+
+pub mod pg_store;
+
+/// Login against an already-fetched credential (PG path).
+pub fn login_with_credential(
+    hmac_secret: &str,
+    tenant_id: &str,
+    password: &str,
+    cred: &Credential,
+    ttl_secs: i64,
+) -> Result<LoginResponse, AuthError> {
+    if cred.status == CredentialStatus::Disabled {
+        return Err(AuthError::Disabled);
+    }
+    if !verify_password(password, &cred.password_hash)? {
+        return Err(AuthError::InvalidCredentials);
+    }
+    let exp = now_unix().saturating_add(ttl_secs.max(60));
+    let token = mint_hmac_token(hmac_secret, tenant_id, &cred.principal_id, Some(exp))?;
+    Ok(LoginResponse {
+        token,
+        tenant_id: tenant_id.to_string(),
+        principal_id: cred.principal_id.clone(),
+        exp,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use aura_principal::verify_principal;
+    use aura_principal::VerifyMode;
+
+    fn seed(store: &MemoryStore) {
+        let hash = hash_password_with_cost("s3cret", BCRYPT_COST_TEST).unwrap();
+        store
+            .upsert(Credential {
+                tenant_id: "11111111-1111-1111-1111-111111111111".into(),
+                username: "alice".into(),
+                principal_id: "user-alice".into(),
+                password_hash: hash,
+                status: CredentialStatus::Active,
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn bcrypt_roundtrip() {
+        let h = hash_password_with_cost("pw", BCRYPT_COST_TEST).unwrap();
+        assert!(verify_password("pw", &h).unwrap());
+        assert!(!verify_password("nope", &h).unwrap());
+    }
+
+    #[test]
+    fn login_ok_mints_verifiable_token() {
+        let store = MemoryStore::new();
+        seed(&store);
+        let resp = login(
+            &store,
+            "hmac-test",
+            &LoginRequest {
+                tenant_id: "11111111-1111-1111-1111-111111111111".into(),
+                username: "alice".into(),
+                password: "s3cret".into(),
+            },
+            3600,
+        )
+        .unwrap();
+        assert_eq!(resp.principal_id, "user-alice");
+        let p = verify_principal(
+            &VerifyMode::Hmac {
+                secret: "hmac-test".into(),
+            },
+            Some(&format!("Bearer {}", resp.token)),
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(p.tenant_id, "11111111-1111-1111-1111-111111111111");
+        assert_eq!(p.principal_id, "user-alice");
+    }
+
+    #[test]
+    fn login_bad_password() {
+        let store = MemoryStore::new();
+        seed(&store);
+        let err = login(
+            &store,
+            "hmac-test",
+            &LoginRequest {
+                tenant_id: "11111111-1111-1111-1111-111111111111".into(),
+                username: "alice".into(),
+                password: "wrong".into(),
+            },
+            3600,
+        )
+        .unwrap_err();
+        assert_eq!(err, AuthError::InvalidCredentials);
+    }
+
+    #[test]
+    fn login_unknown_user() {
+        let store = MemoryStore::new();
+        let err = login(
+            &store,
+            "hmac-test",
+            &LoginRequest {
+                tenant_id: "11111111-1111-1111-1111-111111111111".into(),
+                username: "ghost".into(),
+                password: "x".into(),
+            },
+            3600,
+        )
+        .unwrap_err();
+        assert_eq!(err, AuthError::InvalidCredentials);
+    }
+
+    #[test]
+    fn login_disabled() {
+        let store = MemoryStore::new();
+        let hash = hash_password_with_cost("s3cret", BCRYPT_COST_TEST).unwrap();
+        store
+            .upsert(Credential {
+                tenant_id: "t".into(),
+                username: "bob".into(),
+                principal_id: "user-bob".into(),
+                password_hash: hash,
+                status: CredentialStatus::Disabled,
+            })
+            .unwrap();
+        let err = login(
+            &store,
+            "hmac-test",
+            &LoginRequest {
+                tenant_id: "t".into(),
+                username: "bob".into(),
+                password: "s3cret".into(),
+            },
+            3600,
+        )
+        .unwrap_err();
+        assert_eq!(err, AuthError::Disabled);
+    }
+
+    #[test]
+    fn upsert_then_login() {
+        let store = MemoryStore::new();
+        upsert_user(
+            &store,
+            &UpsertUserRequest {
+                tenant_id: "tid".into(),
+                username: "carol".into(),
+                principal_id: "user-carol".into(),
+                password: "passw0rd".into(),
+            },
+            BCRYPT_COST_TEST,
+        )
+        .unwrap();
+        let resp = login(
+            &store,
+            "hmac-test",
+            &LoginRequest {
+                tenant_id: "tid".into(),
+                username: "carol".into(),
+                password: "passw0rd".into(),
+            },
+            60,
+        )
+        .unwrap();
+        assert_eq!(resp.principal_id, "user-carol");
+    }
+
+    #[test]
+    fn upsert_response_has_no_secret_fields() {
+        let store = MemoryStore::new();
+        let out = upsert_user(
+            &store,
+            &UpsertUserRequest {
+                tenant_id: "tid".into(),
+                username: "d".into(),
+                principal_id: "u".into(),
+                password: "secret".into(),
+            },
+            BCRYPT_COST_TEST,
+        )
+        .unwrap();
+        let json = serde_json::to_string(&out).unwrap();
+        assert!(!json.contains("secret"));
+        assert!(!json.contains("password"));
+        assert!(!json.contains("$2"));
+    }
+}
