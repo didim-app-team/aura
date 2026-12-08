@@ -16,6 +16,7 @@ Thumbs.db
 node_modules/
 dist/
 *.tsbuildinfo
+services/chat-ui/docs/
 
 # Generated from repo scaffolds/ SoT (Admin UI static download)
 services/admin-ui/public/scaffolds/

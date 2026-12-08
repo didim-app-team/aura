@@ -1,11 +1,11 @@
-import { ArrowLeft, MessageSquarePlus, Settings } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Composer } from '@/components/Composer';
 import { CreateAgentModal } from '@/components/CreateAgentModal';
+import { ErrorToast } from '@/components/ErrorToast';
 import { Gallery } from '@/components/Gallery';
 import { MessageThread, type ChatMessage } from '@/components/MessageThread';
 import { SettingsDrawer } from '@/components/SettingsDrawer';
-import { Button } from '@/components/ui/button';
+import { ChatShell } from '@/components/shell/ChatShell';
 import { createAgUiClient } from '@/lib/ag-ui-client';
 import {
   ensureDefaultFrontendTools,
@@ -18,7 +18,6 @@ import {
   listActiveAgents,
   type AgentSource,
 } from '@/lib/sources';
-import { cn } from '@/lib/utils';
 import { useChatSettings } from '@/stores/settings';
 
 type View = 'gallery' | 'chat';
@@ -32,11 +31,13 @@ export function App() {
   const [view, setView] = useState<View>('gallery');
   const [agents, setAgents] = useState<AgentSource[]>([]);
   const [agentsLoaded, setAgentsLoaded] = useState(false);
+  const [sidebarSearch, setSidebarSearch] = useState('');
   const [agentName, setAgentName] = useState('');
   const [agentVersion, setAgentVersion] = useState('');
   const [agentCfg, setAgentCfg] = useState<Record<string, unknown>>({});
   const [sessionId, setSessionId] = useState(() => `sess-${newId()}`);
   const [input, setInput] = useState('');
+  const [heroInput, setHeroInput] = useState('');
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -49,7 +50,6 @@ export function App() {
   const handledToolsRef = useRef(new Set<string>());
   const busyRef = useRef(false);
   const runIdRef = useRef<string | null>(null);
-
   const hasAgent = Boolean(agentName && agentVersion);
 
   useEffect(() => {
@@ -110,15 +110,21 @@ export function App() {
       sourceId: a.id,
     });
     setAgentCfg(full?.config || {});
-    const opts = full?.config?.reasoning;
-    if (Array.isArray(opts) && opts[0]) setReasoning(String(opts[0]));
-    else if (typeof opts === 'string') setReasoning(opts);
+    const rOpts = full?.config?.reasoning;
+    if (Array.isArray(rOpts) && rOpts[0]) setReasoning(String(rOpts[0]));
+    else if (typeof rOpts === 'string') setReasoning(rOpts);
     else setReasoning('');
   }
 
-  async function onSend() {
-    const text = input.trim();
-    if (!text || busy || !hasAgent) return;
+  async function onSendWithText(
+    textRaw: string,
+    override?: { agent: string; version: string; sessionId: string },
+  ) {
+    const text = textRaw.trim();
+    const agent = override?.agent ?? agentName;
+    const version = override?.version ?? agentVersion;
+    const sid = override?.sessionId ?? sessionId;
+    if (!text || busy || !agent || !version) return;
     setError(null);
     setInput('');
     const userMsg: ChatMessage = {
@@ -140,10 +146,10 @@ export function App() {
     try {
       for await (const y of client.run(
         {
-          agent: agentName,
-          version: agentVersion,
+          agent,
+          version,
           text,
-          sessionId,
+          sessionId: sid,
           forwardedProps: reasoning ? { reasoning } : undefined,
         },
         ac.signal,
@@ -180,6 +186,39 @@ export function App() {
       busyRef.current = false;
       setAbort(null);
     }
+  }
+
+  async function onSend() {
+    await onSendWithText(input);
+  }
+
+  async function onHeroSend() {
+    const text = heroInput.trim();
+    if (!text || agents.length === 0) return;
+    const target = agents[0];
+    const sid = `sess-${newId()}`;
+    setHeroInput('');
+    setAgentName(target.name);
+    setAgentVersion(target.version);
+    setSessionId(sid);
+    setMessages([]);
+    setError(null);
+    setActiveRunId(null);
+    runIdRef.current = null;
+    lastSeqRef.current = 0;
+    handledToolsRef.current = new Set();
+    setView('chat');
+    const full = await getSource({
+      tenantId,
+      adminBearer,
+      sourceId: target.id,
+    });
+    setAgentCfg(full?.config || {});
+    await onSendWithText(text, {
+      agent: target.name,
+      version: target.version,
+      sessionId: sid,
+    });
   }
 
   useEffect(() => {
@@ -265,124 +304,88 @@ export function App() {
     abort?.abort();
   }
 
-  if (view === 'gallery') {
-    return (
-      <>
-        <Gallery
-          agents={agents}
-          loaded={agentsLoaded}
-          onSelect={(a) => void selectAgent(a)}
-          onCreate={() => setCreateOpen(true)}
-          onOpenSettings={() => setSettingsOpen(true)}
-        />
-        <CreateAgentModal
-          open={createOpen}
-          tenantId={tenantId}
-          principalId={principalId}
-          adminBearer={adminBearer}
-          onClose={() => setCreateOpen(false)}
-          onPublished={(a) => {
-            void refreshAgents().then(() =>
-              selectAgent({
-                id: a.id,
-                name: a.name,
-                version: a.version,
-                status: 'active',
-                kind: 'agent',
-                ephemeral: false,
-              }),
-            );
-          }}
-        />
-        <SettingsDrawer
-          open={settingsOpen}
-          onClose={() => setSettingsOpen(false)}
-        />
-      </>
-    );
+  function goGallery() {
+    onNewChat();
+    setView('gallery');
   }
 
   return (
-    <div className="flex min-h-screen flex-col bg-[var(--aura-chat-bg)]">
-      <header className="flex flex-wrap items-center gap-3 border-b border-[var(--aura-chat-border)] bg-[var(--aura-chat-surface)] px-4 py-3 backdrop-blur">
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          onClick={() => {
-            onNewChat();
-            setView('gallery');
-          }}
-        >
-          <ArrowLeft className="size-3.5" />
-          Agents
-        </Button>
-        <div className="min-w-0 flex-1">
-          <h1 className="font-[family-name:var(--font-display)] text-xl font-semibold tracking-tight text-[var(--aura-chat-ink)]">
-            Aura Chat
-          </h1>
-          <p className="truncate text-xs text-[var(--aura-chat-muted)]">
-            {hasAgent ? `${agentName} @ ${agentVersion}` : 'No agent'}
-          </p>
-        </div>
-        <Button type="button" variant="outline" size="sm" onClick={onNewChat}>
-          <MessageSquarePlus className="size-3.5" />
-          New chat
-        </Button>
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          onClick={() => setSettingsOpen(true)}
-        >
-          <Settings className="size-3.5" />
-          Settings
-        </Button>
-      </header>
-
-      <main className="mx-auto flex w-full max-w-3xl flex-1 flex-col overflow-hidden">
-        <MessageThread
-          messages={messages}
-          busy={busy}
-          emptyHint={
-            !hasAgent
-              ? 'Select an agent from the gallery.'
-              : 'Start a conversation with the selected agent.'
-          }
-          onA2uiAction={onA2uiAction}
-          onHitlResume={onHitlResume}
-        />
-        {error && (
-          <p className={cn('px-4 text-sm text-red-600')} role="alert">
-            {error}
-          </p>
+    <>
+      <ChatShell
+        title={view === 'chat' ? agentName || 'Aura' : undefined}
+        onNewChat={view === 'chat' ? onNewChat : undefined}
+        onOpenSettings={() => setSettingsOpen(true)}
+        onLogoClick={goGallery}
+        sidebarSearch={sidebarSearch}
+        onSidebarSearchChange={setSidebarSearch}
+      >
+        {view === 'gallery' ? (
+          <Gallery
+            agents={agents}
+            loaded={agentsLoaded}
+            search={sidebarSearch}
+            onSelect={(a) => void selectAgent(a)}
+            onCreate={() => setCreateOpen(true)}
+            heroInput={heroInput}
+            onHeroInputChange={setHeroInput}
+            onHeroSend={onHeroSend}
+          />
+        ) : (
+          <div className="mx-auto flex h-full w-full max-w-3xl flex-col overflow-hidden rounded-xl bg-[var(--aura-chat-bg)]">
+            <MessageThread
+              messages={messages}
+              busy={busy}
+              emptyHint={
+                !hasAgent
+                  ? '갤러리에서 에이전트를 선택하세요.'
+                  : '메시지를 입력해 대화를 시작하세요.'
+              }
+              onA2uiAction={onA2uiAction}
+              onHitlResume={onHitlResume}
+            />
+            <Composer
+              value={input}
+              busy={busy}
+              disabled={!hasAgent}
+              onChange={setInput}
+              onSend={() => void onSend()}
+              onStop={onStop}
+              reasoningOptions={reasoningOptions}
+              reasoning={reasoning}
+              onReasoningChange={setReasoning}
+            />
+          </div>
         )}
-        <Composer
-          value={input}
-          busy={busy}
-          disabled={!hasAgent}
-          onChange={setInput}
-          onSend={() => void onSend()}
-          onStop={onStop}
-          reasoningOptions={reasoningOptions}
-          reasoning={reasoning}
-          onReasoningChange={setReasoning}
-        />
-      </main>
+      </ChatShell>
 
-      <SettingsDrawer
-        open={settingsOpen}
-        onClose={() => setSettingsOpen(false)}
-      />
+      {error ? (
+        <ErrorToast message={error} onClose={() => setError(null)} />
+      ) : null}
+
       <CreateAgentModal
         open={createOpen}
         tenantId={tenantId}
         principalId={principalId}
         adminBearer={adminBearer}
         onClose={() => setCreateOpen(false)}
-        onPublished={() => void refreshAgents()}
+        onPublished={(a) => {
+          void refreshAgents().then(() =>
+            selectAgent({
+              id: a.id,
+              name: a.name,
+              version: a.version,
+              status: 'active',
+              kind: 'agent',
+              ephemeral: false,
+            }),
+          );
+        }}
       />
-    </div>
+      <SettingsDrawer
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+      />
+    </>
   );
 }
 

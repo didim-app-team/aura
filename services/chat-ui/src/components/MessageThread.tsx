@@ -1,6 +1,8 @@
+import { Copy } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import commentsUrl from '@/assets/icons/agent/chat/comments.svg';
 import { A2uiSurfaceView } from '@/components/A2uiSurface';
 import type { AgUiContentPart } from '@/lib/ag-ui-client';
 import { cn } from '@/lib/utils';
@@ -43,18 +45,20 @@ function HitlForm({
     () => JSON.stringify(payload ?? {}, null, 2),
   );
   return (
-    <div className="mt-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-left text-xs text-amber-950">
-      <div className="mb-1 font-medium">Human-in-the-loop</div>
-      <div className="mb-2 text-[11px] text-amber-800/80">{interruptId}</div>
+    <div className="mt-2 rounded-lg border border-[var(--aura-chat-warning)] bg-[#FEF9C3]/60 p-3 text-left text-xs text-[var(--aura-chat-ink)]">
+      <div className="mb-1 font-medium">확인 요청</div>
+      <div className="mb-2 text-[11px] text-[var(--aura-chat-muted)]">
+        {interruptId}
+      </div>
       <textarea
-        className="mb-2 h-24 w-full rounded border border-amber-200 bg-white p-2 font-mono text-[11px]"
+        className="mb-2 h-24 w-full rounded border border-[var(--aura-chat-border)] bg-white p-2 font-mono text-[11px]"
         value={edit}
         onChange={(e) => setEdit(e.target.value)}
       />
       <div className="flex gap-2">
         <button
           type="button"
-          className="rounded-md border border-emerald-400 bg-emerald-50 px-3 py-1.5 text-emerald-900"
+          className="rounded-md border border-[var(--aura-chat-success)] bg-[#DCFCE7] px-3 py-1.5 text-[var(--aura-chat-ink)]"
           onClick={() => {
             let parsed: unknown = edit;
             try {
@@ -65,14 +69,14 @@ function HitlForm({
             onResume?.(interruptId, 'approve', parsed);
           }}
         >
-          Approve
+          승인
         </button>
         <button
           type="button"
-          className="rounded-md border border-red-300 bg-red-50 px-3 py-1.5 text-red-800"
+          className="rounded-md border border-[var(--aura-chat-danger)] bg-[#FEE2E2] px-3 py-1.5 text-[var(--aura-chat-danger)]"
           onClick={() => onResume?.(interruptId, 'reject', { rejected: true })}
         >
-          Reject
+          거절
         </button>
       </div>
     </div>
@@ -94,10 +98,12 @@ function ToolCard({
     <div
       className={cn(
         'mt-2 rounded-lg border px-3 py-2 text-left text-xs',
-        status === 'running' && 'border-amber-300 bg-amber-50 text-amber-950',
+        status === 'running' &&
+          'border-[var(--aura-chat-warning)] bg-[#FEF9C3]/60 text-[var(--aura-chat-ink)]',
         status === 'complete' &&
-          'border-emerald-300 bg-emerald-50 text-emerald-950',
-        status === 'error' && 'border-red-300 bg-red-50 text-red-900',
+          'border-[var(--aura-chat-success)] bg-[#DCFCE7]/60 text-[var(--aura-chat-ink)]',
+        status === 'error' &&
+          'border-[var(--aura-chat-danger)] bg-[#FEE2E2] text-[var(--aura-chat-danger)]',
       )}
     >
       <div className="font-medium">
@@ -117,10 +123,24 @@ function ToolCard({
   );
 }
 
+function CopyButton({ text }: { text: string }) {
+  if (!text) return null;
+  return (
+    <button
+      type="button"
+      className="mt-1 inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-[var(--aura-chat-tertiary)] hover:bg-[#F0F0F0] hover:text-[var(--aura-chat-muted)]"
+      onClick={() => void navigator.clipboard?.writeText(text)}
+    >
+      <Copy className="size-3" />
+      복사
+    </button>
+  );
+}
+
 export function MessageThread({
   messages,
   busy,
-  emptyHint = 'Start a conversation with the selected agent.',
+  emptyHint = '에이전트에게 메시지를 보내 어떻게 응답하는지 테스트 해보세요',
   onA2uiAction,
   onHitlResume,
 }: MessageThreadProps) {
@@ -132,43 +152,57 @@ export function MessageThread({
 
   if (!messages.length) {
     return (
-      <section className="flex min-h-[280px] flex-1 items-center justify-center px-4 text-sm text-[var(--aura-chat-muted)]">
-        {emptyHint}
+      <section className="flex min-h-[280px] flex-1 flex-col items-center justify-center gap-3 px-4 text-center text-sm text-[var(--aura-chat-muted)]">
+        <img src={commentsUrl} alt="" className="size-14 opacity-80" />
+        <p>{emptyHint}</p>
       </section>
     );
   }
 
   return (
-    <section className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-4 py-3">
+    <section className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-1 py-2">
       {messages.map((m) => {
         const text = textOf(m.content);
         const tools = m.content.filter((p) => p.type === 'tool-call');
         const a2uis = m.content.filter((p) => p.type === 'a2ui');
         const hitls = m.content.filter((p) => p.type === 'hitl');
+        const isUser = m.role === 'user';
         return (
           <article
             key={m.id}
             className={cn(
-              'msg-enter max-w-[85%] border-b border-[var(--aura-chat-border)] pb-3',
-              m.role === 'user' ? 'ml-auto text-right' : 'mr-auto text-left',
+              'msg-enter flex max-w-[85%] flex-col',
+              isUser ? 'ml-auto items-end' : 'mr-auto items-start',
             )}
           >
-            <div className="mb-1 text-[11px] uppercase tracking-wide text-[var(--aura-chat-muted)]">
-              {m.role}
+            {!isUser ? (
+              <div className="mb-1 text-[11px] text-[var(--aura-chat-muted)]">
+                Agent
+              </div>
+            ) : null}
+            <div
+              className={cn(
+                'rounded-2xl px-4 py-2.5 text-sm leading-relaxed',
+                isUser
+                  ? 'bg-[var(--aura-chat-accent)] text-white'
+                  : 'bg-white text-[var(--aura-chat-ink)] shadow-[var(--shadow-2)]',
+              )}
+            >
+              {isUser ? (
+                <div className="whitespace-pre-wrap">{text}</div>
+              ) : (
+                <div className="prose prose-sm max-w-none text-left prose-pre:bg-neutral-900 prose-pre:text-neutral-50">
+                  {text ? (
+                    <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                      {text}
+                    </ReactMarkdown>
+                  ) : busy ? (
+                    <span className="text-[var(--aura-chat-muted)]">…</span>
+                  ) : null}
+                </div>
+              )}
             </div>
-            {m.role === 'user' ? (
-              <div className="whitespace-pre-wrap text-sm text-[var(--aura-chat-ink)]">
-                {text}
-              </div>
-            ) : (
-              <div className="prose prose-sm max-w-none text-left text-[var(--aura-chat-ink)] prose-pre:bg-neutral-900 prose-pre:text-neutral-50">
-                {text ? (
-                  <ReactMarkdown remarkPlugins={[remarkGfm]}>{text}</ReactMarkdown>
-                ) : busy ? (
-                  <span className="text-[var(--aura-chat-muted)]">…</span>
-                ) : null}
-              </div>
-            )}
+            {!isUser && text ? <CopyButton text={text} /> : null}
             {tools.map((p) =>
               p.type === 'tool-call' ? (
                 <ToolCard
@@ -183,16 +217,22 @@ export function MessageThread({
             {a2uis.map((p, i) =>
               p.type === 'a2ui'
                 ? p.surfaces.map((s) => (
-                    <A2uiSurfaceView
+                    <div
                       key={`${m.id}-a2ui-${i}-${s.surfaceId}`}
-                      surface={s}
-                      onAction={onA2uiAction}
-                    />
+                      className="mt-2 w-full rounded-xl border border-[var(--aura-chat-border)] bg-white p-3 shadow-[var(--shadow-2)]"
+                    >
+                      <A2uiSurfaceView
+                        surface={s}
+                        onAction={onA2uiAction}
+                      />
+                    </div>
                   ))
                 : null,
             )}
             {hitls.map((p) =>
-              p.type === 'hitl' && p.status !== 'approved' && p.status !== 'rejected' ? (
+              p.type === 'hitl' &&
+              p.status !== 'approved' &&
+              p.status !== 'rejected' ? (
                 <HitlForm
                   key={p.interruptId}
                   interruptId={p.interruptId}

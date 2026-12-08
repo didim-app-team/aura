@@ -45,12 +45,17 @@ echo "== apply kustomize =="
 kubectl apply -k "$ROOT/deploy/k8s/control-admin"
 kubectl apply -k "$ROOT/deploy/k8s/admin-ui"
 
+# Lab: bake just built :local (kustomize pins ghcr sha-* which may be unpullable offline).
+echo "== pin local images =="
+kubectl -n aura set image deploy/aura-control-admin control-admin=aura/control-admin:local
+kubectl -n aura set image deploy/aura-admin-ui admin-ui=aura/admin-ui:local
+
 echo "== rollout =="
-kubectl -n aura rollout restart deploy/aura-control-admin deploy/aura-admin-ui
 kubectl -n aura rollout status deploy/aura-control-admin --timeout=180s
 kubectl -n aura rollout status deploy/aura-admin-ui --timeout=120s
 
 echo
 echo "apply-admin-ui: PASS"
 echo "  port-forward: kubectl -n aura port-forward svc/aura-admin-ui 18080:8080"
-echo "  open http://localhost:18080  Bearer=ops-dev-token"
+echo "  open http://localhost:18080/chat/  (Chat UI bake)"
+echo "  Bearer=ops-dev-token (ops /v1)"

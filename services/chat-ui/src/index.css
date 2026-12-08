@@ -1,32 +1,45 @@
 @import 'tailwindcss';
 
 :root {
-  --aura-chat-bg: #eef3fb;
-  --aura-chat-surface: rgba(255, 255, 255, 0.92);
-  --aura-chat-ink: #0f1b2d;
-  --aura-chat-muted: #5b6b7c;
-  --aura-chat-border: #d5dee8;
-  --aura-chat-accent: #1d4ed8;
-  --background: 214 40% 96%;
-  --foreground: 222.2 47.4% 11.2%;
+  --aura-chat-bg: #f2f3f7;
+  --aura-chat-surface: #ffffff;
+  --aura-chat-ink: #292d30;
+  --aura-chat-muted: #6a6f77;
+  --aura-chat-tertiary: #a4a9ac;
+  --aura-chat-border: #e2e2e2;
+  --aura-chat-border-strong: #c2c6c7;
+  --aura-chat-accent: #4f6ff6;
+  --aura-chat-accent-hover: #3a56d8;
+  --aura-chat-accent-press: #273ebb;
+  --aura-chat-sidebar: #292d30;
+  --aura-chat-success: #16a34a;
+  --aura-chat-warning: #ca8a04;
+  --aura-chat-danger: #dc2626;
+  --aura-chat-header-h: 65px;
+  --shadow-0: none;
+  --shadow-2: 0px 1px 2px 0px rgba(0, 0, 0, 0.16), 0px 0px 1px 0px rgba(0, 0, 0, 0.12);
+  --shadow-4: 0px 2px 4px 0px rgba(0, 0, 0, 0.16), 0px 0px 2px 0px rgba(0, 0, 0, 0.12);
+  --shadow-8: 0px 4px 8px 0px rgba(0, 0, 0, 0.16), 0px 0px 4px 0px rgba(0, 0, 0, 0.12);
+  --shadow-16: 0px 8px 16px 0px rgba(0, 0, 0, 0.16), 0px 0px 8px 0px rgba(0, 0, 0, 0.12);
+  --background: 220 14% 96%;
+  --foreground: 200 6% 18%;
   --card: 0 0% 100%;
-  --card-foreground: 222.2 47.4% 11.2%;
-  --primary: 221 83% 40%;
-  --primary-foreground: 210 40% 98%;
-  --muted: 214 32% 91%;
-  --muted-foreground: 215.4 16.3% 46.9%;
-  --border: 214 20% 88%;
-  --input: 214 20% 88%;
-  --ring: 221 83% 40%;
-  --destructive: 0 84.2% 60.2%;
-  --destructive-foreground: 210 40% 98%;
+  --card-foreground: 200 6% 18%;
+  --primary: 227 90% 64%;
+  --primary-foreground: 0 0% 100%;
+  --muted: 220 14% 96%;
+  --muted-foreground: 215 6% 44%;
+  --border: 0 0% 89%;
+  --input: 0 0% 89%;
+  --ring: 227 90% 64%;
+  --destructive: 0 72% 51%;
+  --destructive-foreground: 0 0% 100%;
   --radius: 0.5rem;
-  --font-sans: 'Source Sans 3', 'Segoe UI', sans-serif;
-  --font-display: 'Space Grotesk', 'Segoe UI', sans-serif;
+  --font-sans: 'Pretendard', 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif;
 }
 
 * {
-  border-color: hsl(var(--border));
+  border-color: var(--aura-chat-border);
   box-sizing: border-box;
 }
 
@@ -36,10 +49,30 @@ body {
   background: var(--aura-chat-bg);
   color: var(--aura-chat-ink);
   font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
 }
 
 #root {
   min-height: 100vh;
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: #ffffff;
+  border-radius: 5px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #d1d5db;
+  border-radius: 5px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #a8adb5;
 }
 
 @keyframes msg-enter {
@@ -58,8 +91,8 @@ body {
 }
 
 .composer-press:focus-within {
-  transform: scale(1.005);
-  transition: transform 120ms ease-out;
+  box-shadow: var(--shadow-4);
+  transition: box-shadow 120ms ease-out;
 }
 
 .prose pre {

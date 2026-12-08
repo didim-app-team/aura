@@ -3,14 +3,18 @@ import * as React from 'react';
 import { cn } from '@/lib/utils';
 
 const buttonVariants = cva(
-  'inline-flex items-center justify-center gap-2 rounded-md text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50',
+  'inline-flex items-center justify-center gap-2 rounded-[var(--radius)] text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--aura-chat-accent)] focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50',
   {
     variants: {
       variant: {
-        default: 'bg-neutral-900 text-white hover:bg-neutral-800',
-        outline: 'border border-neutral-300 bg-white hover:bg-neutral-50',
-        destructive: 'bg-red-600 text-white hover:bg-red-700',
-        ghost: 'hover:bg-neutral-100',
+        default:
+          'bg-[var(--aura-chat-accent)] text-white hover:bg-[var(--aura-chat-accent-hover)] active:bg-[var(--aura-chat-accent-press)]',
+        outline:
+          'border border-[var(--aura-chat-border-strong)] bg-white text-[var(--aura-chat-ink)] hover:bg-[#F0F0F0]',
+        destructive:
+          'bg-[var(--aura-chat-danger)] text-white hover:bg-[#b91c1c]',
+        ghost:
+          'text-[var(--aura-chat-ink)] hover:bg-[#F0F0F0]',
       },
       size: {
         default: 'h-9 px-4 py-2',

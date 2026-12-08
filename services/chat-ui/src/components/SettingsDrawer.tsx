@@ -41,15 +41,15 @@ export function SettingsDrawer({ open, onClose }: SettingsDrawerProps) {
   return (
     <Drawer
       open={open}
-      title="Settings"
+      title="설정"
       onClose={onClose}
       footer={
         <div className="flex justify-end gap-2">
           <Button type="button" variant="outline" onClick={onClose}>
-            Cancel
+            취소
           </Button>
           <Button type="submit" form="chat-settings-form">
-            Save
+            저장
           </Button>
         </div>
       }
@@ -59,26 +59,25 @@ export function SettingsDrawer({ open, onClose }: SettingsDrawerProps) {
         className="grid gap-4"
         onSubmit={form.handleSubmit(onSubmit)}
       >
-        <p className="text-sm text-neutral-500">
-          Lab credentials stay off the main chat surface. Values persist in
-          localStorage.
+        <p className="text-sm text-[var(--aura-chat-muted)]">
+          랩 자격 증명은 채팅 화면 밖에 둡니다. 값은 localStorage에 저장됩니다.
         </p>
         <div className="grid gap-2">
           <Label htmlFor="tenantId">Tenant ID</Label>
           <Input id="tenantId" {...form.register('tenantId')} />
           {form.formState.errors.tenantId && (
-            <p className="text-xs text-red-600">Required</p>
+            <p className="text-xs text-[var(--aura-chat-danger)]">필수</p>
           )}
         </div>
         <div className="grid gap-2">
           <Label htmlFor="principalId">Principal ID</Label>
           <Input id="principalId" {...form.register('principalId')} />
           {form.formState.errors.principalId && (
-            <p className="text-xs text-red-600">Required</p>
+            <p className="text-xs text-[var(--aura-chat-danger)]">필수</p>
           )}
         </div>
         <div className="grid gap-2">
-          <Label htmlFor="adminBearer">Admin bearer (catalog)</Label>
+          <Label htmlFor="adminBearer">Admin bearer (카탈로그)</Label>
           <Input
             id="adminBearer"
             type="password"
@@ -86,7 +85,7 @@ export function SettingsDrawer({ open, onClose }: SettingsDrawerProps) {
             {...form.register('adminBearer')}
           />
           {form.formState.errors.adminBearer && (
-            <p className="text-xs text-red-600">Required</p>
+            <p className="text-xs text-[var(--aura-chat-danger)]">필수</p>
           )}
         </div>
       </form>

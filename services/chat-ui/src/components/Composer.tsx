@@ -1,12 +1,13 @@
-import { Send, Square } from 'lucide-react';
+import { Paperclip, Send, Square } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { Textarea } from '@/components/ui/textarea';
 import { shouldSendOnEnter } from '@/lib/composer-keys';
+import { cn } from '@/lib/utils';
 
 export type ComposerProps = {
   value: string;
   busy: boolean;
   disabled?: boolean;
+  compact?: boolean;
   onChange: (value: string) => void;
   onSend: () => void;
   onStop: () => void;
@@ -20,6 +21,7 @@ export function Composer({
   value,
   busy,
   disabled = false,
+  compact = false,
   onChange,
   onSend,
   onStop,
@@ -29,54 +31,87 @@ export function Composer({
 }: ComposerProps) {
   const canSend = !disabled && !busy && Boolean(value.trim());
   const showReasoning = Boolean(reasoningOptions?.length);
+
   return (
-    <section className="composer-press border-t border-[var(--aura-chat-border)] bg-[var(--aura-chat-surface)] px-4 py-3 backdrop-blur">
-      <Textarea
-        value={value}
-        placeholder={
+    <section
+      className={cn(
+        'composer-press rounded-xl border border-[var(--aura-chat-border-strong)] bg-white shadow-[var(--shadow-2)]',
+        compact ? 'px-3 py-2' : 'px-3 py-2.5',
+      )}
+    >
+      <div className="flex items-end gap-2">
+        <button
+          type="button"
           disabled
-            ? 'Select an active agent to chat…'
-            : 'Message… (Enter to send, Shift+Enter for newline)'
-        }
-        className="min-h-[88px] resize-y"
-        disabled={disabled}
-        onChange={(e) => onChange(e.target.value)}
-        onKeyDown={(e) => {
-          if (!shouldSendOnEnter(e)) return;
-          e.preventDefault();
-          if (canSend) onSend();
-        }}
-      />
-      <div className="mt-2 flex flex-wrap items-center justify-end gap-2">
-        {showReasoning ? (
-          <label className="mr-auto flex items-center gap-2 text-xs text-[var(--aura-chat-muted)]">
-            Reasoning
+          className="mb-1 rounded p-1.5 text-[var(--aura-chat-tertiary)]"
+          aria-label="첨부 (지원하지 않음)"
+          title="첨부 기능은 지원하지 않습니다"
+        >
+          <Paperclip className="size-4" />
+        </button>
+        <textarea
+          value={value}
+          placeholder={
+            disabled
+              ? '에이전트를 선택한 뒤 메시지를 입력하세요'
+              : '메시지를 입력하세요...'
+          }
+          rows={compact ? 1 : 2}
+          disabled={disabled}
+          className={cn(
+            'min-h-[40px] flex-1 resize-none border-0 bg-transparent py-2 text-sm text-[var(--aura-chat-ink)] outline-none placeholder:text-[var(--aura-chat-tertiary)]',
+            compact ? 'max-h-24' : 'max-h-40',
+          )}
+          onChange={(e) => onChange(e.target.value)}
+          onKeyDown={(e) => {
+            if (!shouldSendOnEnter(e)) return;
+            e.preventDefault();
+            if (canSend) onSend();
+          }}
+        />
+        <div className="mb-0.5 flex shrink-0 items-center gap-1.5">
+          {showReasoning ? (
             <select
-              className="h-8 rounded-md border border-[var(--aura-chat-border)] bg-white px-2 text-sm text-[var(--aura-chat-ink)]"
+              className="h-8 max-w-[7rem] rounded-md border border-[var(--aura-chat-border)] bg-white px-2 text-xs text-[var(--aura-chat-ink)]"
               value={reasoning || reasoningOptions![0]}
               onChange={(e) => onReasoningChange?.(e.target.value)}
+              aria-label="추론"
             >
               {reasoningOptions!.map((o) => (
                 <option key={o} value={o}>
-                  {o}
+                  {o === reasoningOptions![0] ? '자동' : o}
                 </option>
               ))}
             </select>
-          </label>
-        ) : null}
-        <Button
-          type="button"
-          variant="outline"
-          disabled={!busy}
-          onClick={onStop}
-        >
-          <Square className="size-3.5 fill-current" />
-          Stop
-        </Button>
-        <Button type="button" disabled={!canSend} onClick={onSend}>
-          <Send className="size-3.5" />
-          Send
-        </Button>
+          ) : (
+            <span className="hidden text-xs text-[var(--aura-chat-tertiary)] sm:inline">
+              자동
+            </span>
+          )}
+          {busy ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={onStop}
+              aria-label="중지"
+            >
+              <Square className="size-3.5 fill-current" />
+              중지
+            </Button>
+          ) : (
+            <Button
+              type="button"
+              size="sm"
+              disabled={!canSend}
+              onClick={onSend}
+              aria-label="전송"
+            >
+              <Send className="size-3.5" />
+              전송
+            </Button>
+          )}
+        </div>
       </div>
     </section>
   );
