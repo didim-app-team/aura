@@ -16,21 +16,32 @@ function sha256Prefixed(buf) {
   return 'sha256:' + crypto.createHash('sha256').update(buf).digest('hex');
 }
 
-function assertBundleUri(uri, tenantId) {
+function assertAuraContentUri(uri, tenantId, kind) {
+  const errCode =
+    kind === 'refs' ? 'content_ref_uri_tenant_mismatch' : 'bundle_uri_tenant_mismatch';
   if (typeof uri !== 'string' || !uri.startsWith('s3://aura-content/')) {
-    throw fail('bundle_uri_tenant_mismatch', 422);
+    throw fail(errCode, 422);
   }
   if (uri.includes('?') || uri.includes('..')) {
-    throw fail('bundle_uri_tenant_mismatch', 422);
+    throw fail(errCode, 422);
   }
   if (typeof tenantId !== 'string' || !tenantId) {
-    throw fail('bundle_uri_tenant_mismatch', 422);
+    throw fail(errCode, 422);
   }
   const key = uri.slice('s3://aura-content/'.length);
-  if (!('/' + key).includes(`/tenants/${tenantId}/bundles/`)) {
-    throw fail('bundle_uri_tenant_mismatch', 422);
+  const needle = `/tenants/${tenantId}/${kind}/`;
+  if (!('/' + key).includes(needle)) {
+    throw fail(errCode, 422);
   }
   return key;
+}
+
+function assertBundleUri(uri, tenantId) {
+  return assertAuraContentUri(uri, tenantId, 'bundles');
+}
+
+function assertRefsUri(uri, tenantId) {
+  return assertAuraContentUri(uri, tenantId, 'refs');
 }
 
 function hmac(key, data) {
@@ -138,31 +149,55 @@ function authorizeGet(url, cred) {
   return signRequest('GET', url, cred, EMPTY_PAYLOAD_HASH, null);
 }
 
-function authorizePut(url, cred) {
+function authorizePut(url, cred, contentType) {
   // Body is uploaded by the client after presign; UNSIGNED-PAYLOAD is required.
   return signRequest('PUT', url, cred, 'UNSIGNED-PAYLOAD', {
-    'content-type': 'application/octet-stream',
+    'content-type': contentType || 'application/octet-stream',
   });
 }
 
-/**
- * Presign a path-style PUT against aura-content (Admin Bundles upload).
- * @param {{ bundle_uri: string, tenant_id?: string, tenantId?: string, endpoint?: string, region?: string, accessKeyId?: string, secretAccessKey?: string, env?: object }} opts
- */
-function presignPut(opts) {
+function presignAuraPut(opts, uriField, assertFn) {
   const o = opts || {};
   const tenantId = o.tenant_id || o.tenantId;
-  const key = assertBundleUri(o.bundle_uri, tenantId);
+  const uri = o[uriField];
+  const key = assertFn(uri, tenantId);
   const cred = creds(o);
   if (!cred.endpoint || !cred.region || !cred.accessKeyId || !cred.secretAccessKey) {
     throw fail('object_store_unconfigured', 500);
   }
   const base = String(cred.endpoint).replace(/\/$/, '');
   const url = new URL(`${base}/aura-content/${encodeKey(key)}`);
+  const contentType = o.content_type || o.contentType || 'application/octet-stream';
   return {
     upload_url: url.toString(),
-    bundle_uri: o.bundle_uri,
-    headers: authorizePut(url, cred),
+    [uriField]: uri,
+    headers: authorizePut(url, cred, contentType),
+  };
+}
+
+/**
+ * Presign a path-style PUT against aura-content (Admin Bundles upload).
+ * @param {{ bundle_uri: string, tenant_id?: string, tenantId?: string, content_type?: string, endpoint?: string, region?: string, accessKeyId?: string, secretAccessKey?: string, env?: object }} opts
+ */
+function presignPut(opts) {
+  const signed = presignAuraPut(opts, 'bundle_uri', assertBundleUri);
+  return {
+    upload_url: signed.upload_url,
+    bundle_uri: (opts || {}).bundle_uri,
+    headers: signed.headers,
+  };
+}
+
+/**
+ * Presign PUT for chat/memory content_ref under tenants/.../refs/.
+ * @param {{ content_uri: string, tenant_id?: string, tenantId?: string, content_type?: string, endpoint?: string, region?: string, accessKeyId?: string, secretAccessKey?: string, env?: object }} opts
+ */
+function presignPutRef(opts) {
+  const signed = presignAuraPut(opts, 'content_uri', assertRefsUri);
+  return {
+    upload_url: signed.upload_url,
+    content_uri: (opts || {}).content_uri,
+    headers: signed.headers,
   };
 }
 
@@ -218,7 +253,9 @@ module.exports = {
   BUNDLE_CACHE_MAX_BYTES,
   sha256Prefixed,
   assertBundleUri,
+  assertRefsUri,
   getObject,
   authorizePut,
   presignPut,
+  presignPutRef,
 };

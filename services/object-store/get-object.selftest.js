@@ -2,7 +2,13 @@
 
 const assert = require('assert');
 const crypto = require('crypto');
-const { getObject, sha256Prefixed, presignPut } = require('./get-object');
+const {
+  getObject,
+  sha256Prefixed,
+  presignPut,
+  presignPutRef,
+  assertRefsUri,
+} = require('./get-object');
 
 const TENANT = '11111111-1111-4111-8111-111111111111';
 const URI = `s3://aura-content/tenants/${TENANT}/bundles/mcp/demo/1/mod.js`;
@@ -105,6 +111,19 @@ async function main() {
   assert.ok(signed.headers.Authorization);
   assert.equal(signed.headers['x-amz-content-sha256'], 'UNSIGNED-PAYLOAD');
   assert.equal(signed.headers['content-type'], 'application/octet-stream');
+
+  const refUri = `s3://aura-content/tenants/${TENANT}/refs/2026/12/cid-1`;
+  assert.equal(assertRefsUri(refUri, TENANT), `tenants/${TENANT}/refs/2026/12/cid-1`);
+  assert.throws(() => assertRefsUri(URI, TENANT), /content_ref_uri_tenant_mismatch/);
+  const refSigned = presignPutRef(
+    envOpts({
+      content_uri: refUri,
+      tenant_id: TENANT,
+      content_type: 'text/plain',
+    })
+  );
+  assert.ok(refSigned.upload_url.includes('/refs/'));
+  assert.equal(refSigned.headers['content-type'], 'text/plain');
 
   console.log('get-object.selftest: PASS');
 }

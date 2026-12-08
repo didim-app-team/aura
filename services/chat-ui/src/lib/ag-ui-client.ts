@@ -23,6 +23,8 @@ export type AgUiInvokeRequest = {
   stream?: boolean;
   /** Resume after last seen seq (B+ buffer replay). */
   afterSeq?: number;
+  /** Object-store content_ref metas — no inline bytes. */
+  attachments?: Array<Record<string, unknown>>;
   messages?: unknown[];
   tools?: unknown[];
   context?: unknown[];
@@ -249,7 +251,12 @@ export function createAgUiClient(opts: AgUiClientOptions) {
         body: JSON.stringify({
           agent: req.agent,
           version: req.version,
-          input: { text: req.text },
+          input: {
+            text: req.text,
+            ...(req.attachments && req.attachments.length
+              ? { attachments: req.attachments }
+              : {}),
+          },
           session_id: req.sessionId,
           stream: req.stream !== false,
           ...(req.messages ? { messages: req.messages } : {}),

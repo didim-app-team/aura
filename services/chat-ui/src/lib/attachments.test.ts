@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { MAX_ATTACHMENTS, validateAttachmentFiles } from './attachments';
+import {
+  MAX_ATTACHMENTS,
+  toInvokeAttachments,
+  uploadAttachment,
+  validateAttachmentFiles,
+} from './attachments';
 
-function fakeFile(
-  name: string,
-  type: string,
-  size: number,
-): File {
+function fakeFile(name: string, type: string, size: number): File {
   const blob = new Blob([new Uint8Array(Math.min(size, 16))], { type });
   const f = new File([blob], name, { type });
   Object.defineProperty(f, 'size', { value: size });
@@ -36,5 +37,48 @@ describe('attachments', () => {
     ]);
     expect(r.ok).toBe(false);
     if (!r.ok) expect(r.error).toBe('mime_denied');
+  });
+
+  it('uploads via presign + PUT', async () => {
+    const calls: string[] = [];
+    const file = fakeFile('note.txt', 'text/plain', 4);
+    const r = await uploadAttachment({
+      tenantId: 't1',
+      principalId: 'u1',
+      file,
+      fetchImpl: async (input, init) => {
+        const url = String(input);
+        calls.push(`${init?.method ?? 'GET'} ${url}`);
+        if (url.includes('/attachments/presign')) {
+          return new Response(
+            JSON.stringify({
+              upload_url: 'https://s3.example/put',
+              headers: { Authorization: 'sig' },
+              content_uri: 's3://aura-content/tenants/t1/refs/2026/12/cid',
+              content_ref: {
+                name: 'note.txt',
+                scheme: 's3',
+                bucket: 'aura-content',
+                key: 'tenants/t1/refs/2026/12/cid',
+                size_bytes: 4,
+                content_type: 'text/plain',
+              },
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response(null, { status: 200 });
+      },
+    });
+    expect(r.ok).toBe(true);
+    if (r.ok) {
+      expect(r.ref.contentRef).toContain('s3://aura-content/');
+      expect(r.ref.meta?.key).toContain('/refs/');
+    }
+    expect(calls[0]).toContain('POST');
+    expect(calls[1]).toContain('PUT');
+    expect(
+      toInvokeAttachments(r.ok ? [r.ref] : []).map((a) => a.name),
+    ).toEqual(['note.txt']);
   });
 });

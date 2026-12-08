@@ -18,6 +18,8 @@ export type ComposerProps = {
   /** When set, paperclip is enabled and files are passed here */
   onAttachFiles?: (files: File[]) => void;
   attachEnabled?: boolean;
+  /** Allow send with attachments even if text empty */
+  hasAttachments?: boolean;
 };
 
 export function Composer({
@@ -33,8 +35,10 @@ export function Composer({
   onReasoningChange,
   onAttachFiles,
   attachEnabled = false,
+  hasAttachments = false,
 }: ComposerProps) {
-  const canSend = !disabled && !busy && Boolean(value.trim());
+  const canSend =
+    !disabled && !busy && (Boolean(value.trim()) || hasAttachments);
   const showReasoning = Boolean(reasoningOptions?.length);
 
   return (

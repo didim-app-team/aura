@@ -1020,6 +1020,53 @@ async function main() {
   assert.strictEqual(favDel.status, 200);
   assert.strictEqual(favDel.body.favorite, false);
 
+  const { dispatch: dispatchAttach } = createAdminHandlers({
+    client: store,
+    authenticate: () => ({ ok: true, actor: 'ops' }),
+    objectStore: {
+      async getObject() {
+        return null;
+      },
+      async presignPut({ bundle_uri }) {
+        return {
+          upload_url: `https://example.invalid/upload`,
+          bundle_uri,
+          headers: { 'content-type': 'application/octet-stream' },
+        };
+      },
+      presignPutRef({ content_uri, content_type }) {
+        return {
+          upload_url: 'https://example.invalid/ref-put',
+          content_uri,
+          headers: {
+            Authorization: 'sig',
+            'content-type': content_type || 'application/octet-stream',
+          },
+        };
+      },
+    },
+  });
+  const attachPre = await dispatchAttach({
+    ...auth,
+    method: 'POST',
+    path: '/v1/attachments/presign',
+    body: {
+      name: 'note.txt',
+      content_type: 'text/plain',
+      size_bytes: 12,
+    },
+  });
+  assert.strictEqual(attachPre.status, 200);
+  assert.ok(attachPre.body.content_ref.key.includes('/refs/'));
+  assert.strictEqual(attachPre.body.upload_url, 'https://example.invalid/ref-put');
+  const attachBad = await dispatchAttach({
+    ...auth,
+    method: 'POST',
+    path: '/v1/attachments/presign',
+    body: { name: 'x.bin', content_type: 'application/octet-stream', size_bytes: 1 },
+  });
+  assert.strictEqual(attachBad.status, 400);
+
   console.log('admin-http.selftest: PASS');
 }
 

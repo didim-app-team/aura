@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Composer } from '@/components/Composer';
 import { CreateAgentModal } from '@/components/CreateAgentModal';
+import { DragOverlay } from '@/components/DragOverlay';
 import { ErrorToast } from '@/components/ErrorToast';
 import { Gallery } from '@/components/Gallery';
 import { MessageThread, type ChatMessage } from '@/components/MessageThread';
@@ -14,7 +15,11 @@ import {
 } from '@/lib/frontend-tools';
 import { newId } from '@/lib/id';
 import { formatChatError, isChatLabMode } from '@/lib/settings';
-import { validateAttachmentFiles } from '@/lib/attachments';
+import {
+  toInvokeAttachments,
+  uploadAttachmentFiles,
+  type AttachmentRef,
+} from '@/lib/attachments';
 import {
   hideChatHistory,
   hydrateChatHistory,
@@ -59,6 +64,7 @@ export function App() {
   const [favorites, setFavorites] = useState<Set<string>>(() => new Set());
   const [history, setHistory] = useState<ChatHistoryItem[]>([]);
   const [attachNote, setAttachNote] = useState<string | null>(null);
+  const [attachments, setAttachments] = useState<AttachmentRef[]>([]);
   const lastSeqRef = useRef(0);
   const handledToolsRef = useRef(new Set<string>());
   const busyRef = useRef(false);
@@ -145,6 +151,25 @@ export function App() {
     else setReasoning('');
   }
 
+  async function onAttachFiles(files: File[]) {
+    setAttachNote('첨부 업로드 중…');
+    const r = await uploadAttachmentFiles({
+      tenantId,
+      principalId,
+      adminBearer,
+      existingCount: attachments.length,
+      files,
+    });
+    if (!r.ok) {
+      setAttachNote(`첨부 거부: ${r.error}`);
+      return;
+    }
+    setAttachments((prev) => [...prev, ...r.refs]);
+    setAttachNote(
+      `첨부 ${r.refs.length}건 준비 (${r.refs.map((x) => x.name).join(', ')})`,
+    );
+  }
+
   async function onSendWithText(
     textRaw: string,
     override?: { agent: string; version: string; sessionId: string },
@@ -153,13 +178,22 @@ export function App() {
     const agent = override?.agent ?? agentName;
     const version = override?.version ?? agentVersion;
     const sid = override?.sessionId ?? sessionId;
-    if (!text || busy || !agent || !version) return;
+    const invokeAttachments = toInvokeAttachments(attachments);
+    if ((!text && invokeAttachments.length === 0) || busy || !agent || !version)
+      return;
     setError(null);
     setInput('');
+    setAttachments([]);
+    setAttachNote(null);
+    const displayText =
+      text ||
+      (invokeAttachments.length
+        ? `(첨부 ${invokeAttachments.length}건)`
+        : '');
     const userMsg: ChatMessage = {
       id: newId(),
       role: 'user',
-      content: [{ type: 'text', text }],
+      content: [{ type: 'text', text: displayText }],
     };
     const asstId = newId();
     setMessages((m) => [
@@ -177,8 +211,9 @@ export function App() {
         {
           agent,
           version,
-          text,
+          text: text || displayText,
           sessionId: sid,
+          attachments: invokeAttachments,
           forwardedProps: reasoning ? { reasoning } : undefined,
         },
         ac.signal,
@@ -439,11 +474,27 @@ export function App() {
             onHeroSend={onHeroSend}
           />
         ) : (
-          <div className="mx-auto flex h-full w-full max-w-3xl flex-col overflow-hidden rounded-xl bg-[var(--aura-chat-bg)]">
+          <DragOverlay
+            enabled={hasAgent && !busy}
+            onDropFiles={(files) => void onAttachFiles(files)}
+            className="mx-auto flex h-full w-full max-w-3xl flex-col overflow-hidden rounded-xl bg-[var(--aura-chat-bg)]"
+          >
             {attachNote ? (
               <p className="px-2 pt-2 text-xs text-[var(--aura-chat-muted)]">
                 {attachNote}
               </p>
+            ) : null}
+            {attachments.length > 0 ? (
+              <ul className="flex flex-wrap gap-1 px-2 pt-1 text-xs text-[var(--aura-chat-ink)]">
+                {attachments.map((a) => (
+                  <li
+                    key={a.contentRef}
+                    className="rounded border border-[var(--aura-chat-border)] bg-white px-2 py-0.5"
+                  >
+                    {a.name}
+                  </li>
+                ))}
+              </ul>
             ) : null}
             <MessageThread
               messages={messages}
@@ -461,16 +512,8 @@ export function App() {
               busy={busy}
               disabled={!hasAgent}
               attachEnabled
-              onAttachFiles={(files) => {
-                const r = validateAttachmentFiles(0, files);
-                if (!r.ok) {
-                  setAttachNote(`첨부 거부: ${r.error}`);
-                  return;
-                }
-                setAttachNote(
-                  `첨부 ${r.refs.length}건 준비 (${r.refs.map((x) => x.name).join(', ')}) · content_ref pending`,
-                );
-              }}
+              hasAttachments={attachments.length > 0}
+              onAttachFiles={(files) => void onAttachFiles(files)}
               onChange={setInput}
               onSend={() => void onSend()}
               onStop={onStop}
@@ -478,7 +521,7 @@ export function App() {
               reasoning={reasoning}
               onReasoningChange={setReasoning}
             />
-          </div>
+          </DragOverlay>
         )}
       </ChatShell>
 

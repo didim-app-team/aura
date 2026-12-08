@@ -73,6 +73,7 @@ ACL 평가: [`src/acl.rs`](src/acl.rs) · DDL [`deploy/sql/control_acl.sql`](../
 | secrets | `GET /v1/secrets` 이름·키 메타 · `PUT /v1/secrets/{name}` write-only · injectable `secretsStore`(live=K8s) · audit `secret.upsert` |
 | audit | `GET /v1/audit` · limit·cursor·`action`(optional) · RLS SELECT |
 | favorites | `GET/PUT/DELETE /v1/favorites` · `control_favorites` · principal 스코프([`chat-favorites.md`](../../deploy/docs/chat-favorites.md)) |
+| attachments | `POST /v1/attachments/presign` · `refs/` SigV4 PUT([`chat-attachments.md`](../../deploy/docs/chat-attachments.md)) |
 | tenants | `tenant_meta` ∪ DISTINCT · POST(`display_name`, `id?` 자동 UUID) · PATCH rename |
 | 콘텐츠 | UPDATE 경로 없음 |
 | Phase 2 quota | `GET/POST …/quotas` · live `quotaRpc`=`aura.rpc.gateway.quota`(NATS · `quota-rpc.js`) · injectable 테스트 · 한도 수정 금지 · **KV 직접 금지** |
@@ -92,8 +93,10 @@ bash deploy/scripts/check-admin-ui-mvp.sh
 node services/control/secrets-store.selftest.js
 node services/control/quota-rpc.selftest.js
 node services/control/favorites.selftest.js
+node services/control/attachments.selftest.js
 node services/control/admin-http.selftest.js
 bash deploy/scripts/check-chat-favorites.sh
+bash deploy/scripts/check-chat-attachments.sh
 node services/object-store/get-object.selftest.js
 bash deploy/scripts/init-control-meta.sh   # lab wipe only — not part of apply-product
 bash deploy/scripts/register-scaffold-bundles.sh

@@ -24,11 +24,12 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 | 2026-12-05 | **AG-UI 풀스택 B+** — `aura.stream`=AG-UI+`seq`; agent emit START/CONTENT/END·ARGS·stable IDs; Gateway pass-through·`after_seq` buffer; RunAgentInput normalize; 202+SSE SoR | §1 #13 · §3.5 · §7 · [`gateway-sse-ws.md`](deploy/docs/gateway-sse-ws.md) · [`chat-ui.md`](deploy/docs/chat-ui.md) |
 | 2026-12-05 | **Chat UI UX = CopilotKit 패턴 참고·패키지 비도입** — Runtime/`HttpAgent`/호스티드 필수 금지; HITL 폼·툴 카드·frontend tools·`after_seq` reconnect·state 패널을 자체 `ag-ui-client`+A2UI로 | [`chat-ui.md`](deploy/docs/chat-ui.md) · 아래 Chat UI UX 슬라이스 |
 | 2026-12-07 | **Aura Chat = 갤러리+CreateAgent 빌더+AG-UI** — 참고 출처 DidimAgentBuilder 소개서(문서만·코드/UI `Didim*` 금지). secrets/Key UI=admin. `source_meta.ephemeral`+publish+7일 retire GC. ACL·스케줄·ops 대시보드·History UI=후속. Suggestions/첨부=won't-do(MVP) | [`chat-ui.md`](deploy/docs/chat-ui.md) · §6.1.1 · 아래 Chat UI UX |
-| 2026-12-08 | **Chat UI Prod 고도화** — AuthN/ACL/History/favorites **코어+본배선 일부**(`[x]`) · **잔여**(`[ ]`: oidc·첨부 upload·피드백 영속·Chat 셀프서비스·Admin ACL CRUD·STATE_SNAPSHOT). 스케줄/ops·Suggestions=won't-do | [`chat-ui.md`](deploy/docs/chat-ui.md) · [`chat-favorites.md`](deploy/docs/chat-favorites.md) · 아래 Chat UI UX |
+| 2026-12-08 | **Chat UI Prod 고도화** — AuthN/ACL/History/favorites/첨부 **코어+본배선 일부**(`[x]`) · **잔여**(`[ ]`: oidc·피드백 영속·Chat 셀프서비스·Admin ACL CRUD·STATE_SNAPSHOT). 스케줄/ops·Suggestions=won't-do | [`chat-ui.md`](deploy/docs/chat-ui.md) · [`chat-attachments.md`](deploy/docs/chat-attachments.md) · 아래 Chat UI UX |
 | 2026-12-08 | **AuthN local 기본** — Dex 비동봉 · PG `local_auth_credentials`+bcrypt · `aura-auth` 엣지 · 고객 SSO=oidc 후속 · etcd 자격 SoR 비사용 | [`chat-authn-edge.md`](deploy/docs/chat-authn-edge.md) · `services/auth/` · `smoke-local-auth.sh` |
 | 2026-12-09 | **ACL enforce live** — `AURA_ACL_ENFORCE` · resolve `acl_denied` · list principal 필터 · mcp-invoke 403 · tools∩grants | [`chat-identity-acl.md`](deploy/docs/chat-identity-acl.md) · `acl_gate.rs` · `smoke-acl-enforce.sh` |
 | 2026-12-09 | **History HTTP live** — `memory_chat_sessions` list/rename/hide/hydrate · capture TX upsert · recall+admin proxy | [`chat-history-memory.md`](deploy/docs/chat-history-memory.md) · `smoke-chat-history.sh` |
 | 2026-12-09 | **Favorites SoR live** — `control_favorites` list/star/unstar · Gallery 토글 · admin HTTP | [`chat-favorites.md`](deploy/docs/chat-favorites.md) · `smoke-chat-favorites.sh` |
+| 2026-12-09 | **Chat attachments live** — `refs/`presign PUT · DragOverlay · invoke `input.attachments` | [`chat-attachments.md`](deploy/docs/chat-attachments.md) · `smoke-chat-attachments.sh` |
 | 2026-12-08 | **Chat UI Prod 안정성·정합성 (아키텍처 권고)** — P0: `subscribeRun`/`after_seq` 재구독 수정 · frontend tool `complete`만 · `listActiveAgents` config 매핑 · CreateAgent dirty→새 ephemeral · Lab settings DEV 격리. P1: 401/403 토스트 · Pretendard 로컬 · 내 agent 수정/retire · RTL. 본배선 순서는 아래 Prod 절 | 아래 Chat UI UX · [`chat-ui.md`](deploy/docs/chat-ui.md) |
 | 2026-12-05 | **Lab E2E Suite (A–D · orbstack)** — 오케스트레이터 + register→sources→invoke · memory seed→recall→inject · AG-UI SSE/`seq` · `after_seq` replay · Playwright/CI 비범위 | [`lab-e2e-suite.md`](deploy/docs/lab-e2e-suite.md) · `smoke-lab-e2e.sh` · [`memory-inject-e2e.md`](deploy/docs/memory-inject-e2e.md) |
 | 2026-12-05 | **Overlay `secrets_ref` UX** — 1차=placeholder+형식 힌트+랩 quick-pick(`k8s:secret/aura-naver-search`). **후속**=Secret 이름 combobox(list API) → M6.2 | [`admin-ui.md`](deploy/docs/admin-ui.md) · [`secrets-k8s-ref.md`](deploy/docs/secrets-k8s-ref.md) · 아래 M6.2 |
@@ -557,7 +558,7 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 - [x] list/resolve/invoke · MCP tool **ACL enforce live** (`AURA_ACL_ENFORCE` · resolve `acl_denied` · list filter · mcp-invoke 403 · `smoke-acl-enforce`)
 - [x] History HTTP live — `list`/`rename`/`hide`/`hydrate` · capture persist upsert · recall HTTP + admin proxy · `smoke-chat-history`
 - [x] 즐겨찾기 SoR — `control_favorites` ↔ Gallery 토글 · `/v1/favorites` · `smoke-chat-favorites`
-- [ ] 첨부 `content_ref` 업로드 · DragOverlay · invoke 배선
+- [x] 첨부 `content_ref` 업로드 · DragOverlay · invoke 배선 · `smoke-chat-attachments`
 - [ ] 피드백 영속/감사(👍👎) — UI 이외 SoR
 - [ ] Chat 셀프서비스 쓰기 — 프로필·내 그룹 · 공개범위 · **헤더 유저/로그아웃**(벨=후속) · **내 agent 수정/retire**
 - [ ] Admin ACL CRUD UI — 유저/그룹 · agent/MCP grant

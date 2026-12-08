@@ -6,7 +6,11 @@
  * Phase 2 quota: NATS RR aura.rpc.gateway.quota (optional if NATS down → 501).
  */
 
-const { getObject, presignPut } = require('../object-store/get-object');
+const {
+  getObject,
+  presignPut,
+  presignPutRef,
+} = require('../object-store/get-object');
 
 const { Pool } = require('pg');
 const { createAdminServer } = require('./admin-server');
@@ -48,6 +52,9 @@ function buildObjectStore() {
         tenant_id,
         key,
       });
+    },
+    presignPutRef(opts) {
+      return presignPutRef(opts);
     },
   };
 }
