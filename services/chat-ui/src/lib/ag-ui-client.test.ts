@@ -6,9 +6,11 @@ import {
 } from './ag-ui-client';
 
 describe('ag-ui-client', () => {
-  it('parses AG-UI SSE and merges text', () => {
+  it('parses AG-UI SSE and merges text by messageId', () => {
     const events = parseAgUiSseChunk(
       [
+        'data: {"type":"TEXT_MESSAGE_START","messageId":"m1"}',
+        '',
         'data: {"type":"TEXT_MESSAGE_CONTENT","messageId":"m1","delta":"hel"}',
         '',
         'data: {"type":"TEXT_MESSAGE_CONTENT","messageId":"m1","delta":"lo"}',
@@ -17,15 +19,63 @@ describe('ag-ui-client', () => {
         '',
       ].join('\n'),
     );
-    expect(events).toHaveLength(3);
+    expect(events).toHaveLength(4);
     let content: ReturnType<typeof applyAgUiEvent>['content'] = [];
     let surfaces = new Map();
+    let state: unknown = null;
     for (const ev of events) {
-      const out = applyAgUiEvent(content, ev, surfaces, ['Text']);
+      const out = applyAgUiEvent(content, ev, surfaces, ['Text'], state);
       content = out.content;
       surfaces = out.surfaces;
+      state = out.state;
     }
-    expect(content[0]).toEqual({ type: 'text', text: 'hello' });
+    expect(content[0]).toEqual({
+      type: 'text',
+      text: 'hello',
+      messageId: 'm1',
+    });
+  });
+
+  it('keeps separate bubbles per messageId and replaces STATE_SNAPSHOT', () => {
+    let content: ReturnType<typeof applyAgUiEvent>['content'] = [];
+    let surfaces = new Map();
+    let state: unknown = null;
+    let out = applyAgUiEvent(
+      content,
+      { type: 'TEXT_MESSAGE_CONTENT', messageId: 'a', delta: 'one' },
+      surfaces,
+      ['Text'],
+      state,
+    );
+    content = out.content;
+    out = applyAgUiEvent(
+      content,
+      { type: 'TOOL_CALL_START', toolCallId: 't1', toolCallName: 'x' },
+      surfaces,
+      ['Text'],
+      out.state,
+    );
+    content = out.content;
+    out = applyAgUiEvent(
+      content,
+      { type: 'TEXT_MESSAGE_CONTENT', messageId: 'b', delta: 'two' },
+      surfaces,
+      ['Text'],
+      out.state,
+    );
+    content = out.content;
+    out = applyAgUiEvent(
+      content,
+      { type: 'STATE_SNAPSHOT', snapshot: { plan: ['x'] } },
+      surfaces,
+      ['Text'],
+      out.state,
+    );
+    const texts = content.filter((p) => p.type === 'text');
+    expect(texts).toHaveLength(2);
+    expect(texts[0]).toMatchObject({ messageId: 'a', text: 'one' });
+    expect(texts[1]).toMatchObject({ messageId: 'b', text: 'two' });
+    expect(out.state).toEqual({ plan: ['x'] });
   });
 
   it('applies a2ui CUSTOM and tool lifecycle', () => {
@@ -40,6 +90,7 @@ describe('ag-ui-client', () => {
       },
       surfaces,
       ['Text', 'Button'],
+      null,
     );
     content = out.content;
     out = applyAgUiEvent(
@@ -47,6 +98,7 @@ describe('ag-ui-client', () => {
       { type: 'TOOL_CALL_END', toolCallId: 'c1' },
       surfaces,
       ['Text', 'Button'],
+      null,
     );
     content = out.content;
     expect(content[0]).toMatchObject({ type: 'tool-call', status: 'complete' });
@@ -68,6 +120,7 @@ describe('ag-ui-client', () => {
       },
       surfaces,
       ['Text', 'Button'],
+      null,
     );
     expect(out.content.some((p) => p.type === 'a2ui')).toBe(true);
     const a2 = out.content.find((p) => p.type === 'a2ui');

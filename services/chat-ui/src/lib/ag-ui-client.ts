@@ -33,7 +33,7 @@ export type AgUiInvokeRequest = {
 };
 
 export type AgUiContentPart =
-  | { type: 'text'; text: string }
+  | { type: 'text'; text: string; messageId?: string }
   | {
       type: 'tool-call';
       toolCallId: string;
@@ -88,23 +88,59 @@ export function applyAgUiEvent(
   event: Record<string, unknown>,
   surfaces: Map<string, RenderedSurface>,
   catalog: A2uiCatalog,
-): { content: AgUiContentPart[]; surfaces: Map<string, RenderedSurface>; done: boolean } {
+  state: unknown = null,
+): {
+  content: AgUiContentPart[];
+  surfaces: Map<string, RenderedSurface>;
+  state: unknown;
+  done: boolean;
+} {
   const t = String(event.type || '');
   let next = content.slice();
+  let nextState = state;
   let done = false;
 
   if (t === 'TEXT_MESSAGE_START') {
-    /* stable messageId reserved for future multi-bubble; content arrives via CONTENT */
+    const messageId = String(event.messageId || '').trim();
+    if (
+      messageId &&
+      !next.some((p) => p.type === 'text' && p.messageId === messageId)
+    ) {
+      next.push({ type: 'text', text: '', messageId });
+    }
   } else if (t === 'TEXT_MESSAGE_CONTENT') {
     const delta = String(event.delta ?? '');
-    const last = next[next.length - 1];
-    if (last && last.type === 'text') {
-      next[next.length - 1] = { type: 'text', text: last.text + delta };
+    const messageId = String(event.messageId || '').trim();
+    if (messageId) {
+      const idx = next.findIndex(
+        (p) => p.type === 'text' && p.messageId === messageId,
+      );
+      if (idx >= 0) {
+        const cur = next[idx];
+        if (cur.type === 'text') {
+          next[idx] = {
+            type: 'text',
+            text: cur.text + delta,
+            messageId,
+          };
+        }
+      } else {
+        next.push({ type: 'text', text: delta, messageId });
+      }
     } else {
-      next.push({ type: 'text', text: delta });
+      // legacy frames without messageId: append only to last unscoped text
+      const last = next[next.length - 1];
+      if (last && last.type === 'text' && !last.messageId) {
+        next[next.length - 1] = { type: 'text', text: last.text + delta };
+      } else {
+        next.push({ type: 'text', text: delta });
+      }
     }
   } else if (t === 'TEXT_MESSAGE_END') {
-    /* no-op for concat client */
+    /* streaming end marker — bubble already keyed by messageId */
+  } else if (t === 'STATE_SNAPSHOT') {
+    nextState =
+      event.snapshot !== undefined ? event.snapshot : event.state ?? null;
   } else if (t === 'TOOL_CALL_START') {
     next.push({
       type: 'tool-call',
@@ -159,7 +195,7 @@ export function applyAgUiEvent(
     done = true;
   }
 
-  return { content: next, surfaces, done };
+  return { content: next, surfaces, state: nextState, done };
 }
 
 function auraHeaders(h: AgUiHeaders): Record<string, string> {
@@ -192,7 +228,12 @@ export function createAgUiClient(opts: AgUiClientOptions) {
     runId: string,
     afterSeq: number | undefined,
     signal?: AbortSignal,
-  ): AsyncGenerator<{ content: AgUiContentPart[]; runId: string; lastSeq: number }> {
+  ): AsyncGenerator<{
+    content: AgUiContentPart[];
+    runId: string;
+    lastSeq: number;
+    state: unknown;
+  }> {
     const sseQs =
       afterSeq != null ? `?after_seq=${encodeURIComponent(String(afterSeq))}` : '';
     const sseRes = await fetchImpl(joinUrl(base, `/v1/runs/${runId}/events${sseQs}`), {
@@ -211,6 +252,7 @@ export function createAgUiClient(opts: AgUiClientOptions) {
     let buf = '';
     let content: AgUiContentPart[] = [];
     let surfaces = new Map<string, RenderedSurface>();
+    let state: unknown = null;
     let lastSeq = afterSeq ?? 0;
 
     try {
@@ -224,10 +266,11 @@ export function createAgUiClient(opts: AgUiClientOptions) {
           for (const ev of parseAgUiSseChunk(block + '\n\n')) {
             const seq = typeof ev.seq === 'number' ? ev.seq : Number(ev.seq);
             if (Number.isFinite(seq) && seq > lastSeq) lastSeq = seq;
-            const out = applyAgUiEvent(content, ev, surfaces, catalog);
+            const out = applyAgUiEvent(content, ev, surfaces, catalog, state);
             content = out.content;
             surfaces = out.surfaces;
-            yield { content, runId, lastSeq };
+            state = out.state;
+            yield { content, runId, lastSeq, state };
             if (out.done) return;
           }
         }
@@ -241,7 +284,12 @@ export function createAgUiClient(opts: AgUiClientOptions) {
     async *run(
       req: AgUiInvokeRequest,
       signal?: AbortSignal,
-    ): AsyncGenerator<{ content: AgUiContentPart[]; runId: string; lastSeq: number }> {
+    ): AsyncGenerator<{
+      content: AgUiContentPart[];
+      runId: string;
+      lastSeq: number;
+      state: unknown;
+    }> {
       const invokeRes = await fetchImpl(joinUrl(base, '/v1/agent/invoke'), {
         method: 'POST',
         headers: {
@@ -282,7 +330,12 @@ export function createAgUiClient(opts: AgUiClientOptions) {
       runId: string,
       afterSeq?: number,
       signal?: AbortSignal,
-    ): AsyncGenerator<{ content: AgUiContentPart[]; runId: string; lastSeq: number }> {
+    ): AsyncGenerator<{
+      content: AgUiContentPart[];
+      runId: string;
+      lastSeq: number;
+      state: unknown;
+    }> {
       yield* readSse(runId, afterSeq, signal);
     },
 

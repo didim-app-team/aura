@@ -199,92 +199,106 @@ export function MessageThread({
   return (
     <section className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-1 py-2">
       {messages.map((m) => {
-        const text = textOf(m.content);
-        const tools = m.content.filter((p) => p.type === 'tool-call');
-        const a2uis = m.content.filter((p) => p.type === 'a2ui');
-        const hitls = m.content.filter((p) => p.type === 'hitl');
         const isUser = m.role === 'user';
+        if (isUser) {
+          const text = textOf(m.content);
+          return (
+            <article
+              key={m.id}
+              className="msg-enter ml-auto flex max-w-[85%] flex-col items-end"
+            >
+              <div className="rounded-2xl bg-[var(--aura-chat-accent)] px-4 py-2.5 text-sm leading-relaxed text-white">
+                <div className="whitespace-pre-wrap">{text}</div>
+              </div>
+            </article>
+          );
+        }
+
+        const textParts = m.content.filter((p) => p.type === 'text');
+        const hasAnyText = textParts.some(
+          (p) => p.type === 'text' && p.text.length > 0,
+        );
+        const showTyping =
+          busy && !hasAnyText && m.content.every((p) => p.type === 'text');
+
         return (
           <article
             key={m.id}
-            className={cn(
-              'msg-enter flex max-w-[85%] flex-col',
-              isUser ? 'ml-auto items-end' : 'mr-auto items-start',
-            )}
+            className="msg-enter mr-auto flex max-w-[85%] flex-col items-start gap-2"
           >
-            {!isUser ? (
-              <div className="mb-1 text-[11px] text-[var(--aura-chat-muted)]">
-                Agent
+            <div className="mb-0 text-[11px] text-[var(--aura-chat-muted)]">
+              Agent
+            </div>
+            {showTyping ? (
+              <div className="rounded-2xl bg-white px-4 py-2.5 text-sm text-[var(--aura-chat-muted)] shadow-[var(--shadow-2)]">
+                …
               </div>
             ) : null}
-            <div
-              className={cn(
-                'rounded-2xl px-4 py-2.5 text-sm leading-relaxed',
-                isUser
-                  ? 'bg-[var(--aura-chat-accent)] text-white'
-                  : 'bg-white text-[var(--aura-chat-ink)] shadow-[var(--shadow-2)]',
-              )}
-            >
-              {isUser ? (
-                <div className="whitespace-pre-wrap">{text}</div>
-              ) : (
-                <div className="prose prose-sm max-w-none text-left prose-pre:bg-neutral-900 prose-pre:text-neutral-50">
-                  {text ? (
-                    <ReactMarkdown remarkPlugins={[remarkGfm]}>
-                      {text}
-                    </ReactMarkdown>
-                  ) : busy ? (
-                    <span className="text-[var(--aura-chat-muted)]">…</span>
-                  ) : null}
-                </div>
-              )}
-            </div>
-            {!isUser && text ? (
-              <FeedbackBar
-                text={text}
-                messageId={m.id}
-                vote={feedbackByMessage?.get(m.id) ?? null}
-                onFeedback={onFeedback}
-              />
-            ) : null}
-            {tools.map((p) =>
-              p.type === 'tool-call' ? (
-                <ToolCard
-                  key={p.toolCallId}
-                  toolName={p.toolName}
-                  status={p.status}
-                  argsText={p.argsText}
-                  result={p.result}
-                />
-              ) : null,
-            )}
-            {a2uis.map((p, i) =>
-              p.type === 'a2ui'
-                ? p.surfaces.map((s) => (
-                    <div
-                      key={`${m.id}-a2ui-${i}-${s.surfaceId}`}
-                      className="mt-2 w-full rounded-xl border border-[var(--aura-chat-border)] bg-white p-3 shadow-[var(--shadow-2)]"
-                    >
-                      <A2uiSurfaceView
-                        surface={s}
-                        onAction={onA2uiAction}
-                      />
+            {m.content.map((p, i) => {
+              if (p.type === 'text') {
+                if (!p.text && !busy) return null;
+                const mid = p.messageId || `${m.id}:text:${i}`;
+                return (
+                  <div key={mid} className="flex w-full flex-col items-start">
+                    <div className="rounded-2xl bg-white px-4 py-2.5 text-sm leading-relaxed text-[var(--aura-chat-ink)] shadow-[var(--shadow-2)]">
+                      <div className="prose prose-sm max-w-none text-left prose-pre:bg-neutral-900 prose-pre:text-neutral-50">
+                        {p.text ? (
+                          <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                            {p.text}
+                          </ReactMarkdown>
+                        ) : (
+                          <span className="text-[var(--aura-chat-muted)]">…</span>
+                        )}
+                      </div>
                     </div>
-                  ))
-                : null,
-            )}
-            {hitls.map((p) =>
-              p.type === 'hitl' &&
-              p.status !== 'approved' &&
-              p.status !== 'rejected' ? (
-                <HitlForm
-                  key={p.interruptId}
-                  interruptId={p.interruptId}
-                  payload={p.payload}
-                  onResume={onHitlResume}
-                />
-              ) : null,
-            )}
+                    {p.text ? (
+                      <FeedbackBar
+                        text={p.text}
+                        messageId={mid}
+                        vote={feedbackByMessage?.get(mid) ?? null}
+                        onFeedback={onFeedback}
+                      />
+                    ) : null}
+                  </div>
+                );
+              }
+              if (p.type === 'tool-call') {
+                return (
+                  <ToolCard
+                    key={p.toolCallId}
+                    toolName={p.toolName}
+                    status={p.status}
+                    argsText={p.argsText}
+                    result={p.result}
+                  />
+                );
+              }
+              if (p.type === 'a2ui') {
+                return p.surfaces.map((s) => (
+                  <div
+                    key={`${m.id}-a2ui-${i}-${s.surfaceId}`}
+                    className="mt-1 w-full rounded-xl border border-[var(--aura-chat-border)] bg-white p-3 shadow-[var(--shadow-2)]"
+                  >
+                    <A2uiSurfaceView surface={s} onAction={onA2uiAction} />
+                  </div>
+                ));
+              }
+              if (
+                p.type === 'hitl' &&
+                p.status !== 'approved' &&
+                p.status !== 'rejected'
+              ) {
+                return (
+                  <HitlForm
+                    key={p.interruptId}
+                    interruptId={p.interruptId}
+                    payload={p.payload}
+                    onResume={onHitlResume}
+                  />
+                );
+              }
+              return null;
+            })}
           </article>
         );
       })}

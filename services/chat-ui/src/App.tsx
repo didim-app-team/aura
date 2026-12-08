@@ -6,6 +6,7 @@ import { ErrorToast } from '@/components/ErrorToast';
 import { Gallery } from '@/components/Gallery';
 import { MessageThread, type ChatMessage } from '@/components/MessageThread';
 import { SettingsDrawer } from '@/components/SettingsDrawer';
+import { StatePanel } from '@/components/StatePanel';
 import { ChatShell } from '@/components/shell/ChatShell';
 import { createAgUiClient } from '@/lib/ag-ui-client';
 import {
@@ -85,6 +86,7 @@ export function App() {
   >(() => new Map());
   const [me, setMe] = useState<MePrincipal | null>(null);
   const [myGroups, setMyGroups] = useState<MyGroup[]>([]);
+  const [agentState, setAgentState] = useState<unknown>(null);
   const lastSeqRef = useRef(0);
   const handledToolsRef = useRef(new Set<string>());
   const busyRef = useRef(false);
@@ -177,6 +179,7 @@ export function App() {
     setActiveRunId(null);
     runIdRef.current = null;
     lastSeqRef.current = 0;
+    setAgentState(null);
     handledToolsRef.current = new Set();
     setView('chat');
     const full = await getSource({
@@ -266,6 +269,7 @@ export function App() {
             row.id === asstId ? { ...row, content: y.content } : row,
           ),
         );
+        if (y.state != null) setAgentState(y.state);
 
         for (const part of y.content) {
           if (!isFrontendToolCallable(part)) continue;
@@ -309,6 +313,7 @@ export function App() {
     setActiveRunId(null);
     runIdRef.current = null;
     lastSeqRef.current = 0;
+    setAgentState(null);
     handledToolsRef.current = new Set();
     setView('chat');
     const full = await getSource({
@@ -345,6 +350,7 @@ export function App() {
                 i === idx ? { ...row, content: y.content } : row,
               );
             });
+            if (y.state != null) setAgentState(y.state);
           }
         } catch {
           /* reconnect best-effort */
@@ -387,6 +393,7 @@ export function App() {
     setActiveRunId(null);
     runIdRef.current = null;
     lastSeqRef.current = 0;
+    setAgentState(null);
     setSessionId(`sess-${newId()}`);
   }
 
@@ -558,7 +565,9 @@ export function App() {
           <DragOverlay
             enabled={hasAgent && !busy}
             onDropFiles={(files) => void onAttachFiles(files)}
-            className="mx-auto flex h-full w-full max-w-3xl flex-col overflow-hidden rounded-xl bg-[var(--aura-chat-bg)]"
+            className={`mx-auto flex h-full w-full flex-col overflow-hidden rounded-xl bg-[var(--aura-chat-bg)] ${
+              agentState != null ? 'max-w-5xl' : 'max-w-3xl'
+            }`}
           >
             {attachNote ? (
               <p className="px-2 pt-2 text-xs text-[var(--aura-chat-muted)]">
@@ -577,61 +586,66 @@ export function App() {
                 ))}
               </ul>
             ) : null}
-            <MessageThread
-              messages={messages}
-              busy={busy}
-              emptyHint={
-                !hasAgent
-                  ? '갤러리에서 에이전트를 선택하세요.'
-                  : '메시지를 입력해 대화를 시작하세요. (요약 기반 이어가기)'
-              }
-              feedbackByMessage={feedbackByMessage}
-              onFeedback={(messageId, rating) => {
-                const previous = feedbackByMessage.get(messageId) ?? null;
-                setFeedbackByMessage((prev) => {
-                  const next = new Map(prev);
-                  if (rating == null) next.delete(messageId);
-                  else next.set(messageId, rating);
-                  return next;
-                });
-                void toggleFeedback({
-                  tenantId,
-                  principalId,
-                  adminBearer,
-                  sessionId,
-                  messageId,
-                  next: rating,
-                  previous,
-                  runId: activeRunId,
-                  agentName,
-                  agentVersion,
-                }).then((ok) => {
-                  if (ok) return;
-                  setFeedbackByMessage((prev) => {
-                    const next = new Map(prev);
-                    if (previous == null) next.delete(messageId);
-                    else next.set(messageId, previous);
-                    return next;
-                  });
-                });
-              }}
-              onA2uiAction={onA2uiAction}
-              onHitlResume={onHitlResume}
-            />
-            <Composer
-              value={input}
-              busy={busy}
-              disabled={!hasAgent}
-              attachEnabled
-              hasAttachments={attachments.length > 0}
-              onAttachFiles={(files) => void onAttachFiles(files)}
-              onChange={setInput}
-              onSend={() => void onSend()}
-              onStop={onStop}
-              reasoningOptions={reasoningOptions}
-              reasoning={reasoning}
-              onReasoningChange={setReasoning}
-            />
+            <div className="flex min-h-0 flex-1 overflow-hidden">
+              <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+                <MessageThread
+                  messages={messages}
+                  busy={busy}
+                  emptyHint={
+                    !hasAgent
+                      ? '갤러리에서 에이전트를 선택하세요.'
+                      : '메시지를 입력해 대화를 시작하세요. (요약 기반 이어가기)'
+                  }
+                  feedbackByMessage={feedbackByMessage}
+                  onFeedback={(messageId, rating) => {
+                    const previous = feedbackByMessage.get(messageId) ?? null;
+                    setFeedbackByMessage((prev) => {
+                      const next = new Map(prev);
+                      if (rating == null) next.delete(messageId);
+                      else next.set(messageId, rating);
+                      return next;
+                    });
+                    void toggleFeedback({
+                      tenantId,
+                      principalId,
+                      adminBearer,
+                      sessionId,
+                      messageId,
+                      next: rating,
+                      previous,
+                      runId: activeRunId,
+                      agentName,
+                      agentVersion,
+                    }).then((ok) => {
+                      if (ok) return;
+                      setFeedbackByMessage((prev) => {
+                        const next = new Map(prev);
+                        if (previous == null) next.delete(messageId);
+                        else next.set(messageId, previous);
+                        return next;
+                      });
+                    });
+                  }}
+                  onA2uiAction={onA2uiAction}
+                  onHitlResume={onHitlResume}
+                />
+                <Composer
+                  value={input}
+                  busy={busy}
+                  disabled={!hasAgent}
+                  attachEnabled
+                  hasAttachments={attachments.length > 0}
+                  onAttachFiles={(files) => void onAttachFiles(files)}
+                  onChange={setInput}
+                  onSend={() => void onSend()}
+                  onStop={onStop}
+                  reasoningOptions={reasoningOptions}
+                  reasoning={reasoning}
+                  onReasoningChange={setReasoning}
+                />
+              </div>
+              <StatePanel state={agentState} className="hidden w-64 md:block" />
+            </div>
           </DragOverlay>
         )}
       </ChatShell>

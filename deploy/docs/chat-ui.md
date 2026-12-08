@@ -1,7 +1,7 @@
 # Chat UI (Aura Chat · Agent Builder + Gateway AG-UI)
 
 계약: [ARCHITECTURE.md](../../ARCHITECTURE.md) §1 #1 · #6 · #11 · #13 · §6.1.1 · §2 · §3.5 · §7.  
-AuthN: [`chat-authn-edge.md`](chat-authn-edge.md) · ACL: [`chat-identity-acl.md`](chat-identity-acl.md) · History: [`chat-history-memory.md`](chat-history-memory.md) · Favorites: [`chat-favorites.md`](chat-favorites.md) · Attachments: [`chat-attachments.md`](chat-attachments.md) · Feedback: [`chat-feedback.md`](chat-feedback.md) · Self-service: [`chat-self-service.md`](chat-self-service.md).  
+AuthN: [`chat-authn-edge.md`](chat-authn-edge.md) · ACL: [`chat-identity-acl.md`](chat-identity-acl.md) · History: [`chat-history-memory.md`](chat-history-memory.md) · Favorites: [`chat-favorites.md`](chat-favorites.md) · Attachments: [`chat-attachments.md`](chat-attachments.md) · Feedback: [`chat-feedback.md`](chat-feedback.md) · Self-service: [`chat-self-service.md`](chat-self-service.md) · State: [`chat-state-snapshot.md`](chat-state-snapshot.md).  
 와이어: [`gateway-sse-ws.md`](gateway-sse-ws.md) · [`agent-invoke-mqt.md`](agent-invoke-mqt.md).  
 내부: [`../../services/chat-ui/DESIGN.md`](../../services/chat-ui/DESIGN.md).  
 Admin ops / secrets: [`admin-ui.md`](admin-ui.md).  
@@ -72,12 +72,12 @@ POST /agent/v1/agent/invoke
 WS /agent/v1/runs/:run_id/ws   (권장)
   또는 SSE /events + POST /control
 
-하향: RUN_STARTED | TEXT_MESSAGE_* | TOOL_CALL_* | CUSTOM(a2ui|hitl) | RUN_FINISHED|RUN_ERROR (+seq)
+하향: RUN_STARTED | TEXT_MESSAGE_* | TOOL_CALL_* | STATE_SNAPSHOT | CUSTOM(a2ui|hitl) | RUN_FINISHED|RUN_ERROR (+seq)
 상향: cancel | hitl.resume | tool_result | a2ui.action
 재연결: GET /events?after_seq=<n>
 ```
 
-Stop = cancel(+Abort). 채팅 UX = HITL · 툴 카드 · frontend tools · `after_seq` · 👍👎 · 첨부.  
+Stop = cancel(+Abort). 채팅 UX = HITL · 툴 카드 · frontend tools · `after_seq` · 👍👎 · 첨부 · **messageId 버블** · **STATE_SNAPSHOT 패널**.  
 재연결: `subscribeRun` → `GET /events?after_seq=` (새 invoke 금지). Frontend tool=`complete`만.  
 Settings=`aura.chat.settings` localStorage — **lab only** (`import.meta.env.DEV` 또는 `VITE_AURA_CHAT_LAB=1`); Prod는 엣지 쿠키/JWT.
 
@@ -91,6 +91,7 @@ bash deploy/scripts/check-chat-authn-edge.sh
 bash deploy/scripts/check-chat-identity-acl.sh
 bash deploy/scripts/check-chat-history-memory.sh
 bash deploy/scripts/check-chat-self-service.sh
+bash deploy/scripts/check-chat-state-snapshot.sh
 (cd services/chat-ui && npm test && npm run build)
 bash deploy/scripts/smoke-admin-register-invoke.sh
 bash deploy/scripts/smoke-gateway-agent-invoke.sh

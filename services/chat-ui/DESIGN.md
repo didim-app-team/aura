@@ -68,7 +68,8 @@ AG-UI / A2UI / HITL·툴 카드 **스키마 변경 없음**.
 | `src/components/shell/*` | ChatShell · AppSidebar · AppHeader |
 | `src/components/Gallery.tsx` | 히어로·필터칩·카드·즐겨찾기 |
 | `src/components/CreateAgentModal.tsx` | 스플릿 빌더+테스트 · MCP 선택 · 창의성 |
-| `src/components/MessageThread.tsx` | 버블 · HITL · 툴 · A2UI · 👍👎 |
+| `src/components/MessageThread.tsx` | `messageId` 버블 · HITL · 툴 · A2UI · 👍👎 |
+| `src/components/StatePanel.tsx` | `STATE_SNAPSHOT` wholesale JSON 패널 |
 | `src/components/Composer.tsx` | 입력 · 첨부 · 전송/Stop |
 | `src/components/ErrorToast.tsx` | 우상단 오류(+복사) |
 | `src/App.tsx` | Gallery \| Chat 셸 |
