@@ -11,6 +11,7 @@ const {
   enforceFromEnv,
   filterSourcesForPrincipal,
 } = require('./acl-enforce');
+const { proxyChatHistory } = require('./chat-history-proxy');
 
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -35,6 +36,7 @@ const CONTENT_IMMUTABLE = new Set([
  * @param {{ peek: Function, reset: Function }} [opts.quotaLimiter] Phase 2 local/injectable (live = NATS RR→Gateway)
  * @param {(req: {op:string, tenant_id:string}) => Promise<object>} [opts.quotaRpc]
  * @param {{ list: Function, upsert: Function }} [opts.secretsStore] K8s Secret names/keys (write-only values)
+ * @param {(req: object) => Promise<{status:number,body:object}>} [opts.chatHistoryProxy]
  */
 function createAdminHandlers(opts = {}) {
   const client = opts.client;
@@ -67,6 +69,10 @@ function createAdminHandlers(opts = {}) {
     typeof opts.secretsStore.upsert === 'function'
       ? opts.secretsStore
       : null;
+  const chatProxy =
+    typeof opts.chatHistoryProxy === 'function'
+      ? opts.chatHistoryProxy
+      : proxyChatHistory;
 
   async function dispatch(req) {
     const method = (req.method || 'GET').toUpperCase();
@@ -82,6 +88,17 @@ function createAdminHandlers(opts = {}) {
       return { status: 401, body: { error: auth.error || 'unauthorized' } };
     }
     const actor = auth.actor || 'ops';
+
+    // Chat History → memory-recall (before tenant-scoped ops that require UUID tenant)
+    if (path === '/v1/chat/sessions' || path.startsWith('/v1/chat/sessions/')) {
+      const pathOnly = path.split('?')[0];
+      return chatProxy({
+        method,
+        path: pathOnly,
+        headers: req.headers || {},
+        body: req.body,
+      });
+    }
 
     if (method === 'GET' && path === '/v1/tenants') {
       return listTenants(client);

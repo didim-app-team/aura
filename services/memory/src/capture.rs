@@ -364,6 +364,13 @@ pub fn plan_capture_ltm(
     })
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct CaptureChatMeta {
+    pub principal_id: Option<String>,
+    pub agent_name: Option<String>,
+    pub agent_version: Option<String>,
+}
+
 /// Plan + optional live persist (Pooler when `AURA_DATABASE_PASSWORD` set).
 pub fn handle_capture_ltm(
     tenant_id: &str,
@@ -372,6 +379,26 @@ pub fn handle_capture_ltm(
     turn_id: Option<&str>,
     existing_summaries: &[Value],
     triples_override: Option<Vec<Value>>,
+) -> Result<Envelope, CaptureError> {
+    handle_capture_ltm_with_meta(
+        tenant_id,
+        text,
+        session_id,
+        turn_id,
+        existing_summaries,
+        triples_override,
+        CaptureChatMeta::default(),
+    )
+}
+
+pub fn handle_capture_ltm_with_meta(
+    tenant_id: &str,
+    text: &str,
+    session_id: &str,
+    turn_id: Option<&str>,
+    existing_summaries: &[Value],
+    triples_override: Option<Vec<Value>>,
+    chat: CaptureChatMeta,
 ) -> Result<Envelope, CaptureError> {
     let plan = plan_capture_ltm(
         tenant_id,
@@ -402,6 +429,9 @@ pub fn handle_capture_ltm(
             items: plan.items.clone(),
             triples: plan.triples.clone(),
             session_id: Some(session_id.to_string()),
+            principal_id: chat.principal_id,
+            agent_name: chat.agent_name,
+            agent_version: chat.agent_version,
         },
     )?;
 
@@ -513,13 +543,34 @@ pub fn handle_capture_request(raw: &[u8]) -> Result<(u16, String), CaptureError>
         .and_then(|v| v.as_array())
         .cloned();
 
-    let env = match handle_capture_ltm(
+    let principal_id = payload
+        .pointer("/principal/id")
+        .or_else(|| payload.get("principal_id"))
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string());
+    let agent_name = payload
+        .get("agent_name")
+        .or_else(|| payload.get("name"))
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string());
+    let agent_version = payload
+        .get("agent_version")
+        .or_else(|| payload.get("version"))
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string());
+
+    let env = match handle_capture_ltm_with_meta(
         &tenant_id,
         body_text,
         session_id,
         turn_id,
         &existing,
         triples_override,
+        CaptureChatMeta {
+            principal_id,
+            agent_name,
+            agent_version,
+        },
     ) {
         Ok(e) => e,
         Err(CaptureError::TurnAlreadyProcessed) => {

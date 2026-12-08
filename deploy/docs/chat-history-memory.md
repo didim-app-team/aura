@@ -2,6 +2,7 @@
 
 계약: [ARCHITECTURE.md](../../ARCHITECTURE.md) §1 #5 · #9 · §5 · Chat: [`chat-ui.md`](chat-ui.md).  
 DDL: [`../sql/memory_chat_sessions.sql`](../sql/memory_chat_sessions.sql).  
+구현: [`../../services/memory/src/chat_history.rs`](../../services/memory/src/chat_history.rs) · HTTP [`chat_http.rs`](../../services/memory/src/chat_http.rs) · capture upsert in [`persist.rs`](../../services/memory/src/persist.rs).  
 Topic LTM: [`memory-capture-topic-ltm.md`](memory-capture-topic-ltm.md).  
 Checkpoints: [`agent-checkpoints.md`](agent-checkpoints.md).
 
@@ -16,7 +17,7 @@ Checkpoints: [`agent-checkpoints.md`](agent-checkpoints.md).
 |--------|-----|------|
 | 목록 / rename / soft-delete / summary | `memory_chat_sessions` (`svc-memory` 쓰기) | Chat API list/rename/hide |
 | 이어가기 컨텍스트 | 동일 `session_id` → recall inject | 요약 기반 |
-| UI hydrate | summary + recent turns (memory items/topics) | 완전 로그 복제 아님 |
+| UI hydrate | summary + recent topic heads | 완전 로그 복제 아님 |
 | HITL / 그래프 중단 재개 | `agent_checkpoints` (`agent_invoke`) | LangChain/`createAgent` 경로; 다른 runtime은 이후 각자 |
 
 카피: 사용자에게 **“요약 기반 이어가기”** 명시.
@@ -28,18 +29,22 @@ Checkpoints: [`agent-checkpoints.md`](agent-checkpoints.md).
 `memory_chat_sessions`: `tenant_id`, `session_id`, `principal_id`, `agent_name`, `agent_version`, `title`, `summary`, `updated_at`, `hidden_at` (soft-delete).  
 FORCE RLS + `set_config('app.tenant_id', $1, true)`.
 
-capture/턴 종료 시 title·summary upsert(토픽 LTM과 정합).
+**capture/턴 종료:** topic LTM persist 직후 동일 TX에서 title=`topic_title` · summary=`summary_text` upsert (`principal_id`/`agent_*`는 capture payload).
 
 ---
 
-## Chat API (control-admin 프록시 또는 memory HTTP)
+## Chat API (live)
 
-| 동작 | 효과 |
-|------|------|
-| list | principal 소유 · `hidden_at IS NULL` · `updated_at` desc |
-| rename | title UPDATE |
-| hide | `hidden_at=now()` |
-| open | summary + recent turns → SPA hydrate → 동일 session_id invoke |
+| 동작 | Method · Path | 효과 |
+|------|---------------|------|
+| list | `GET /v1/chat/sessions` | principal 소유 · `hidden_at IS NULL` · `updated_at` desc |
+| rename | `PATCH /v1/chat/sessions/:id` | `{ title }` |
+| hide | `DELETE /v1/chat/sessions/:id` | `hidden_at=now()` |
+| hydrate | `GET /v1/chat/sessions/:id/hydrate` | summary + recent topic turns |
+
+헤더: `X-Aura-Tenant-Id` · `X-Aura-Principal-Id` · (프록시) Admin Bearer.
+
+**배선:** `aura-memory-recall`가 SoR HTTP · admin-ui nginx `/v1/` → control-admin → `AURA_MEMORY_RECALL_URL` 프록시([`chat-history-proxy.js`](../../services/control/chat-history-proxy.js)).
 
 ---
 
@@ -48,4 +53,5 @@ capture/턴 종료 시 title·summary upsert(토픽 LTM과 정합).
 ```bash
 bash deploy/scripts/check-chat-history-memory.sh
 cargo test -p aura-memory --lib chat_history
+bash deploy/scripts/smoke-chat-history.sh
 ```

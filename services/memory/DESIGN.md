@@ -7,7 +7,7 @@ DDL: [`deploy/sql/`](../../deploy/sql/) · 활성 핀: [`deploy/docs/memory-embe
 **이 문서 범위:** `svc-memory` **store**/ **embed** **모듈**(capture in-process) + **recall**(sync Deployment) + **consolidate**/ **ttl**/ **archive**/ **object_gc**(**CronJob one-shot** · `aura/memory-batch` · 상시 Deployment 없음).  
 하드코드 런북: [`deploy/docs/memory-control-hardcode.md`](../../deploy/docs/memory-control-hardcode.md) (`erase≠object_gc`).  
 캡처 통합: [`memory-capture-inline-pipeline.md`](../../deploy/docs/memory-capture-inline-pipeline.md).  
-Chat History: [`src/chat_history.rs`](src/chat_history.rs) · DDL [`deploy/sql/memory_chat_sessions.sql`](../../deploy/sql/memory_chat_sessions.sql) · [`chat-history-memory.md`](../../deploy/docs/chat-history-memory.md).  
+Chat History: [`src/chat_history.rs`](src/chat_history.rs) · HTTP [`src/chat_http.rs`](src/chat_http.rs) (recall bin) · capture upsert in [`persist.rs`](src/persist.rs) · DDL [`deploy/sql/memory_chat_sessions.sql`](../../deploy/sql/memory_chat_sessions.sql) · [`chat-history-memory.md`](../../deploy/docs/chat-history-memory.md).  
 **Non-goals (본 슬라이스):** LLM extract 본문 · recall query 자동 embed · 파드→Ollama/TEI **직접** · live Gateway HTTP(벡터는 `embedding[]` 주입) · live 클러스터 smoke를 CI PASS 필수 조건으로 두지 않음 · Object Store 어플라이언스 · `WITH RECURSIVE` · AG-UI verbatim transcript.
 
 수치·모델 발명 금지 — 생산 임베딩은 이미 `BAAI/bge-m3:1` 핀. store는 `memory_items` INSERT/UPSERT; embed는 `memory_embeddings` halfvec UPSERT(+ Gateway 벡터/`embedding[]`). 단독 store/embed Deployment **퇴역**.

@@ -25,6 +25,18 @@ impl SqlxClient {
     pub fn connect_blocking(database_url: &str) -> Result<Self, StoreError> {
         rt_block_on(Self::connect(database_url))
     }
+
+    pub fn from_pool(pool: PgPool) -> Self {
+        Self { pool, conn: None }
+    }
+
+    pub fn pool(&self) -> &PgPool {
+        &self.pool
+    }
+
+    pub fn into_pool(self) -> PgPool {
+        self.pool
+    }
 }
 
 fn rt_block_on<T>(fut: impl Future<Output = T>) -> T {

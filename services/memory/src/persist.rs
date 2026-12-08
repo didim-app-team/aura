@@ -1,6 +1,7 @@
 //! Unified capture persist — topic + memory_items + nodes/edges in one tenant TX.
 //! Contract: deploy/docs/memory-capture-topic-ltm.md · ARCHITECTURE §1 #5/#9
 
+use crate::chat_history::upsert_chat_session_pg;
 use crate::graph::{write_graph_in_tx, EdgeSpec, EntitySpec, GraphError, GraphExtraction};
 use crate::store::{upsert_item_in_tx, with_tenant_tx, PgClient, StoreError, StoreItem};
 use crate::topic_summaries::{upsert_topic_summary, TopicSummaryRow};
@@ -49,6 +50,10 @@ pub struct PersistCaptureInput {
     pub items: Vec<Value>,
     pub triples: Vec<Value>,
     pub session_id: Option<String>,
+    /// Chat History catalog (memory_chat_sessions) — optional on capture.
+    pub principal_id: Option<String>,
+    pub agent_name: Option<String>,
+    pub agent_version: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -234,6 +239,40 @@ pub fn persist_capture_result<C: PgClient>(
             }
             let row = upsert_topic_summary(c, tenant_id, &topic)?;
             out.topic = Some(row);
+
+            // 4) Chat History catalog upsert (title/summary from topic)
+            if let Some(sid) = input
+                .session_id
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+                .or(Some(topic.session_id.as_str()))
+            {
+                let principal = input
+                    .principal_id
+                    .as_deref()
+                    .filter(|s| !s.trim().is_empty())
+                    .unwrap_or("unknown");
+                let agent = input
+                    .agent_name
+                    .as_deref()
+                    .filter(|s| !s.trim().is_empty())
+                    .unwrap_or("agent");
+                let version = input
+                    .agent_version
+                    .as_deref()
+                    .filter(|s| !s.trim().is_empty())
+                    .unwrap_or("0.0.0");
+                let _ = upsert_chat_session_pg(
+                    c,
+                    tenant_id,
+                    sid,
+                    principal,
+                    agent,
+                    version,
+                    &topic.topic_title,
+                    &topic.summary_text,
+                )?;
+            }
         }
 
         Ok(out)
@@ -285,6 +324,9 @@ mod tests {
                 "metadata": {"topic_id": "11111111-1111-1111-1111-111111111111"}
             })],
             session_id: Some("sess-1".into()),
+            principal_id: Some("user-1".into()),
+            agent_name: Some("demo".into()),
+            agent_version: Some("1.0.0".into()),
         };
         let out = persist_capture_result(&mut client, "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", &input)
             .expect("persist");
@@ -298,6 +340,10 @@ mod tests {
             .calls
             .iter()
             .any(|(sql, _)| sql.contains("INSERT INTO memory_items")));
+        assert!(client
+            .calls
+            .iter()
+            .any(|(sql, _)| sql.contains("INSERT INTO memory_chat_sessions")));
         assert!(client
             .calls
             .iter()

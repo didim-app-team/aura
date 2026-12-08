@@ -112,6 +112,17 @@ impl PgClient for RecordingClient {
                 "last_processed_turn_id": params.get(6).cloned().unwrap_or(Value::Null)
             })]);
         }
+        if sql.contains("INSERT INTO memory_chat_sessions") {
+            return Ok(vec![json!({
+                "session_id": params.get(1).cloned().unwrap_or(Value::Null),
+                "title": params.get(5).cloned().unwrap_or(Value::Null),
+                "summary": params.get(6).cloned().unwrap_or(Value::Null),
+                "principal_id": params.get(2).cloned().unwrap_or(Value::Null),
+                "agent_name": params.get(3).cloned().unwrap_or(Value::Null),
+                "agent_version": params.get(4).cloned().unwrap_or(Value::Null),
+                "updated_at": "2026-12-09T00:00:00.000Z"
+            })]);
+        }
         if sql.contains("INSERT INTO memory_items") {
             // store UPSERT passes id as $1; promote INSERT omits id (tenant is $1).
             let id = if sql.contains("supersedes_id") {

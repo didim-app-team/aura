@@ -38,6 +38,8 @@ spec:
               value: "8080"
             - name: AURA_ACL_ENFORCE
               value: "0"
+            - name: AURA_MEMORY_RECALL_URL
+              value: "http://aura-memory-recall.aura.svc.cluster.local:8080"
             - name: NATS_URL
               value: nats://nats.aura.svc.cluster.local:4222
             - name: AURA_SECRETS_NAMESPACE

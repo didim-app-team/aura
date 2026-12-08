@@ -1,19 +1,24 @@
-//! aura-memory-recall — HTTP RPC for rpc-bridge (Deployment Service).
+//! aura-memory-recall — HTTP RPC for rpc-bridge + Chat History HTTP.
 
+use aura_memory::chat_http::{chat_routes, connect_chat_pool, ChatHttpState};
 use aura_memory::handlers::handle_recall_request;
 use axum::body::Bytes;
 use axum::http::StatusCode;
 use axum::routing::{get, post};
-use axum::{Router, response::IntoResponse};
+use axum::{response::IntoResponse, Router};
 use std::net::SocketAddr;
 
 #[tokio::main]
 async fn main() {
+    let pool = connect_chat_pool().await;
+    let chat_state = ChatHttpState { pool };
+
     let app = Router::new()
         .route("/healthz", get(|| async { "ok" }))
         .route("/readyz", get(|| async { "ok" }))
         .route("/", post(rpc))
-        .route("/rpc", post(rpc));
+        .route("/rpc", post(rpc))
+        .merge(chat_routes(chat_state));
 
     let port: u16 = std::env::var("PORT")
         .ok()
@@ -35,7 +40,10 @@ async fn rpc(body: Bytes) -> impl IntoResponse {
         Err(e) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             [(axum::http::header::CONTENT_TYPE, "application/json")],
-            format!(r#"{{"error":"handler_error","detail":{}}}"#, serde_json::to_string(&e).unwrap_or_default()),
+            format!(
+                r#"{{"error":"handler_error","detail":{}}}"#,
+                serde_json::to_string(&e).unwrap_or_default()
+            ),
         ),
     }
 }
