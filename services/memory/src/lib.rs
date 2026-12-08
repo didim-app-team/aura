@@ -8,6 +8,7 @@ use serde_json::Value;
 
 pub mod batch_payload;
 pub mod capture;
+pub mod chat_history;
 pub mod embed;
 pub mod graph;
 pub mod handlers;

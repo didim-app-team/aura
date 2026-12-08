@@ -1,4 +1,4 @@
-import { Copy } from 'lucide-react';
+import { Copy, ThumbsDown, ThumbsUp } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -123,17 +123,40 @@ function ToolCard({
   );
 }
 
-function CopyButton({ text }: { text: string }) {
+function FeedbackBar({ text }: { text: string }) {
+  const [vote, setVote] = useState<'up' | 'down' | null>(null);
   if (!text) return null;
   return (
-    <button
-      type="button"
-      className="mt-1 inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-[var(--aura-chat-tertiary)] hover:bg-[#F0F0F0] hover:text-[var(--aura-chat-muted)]"
-      onClick={() => void navigator.clipboard?.writeText(text)}
-    >
-      <Copy className="size-3" />
-      복사
-    </button>
+    <div className="mt-1 flex items-center gap-1">
+      <button
+        type="button"
+        className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-[var(--aura-chat-tertiary)] hover:bg-[#F0F0F0]"
+        aria-label="좋아요"
+        onClick={() => setVote((v) => (v === 'up' ? null : 'up'))}
+      >
+        <ThumbsUp
+          className={`size-3 ${vote === 'up' ? 'text-[var(--aura-chat-accent)]' : ''}`}
+        />
+      </button>
+      <button
+        type="button"
+        className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-[var(--aura-chat-tertiary)] hover:bg-[#F0F0F0]"
+        aria-label="싫어요"
+        onClick={() => setVote((v) => (v === 'down' ? null : 'down'))}
+      >
+        <ThumbsDown
+          className={`size-3 ${vote === 'down' ? 'text-[var(--aura-chat-danger)]' : ''}`}
+        />
+      </button>
+      <button
+        type="button"
+        className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-[var(--aura-chat-tertiary)] hover:bg-[#F0F0F0] hover:text-[var(--aura-chat-muted)]"
+        onClick={() => void navigator.clipboard?.writeText(text)}
+      >
+        <Copy className="size-3" />
+        복사
+      </button>
+    </div>
   );
 }
 
@@ -202,7 +225,7 @@ export function MessageThread({
                 </div>
               )}
             </div>
-            {!isUser && text ? <CopyButton text={text} /> : null}
+            {!isUser && text ? <FeedbackBar text={text} /> : null}
             {tools.map((p) =>
               p.type === 'tool-call' ? (
                 <ToolCard

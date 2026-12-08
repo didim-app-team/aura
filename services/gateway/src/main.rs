@@ -122,17 +122,31 @@ async fn quota_rpc(
 }
 
 fn principal_from(headers: &axum::http::HeaderMap) -> Principal {
-    Principal {
-        id: headers
-            .get("x-aura-principal-id")
-            .and_then(|v| v.to_str().ok())
-            .unwrap_or("")
-            .to_string(),
-        tenant_id: headers
-            .get("x-aura-tenant-id")
-            .and_then(|v| v.to_str().ok())
-            .unwrap_or("")
-            .to_string(),
+    // AuthN edge issues tokens; Gateway consumes Principal only (no OIDC client).
+    // Lab: AURA_AUTHN_BYPASS!=0 (default) allows X-Aura-* headers.
+    let bypass = std::env::var("AURA_AUTHN_BYPASS")
+        .map(|v| v != "0")
+        .unwrap_or(true);
+    let secret = std::env::var("AURA_AUTHN_HMAC_SECRET")
+        .unwrap_or_else(|_| "aura-dev-hmac-change-me".into());
+    let auth = headers
+        .get(axum::http::header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok());
+    let tenant = headers
+        .get("x-aura-tenant-id")
+        .and_then(|v| v.to_str().ok());
+    let principal = headers
+        .get("x-aura-principal-id")
+        .and_then(|v| v.to_str().ok());
+    match aura_principal::resolve_http_principal(auth, tenant, principal, &secret, bypass) {
+        Ok(p) => Principal {
+            id: p.principal_id,
+            tenant_id: p.tenant_id,
+        },
+        Err(_) => Principal {
+            id: String::new(),
+            tenant_id: String::new(),
+        },
     }
 }
 

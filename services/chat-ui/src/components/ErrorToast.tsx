@@ -30,7 +30,15 @@ export function ErrorToast({ message, onClose }: ErrorToastProps) {
         <img src={errorUrl} alt="" className="mt-0.5 size-5 shrink-0" />
         <p className="break-words">{message}</p>
       </div>
-      <div className="flex justify-end">
+      <div className="flex justify-end gap-2">
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={() => void navigator.clipboard?.writeText(message)}
+        >
+          복사
+        </Button>
         <Button type="button" variant="outline" size="sm" onClick={onClose}>
           닫기
         </Button>

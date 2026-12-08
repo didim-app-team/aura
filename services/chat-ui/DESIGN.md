@@ -1,12 +1,15 @@
 # Chat UI (내부 설계)
 
 계약·path: [`../../deploy/docs/chat-ui.md`](../../deploy/docs/chat-ui.md).  
+AuthN: [`../../deploy/docs/chat-authn-edge.md`](../../deploy/docs/chat-authn-edge.md).  
+ACL: [`../../deploy/docs/chat-identity-acl.md`](../../deploy/docs/chat-identity-acl.md).  
+History: [`../../deploy/docs/chat-history-memory.md`](../../deploy/docs/chat-history-memory.md).  
 Gateway: [`../../deploy/docs/gateway-sse-ws.md`](../../deploy/docs/gateway-sse-ws.md).
 
 **참고 출처(문서만):** DidimAgentBuilder 소개서 · [`docs/asset/`](docs/asset/) · [`docs/screenshots/`](docs/screenshots/) — 코드/UI에 `Didim*` 금지. `docs/asset` 직접 import·빌드 연결 금지.
 
-**이 문서 범위:** Vite SPA · Gallery · CreateAgentModal · AG-UI · A2UI · Settings · ephemeral publish client · Visual shell.  
-**Non-goals:** Admin ops 셸 · secrets Key UI · OIDC · CopilotKit 패키지 · ACL/스케줄/History **persistence** · 첨부 업로드.
+**이 문서 범위:** Vite SPA · Gallery · CreateAgentModal · AG-UI · A2UI · History 사이드바 · 첨부 · 피드백 · ephemeral publish · Visual shell.  
+**Non-goals:** Admin ops 셸 · secrets Key UI · Gateway/control OIDC 내장 · CopilotKit · 스케줄 · verbatim transcript.
 
 ---
 
@@ -27,8 +30,8 @@ Gateway: [`../../deploy/docs/gateway-sse-ws.md`](../../deploy/docs/gateway-sse-w
 | font | Pretendard |
 | icons | `src/assets/icons/` (docs 복사 · 워드마크=Aura 텍스트) |
 
-셸: LeftSidebar + Header + Content. 최근 채팅·paperclip·공개범위 칩·알림 벨은 **UI만**(빈 상태·disabled·장식).  
-AG-UI / A2UI / HITL·툴 카드 **스키마·동작 변경 없음** — 표면 여백·보더만 토큰 정렬 가능.
+셸: LeftSidebar(검색+**History 실데이터**) + Header + Content. 알림 벨은 스텁 가능.  
+AG-UI / A2UI / HITL·툴 카드 **스키마 변경 없음**.
 
 ---
 
@@ -39,7 +42,7 @@ AG-UI / A2UI / HITL·툴 카드 **스키마·동작 변경 없음** — 표면 �
 | Tailwind 4 + `@tailwindcss/vite` | 셸 · `--aura-chat-*` 토큰 |
 | Pretendard (CDN) | 본문 글꼴 |
 | `clsx` · `tailwind-merge` · `cva` | `cn()` · Button |
-| `lucide-react` | 보조 아이콘 (커스텀 SVG 우선) |
+| `lucide-react` | 보조 아이콘 |
 | `zustand` · `zod` · RHF | settings · builder 폼 |
 | `react-markdown` · `remark-gfm` | assistant 텍스트 |
 
@@ -52,23 +55,25 @@ AG-UI / A2UI / HITL·툴 카드 **스키마·동작 변경 없음** — 표면 �
 | `src/lib/ag-ui-client.ts` | AG-UI SSE · uplink · `lastSeq` |
 | `src/lib/a2ui-renderer.ts` | A2UI catalog(+`Citation`) |
 | `src/lib/frontend-tools.ts` | 브라우저 allowlist → `tool_result` |
-| `src/lib/sources.ts` | list/create/activate/publish |
-| `src/lib/settings.ts` | zod · localStorage |
+| `src/lib/sources.ts` | list/create/activate/publish(+visibility) |
+| `src/lib/chat-history.ts` | memory sessions list/rename/hide/hydrate |
+| `src/lib/acl-filters.ts` | 갤러리 필터(visibility/owner/draft) |
+| `src/lib/attachments.ts` | 첨부 → `content_ref` 한도 |
+| `src/lib/settings.ts` | zod · localStorage (Bearer lab only) |
 | `src/stores/settings.ts` | zustand |
 | `src/components/shell/*` | ChatShell · AppSidebar · AppHeader |
-| `src/components/Gallery.tsx` | 히어로·필터칩·에이전트 카드 |
-| `src/components/CreateAgentModal.tsx` | 스플릿 빌더+테스트 채팅 |
-| `src/components/MessageThread.tsx` | 버블 · HITL · 툴 카드 · A2UI |
-| `src/components/Composer.tsx` | 입력 · paperclip(disabled) · 전송/Stop |
-| `src/components/ErrorToast.tsx` | 우상단 오류 토스트 |
+| `src/components/Gallery.tsx` | 히어로·필터칩·카드·즐겨찾기 |
+| `src/components/CreateAgentModal.tsx` | 스플릿 빌더+테스트 · MCP 선택 · 창의성 |
+| `src/components/MessageThread.tsx` | 버블 · HITL · 툴 · A2UI · 👍👎 |
+| `src/components/Composer.tsx` | 입력 · 첨부 · 전송/Stop |
+| `src/components/ErrorToast.tsx` | 우상단 오류(+복사) |
 | `src/App.tsx` | Gallery \| Chat 셸 |
-| `src/assets/icons/` | 스크린샷 패리티 SVG |
 
 ### ephemeral 테스트 경로
 
-1. 폼 저장 전 테스트: `POST /v1/sources` (`entrypoint=aura:createAgent`, `ephemeral=true`) → `activate` → Gateway invoke.  
-2. **Publish:** `POST /v1/sources/{id}/publish` → 갤러리 노출.  
-3. cfg 내용 변경: 새 version + `ephemeral=true` (config 불변).
+1. 폼 적용/테스트: `POST /v1/sources` (`aura:createAgent`, `ephemeral=true`) → activate → Gateway.  
+2. **Publish:** visibility + `ephemeral=false`.  
+3. cfg 변경: 새 version + ephemeral.
 
 ---
 

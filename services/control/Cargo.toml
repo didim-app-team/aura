@@ -16,6 +16,7 @@ path = "src/bin/aura-control-resolve.rs"
 [dependencies]
 aura-tenant-tx = { workspace = true }
 aura-otel = { workspace = true }
+aura-principal = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }

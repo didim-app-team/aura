@@ -79,6 +79,7 @@ export type CreateAgentBody = {
   model?: string;
   reasoning?: string;
   ephemeral?: boolean;
+  visibility?: 'public' | 'group' | 'private';
 };
 
 export async function createCreateAgentSource(
@@ -94,6 +95,7 @@ export async function createCreateAgentSource(
   if (b.temperature != null) config.temperature = b.temperature;
   if (b.tools?.length) config.tools = b.tools;
   if (b.reasoning) config.reasoning = b.reasoning;
+  if (b.visibility) config.visibility = b.visibility;
 
   try {
     const res = await fetchImpl(`${base}/sources`, {

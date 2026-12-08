@@ -10,7 +10,8 @@
 **이 문서 범위:** 컨트롤 메타 쓰기 · resolve 읽기 · sync **Deployment** · **관리 HTTP** · **Pooler SELECT lookup** · **control_audit** · 시크릿 마스킹·TTL≤60s·NATS mTLS 가드.  
 NATS 구독은 공용 [`../nats-rpc-bridge/DESIGN.md`](../nats-rpc-bridge/DESIGN.md) (replicas≥2 → Service HTTP).  
 하드코드 런북: [`deploy/docs/memory-control-hardcode.md`](../../deploy/docs/memory-control-hardcode.md).  
-**Non-goals:** tenants/ACL 본구현 · 시크릿 스토어 본구현 · live cert/Garage/Pooler **CI 필수** · memory live sqlx(형제 후속) · MessageQueueTrigger · 서비스별 `*-rr`.
+ACL 평가: [`src/acl.rs`](src/acl.rs) · DDL [`deploy/sql/control_acl.sql`](../../deploy/sql/control_acl.sql) · 계약 [`chat-identity-acl.md`](../../deploy/docs/chat-identity-acl.md).  
+**Non-goals:** 시크릿 스토어 본구현 · live cert/Garage/Pooler **CI 필수** · memory live sqlx(형제 후속) · MessageQueueTrigger · 서비스별 `*-rr` · Gateway/control OIDC 클라이언트.
 
 ---
 

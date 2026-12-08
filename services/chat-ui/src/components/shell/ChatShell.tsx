@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { AppHeader } from '@/components/shell/AppHeader';
 import { AppSidebar } from '@/components/shell/AppSidebar';
+import type { ChatHistoryItem } from '@/lib/chat-history';
 
 export type ChatShellProps = {
   title?: string;
@@ -9,6 +10,10 @@ export type ChatShellProps = {
   onLogoClick?: () => void;
   sidebarSearch: string;
   onSidebarSearchChange: (value: string) => void;
+  history?: ChatHistoryItem[];
+  onSelectHistory?: (item: ChatHistoryItem) => void;
+  onRenameHistory?: (sessionId: string, title: string) => void;
+  onHideHistory?: (sessionId: string) => void;
   children: ReactNode;
 };
 
@@ -19,6 +24,10 @@ export function ChatShell({
   onLogoClick,
   sidebarSearch,
   onSidebarSearchChange,
+  history,
+  onSelectHistory,
+  onRenameHistory,
+  onHideHistory,
   children,
 }: ChatShellProps) {
   return (
@@ -27,6 +36,10 @@ export function ChatShell({
         search={sidebarSearch}
         onSearchChange={onSidebarSearchChange}
         onLogoClick={onLogoClick}
+        history={history}
+        onSelectHistory={onSelectHistory}
+        onRenameHistory={onRenameHistory}
+        onHideHistory={onHideHistory}
       />
       <div className="flex min-w-0 flex-1 flex-col">
         <AppHeader

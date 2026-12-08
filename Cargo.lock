@@ -95,6 +95,7 @@ name = "aura-control"
 version = "0.1.0"
 dependencies = [
  "aura-otel",
+ "aura-principal",
  "aura-tenant-tx",
  "axum",
  "chrono",
@@ -123,6 +124,7 @@ name = "aura-gateway"
 version = "0.1.0"
 dependencies = [
  "async-nats",
+ "aura-principal",
  "axum",
  "bytes",
  "futures-util",
@@ -243,6 +245,19 @@ version = "0.1.0"
 dependencies = [
  "regex",
  "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "aura-principal"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "hex",
+ "hmac",
+ "serde",
+ "serde_json",
+ "sha2",
  "thiserror 2.0.21",
 ]
 

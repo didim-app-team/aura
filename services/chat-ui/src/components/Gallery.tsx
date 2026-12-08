@@ -2,6 +2,10 @@ import { Plus, Star } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import defaultCardUrl from '@/assets/icons/agent/card/default.svg';
 import type { AgentSource } from '@/lib/sources';
+import {
+  filterAgents,
+  type GalleryFilterId,
+} from '@/lib/acl-filters';
 import { Button } from '@/components/ui/button';
 import { Composer } from '@/components/Composer';
 import { cn } from '@/lib/utils';
@@ -10,6 +14,9 @@ export type GalleryProps = {
   agents: AgentSource[];
   loaded: boolean;
   search: string;
+  principalId: string;
+  favorites: Set<string>;
+  onToggleFavorite: (agentId: string) => void;
   onSelect: (agent: AgentSource) => void;
   onCreate: () => void;
   heroInput: string;
@@ -17,13 +24,11 @@ export type GalleryProps = {
   onHeroSend: () => void;
 };
 
-type FilterId = 'all' | 'draft' | 'visual';
-
-const FILTERS: { id: FilterId; label: string }[] = [
+const FILTERS: { id: GalleryFilterId; label: string }[] = [
   { id: 'all', label: '전체' },
-  { id: 'visual', label: '모두 공개' },
-  { id: 'visual', label: '그룹 공개' },
-  { id: 'visual', label: '내가 제작' },
+  { id: 'public', label: '모두 공개' },
+  { id: 'group', label: '그룹 공개' },
+  { id: 'mine', label: '내가 제작' },
   { id: 'draft', label: '초안' },
 ];
 
@@ -31,28 +36,34 @@ export function Gallery({
   agents,
   loaded,
   search,
+  principalId,
+  favorites,
+  onToggleFavorite,
   onSelect,
   onCreate,
   heroInput,
   onHeroInputChange,
   onHeroSend,
 }: GalleryProps) {
-  const [filter, setFilter] = useState<FilterId>('all');
-  const [activeChip, setActiveChip] = useState(0);
+  const [filter, setFilter] = useState<GalleryFilterId>('all');
 
-  const filtered = useMemo(() => {
-    const needle = search.trim().toLowerCase();
-    let list = agents;
-    if (filter === 'draft') {
-      list = list.filter((a) => a.ephemeral);
-    }
-    if (!needle) return list;
-    return list.filter(
-      (a) =>
-        a.name.toLowerCase().includes(needle) ||
-        a.version.toLowerCase().includes(needle),
-    );
-  }, [agents, search, filter]);
+  const mapped = useMemo(
+    () =>
+      agents.map((a) => ({
+        ...a,
+        visibility: (a as { visibility?: 'public' | 'group' | 'private' })
+          .visibility,
+        ownerPrincipalId: (a as { ownerPrincipalId?: string }).ownerPrincipalId,
+        goal: (a as { goal?: string }).goal,
+        favorite: favorites.has(a.id),
+      })),
+    [agents, favorites],
+  );
+
+  const filtered = useMemo(
+    () => filterAgents(mapped, filter, principalId, search),
+    [mapped, filter, principalId, search],
+  );
 
   const heroTitle = agents[0]?.name || 'Aura';
 
@@ -92,20 +103,17 @@ export function Gallery({
         </div>
 
         <div className="mb-4 flex flex-wrap items-center gap-2">
-          {FILTERS.map((f, i) => (
+          {FILTERS.map((f) => (
             <button
-              key={`${f.label}-${i}`}
+              key={f.id}
               type="button"
               className={cn(
                 'rounded-full border px-3 py-1.5 text-xs font-medium transition-colors',
-                activeChip === i
+                filter === f.id
                   ? 'border-[var(--aura-chat-accent)] bg-[var(--aura-chat-accent)] text-white'
                   : 'border-[var(--aura-chat-border-strong)] bg-white text-[var(--aura-chat-muted)] hover:border-[var(--aura-chat-accent)]',
               )}
-              onClick={() => {
-                setActiveChip(i);
-                setFilter(f.id === 'draft' ? 'draft' : 'all');
-              }}
+              onClick={() => setFilter(f.id)}
             >
               {f.label}
             </button>
@@ -138,25 +146,43 @@ export function Gallery({
           <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {filtered.map((a) => (
               <li key={a.id}>
-                <button
-                  type="button"
-                  onClick={() => onSelect(a)}
-                  className="relative flex h-full w-full flex-col gap-2 rounded-xl border border-[var(--aura-chat-border)] bg-white p-4 text-left shadow-[var(--shadow-2)] transition hover:border-[var(--aura-chat-accent)] hover:shadow-[var(--shadow-4)]"
-                >
-                  <Star className="absolute right-3 top-3 size-4 text-[var(--aura-chat-tertiary)]" />
-                  <img
-                    src={defaultCardUrl}
-                    alt=""
-                    className="size-10"
-                  />
-                  <span className="pr-6 font-medium text-[var(--aura-chat-ink)]">
-                    {a.name}
-                  </span>
-                  <span className="line-clamp-2 text-xs text-[var(--aura-chat-muted)]">
-                    {a.version}
-                    {a.ephemeral ? ' · 초안' : ''}
-                  </span>
-                </button>
+                <div className="relative flex h-full w-full flex-col gap-2 rounded-xl border border-[var(--aura-chat-border)] bg-white p-4 text-left shadow-[var(--shadow-2)] transition hover:border-[var(--aura-chat-accent)] hover:shadow-[var(--shadow-4)]">
+                  <button
+                    type="button"
+                    className="absolute right-3 top-3 rounded p-0.5"
+                    aria-label="즐겨찾기"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onToggleFavorite(a.id);
+                    }}
+                  >
+                    <Star
+                      className={cn(
+                        'size-4',
+                        favorites.has(a.id)
+                          ? 'fill-[var(--aura-chat-accent)] text-[var(--aura-chat-accent)]'
+                          : 'text-[var(--aura-chat-tertiary)]',
+                      )}
+                    />
+                  </button>
+                  <button
+                    type="button"
+                    className="flex flex-col gap-2 text-left"
+                    onClick={() => {
+                      const src = agents.find((x) => x.id === a.id);
+                      if (src) onSelect(src);
+                    }}
+                  >
+                    <img src={defaultCardUrl} alt="" className="size-10" />
+                    <span className="pr-6 font-medium text-[var(--aura-chat-ink)]">
+                      {a.name}
+                    </span>
+                    <span className="line-clamp-2 text-xs text-[var(--aura-chat-muted)]">
+                      {a.goal || a.version}
+                      {a.ephemeral ? ' · 초안' : ''}
+                    </span>
+                  </button>
+                </div>
               </li>
             ))}
           </ul>

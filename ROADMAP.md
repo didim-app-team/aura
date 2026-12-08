@@ -24,6 +24,7 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 | 2026-12-05 | **AG-UI 풀스택 B+** — `aura.stream`=AG-UI+`seq`; agent emit START/CONTENT/END·ARGS·stable IDs; Gateway pass-through·`after_seq` buffer; RunAgentInput normalize; 202+SSE SoR | §1 #13 · §3.5 · §7 · [`gateway-sse-ws.md`](deploy/docs/gateway-sse-ws.md) · [`chat-ui.md`](deploy/docs/chat-ui.md) |
 | 2026-12-05 | **Chat UI UX = CopilotKit 패턴 참고·패키지 비도입** — Runtime/`HttpAgent`/호스티드 필수 금지; HITL 폼·툴 카드·frontend tools·`after_seq` reconnect·state 패널을 자체 `ag-ui-client`+A2UI로 | [`chat-ui.md`](deploy/docs/chat-ui.md) · 아래 Chat UI UX 슬라이스 |
 | 2026-12-07 | **Aura Chat = 갤러리+CreateAgent 빌더+AG-UI** — 참고 출처 DidimAgentBuilder 소개서(문서만·코드/UI `Didim*` 금지). secrets/Key UI=admin. `source_meta.ephemeral`+publish+7일 retire GC. ACL·스케줄·ops 대시보드·History UI=후속. Suggestions/첨부=won't-do(MVP) | [`chat-ui.md`](deploy/docs/chat-ui.md) · §6.1.1 · 아래 Chat UI UX |
+| 2026-12-08 | **Chat UI Prod 고도화** — AuthN 엣지 분리(`verify_principal`) · AuthZ=control ACL(B2 agent+MCP) · History=`memory_chat_sessions` · 첨부 재개방 · Chat 셀프서비스/Admin CRUD. 스케줄·ops 대시보드=잔여 · Suggestions=won't-do | [`chat-ui.md`](deploy/docs/chat-ui.md) · [`chat-authn-edge.md`](deploy/docs/chat-authn-edge.md) · [`chat-identity-acl.md`](deploy/docs/chat-identity-acl.md) · [`chat-history-memory.md`](deploy/docs/chat-history-memory.md) · 아래 Chat UI UX |
 | 2026-12-05 | **Lab E2E Suite (A–D · orbstack)** — 오케스트레이터 + register→sources→invoke · memory seed→recall→inject · AG-UI SSE/`seq` · `after_seq` replay · Playwright/CI 비범위 | [`lab-e2e-suite.md`](deploy/docs/lab-e2e-suite.md) · `smoke-lab-e2e.sh` · [`memory-inject-e2e.md`](deploy/docs/memory-inject-e2e.md) |
 | 2026-12-05 | **Overlay `secrets_ref` UX** — 1차=placeholder+형식 힌트+랩 quick-pick(`k8s:secret/aura-naver-search`). **후속**=Secret 이름 combobox(list API) → M6.2 | [`admin-ui.md`](deploy/docs/admin-ui.md) · [`secrets-k8s-ref.md`](deploy/docs/secrets-k8s-ref.md) · 아래 M6.2 |
 | 2026-12-05 | **시크릿 SoR = K8s Secret + etcd encryption** — OpenBao 값 스토어 비도입 · 앱 암복호화 없음 · Admin combobox=`GET /v1/secrets` · write-only=`PUT /v1/secrets/{name}` · resolve=`secrets_ref` only · materialize=`secrets-resolver` | §9.2 · [`secrets-k8s-ref.md`](deploy/docs/secrets-k8s-ref.md) · 아래 M6.2 |
@@ -521,23 +522,29 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 - [x] **admin-ui secrets** — Key·연결 테스트 UX 슬라이스
 - [x] cfg **reasoning** 필드 있을 때만 UI
 
-### P1 / 후속
+### Prod 고도화 (2026-12-08)
 
-- [ ] **Session History** SoR + UI
-- [ ] admin: 부서 ACL · 스케줄 · ops 대시보드
-- [ ] **STATE_SNAPSHOT** 패널 · `messageId` 버블 · 레이아웃 슬롯
-- [-] Suggestions / 첨부 — MVP won't-do
+- [x] **계약 문서** — AuthN 엣지 · ACL B2 · memory History · chat-ui Non-goals 재작성
+- [x] **AuthN** — `crates/aura-principal` · GW `resolve_http_principal` · lab bypass · 엣지 OIDC 매니페스트는 후속 배선
+- [x] **ACL 코어** — `control_acl.sql` · `acl.rs` 평가(agent/MCP) · Admin CRUD HTTP·풀 게이트는 후속 배선
+- [x] **Gallery/Builder** — visibility 필터 · 즐겨찾기 · MCP 체크+Admin 안내 · 창의성 슬라이더
+- [x] **History UI** — DDL+`chat_history` 모듈 · 사이드바 list/rename/hide · hydrate 클라이언트
+- [x] **첨부·피드백** — attachments 가드 · Composer 첨부 · 👍👎 · 오류 토스트 복사
+- [x] **체크** — `check-chat-authn-edge` · `check-chat-identity-acl` · `check-chat-history-memory` · chat-ui 게이트 연동
+- [ ] admin: 스케줄 · ops 대시보드 · ACL Admin CRUD UI (잔여)
+- [ ] 엣지 oauth2-proxy/`aura-auth` 매니페스트 live · list/resolve/invoke ACL enforce live
+- [ ] **STATE_SNAPSHOT** 패널 · `messageId` 버블
+- [-] Suggestions — won't-do
 
 ### 검증
 
-- `check-chat-ui.sh` · vitest · smoke · `smoke-lab-e2e.sh` · 소스에 `Didim` 문자열 0
+- `check-chat-ui.sh` · authn/acl/history checks · vitest · smoke · `Didim` 문자열 0 · GW에 IdP 클라이언트 부재
 
 **성공 기준**
 
-- 갤러리/빌더/publish/테스트 채팅 + CopilotKit식 HITL/툴/`after_seq` · secrets는 admin.
-- GenUI SoR = A2UI catalog(+Citation).
+- 엣지 AuthN + control ACL + memory History + 갤러리/빌더/첨부 · secrets는 admin · GenUI=A2UI.
 
-**Non-goals:** CopilotKit npm · `HttpAgent` 직결 · ACL/스케줄/대시보드/History(UI) · chat-ui Key UI.
+**Non-goals:** CopilotKit npm · `HttpAgent` 직결 · GW/control OIDC 내장 · 스케줄/ops 대시보드 · chat-ui Key UI · verbatim transcript.
 
 ---
 

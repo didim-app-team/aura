@@ -5,6 +5,7 @@ members = [
   "crates/aura-nats",
   "crates/aura-tenant-tx",
   "crates/aura-otel",
+  "crates/aura-principal",
   "crates/aura-nats-smoke",
   "crates/aura-js-worker",
   "services/nats-rpc-bridge",
@@ -20,6 +21,7 @@ default-members = [
   "crates/aura-nats",
   "crates/aura-tenant-tx",
   "crates/aura-otel",
+  "crates/aura-principal",
   "crates/aura-nats-smoke",
   "crates/aura-js-worker",
   "services/nats-rpc-bridge",
@@ -42,6 +44,7 @@ aura-nats = { path = "crates/aura-nats" }
 aura-js-worker = { path = "crates/aura-js-worker" }
 aura-tenant-tx = { path = "crates/aura-tenant-tx" }
 aura-otel = { path = "crates/aura-otel" }
+aura-principal = { path = "crates/aura-principal" }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 thiserror = "2.0"

@@ -7,6 +7,7 @@ use serde_json::{json, Map, Value};
 use std::cell::Cell;
 use std::collections::HashSet;
 
+pub mod acl;
 pub mod pg_dsn;
 pub mod pooler_select;
 pub mod sqlx_pooler;

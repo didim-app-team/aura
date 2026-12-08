@@ -60,6 +60,12 @@ This file provides guidance to AI coding assistants (Claude Code, Codex, Gemini,
 | `services/admin-ui/` | 플랫폼 ops Admin UI (React+TS+Tailwind · Tenant picker · sources · bundles · overlays · audit) | `services/admin-ui/` |
 | `services/chat-ui/` | Aura Chat SPA (갤러리·CreateAgent 빌더·Gateway **AG-UI**+A2UI · `base=/chat/` · admin-ui nginx bake) | `services/chat-ui/` |
 | `deploy/docs/chat-ui.md` | Chat UI 계약 · ephemeral · 빌더 · AG-UI/A2UI · nginx · live 게이트 | `deploy/docs/` |
+| `deploy/docs/chat-authn-edge.md` | AuthN 엣지 분리 · `verify_principal` · IdP 교체 범위 | `deploy/docs/` |
+| `deploy/docs/chat-identity-acl.md` | 유저·그룹 · agent 가시성 · MCP grant · Chat/Admin 경계 | `deploy/docs/` |
+| `deploy/docs/chat-history-memory.md` | `memory_chat_sessions` · hydrate vs checkpoints | `deploy/docs/` |
+| `deploy/sql/control_acl.sql` | ACL/membership DDL (FORCE RLS) | `deploy/sql/` |
+| `deploy/sql/memory_chat_sessions.sql` | Chat History 카탈로그 DDL | `deploy/sql/` |
+| `crates/aura-principal` | 공유 `verify_principal` → Principal | `crates/` |
 | `deploy/k8s/control-admin/` | `aura-control-admin` Deployment+Service (관리 HTTP · 이미지 `aura/control-admin` · Pooler · replicas≥2 · **ns `aura`**) | `deploy/k8s/control-admin/` |
 | `deploy/k8s/admin-ui/` | Admin UI 이미지 `aura/admin-ui` (nginx · `/` ops · `/chat/` Chat · `/v1`→control-admin · `/agent/`→gateway · replicas≥2 · **ns `aura`**) | `deploy/k8s/admin-ui/` |
 | `services/agent-invoke/` | `agent_invoke` DESIGN + `nodejs/` · `python/` · testdata · checkpoints · archive | `services/agent-invoke/` |

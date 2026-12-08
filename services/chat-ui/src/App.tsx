@@ -13,6 +13,14 @@ import {
 } from '@/lib/frontend-tools';
 import { newId } from '@/lib/id';
 import { formatChatError } from '@/lib/settings';
+import { validateAttachmentFiles } from '@/lib/attachments';
+import {
+  hideChatHistory,
+  hydrateChatHistory,
+  listChatHistory,
+  renameChatHistory,
+  type ChatHistoryItem,
+} from '@/lib/chat-history';
 import {
   getSource,
   listActiveAgents,
@@ -46,6 +54,9 @@ export function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [reasoning, setReasoning] = useState('');
+  const [favorites, setFavorites] = useState<Set<string>>(() => new Set());
+  const [history, setHistory] = useState<ChatHistoryItem[]>([]);
+  const [attachNote, setAttachNote] = useState<string | null>(null);
   const lastSeqRef = useRef(0);
   const handledToolsRef = useRef(new Set<string>());
   const busyRef = useRef(false);
@@ -72,10 +83,13 @@ export function App() {
       setAgents(list);
       setAgentsLoaded(true);
     });
+    listChatHistory({ tenantId, principalId, adminBearer }).then((rows) => {
+      if (!cancelled) setHistory(rows);
+    });
     return () => {
       cancelled = true;
     };
-  }, [tenantId, adminBearer]);
+  }, [tenantId, adminBearer, principalId]);
 
   const client = useMemo(
     () =>
@@ -318,12 +332,84 @@ export function App() {
         onLogoClick={goGallery}
         sidebarSearch={sidebarSearch}
         onSidebarSearchChange={setSidebarSearch}
+        history={history}
+        onSelectHistory={(item) => {
+          void (async () => {
+            setAgentName(item.agentName);
+            setAgentVersion(item.agentVersion);
+            setSessionId(item.sessionId);
+            setView('chat');
+            const h = await hydrateChatHistory({
+              tenantId,
+              principalId,
+              adminBearer,
+              sessionId: item.sessionId,
+            });
+            const turns = h?.recentTurns ?? [];
+            const summary = h?.summary || item.summary;
+            setMessages(
+              summary
+                ? [
+                    {
+                      id: newId(),
+                      role: 'assistant',
+                      content: [
+                        {
+                          type: 'text',
+                          text: `이전 대화 요약: ${summary}${turns.length ? `\n\n${turns.join('\n')}` : ''}\n\n(요약 기반 이어가기)`,
+                        },
+                      ],
+                    },
+                  ]
+                : [],
+            );
+          })();
+        }}
+        onRenameHistory={(sessionId, title) => {
+          void renameChatHistory({
+            tenantId,
+            principalId,
+            adminBearer,
+            sessionId,
+            title,
+          }).then((ok) => {
+            if (ok) {
+              setHistory((rows) =>
+                rows.map((r) =>
+                  r.sessionId === sessionId ? { ...r, title } : r,
+                ),
+              );
+            }
+          });
+        }}
+        onHideHistory={(sessionId) => {
+          void hideChatHistory({
+            tenantId,
+            principalId,
+            adminBearer,
+            sessionId,
+          }).then((ok) => {
+            if (ok) {
+              setHistory((rows) => rows.filter((r) => r.sessionId !== sessionId));
+            }
+          });
+        }}
       >
         {view === 'gallery' ? (
           <Gallery
             agents={agents}
             loaded={agentsLoaded}
             search={sidebarSearch}
+            principalId={principalId}
+            favorites={favorites}
+            onToggleFavorite={(id) => {
+              setFavorites((prev) => {
+                const next = new Set(prev);
+                if (next.has(id)) next.delete(id);
+                else next.add(id);
+                return next;
+              });
+            }}
             onSelect={(a) => void selectAgent(a)}
             onCreate={() => setCreateOpen(true)}
             heroInput={heroInput}
@@ -332,13 +418,18 @@ export function App() {
           />
         ) : (
           <div className="mx-auto flex h-full w-full max-w-3xl flex-col overflow-hidden rounded-xl bg-[var(--aura-chat-bg)]">
+            {attachNote ? (
+              <p className="px-2 pt-2 text-xs text-[var(--aura-chat-muted)]">
+                {attachNote}
+              </p>
+            ) : null}
             <MessageThread
               messages={messages}
               busy={busy}
               emptyHint={
                 !hasAgent
                   ? '갤러리에서 에이전트를 선택하세요.'
-                  : '메시지를 입력해 대화를 시작하세요.'
+                  : '메시지를 입력해 대화를 시작하세요. (요약 기반 이어가기)'
               }
               onA2uiAction={onA2uiAction}
               onHitlResume={onHitlResume}
@@ -347,6 +438,17 @@ export function App() {
               value={input}
               busy={busy}
               disabled={!hasAgent}
+              attachEnabled
+              onAttachFiles={(files) => {
+                const r = validateAttachmentFiles(0, files);
+                if (!r.ok) {
+                  setAttachNote(`첨부 거부: ${r.error}`);
+                  return;
+                }
+                setAttachNote(
+                  `첨부 ${r.refs.length}건 준비 (${r.refs.map((x) => x.name).join(', ')}) · content_ref pending`,
+                );
+              }}
               onChange={setInput}
               onSend={() => void onSend()}
               onStop={onStop}

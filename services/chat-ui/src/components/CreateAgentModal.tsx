@@ -44,6 +44,9 @@ export function CreateAgentModal({
   const [goal, setGoal] = useState('');
   const [instructions, setInstructions] = useState('');
   const [temperature, setTemperature] = useState(1);
+  const [visibility, setVisibility] = useState<'public' | 'group' | 'private'>(
+    'private',
+  );
   const [tools, setTools] = useState<string[]>([]);
   const [sourceId, setSourceId] = useState<string | null>(null);
   const [agentName, setAgentName] = useState('');
@@ -94,6 +97,7 @@ export function CreateAgentModal({
         systemPrompt: instructions.trim() || undefined,
         temperature,
         tools,
+        visibility,
         ephemeral: true,
       },
     });
@@ -271,20 +275,44 @@ export function CreateAgentModal({
                 onChange={(e) => setInstructions(e.target.value)}
               />
             </section>
-            <label className="block text-xs text-[var(--aura-chat-muted)]">
-              창의성 ({temperature.toFixed(1)})
+            <section className="rounded-xl border border-[var(--aura-chat-border)] bg-[var(--aura-chat-bg)] p-4">
+              <p className="mb-2 text-sm font-medium text-[var(--aura-chat-ink)]">
+                창의성
+              </p>
               <input
                 type="range"
                 min={0}
                 max={2}
                 step={0.1}
-                className="mt-2 w-full accent-[var(--aura-chat-accent)]"
+                className="w-full accent-[var(--aura-chat-accent)]"
                 value={temperature}
                 onChange={(e) => setTemperature(Number(e.target.value))}
               />
+              <div className="mt-2 flex justify-between text-[10px] text-[var(--aura-chat-muted)]">
+                <span>0 보수적</span>
+                <span>1 균형</span>
+                <span>2 창의적</span>
+              </div>
+              <p className="mt-1 text-center text-lg font-semibold text-[var(--aura-chat-ink)]">
+                {temperature.toFixed(1)}
+              </p>
+            </section>
+            <label className="block text-xs text-[var(--aura-chat-muted)]">
+              공개 범위
+              <select
+                className="mt-1 h-9 w-full rounded-lg border border-[var(--aura-chat-border-strong)] bg-white px-2 text-sm"
+                value={visibility}
+                onChange={(e) =>
+                  setVisibility(e.target.value as typeof visibility)
+                }
+              >
+                <option value="private">나만</option>
+                <option value="group">그룹 공개</option>
+                <option value="public">모두 공개</option>
+              </select>
             </label>
             <fieldset className="text-xs text-[var(--aura-chat-muted)]">
-              <legend className="mb-1">도구</legend>
+              <legend className="mb-1">도구 (ACL로 허용된 MCP · RAG=MCP)</legend>
               <div className="flex flex-wrap gap-2">
                 {TOOL_OPTIONS.map((t) => (
                   <label

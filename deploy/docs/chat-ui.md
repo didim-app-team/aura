@@ -1,6 +1,7 @@
 # Chat UI (Aura Chat · Agent Builder + Gateway AG-UI)
 
-계약: [ARCHITECTURE.md](../../ARCHITECTURE.md) §1 #1 · #11 · #13 · §6.1.1 · §2 · §3.5 · §7.  
+계약: [ARCHITECTURE.md](../../ARCHITECTURE.md) §1 #1 · #6 · #11 · #13 · §6.1.1 · §2 · §3.5 · §7.  
+AuthN: [`chat-authn-edge.md`](chat-authn-edge.md) · ACL: [`chat-identity-acl.md`](chat-identity-acl.md) · History: [`chat-history-memory.md`](chat-history-memory.md).  
 와이어: [`gateway-sse-ws.md`](gateway-sse-ws.md) · [`agent-invoke-mqt.md`](agent-invoke-mqt.md).  
 내부: [`../../services/chat-ui/DESIGN.md`](../../services/chat-ui/DESIGN.md).  
 Admin ops / secrets: [`admin-ui.md`](admin-ui.md).  
@@ -8,8 +9,8 @@ Admin ops / secrets: [`admin-ui.md`](admin-ui.md).
 
 **참고 출처(문서만):** DidimAgentBuilder 소개서 v1.3 — **코드·UI·식별자에 `Didim*` 금지.**
 
-**이 문서 범위:** Aura Chat SPA · **갤러리** · **CreateAgent 빌더**(테스트 채팅) · Gateway **AG-UI**(+A2UI) · nginx **bake** · Settings · `source_meta.ephemeral` publish.  
-**Non-goals:** OpenAI façade · **Admin Chat** 탭 · 별도 `aura/chat-ui` Deployment · OIDC · `aura-llm-gateway` 변경 · **MCP/API Key·연결 테스트 UI**(→ admin-ui) · 부서 ACL · 스케줄 · ops 대시보드 · 세션 History UI · 첨부 · Suggestions · CopilotKit npm/Runtime.  
+**이 문서 범위:** Aura Chat SPA · **갤러리** · **CreateAgent 빌더**(테스트 채팅) · Gateway **AG-UI**(+A2UI) · nginx **bake** · AuthN 엣지 소비 · ACL 필터 · memory History · 첨부(`content_ref`) · 피드백.  
+**Non-goals:** OpenAI façade · **Admin Chat** 탭 · 별도 `aura/chat-ui` Deployment · Gateway/control에 OIDC 클라이언트 내장 · `aura-llm-gateway` 변경 · **MCP/API Key·연결 테스트 UI**(→ admin-ui) · 스케줄 · ops 대시보드 · Suggestions · CopilotKit npm/Runtime · verbatim transcript SoR.  
 co-located bake ≠ Admin Chat 기능.
 
 ---
@@ -20,11 +21,16 @@ co-located bake ≠ Admin Chat 기능.
 |------|-----|
 | 소스 | [`services/chat-ui/`](../../services/chat-ui/) |
 | 배포 | `aura/admin-ui` nginx bake (`/chat/`) |
-| 실행 | Gateway (`/agent/` → `aura-gateway`) · **AG-UI** |
+| AuthN | 엣지([`chat-authn-edge.md`](chat-authn-edge.md)) · SPA는 세션/JWT만 · Settings Bearer 점진 폐기 |
+| AuthZ | control ACL([`chat-identity-acl.md`](chat-identity-acl.md)) · Chat=셀프서비스 · Admin=CRUD |
+| 실행 | Gateway (`/agent/` → `aura-gateway`) · **AG-UI** · `verify_principal` |
 | GenUI | A2UI catalog (`Citation` 포함) · catalog 밖 거부 |
-| 셸 | **Gallery** (검색+카드) · **CreateAgentModal** · **Chat** |
-| 카탈로그 | `GET /v1/sources` (`kind=agent` · `status=active` · 기본 `ephemeral=false`) |
-| 빌더 쓰기 | `POST /v1/sources`(`aura:createAgent` · `ephemeral=true`) → activate → 테스트 invoke → `POST …/publish`(`ephemeral=false`) |
+| 셸 | **Gallery** · **CreateAgentModal** · **Chat** · History 사이드바 |
+| 카탈로그 | `GET /v1/sources` ACL 필터 · `kind=agent` · `status=active` · 기본 `ephemeral=false` |
+| 빌더 쓰기 | `POST /v1/sources`(`aura:createAgent` · `ephemeral=true`) → activate → 테스트 → publish(+visibility) |
+| 도구 선택 | ACL로 보이는 MCP만(외부 RAG=MCP) · Key/연결테스트=Admin |
+| History | `memory_chat_sessions` 목록·rename·hide · hydrate=요약+recent |
+| 첨부 | object `content_ref` · MIME/개수/크기 한도 |
 | 시크릿 | chat-ui **비포함** · Admin 안내만 |
 | 스택 | Tailwind 4 · zustand · zod · RHF · lucide · cva · `react-markdown` |
 
@@ -34,12 +40,11 @@ co-located bake ≠ Admin Chat 기능.
 
 | 규칙 | 값 |
 |------|-----|
-| 컬럼 | `source_meta.ephemeral BOOLEAN NOT NULL DEFAULT false` (mutable · status와 같이 UPDATE 허용) |
-| 테스트 | INSERT `ephemeral=true` → activate → AG-UI (pending-invoke 없음) |
-| 갤러리 | 기본 `ephemeral=false`만 |
-| 저장(노출) | `POST /v1/sources/{id}/publish` → `ephemeral=false` (+ audit) · true 재전환 금지 |
-| TTL | `created_at + 7d` 이고 `ephemeral=true` → CronJob **retire** |
-| cfg 수정 | config 불변 → 새 version INSERT(`ephemeral=true`) + 이전 retire |
+| 컬럼 | `source_meta.ephemeral BOOLEAN NOT NULL DEFAULT false` |
+| 테스트 | INSERT `ephemeral=true` → activate → AG-UI |
+| 갤러리 | 기본 `ephemeral=false` · 초안 필터=owner ephemeral |
+| 저장(노출) | `POST …/publish` → `ephemeral=false` (+ visibility) |
+| TTL | `created_at + 7d` && ephemeral → CronJob retire |
 
 ---
 
@@ -49,6 +54,7 @@ co-located bake ≠ Admin Chat 기능.
 |------|------|
 | `/` | admin-ui ops SPA |
 | `/chat/` | chat-ui SPA (`base: '/chat/'`) |
+| `/auth/` 또는 `/oauth2/` | 엣지 AuthN |
 | `/v1/` | `aura-control-admin` |
 | `/agent/` | `aura-gateway` (`proxy_buffering off` · SSE/WS) |
 | `/healthz` | nginx 200 |
@@ -61,18 +67,16 @@ co-located bake ≠ Admin Chat 기능.
 POST /agent/v1/agent/invoke
   → 202 { run_id, protocol: "ag-ui", ... }
 
-WS /agent/v1/runs/:run_id/ws   (권장 · 양방향 AG-UI)
+WS /agent/v1/runs/:run_id/ws   (권장)
   또는 SSE /events + POST /control
 
 하향: RUN_STARTED | TEXT_MESSAGE_* | TOOL_CALL_* | CUSTOM(a2ui|hitl) | RUN_FINISHED|RUN_ERROR (+seq)
 상향: cancel | hitl.resume | tool_result | a2ui.action
-재연결: GET /events?after_seq=<n>  (SPA lastSeq)
-A2UI: updateDataModel + @path · Button→a2ui.action · Citation
+재연결: GET /events?after_seq=<n>
 ```
 
-Stop = AG-UI cancel 업링크(+ Abort). Settings=`aura.chat.settings` localStorage.
-
-채팅 UX = CopilotKit **패턴만** 참고(패키지 비도입): HITL 폼 · 툴 카드 · frontend tools · `after_seq`.
+Stop = cancel(+Abort). 채팅 UX = HITL · 툴 카드 · frontend tools · `after_seq` · 👍👎 · 첨부.  
+Settings=`aura.chat.settings` localStorage (lab tenant/principal; AuthN 엣지 전환 후 Bearer 점진 폐기).
 
 ---
 
@@ -80,11 +84,13 @@ Stop = AG-UI cancel 업링크(+ Abort). Settings=`aura.chat.settings` localStora
 
 ```bash
 bash deploy/scripts/check-chat-ui.sh
+bash deploy/scripts/check-chat-authn-edge.sh
+bash deploy/scripts/check-chat-identity-acl.sh
+bash deploy/scripts/check-chat-history-memory.sh
 (cd services/chat-ui && npm test && npm run build)
-bash deploy/scripts/build-admin-images.sh
-bash deploy/scripts/smoke-gateway-agent-invoke.sh
 bash deploy/scripts/smoke-admin-register-invoke.sh
+bash deploy/scripts/smoke-gateway-agent-invoke.sh
 bash deploy/scripts/smoke-lab-e2e.sh
 ```
 
-Live Chat wire 게이트: [`lab-e2e-suite.md`](lab-e2e-suite.md) · [`gateway-agent-invoke-e2e.md`](gateway-agent-invoke-e2e.md).
+Live Chat wire 게이트: [`lab-e2e-suite.md`](lab-e2e-suite.md) · [`gateway-agent-invoke-e2e.md`](gateway-agent-invoke-e2e.md) · SSE.

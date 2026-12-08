@@ -15,6 +15,9 @@ export type ComposerProps = {
   reasoningOptions?: string[];
   reasoning?: string;
   onReasoningChange?: (value: string) => void;
+  /** When set, paperclip is enabled and files are passed here */
+  onAttachFiles?: (files: File[]) => void;
+  attachEnabled?: boolean;
 };
 
 export function Composer({
@@ -28,6 +31,8 @@ export function Composer({
   reasoningOptions,
   reasoning,
   onReasoningChange,
+  onAttachFiles,
+  attachEnabled = false,
 }: ComposerProps) {
   const canSend = !disabled && !busy && Boolean(value.trim());
   const showReasoning = Boolean(reasoningOptions?.length);
@@ -40,15 +45,33 @@ export function Composer({
       )}
     >
       <div className="flex items-end gap-2">
-        <button
-          type="button"
-          disabled
-          className="mb-1 rounded p-1.5 text-[var(--aura-chat-tertiary)]"
-          aria-label="첨부 (지원하지 않음)"
-          title="첨부 기능은 지원하지 않습니다"
-        >
-          <Paperclip className="size-4" />
-        </button>
+        {attachEnabled ? (
+          <label className="mb-1 cursor-pointer rounded p-1.5 text-[var(--aura-chat-muted)] hover:bg-[#F0F0F0]">
+            <Paperclip className="size-4" />
+            <input
+              type="file"
+              className="hidden"
+              multiple
+              aria-label="파일 첨부"
+              onChange={(e) => {
+                const list = e.target.files;
+                if (!list?.length) return;
+                onAttachFiles?.(Array.from(list));
+                e.target.value = '';
+              }}
+            />
+          </label>
+        ) : (
+          <button
+            type="button"
+            disabled
+            className="mb-1 rounded p-1.5 text-[var(--aura-chat-tertiary)]"
+            aria-label="첨부 (비활성)"
+            title="첨부 비활성"
+          >
+            <Paperclip className="size-4" />
+          </button>
+        )}
         <textarea
           value={value}
           placeholder={

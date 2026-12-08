@@ -21,7 +21,7 @@
 | 실행 계급 | **상시** Deployment · **ns `aura`** (HA ≥2). Fission **MQT** / **scale-to-zero** **금지** |
 | 이미지 | `aura/gateway:local` · Rust distroless |
 | PG | **없음** |
-| 인가 | `run_id` 소유 principal만 구독·업링크 |
+| 인가 | `run_id` 소유 principal만 구독·업링크 · Principal=`aura-principal` (`resolve_http_principal` · IdP 클라이언트 금지 · [`chat-authn-edge.md`](../../deploy/docs/chat-authn-edge.md)) |
 | 스트림/제어 | exact `aura.stream.<run_id>` / `aura.control.<run_id>` — **와일드카드** 금지 |
 
 ---
