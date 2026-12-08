@@ -135,26 +135,32 @@ pub fn hydrate(row: &ChatSessionRow, recent_turns: Vec<String>) -> HydratePayloa
     }
 }
 
+/// Params for [`upsert_chat_session_pg`] (keeps clippy `too_many_arguments` happy).
+#[derive(Debug, Clone, Copy)]
+pub struct UpsertChatSessionPg<'a> {
+    pub tenant_id: &'a str,
+    pub session_id: &'a str,
+    pub principal_id: &'a str,
+    pub agent_name: &'a str,
+    pub agent_version: &'a str,
+    pub title: &'a str,
+    pub summary: &'a str,
+}
+
 pub fn upsert_chat_session_pg<C: PgClient>(
     client: &mut C,
-    tenant_id: &str,
-    session_id: &str,
-    principal_id: &str,
-    agent_name: &str,
-    agent_version: &str,
-    title: &str,
-    summary: &str,
+    p: UpsertChatSessionPg<'_>,
 ) -> Result<Value, StoreError> {
     let rows = client.query(
         UPSERT_CHAT_SESSION_SQL,
         &[
-            json!(tenant_id),
-            json!(session_id),
-            json!(principal_id),
-            json!(agent_name),
-            json!(agent_version),
-            json!(title),
-            json!(summary),
+            json!(p.tenant_id),
+            json!(p.session_id),
+            json!(p.principal_id),
+            json!(p.agent_name),
+            json!(p.agent_version),
+            json!(p.title),
+            json!(p.summary),
         ],
     )?;
     rows.into_iter()

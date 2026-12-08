@@ -1,7 +1,7 @@
 //! Unified capture persist — topic + memory_items + nodes/edges in one tenant TX.
 //! Contract: deploy/docs/memory-capture-topic-ltm.md · ARCHITECTURE §1 #5/#9
 
-use crate::chat_history::upsert_chat_session_pg;
+use crate::chat_history::{upsert_chat_session_pg, UpsertChatSessionPg};
 use crate::graph::{write_graph_in_tx, EdgeSpec, EntitySpec, GraphError, GraphExtraction};
 use crate::store::{upsert_item_in_tx, with_tenant_tx, PgClient, StoreError, StoreItem};
 use crate::topic_summaries::{upsert_topic_summary, TopicSummaryRow};
@@ -264,13 +264,15 @@ pub fn persist_capture_result<C: PgClient>(
                     .unwrap_or("0.0.0");
                 let _ = upsert_chat_session_pg(
                     c,
-                    tenant_id,
-                    sid,
-                    principal,
-                    agent,
-                    version,
-                    &topic.topic_title,
-                    &topic.summary_text,
+                    UpsertChatSessionPg {
+                        tenant_id,
+                        session_id: sid,
+                        principal_id: principal,
+                        agent_name: agent,
+                        agent_version: version,
+                        title: &topic.topic_title,
+                        summary: &topic.summary_text,
+                    },
                 )?;
             }
         }
