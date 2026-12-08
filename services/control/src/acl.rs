@@ -1,7 +1,9 @@
-//! Agent / MCP ACL evaluation (chat-identity-acl.md). Pure logic — Pooler wiring later.
+//! Agent / MCP ACL evaluation (chat-identity-acl.md).
+//! Live gate: `AURA_ACL_ENFORCE=1` · resolve/list · see [`crate::acl_gate`].
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
+use std::env;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -95,6 +97,42 @@ pub fn tools_intersection(cfg_servers: &[String], granted_servers: &HashSet<Stri
         .collect()
 }
 
+/// `AURA_ACL_ENFORCE=1|true|yes|on` → enforce. Default off (lab).
+pub fn enforce_from_env() -> bool {
+    match env::var("AURA_ACL_ENFORCE") {
+        Ok(v) => {
+            let t = v.trim().to_ascii_lowercase();
+            matches!(t.as_str(), "1" | "true" | "yes" | "on")
+        }
+        Err(_) => false,
+    }
+}
+
+/// Fallback when no `control_source_acl` row: `config.visibility` (default public) + owner.
+pub fn agent_acl_from_config(config: &serde_json::Value) -> AgentAclRow {
+    let visibility = config
+        .get("visibility")
+        .and_then(|v| v.as_str())
+        .and_then(Visibility::parse)
+        .unwrap_or(Visibility::Public);
+    let owner = config
+        .get("owner_principal_id")
+        .or_else(|| config.get("owner"))
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string());
+    let group_id = config
+        .get("group_id")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string());
+    AgentAclRow {
+        visibility,
+        owner_principal: owner,
+        group_id,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -165,5 +203,16 @@ mod tests {
             tools_intersection(&cfg, &granted),
             vec!["rag".to_string(), "cal".to_string()]
         );
+    }
+
+    #[test]
+    fn config_fallback_visibility() {
+        let cfg = serde_json::json!({
+            "visibility": "private",
+            "owner_principal_id": "u1"
+        });
+        let acl = agent_acl_from_config(&cfg);
+        assert_eq!(acl.visibility, Visibility::Private);
+        assert_eq!(acl.owner_principal.as_deref(), Some("u1"));
     }
 }

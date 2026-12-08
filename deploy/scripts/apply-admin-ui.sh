@@ -5,6 +5,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 SQL="$ROOT/deploy/sql/control_meta.sql"
+ACL_SQL="$ROOT/deploy/sql/control_acl.sql"
 
 need() { command -v "$1" >/dev/null 2>&1 || { echo "need $1" >&2; exit 1; }; }
 need kubectl
@@ -29,6 +30,16 @@ kubectl -n aura wait --for=condition=Ready pod/aura-admin-ddl --timeout=90s >/de
 kubectl -n aura cp "$SQL" aura-admin-ddl:/tmp/control_meta.sql
 kubectl -n aura exec aura-admin-ddl -- \
   psql -h "$HOST" -U "$USER" -d "$DB" -v ON_ERROR_STOP=1 -f /tmp/control_meta.sql
+if [[ -f "$ACL_SQL" ]]; then
+  if grep -Eqi 'DROP[[:space:]]+TABLE' "$ACL_SQL"; then
+    echo "FAIL: $ACL_SQL must not DROP TABLE on apply path" >&2
+    exit 1
+  fi
+  kubectl -n aura cp "$ACL_SQL" aura-admin-ddl:/tmp/control_acl.sql
+  kubectl -n aura exec aura-admin-ddl -- \
+    psql -h "$HOST" -U "$USER" -d "$DB" -v ON_ERROR_STOP=1 -f /tmp/control_acl.sql
+  echo "OK: control_acl DDL ensured"
+fi
 kubectl -n aura delete pod aura-admin-ddl --wait=false >/dev/null 2>&1 || true
 echo "OK: control_meta DDL ensured (rows preserved)"
 

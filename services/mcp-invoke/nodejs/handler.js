@@ -117,6 +117,20 @@ async function invokeToolOnce(req, deps) {
     version: req.version,
     principal: req.principal,
   });
+  if (
+    resolved &&
+    (resolved.error === 'acl_denied' ||
+      (resolved.type === 'control.resolve.error' && resolved.error === 'acl_denied'))
+  ) {
+    const err = new Error('acl_denied');
+    err.status = 403;
+    throw err;
+  }
+  if (resolved && resolved.type === 'control.resolve.error') {
+    const err = new Error(resolved.error || 'resolve_failed');
+    err.status = 404;
+    throw err;
+  }
   if (resolved && resolved.secrets && typeof resolved.secrets === 'object') {
     const err = new Error('secrets_plaintext_forbidden');
     err.status = 500;

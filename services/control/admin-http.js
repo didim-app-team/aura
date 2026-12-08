@@ -7,6 +7,10 @@
 
 const crypto = require('crypto');
 const { withTenantTx } = require('./tenant-tx');
+const {
+  enforceFromEnv,
+  filterSourcesForPrincipal,
+} = require('./acl-enforce');
 
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -111,7 +115,11 @@ function createAdminHandlers(opts = {}) {
       return createSource(client, tenantId, actor, req.body || {});
     }
     if (method === 'GET' && path === '/v1/sources') {
-      return listSources(client, tenantId, req.query || {});
+      const principalId =
+        (req.headers &&
+          (req.headers['x-aura-principal-id'] || req.headers['X-Aura-Principal-Id'])) ||
+        null;
+      return listSources(client, tenantId, req.query || {}, principalId);
     }
     if (method === 'GET' && path === '/v1/audit') {
       return listAudit(client, tenantId, req.query || {});
@@ -543,25 +551,58 @@ async function createSource(client, tenantId, actor, body) {
   }
 }
 
-async function listSources(client, tenantId, query = {}) {
+async function listSources(client, tenantId, query = {}, principalId = null) {
   const includeEphemeral =
     query.ephemeral === 'true' ||
     query.ephemeral === '1' ||
     query.ephemeral === true;
+  const enforce = enforceFromEnv();
   const rows = await withTenantTx(client, tenantId, async (c) => {
     const res = await c.query(
       includeEphemeral
-        ? `SELECT id, tenant_id, kind, name, version, runtime, status, ephemeral, created_at
+        ? `SELECT id, tenant_id, kind, name, version, runtime, status, ephemeral, created_at, config
              FROM source_meta WHERE tenant_id = $1::uuid
              ORDER BY kind, name, created_at DESC`
-        : `SELECT id, tenant_id, kind, name, version, runtime, status, ephemeral, created_at
+        : `SELECT id, tenant_id, kind, name, version, runtime, status, ephemeral, created_at, config
              FROM source_meta WHERE tenant_id = $1::uuid AND ephemeral = false
              ORDER BY kind, name, created_at DESC`,
       [tenantId]
     );
-    return res.rows;
+    let list = res.rows || [];
+    if (!enforce || !principalId) {
+      return list.map(stripConfigForList);
+    }
+    const ids = list.map((r) => r.id).filter(Boolean);
+    const aclBySourceId = {};
+    if (ids.length > 0) {
+      const aclRes = await c.query(
+        `SELECT source_meta_id::text AS source_meta_id, resource_kind, visibility,
+                owner_principal, group_id::text AS group_id, principal_id
+           FROM control_source_acl
+          WHERE source_meta_id = ANY($1::uuid[])`,
+        [ids]
+      );
+      for (const row of aclRes.rows || []) {
+        const key = row.source_meta_id;
+        if (!aclBySourceId[key]) aclBySourceId[key] = [];
+        aclBySourceId[key].push(row);
+      }
+    }
+    const memRes = await c.query(
+      `SELECT group_id::text AS group_id FROM control_group_members WHERE principal_id = $1`,
+      [principalId]
+    );
+    const groups = new Set((memRes.rows || []).map((r) => r.group_id).filter(Boolean));
+    list = filterSourcesForPrincipal(list, principalId, groups, aclBySourceId, true);
+    return list.map(stripConfigForList);
   });
   return { status: 200, body: { sources: rows } };
+}
+
+function stripConfigForList(row) {
+  if (!row || typeof row !== 'object') return row;
+  const { config: _c, ...rest } = row;
+  return rest;
 }
 
 async function getSource(client, tenantId, sourceId) {

@@ -1,6 +1,11 @@
 //! Live sqlx Pooler path for `aura.rpc.control.resolve`.
-//! Transaction-local GUC (Node `withTenantTx` parity) + `pooler_select` SQL.
+//! Transaction-local GUC (Node `withTenantTx` parity) + `pooler_select` SQL + ACL gate.
 
+use crate::acl::enforce_from_env;
+use crate::acl_gate::{
+    gate_source_access, granted_mcp_names, member_group_set, SELECT_MEMBER_GROUPS_SQL,
+    SELECT_MCP_ACL_WITH_NAME_SQL, SELECT_SOURCE_ACL_SQL,
+};
 use crate::pooler_select::{
     PoolerSelectError, SELECT_SOURCE_META_SQL, SELECT_USER_META_SQL,
 };
@@ -10,6 +15,7 @@ use chrono::{DateTime, Utc};
 use serde_json::{json, Value};
 use sqlx::postgres::PgRow;
 use sqlx::{PgPool, Row};
+use std::collections::HashSet;
 use uuid::Uuid;
 
 fn row_to_source(row: &PgRow) -> Result<Value, PoolerSelectError> {
@@ -127,24 +133,81 @@ pub async fn resolve_with_sqlx_pool(
     };
 
     let source = row_to_source(&source_row)?;
-    let user = if let Some(pid) = principal_id.filter(|p| !p.is_empty()) {
-        let source_id = source
-            .get("id")
-            .and_then(|v| v.as_str())
-            .unwrap_or("");
-        let user_row = sqlx::query(SELECT_USER_META_SQL)
-            .bind(tenant_id)
-            .bind(source_id)
-            .bind(pid)
-            .fetch_optional(&mut *tx)
-            .await
-            .map_err(|e| PoolerSelectError::Query(e.to_string()))?;
-        match user_row {
-            Some(r) => Some(row_to_user(&r)?),
-            None => None,
-        }
+    let source_id = source
+        .get("id")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+
+    let enforce = enforce_from_env();
+    let (source, user) = if enforce {
+        let acl_rows = load_acl_json_rows(&mut tx, &source_id).await?;
+        let pid = principal_id.filter(|p| !p.is_empty()).unwrap_or("");
+        let member_rows = if pid.is_empty() {
+            vec![]
+        } else {
+            load_member_group_rows(&mut tx, pid).await?
+        };
+        let groups = member_group_set(&member_rows);
+        let mcp_acl_rows = load_mcp_acl_name_rows(&mut tx).await?;
+        let granted = if pid.is_empty() {
+            HashSet::new()
+        } else {
+            granted_mcp_names(pid, &groups, &mcp_acl_rows)
+        };
+        let gated = match gate_source_access(
+            true,
+            kind,
+            principal_id,
+            &source,
+            &acl_rows,
+            &groups,
+            &granted,
+        ) {
+            Ok(s) => s,
+            Err(deny) => {
+                tx.commit()
+                    .await
+                    .map_err(|e| PoolerSelectError::Query(e.to_string()))?;
+                return Ok(json!({
+                    "type": "control.resolve.error",
+                    "error": deny.as_error(),
+                }));
+            }
+        };
+        let user = if let Some(pid) = principal_id.filter(|p| !p.is_empty()) {
+            let user_row = sqlx::query(SELECT_USER_META_SQL)
+                .bind(tenant_id)
+                .bind(&source_id)
+                .bind(pid)
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(|e| PoolerSelectError::Query(e.to_string()))?;
+            match user_row {
+                Some(r) => Some(row_to_user(&r)?),
+                None => None,
+            }
+        } else {
+            None
+        };
+        (gated, user)
     } else {
-        None
+        let user = if let Some(pid) = principal_id.filter(|p| !p.is_empty()) {
+            let user_row = sqlx::query(SELECT_USER_META_SQL)
+                .bind(tenant_id)
+                .bind(&source_id)
+                .bind(pid)
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(|e| PoolerSelectError::Query(e.to_string()))?;
+            match user_row {
+                Some(r) => Some(row_to_user(&r)?),
+                None => None,
+            }
+        } else {
+            None
+        };
+        (source, user)
     };
 
     tx.commit()
@@ -152,6 +215,68 @@ pub async fn resolve_with_sqlx_pool(
         .map_err(|e| PoolerSelectError::Query(e.to_string()))?;
 
     Ok(build_resolve_response(&source, user.as_ref()))
+}
+
+async fn load_acl_json_rows(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    source_id: &str,
+) -> Result<Vec<Value>, PoolerSelectError> {
+    let rows = sqlx::query(SELECT_SOURCE_ACL_SQL)
+        .bind(source_id)
+        .fetch_all(&mut **tx)
+        .await
+        .map_err(|e| PoolerSelectError::Query(e.to_string()))?;
+    Ok(rows
+        .iter()
+        .map(|r| {
+            json!({
+                "resource_kind": r.try_get::<String, _>("resource_kind").unwrap_or_default(),
+                "visibility": r.try_get::<String, _>("visibility").unwrap_or_default(),
+                "owner_principal": r.try_get::<Option<String>, _>("owner_principal").ok().flatten(),
+                "group_id": r.try_get::<Option<String>, _>("group_id").ok().flatten(),
+                "principal_id": r.try_get::<Option<String>, _>("principal_id").ok().flatten(),
+            })
+        })
+        .collect())
+}
+
+async fn load_member_group_rows(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    principal_id: &str,
+) -> Result<Vec<Value>, PoolerSelectError> {
+    let rows = sqlx::query(SELECT_MEMBER_GROUPS_SQL)
+        .bind(principal_id)
+        .fetch_all(&mut **tx)
+        .await
+        .map_err(|e| PoolerSelectError::Query(e.to_string()))?;
+    Ok(rows
+        .iter()
+        .filter_map(|r| {
+            r.try_get::<Option<String>, _>("group_id")
+                .ok()
+                .flatten()
+                .map(|g| json!({ "group_id": g }))
+        })
+        .collect())
+}
+
+async fn load_mcp_acl_name_rows(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+) -> Result<Vec<Value>, PoolerSelectError> {
+    let rows = sqlx::query(SELECT_MCP_ACL_WITH_NAME_SQL)
+        .fetch_all(&mut **tx)
+        .await
+        .map_err(|e| PoolerSelectError::Query(e.to_string()))?;
+    Ok(rows
+        .iter()
+        .map(|r| {
+            json!({
+                "name": r.try_get::<String, _>("name").unwrap_or_default(),
+                "principal_id": r.try_get::<Option<String>, _>("principal_id").ok().flatten(),
+                "group_id": r.try_get::<Option<String>, _>("group_id").ok().flatten(),
+            })
+        })
+        .collect())
 }
 
 #[cfg(test)]

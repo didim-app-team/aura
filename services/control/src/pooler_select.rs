@@ -71,6 +71,9 @@ impl PgClient for RecordingClient {
         if sql.contains("set_config('app.tenant_id'") {
             return Ok(vec![json!("ok")]);
         }
+        if sql.contains("FROM control_source_acl") || sql.contains("FROM control_group_members") {
+            return Ok(vec![]);
+        }
         if sql.contains("FROM source_meta") {
             return Ok(self.source_row.clone().into_iter().collect());
         }
@@ -159,6 +162,13 @@ pub fn resolve_with_pg_client(
     req: &Value,
     client: &mut dyn PgClient,
 ) -> Result<Value, PoolerSelectError> {
+    use crate::acl::enforce_from_env;
+    use crate::acl_gate::{
+        gate_source_access, granted_mcp_names, member_group_set, SELECT_MEMBER_GROUPS_SQL,
+        SELECT_MCP_ACL_WITH_NAME_SQL, SELECT_SOURCE_ACL_SQL,
+    };
+    use std::collections::HashSet;
+
     validate_resolve_request(req).map_err(PoolerSelectError::Validate)?;
     let tenant_id = req.get("tenant_id").and_then(|v| v.as_str()).unwrap();
     let kind = req.get("kind").and_then(|v| v.as_str()).unwrap();
@@ -174,7 +184,43 @@ pub fn resolve_with_pg_client(
             "error": "source_not_found",
         }));
     };
-    Ok(build_resolve_response(&source, user.as_ref()))
+
+    if !enforce_from_env() {
+        return Ok(build_resolve_response(&source, user.as_ref()));
+    }
+
+    let source_id = source
+        .get("id")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let acl_rows = client
+        .query(SELECT_SOURCE_ACL_SQL, &[json!(source_id)])
+        .unwrap_or_default();
+    let pid = principal_id.unwrap_or("");
+    let member_rows = if pid.is_empty() {
+        vec![]
+    } else {
+        client
+            .query(SELECT_MEMBER_GROUPS_SQL, &[json!(pid)])
+            .unwrap_or_default()
+    };
+    let groups = member_group_set(&member_rows);
+    let mcp_rows = client
+        .query(SELECT_MCP_ACL_WITH_NAME_SQL, &[])
+        .unwrap_or_default();
+    let granted = if pid.is_empty() {
+        HashSet::new()
+    } else {
+        granted_mcp_names(pid, &groups, &mcp_rows)
+    };
+    match gate_source_access(true, kind, principal_id, &source, &acl_rows, &groups, &granted) {
+        Ok(gated) => Ok(build_resolve_response(&gated, user.as_ref())),
+        Err(deny) => Ok(json!({
+            "type": "control.resolve.error",
+            "error": deny.as_error(),
+        })),
+    }
 }
 
 #[cfg(test)]
