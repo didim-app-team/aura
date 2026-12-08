@@ -29,6 +29,11 @@ import {
 } from '@/lib/chat-history';
 import { listFavorites, toggleFavorite } from '@/lib/favorites';
 import {
+  listFeedback,
+  toggleFeedback,
+  type FeedbackRating,
+} from '@/lib/feedback';
+import {
   getSource,
   listActiveAgents,
   type AgentSource,
@@ -65,6 +70,9 @@ export function App() {
   const [history, setHistory] = useState<ChatHistoryItem[]>([]);
   const [attachNote, setAttachNote] = useState<string | null>(null);
   const [attachments, setAttachments] = useState<AttachmentRef[]>([]);
+  const [feedbackByMessage, setFeedbackByMessage] = useState<
+    Map<string, FeedbackRating>
+  >(() => new Map());
   const lastSeqRef = useRef(0);
   const handledToolsRef = useRef(new Set<string>());
   const busyRef = useRef(false);
@@ -111,6 +119,18 @@ export function App() {
       cancelled = true;
     };
   }, [tenantId, adminBearer, principalId]);
+
+  useEffect(() => {
+    let cancelled = false;
+    listFeedback({ tenantId, principalId, adminBearer, sessionId }).then(
+      (map) => {
+        if (!cancelled) setFeedbackByMessage(map);
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [tenantId, adminBearer, principalId, sessionId]);
 
   const client = useMemo(
     () =>
@@ -504,6 +524,36 @@ export function App() {
                   ? '갤러리에서 에이전트를 선택하세요.'
                   : '메시지를 입력해 대화를 시작하세요. (요약 기반 이어가기)'
               }
+              feedbackByMessage={feedbackByMessage}
+              onFeedback={(messageId, rating) => {
+                const previous = feedbackByMessage.get(messageId) ?? null;
+                setFeedbackByMessage((prev) => {
+                  const next = new Map(prev);
+                  if (rating == null) next.delete(messageId);
+                  else next.set(messageId, rating);
+                  return next;
+                });
+                void toggleFeedback({
+                  tenantId,
+                  principalId,
+                  adminBearer,
+                  sessionId,
+                  messageId,
+                  next: rating,
+                  previous,
+                  runId: activeRunId,
+                  agentName,
+                  agentVersion,
+                }).then((ok) => {
+                  if (ok) return;
+                  setFeedbackByMessage((prev) => {
+                    const next = new Map(prev);
+                    if (previous == null) next.delete(messageId);
+                    else next.set(messageId, previous);
+                    return next;
+                  });
+                });
+              }}
               onA2uiAction={onA2uiAction}
               onHitlResume={onHitlResume}
             />

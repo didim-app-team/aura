@@ -99,6 +99,7 @@ bash "$ROOT/deploy/scripts/check-chat-identity-acl.sh"
 bash "$ROOT/deploy/scripts/check-chat-history-memory.sh"
 bash "$ROOT/deploy/scripts/check-chat-favorites.sh"
 bash "$ROOT/deploy/scripts/check-chat-attachments.sh"
+bash "$ROOT/deploy/scripts/check-chat-feedback.sh"
 ok "prod authn/acl/history gates"
 
 echo "check-chat-ui: PASS"

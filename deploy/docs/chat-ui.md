@@ -1,7 +1,7 @@
 # Chat UI (Aura Chat · Agent Builder + Gateway AG-UI)
 
 계약: [ARCHITECTURE.md](../../ARCHITECTURE.md) §1 #1 · #6 · #11 · #13 · §6.1.1 · §2 · §3.5 · §7.  
-AuthN: [`chat-authn-edge.md`](chat-authn-edge.md) · ACL: [`chat-identity-acl.md`](chat-identity-acl.md) · History: [`chat-history-memory.md`](chat-history-memory.md) · Favorites: [`chat-favorites.md`](chat-favorites.md) · Attachments: [`chat-attachments.md`](chat-attachments.md).  
+AuthN: [`chat-authn-edge.md`](chat-authn-edge.md) · ACL: [`chat-identity-acl.md`](chat-identity-acl.md) · History: [`chat-history-memory.md`](chat-history-memory.md) · Favorites: [`chat-favorites.md`](chat-favorites.md) · Attachments: [`chat-attachments.md`](chat-attachments.md) · Feedback: [`chat-feedback.md`](chat-feedback.md).  
 와이어: [`gateway-sse-ws.md`](gateway-sse-ws.md) · [`agent-invoke-mqt.md`](agent-invoke-mqt.md).  
 내부: [`../../services/chat-ui/DESIGN.md`](../../services/chat-ui/DESIGN.md).  
 Admin ops / secrets: [`admin-ui.md`](admin-ui.md).  

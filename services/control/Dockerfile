@@ -12,6 +12,7 @@ COPY services/control/admin-entrypoint.js \
      services/control/chat-history-proxy.js \
      services/control/favorites.js \
      services/control/attachments.js \
+     services/control/feedback.js \
      services/control/tenant-tx.js \
      services/control/secrets-store.js \
      services/control/quota-rpc.js ./

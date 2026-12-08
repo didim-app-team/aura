@@ -6,6 +6,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 SQL="$ROOT/deploy/sql/control_meta.sql"
 ACL_SQL="$ROOT/deploy/sql/control_acl.sql"
+FEEDBACK_SQL="$ROOT/deploy/sql/control_chat_feedback.sql"
 
 need() { command -v "$1" >/dev/null 2>&1 || { echo "need $1" >&2; exit 1; }; }
 need kubectl
@@ -39,6 +40,16 @@ if [[ -f "$ACL_SQL" ]]; then
   kubectl -n aura exec aura-admin-ddl -- \
     psql -h "$HOST" -U "$USER" -d "$DB" -v ON_ERROR_STOP=1 -f /tmp/control_acl.sql
   echo "OK: control_acl DDL ensured"
+fi
+if [[ -f "$FEEDBACK_SQL" ]]; then
+  if grep -Eqi 'DROP[[:space:]]+TABLE' "$FEEDBACK_SQL"; then
+    echo "FAIL: $FEEDBACK_SQL must not DROP TABLE on apply path" >&2
+    exit 1
+  fi
+  kubectl -n aura cp "$FEEDBACK_SQL" aura-admin-ddl:/tmp/control_chat_feedback.sql
+  kubectl -n aura exec aura-admin-ddl -- \
+    psql -h "$HOST" -U "$USER" -d "$DB" -v ON_ERROR_STOP=1 -f /tmp/control_chat_feedback.sql
+  echo "OK: control_chat_feedback DDL ensured"
 fi
 kubectl -n aura delete pod aura-admin-ddl --wait=false >/dev/null 2>&1 || true
 echo "OK: control_meta DDL ensured (rows preserved)"

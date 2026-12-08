@@ -14,6 +14,7 @@ function createMemoryStore() {
   const audits = [];
   const tenants = [];
   const favorites = [];
+  const chatFeedback = [];
   let guc = null;
 
   const client = {
@@ -22,6 +23,7 @@ function createMemoryStore() {
     audits,
     tenants,
     favorites,
+    chatFeedback,
     async query(text, params = []) {
       if (text === 'BEGIN' || text === 'COMMIT' || text === 'ROLLBACK') {
         if (text === 'ROLLBACK' || text === 'COMMIT') guc = null;
@@ -191,6 +193,87 @@ function createMemoryStore() {
             f.source_meta_id === sourceMetaId
           ) {
             favorites.splice(i, 1);
+          }
+        }
+        return { rows: [] };
+      }
+      if (/INSERT INTO control_chat_feedback/.test(text)) {
+        const [
+          tenantId,
+          principalId,
+          sessionId,
+          messageId,
+          runId,
+          agentName,
+          agentVersion,
+          rating,
+        ] = params;
+        let row = chatFeedback.find(
+          (f) =>
+            f.tenant_id === tenantId &&
+            f.principal_id === principalId &&
+            f.message_id === messageId
+        );
+        const now = new Date().toISOString();
+        if (row) {
+          row.rating = rating;
+          row.session_id = sessionId;
+          row.updated_at = now;
+        } else {
+          row = {
+            tenant_id: tenantId,
+            principal_id: principalId,
+            session_id: sessionId,
+            message_id: messageId,
+            run_id: runId,
+            agent_name: agentName,
+            agent_version: agentVersion,
+            rating,
+            updated_at: now,
+          };
+          chatFeedback.push(row);
+        }
+        return {
+          rows: [
+            {
+              message_id: row.message_id,
+              rating: row.rating,
+              session_id: row.session_id,
+              updated_at: row.updated_at,
+            },
+          ],
+        };
+      }
+      if (/FROM control_chat_feedback/.test(text) && /ORDER BY updated_at DESC/.test(text)) {
+        const [tenantId, principalId, sessionId] = params;
+        return {
+          rows: chatFeedback
+            .filter(
+              (f) =>
+                f.tenant_id === tenantId &&
+                f.principal_id === principalId &&
+                f.session_id === sessionId
+            )
+            .map((f) => ({
+              message_id: f.message_id,
+              rating: f.rating,
+              run_id: f.run_id,
+              agent_name: f.agent_name,
+              agent_version: f.agent_version,
+              updated_at: f.updated_at,
+            })),
+        };
+      }
+      if (/DELETE FROM control_chat_feedback/.test(text)) {
+        const [tenantId, principalId, messageId] = params;
+        for (let i = chatFeedback.length - 1; i >= 0; i--) {
+          const f = chatFeedback[i];
+          if (
+            f.tenant_id === tenantId &&
+            f.principal_id === principalId &&
+            f.message_id === messageId
+          ) {
+            chatFeedback.splice(i, 1);
           }
         }
         return { rows: [] };
@@ -1066,6 +1149,39 @@ async function main() {
     body: { name: 'x.bin', content_type: 'application/octet-stream', size_bytes: 1 },
   });
   assert.strictEqual(attachBad.status, 400);
+
+  const fbPrincipal = {
+    ...auth,
+    headers: { 'x-aura-tenant-id': TENANT_A, 'x-aura-principal-id': 'fb-user' },
+  };
+  const fbPut = await dispatch({
+    ...fbPrincipal,
+    method: 'PUT',
+    path: '/v1/feedback',
+    body: {
+      session_id: 'sess-1',
+      message_id: 'msg-1',
+      rating: 'up',
+      run_id: 'run-1',
+    },
+  });
+  assert.strictEqual(fbPut.status, 200);
+  assert.strictEqual(fbPut.body.feedback.rating, 'up');
+  const fbList = await dispatch({
+    ...fbPrincipal,
+    method: 'GET',
+    path: '/v1/feedback',
+    query: { session_id: 'sess-1' },
+  });
+  assert.strictEqual(fbList.body.feedback.length, 1);
+  const fbDel = await dispatch({
+    ...fbPrincipal,
+    method: 'DELETE',
+    path: '/v1/feedback/msg-1',
+  });
+  assert.strictEqual(fbDel.status, 200);
+  assert.ok(store.audits.some((a) => a.action === 'feedback.upsert'));
+  assert.ok(store.audits.some((a) => a.action === 'feedback.clear'));
 
   console.log('admin-http.selftest: PASS');
 }

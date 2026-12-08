@@ -65,6 +65,8 @@ This file provides guidance to AI coding assistants (Claude Code, Codex, Gemini,
 | `deploy/docs/chat-history-memory.md` | `memory_chat_sessions` · hydrate vs checkpoints | `deploy/docs/` |
 | `deploy/docs/chat-favorites.md` | Gallery 즐겨찾기 · `control_favorites` SoR · `/v1/favorites` | `deploy/docs/` |
 | `deploy/docs/chat-attachments.md` | Chat 첨부 · `refs/`presign · `input.attachments` · DragOverlay | `deploy/docs/` |
+| `deploy/docs/chat-feedback.md` | 👍👎 · `control_chat_feedback` SoR · `/v1/feedback` · audit | `deploy/docs/` |
+| `deploy/sql/control_chat_feedback.sql` | Chat feedback DDL (FORCE RLS) | `deploy/sql/` |
 | `deploy/sql/control_acl.sql` | ACL/membership DDL (FORCE RLS) | `deploy/sql/` |
 | `deploy/sql/control_local_auth.sql` | 로컬 AuthN `local_auth_credentials` (bcrypt hash · RLS) | `deploy/sql/` |
 | `deploy/sql/memory_chat_sessions.sql` | Chat History 카탈로그 DDL | `deploy/sql/` |

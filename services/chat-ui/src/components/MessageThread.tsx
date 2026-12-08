@@ -24,6 +24,9 @@ export type MessageThreadProps = {
   messages: ChatMessage[];
   busy: boolean;
   emptyHint?: string;
+  /** messageId → up|down from SoR */
+  feedbackByMessage?: Map<string, 'up' | 'down'>;
+  onFeedback?: (messageId: string, rating: 'up' | 'down' | null) => void;
   onA2uiAction?: (surfaceId: string, payload: unknown) => void;
   onHitlResume?: (
     interruptId: string,
@@ -123,8 +126,17 @@ function ToolCard({
   );
 }
 
-function FeedbackBar({ text }: { text: string }) {
-  const [vote, setVote] = useState<'up' | 'down' | null>(null);
+function FeedbackBar({
+  text,
+  messageId,
+  vote,
+  onFeedback,
+}: {
+  text: string;
+  messageId: string;
+  vote: 'up' | 'down' | null;
+  onFeedback?: MessageThreadProps['onFeedback'];
+}) {
   if (!text) return null;
   return (
     <div className="mt-1 flex items-center gap-1">
@@ -132,7 +144,7 @@ function FeedbackBar({ text }: { text: string }) {
         type="button"
         className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-[var(--aura-chat-tertiary)] hover:bg-[#F0F0F0]"
         aria-label="좋아요"
-        onClick={() => setVote((v) => (v === 'up' ? null : 'up'))}
+        onClick={() => onFeedback?.(messageId, vote === 'up' ? null : 'up')}
       >
         <ThumbsUp
           className={`size-3 ${vote === 'up' ? 'text-[var(--aura-chat-accent)]' : ''}`}
@@ -142,7 +154,7 @@ function FeedbackBar({ text }: { text: string }) {
         type="button"
         className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-[var(--aura-chat-tertiary)] hover:bg-[#F0F0F0]"
         aria-label="싫어요"
-        onClick={() => setVote((v) => (v === 'down' ? null : 'down'))}
+        onClick={() => onFeedback?.(messageId, vote === 'down' ? null : 'down')}
       >
         <ThumbsDown
           className={`size-3 ${vote === 'down' ? 'text-[var(--aura-chat-danger)]' : ''}`}
@@ -164,6 +176,8 @@ export function MessageThread({
   messages,
   busy,
   emptyHint = '에이전트에게 메시지를 보내 어떻게 응답하는지 테스트 해보세요',
+  feedbackByMessage,
+  onFeedback,
   onA2uiAction,
   onHitlResume,
 }: MessageThreadProps) {
@@ -225,7 +239,14 @@ export function MessageThread({
                 </div>
               )}
             </div>
-            {!isUser && text ? <FeedbackBar text={text} /> : null}
+            {!isUser && text ? (
+              <FeedbackBar
+                text={text}
+                messageId={m.id}
+                vote={feedbackByMessage?.get(m.id) ?? null}
+                onFeedback={onFeedback}
+              />
+            ) : null}
             {tools.map((p) =>
               p.type === 'tool-call' ? (
                 <ToolCard
