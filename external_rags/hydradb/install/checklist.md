@@ -12,3 +12,4 @@
 - [x] Aura Admin MCP 등록(`hydradb-rag`) + agent tools + egress host ([`../register/`](../register/))
 - [x] Fission `aura-mcp-invoke-rpc-hydradb` + resolve stub · `aura.rpc.mcp.tool` PASS
 - [x] 턴 inject는 여전히 `aura.rpc.memory.recall`만 (Hydra로 대체하지 않음)
+- [x] Lab teardown (2026-12-08): helm/bridge/Function/ns `hydradb` 제거 — sql-mcp로 교체 운용

@@ -106,6 +106,16 @@ Aura 등록은 [`../register/README.md`](../register/README.md).
 
 체크리스트: [`checklist.md`](checklist.md).
 
+## Teardown (랩)
+
+```bash
+kubectl delete -f external_rags/hydradb/register/function-rpc-hydradb.yaml --ignore-not-found
+kubectl delete -f external_rags/hydradb/install/mcp-bridge/k8s.yaml --ignore-not-found
+helm uninstall hydradb -n hydradb || true
+kubectl delete ns hydradb --ignore-not-found --wait=false
+# 선택: RustFS 버킷 aura-hydradb 객체/버킷 정리 (aura-content와 혼용 금지)
+```
+
 ## 범용 values (비-RustFS)
 
 타 S3/MinIO 등은 [`values.example.yaml`](values.example.yaml)을 복사해 endpoint·bucket만 바꾼다.

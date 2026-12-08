@@ -100,5 +100,5 @@ data:
     Keys are hostnames (no scheme). Values are opaque tenant/bundle ids for audit.
     Multiple external RAG MCP hosts are listed as separate keys (N hosts for N RAGs).
   example.mcp.tenant.example: registered-bundle-id
-  hydradb-mcp.hydradb.svc.cluster.local: external-rag-hydradb
+  sql-mcp.sql-mcp.svc.cluster.local: external-rag-sql-mcp
   tools.partner.example: registered-partner-mcp

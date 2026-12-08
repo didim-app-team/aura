@@ -17,6 +17,6 @@
 |------|------|
 | [`hydradb/`](hydradb/) | GraphRAG — OSS graph-node on **Aura RustFS** (`aura-hydradb`) + lab MCP bridge (`graph_query`) → Aura 등록 |
 | [`puppygraph/`](puppygraph/) | GraphRAG — **Developer 1-pod** zero-ETL (`puppygraph/puppygraph`) + lab MCP bridge (`puppygraph_query` → `/submitCypher`) → Aura 등록 |
-| [`sql-mcp/`](sql-mcp/) | Semantic SQL / NL2SQL — Release **`current`** linux binary 1-pod + native `POST /mcp` (`execute_sql` …) → Aura 등록 |
+| [`sql-mcp/`](sql-mcp/) | Semantic SQL / NL2SQL — Release **`current`** linux binary (`aarch64`·`x86_64`) 1-pod + host-proxy + `POST /mcp` (`execute_sql` …) → Aura 등록 |
 
 벡터/하이브리드 chunk RAG 등은 채택 제품이 정해질 때 `external_rags/<product>/`로 추가한다.

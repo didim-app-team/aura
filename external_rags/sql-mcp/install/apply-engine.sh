@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Lab: apply sql-mcp 1-pod from Release binary. Not apply-product.
+# Lab: apply sql-mcp 1-pod from GitHub Release linux binary (aarch64|x86_64). Not apply-product.
 set -euo pipefail
 DIR="$(cd "$(dirname "$0")" && pwd)"
 NS="${SQL_MCP_NAMESPACE:-sql-mcp}"
