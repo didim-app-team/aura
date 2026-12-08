@@ -34,6 +34,16 @@ import {
   type FeedbackRating,
 } from '@/lib/feedback';
 import {
+  fetchMe,
+  listMyGroups,
+  logoutChat,
+  patchMeDisplayName,
+  retireOwnedAgent,
+  setAgentVisibility,
+  type MePrincipal,
+  type MyGroup,
+} from '@/lib/self-service';
+import {
   getSource,
   listActiveAgents,
   type AgentSource,
@@ -73,6 +83,8 @@ export function App() {
   const [feedbackByMessage, setFeedbackByMessage] = useState<
     Map<string, FeedbackRating>
   >(() => new Map());
+  const [me, setMe] = useState<MePrincipal | null>(null);
+  const [myGroups, setMyGroups] = useState<MyGroup[]>([]);
   const lastSeqRef = useRef(0);
   const handledToolsRef = useRef(new Set<string>());
   const busyRef = useRef(false);
@@ -90,6 +102,7 @@ export function App() {
     setAgentsLoaded(false);
     const list = await listActiveAgents({
       tenantId,
+      principalId,
       adminBearer,
       includeEphemeral: true,
     });
@@ -102,6 +115,7 @@ export function App() {
     setAgentsLoaded(false);
     listActiveAgents({
       tenantId,
+      principalId,
       adminBearer,
       includeEphemeral: true,
     }).then((list) => {
@@ -114,6 +128,12 @@ export function App() {
     });
     listFavorites({ tenantId, principalId, adminBearer }).then((set) => {
       if (!cancelled) setFavorites(set);
+    });
+    fetchMe({ tenantId, principalId, adminBearer }).then((p) => {
+      if (!cancelled) setMe(p);
+    });
+    listMyGroups({ tenantId, principalId, adminBearer }).then((g) => {
+      if (!cancelled) setMyGroups(g);
     });
     return () => {
       cancelled = true;
@@ -386,10 +406,23 @@ export function App() {
     <>
       <ChatShell
         title={view === 'chat' ? agentName || 'Aura' : undefined}
+        displayName={me?.displayName || principalId}
+        groups={myGroups}
         onNewChat={view === 'chat' ? onNewChat : undefined}
         onOpenSettings={
           labMode ? () => setSettingsOpen(true) : undefined
         }
+        onLogout={() => logoutChat()}
+        onRenameDisplayName={(name) => {
+          void patchMeDisplayName({
+            tenantId,
+            principalId,
+            adminBearer,
+            displayName: name,
+          }).then((p) => {
+            if (p) setMe(p);
+          });
+        }}
         onLogoClick={goGallery}
         sidebarSearch={sidebarSearch}
         onSidebarSearchChange={setSidebarSearch}
@@ -489,6 +522,34 @@ export function App() {
             }}
             onSelect={(a) => void selectAgent(a)}
             onCreate={() => setCreateOpen(true)}
+            onSetVisibility={(agent, visibility) => {
+              if (visibility === 'group' && myGroups.length === 0) {
+                window.alert('소속 그룹이 없어 그룹 공개로 설정할 수 없습니다.');
+                return;
+              }
+              void setAgentVisibility({
+                tenantId,
+                principalId,
+                adminBearer,
+                sourceId: agent.id,
+                visibility,
+                groupId:
+                  visibility === 'group' ? myGroups[0]?.id : undefined,
+              }).then((ok) => {
+                if (ok) void refreshAgents();
+              });
+            }}
+            onRetire={(agent) => {
+              if (!window.confirm(`「${agent.name}」을(를) 폐기할까요?`)) return;
+              void retireOwnedAgent({
+                tenantId,
+                principalId,
+                adminBearer,
+                sourceId: agent.id,
+              }).then((ok) => {
+                if (ok) void refreshAgents();
+              });
+            }}
             heroInput={heroInput}
             onHeroInputChange={setHeroInput}
             onHeroSend={onHeroSend}

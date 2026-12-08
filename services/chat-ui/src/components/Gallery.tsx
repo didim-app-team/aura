@@ -19,6 +19,11 @@ export type GalleryProps = {
   onToggleFavorite: (agentId: string) => void;
   onSelect: (agent: AgentSource) => void;
   onCreate: () => void;
+  onSetVisibility?: (
+    agent: AgentSource,
+    visibility: 'public' | 'group' | 'private',
+  ) => void;
+  onRetire?: (agent: AgentSource) => void;
   heroInput: string;
   onHeroInputChange: (value: string) => void;
   onHeroSend: () => void;
@@ -41,6 +46,8 @@ export function Gallery({
   onToggleFavorite,
   onSelect,
   onCreate,
+  onSetVisibility,
+  onRetire,
   heroInput,
   onHeroInputChange,
   onHeroSend,
@@ -181,6 +188,39 @@ export function Gallery({
                       {a.ephemeral ? ' · 초안' : ''}
                     </span>
                   </button>
+                  {a.ownerPrincipalId === principalId ? (
+                    <div className="mt-auto flex items-center gap-2 pt-1">
+                      <select
+                        className="h-7 flex-1 rounded border border-[var(--aura-chat-border)] bg-white px-1 text-[11px]"
+                        aria-label="공개범위"
+                        value={a.visibility || 'private'}
+                        onClick={(e) => e.stopPropagation()}
+                        onChange={(e) => {
+                          const src = agents.find((x) => x.id === a.id);
+                          if (!src) return;
+                          onSetVisibility?.(
+                            src,
+                            e.target.value as 'public' | 'group' | 'private',
+                          );
+                        }}
+                      >
+                        <option value="public">모두 공개</option>
+                        <option value="group">그룹</option>
+                        <option value="private">비공개</option>
+                      </select>
+                      <button
+                        type="button"
+                        className="rounded px-2 py-1 text-[11px] text-[var(--aura-chat-danger)] hover:bg-[#FEE2E2]"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          const src = agents.find((x) => x.id === a.id);
+                          if (src) onRetire?.(src);
+                        }}
+                      >
+                        폐기
+                      </button>
+                    </div>
+                  ) : null}
                 </div>
               </li>
             ))}

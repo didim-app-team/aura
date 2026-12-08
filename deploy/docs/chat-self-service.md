@@ -1,0 +1,48 @@
+# Chat 셀프서비스 (프로필 · 공개범위 · 내 agent)
+
+계약: [ARCHITECTURE.md](../../ARCHITECTURE.md) §1 #6 · ACL: [`chat-identity-acl.md`](chat-identity-acl.md) · AuthN: [`chat-authn-edge.md`](chat-authn-edge.md) · Chat: [`chat-ui.md`](chat-ui.md).  
+DDL: [`../sql/control_acl.sql`](../sql/control_acl.sql) (`control_principals` · `control_groups` · `control_source_acl`).  
+구현: [`../../services/control/self-service.js`](../../services/control/self-service.js) · UI [`../../services/chat-ui/src/lib/self-service.ts`](../../services/chat-ui/src/lib/self-service.ts).
+
+**이 문서 범위:** Chat 유저가 **자기 프로필·소속 그룹 조회** · **내 agent 공개범위/retire** · **헤더 유저/로그아웃**.  
+**Non-goals:** Admin 유저/그룹 CRUD UI · 그룹 join/leave · 벨 알림 · oidc IdP UI · MCP grant 편집.
+
+---
+
+## 경계
+
+| 동작 | 누가 | API |
+|------|------|-----|
+| 프로필 조회/표시명 | 본인 | `GET/PATCH /v1/me` |
+| 내 그룹 목록 | 본인 | `GET /v1/me/groups` |
+| 공개범위 | **owner**만 | `PUT /v1/sources/:id/visibility` |
+| retire | **owner**만 (principal 헤더 시) | `POST /v1/sources/:id/retire` |
+| 로그아웃 | SPA | 로컬 세션 클리어 · `/auth/`(있으면) |
+
+쓰기 소유: **`svc-control`**. Owner = `control_source_acl.owner_principal` 또는 `config.owner_principal_id`. create 시 principal 헤더 → config에 owner 기록.
+
+---
+
+## Chat API (live)
+
+| 동작 | Method · Path | 비고 |
+|------|---------------|------|
+| me | `GET /v1/me` | `{ principal: { principal_id, display_name, email? } }` · 없으면 upsert stub |
+| patch me | `PATCH /v1/me` | `{ display_name }` |
+| my groups | `GET /v1/me/groups` | `{ groups: [{ id, name }] }` |
+| visibility | `PUT /v1/sources/:id/visibility` | `{ visibility, group_id? }` · agent only · owner |
+| retire | `POST /v1/sources/:id/retire` | `{ reason }` · principal 있으면 owner 검사 |
+
+헤더: `X-Aura-Tenant-Id` · `X-Aura-Principal-Id` · Admin Bearer.
+
+`GET /v1/sources` 목록은 config 전문 대신 `visibility` · `owner_principal_id` · `goal` 요약 필드를 노출한다.
+
+---
+
+## Commands
+
+```bash
+bash deploy/scripts/check-chat-self-service.sh
+node services/control/self-service.selftest.js
+bash deploy/scripts/smoke-chat-self-service.sh
+```

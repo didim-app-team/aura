@@ -49,6 +49,7 @@ function mapAgentRow(r: Record<string, unknown>): AgentSource {
 
 export type ListAgentsOpts = {
   tenantId: string;
+  principalId?: string;
   adminBearer?: string;
   sourcesBase?: string;
   fetchImpl?: typeof fetch;
@@ -58,10 +59,14 @@ export type ListAgentsOpts = {
 
 function headers(opts: {
   tenantId: string;
+  principalId?: string;
   adminBearer?: string;
 }): Record<string, string> {
   return {
     'x-aura-tenant-id': opts.tenantId,
+    ...(opts.principalId
+      ? { 'x-aura-principal-id': opts.principalId }
+      : {}),
     ...(opts.adminBearer ? { authorization: `Bearer ${opts.adminBearer}` } : {}),
   };
 }
@@ -95,7 +100,15 @@ export async function listActiveAgents(
           typeof r.version === 'string' &&
           (opts.includeEphemeral || r.ephemeral !== true),
       )
-      .map(mapAgentRow);
+      .map((r) =>
+        mapAgentRow({
+          ...r,
+          // list may already expose summarized visibility/owner fields
+          visibility: r.visibility,
+          owner_principal_id: r.owner_principal_id,
+          goal: r.goal,
+        }),
+      );
   } catch {
     return [];
   }

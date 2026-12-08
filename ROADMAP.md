@@ -24,7 +24,8 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 | 2026-12-05 | **AG-UI 풀스택 B+** — `aura.stream`=AG-UI+`seq`; agent emit START/CONTENT/END·ARGS·stable IDs; Gateway pass-through·`after_seq` buffer; RunAgentInput normalize; 202+SSE SoR | §1 #13 · §3.5 · §7 · [`gateway-sse-ws.md`](deploy/docs/gateway-sse-ws.md) · [`chat-ui.md`](deploy/docs/chat-ui.md) |
 | 2026-12-05 | **Chat UI UX = CopilotKit 패턴 참고·패키지 비도입** — Runtime/`HttpAgent`/호스티드 필수 금지; HITL 폼·툴 카드·frontend tools·`after_seq` reconnect·state 패널을 자체 `ag-ui-client`+A2UI로 | [`chat-ui.md`](deploy/docs/chat-ui.md) · 아래 Chat UI UX 슬라이스 |
 | 2026-12-07 | **Aura Chat = 갤러리+CreateAgent 빌더+AG-UI** — 참고 출처 DidimAgentBuilder 소개서(문서만·코드/UI `Didim*` 금지). secrets/Key UI=admin. `source_meta.ephemeral`+publish+7일 retire GC. ACL·스케줄·ops 대시보드·History UI=후속. Suggestions/첨부=won't-do(MVP) | [`chat-ui.md`](deploy/docs/chat-ui.md) · §6.1.1 · 아래 Chat UI UX |
-| 2026-12-08 | **Chat UI Prod 고도화** — AuthN/ACL/History/favorites/첨부/피드백 **코어+본배선 일부**(`[x]`) · **잔여**(`[ ]`: oidc·Chat 셀프서비스·Admin ACL CRUD·STATE_SNAPSHOT). 스케줄/ops·Suggestions=won't-do | [`chat-ui.md`](deploy/docs/chat-ui.md) · [`chat-feedback.md`](deploy/docs/chat-feedback.md) · 아래 Chat UI UX |
+| 2026-12-08 | **Chat UI Prod 고도화** — AuthN/ACL/History/favorites/첨부/피드백/셀프서비스 **코어+본배선 일부**(`[x]`) · **잔여**(`[ ]`: oidc·Admin ACL CRUD·STATE_SNAPSHOT). 스케줄/ops·Suggestions=won't-do | [`chat-ui.md`](deploy/docs/chat-ui.md) · [`chat-self-service.md`](deploy/docs/chat-self-service.md) · 아래 Chat UI UX |
+| 2026-12-09 | **Chat self-service live** — `/v1/me`·groups · owner visibility/retire · 헤더 유저/로그아웃 | [`chat-self-service.md`](deploy/docs/chat-self-service.md) · `smoke-chat-self-service.sh` |
 | 2026-12-08 | **AuthN local 기본** — Dex 비동봉 · PG `local_auth_credentials`+bcrypt · `aura-auth` 엣지 · 고객 SSO=oidc 후속 · etcd 자격 SoR 비사용 | [`chat-authn-edge.md`](deploy/docs/chat-authn-edge.md) · `services/auth/` · `smoke-local-auth.sh` |
 | 2026-12-09 | **ACL enforce live** — `AURA_ACL_ENFORCE` · resolve `acl_denied` · list principal 필터 · mcp-invoke 403 · tools∩grants | [`chat-identity-acl.md`](deploy/docs/chat-identity-acl.md) · `acl_gate.rs` · `smoke-acl-enforce.sh` |
 | 2026-12-09 | **History HTTP live** — `memory_chat_sessions` list/rename/hide/hydrate · capture TX upsert · recall+admin proxy | [`chat-history-memory.md`](deploy/docs/chat-history-memory.md) · `smoke-chat-history.sh` |
@@ -561,7 +562,7 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 - [x] 즐겨찾기 SoR — `control_favorites` ↔ Gallery 토글 · `/v1/favorites` · `smoke-chat-favorites`
 - [x] 첨부 `content_ref` 업로드 · DragOverlay · invoke 배선 · `smoke-chat-attachments`
 - [x] 피드백 영속/감사(👍👎) — `control_chat_feedback` + audit · `smoke-chat-feedback`
-- [ ] Chat 셀프서비스 쓰기 — 프로필·내 그룹 · 공개범위 · **헤더 유저/로그아웃**(벨=후속) · **내 agent 수정/retire**
+- [x] Chat 셀프서비스 쓰기 — 프로필·내 그룹 · 공개범위 · **헤더 유저/로그아웃**(벨=후속) · **내 agent 수정/retire** · `smoke-chat-self-service`
 - [ ] Admin ACL CRUD UI — 유저/그룹 · agent/MCP grant
 - [ ] **STATE_SNAPSHOT** 패널 · **`messageId` 버블 분리**(단일 concat 금지)
 - [-] 스케줄 · ops 대시보드 — won't-do(이 슬라이스; Non-goals)

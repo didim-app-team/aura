@@ -20,6 +20,14 @@ const {
 } = require('./favorites');
 const { presignAttachment } = require('./attachments');
 const { listFeedback, upsertFeedback, clearFeedback } = require('./feedback');
+const {
+  getMe,
+  patchMe,
+  listMyGroups,
+  setSourceVisibility,
+  assertOwnerOrSkip,
+  summarizeSourceForList,
+} = require('./self-service');
 
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -140,7 +148,18 @@ function createAdminHandlers(opts = {}) {
       return presignAttachment(objectStore, tenantId, req.body || {});
     }
 
-    const feedbackPrincipal = principalFromHeaders(req.headers || {});
+    const selfPrincipal = principalFromHeaders(req.headers || {});
+    if (method === 'GET' && path === '/v1/me') {
+      return getMe(client, tenantId, selfPrincipal);
+    }
+    if (method === 'PATCH' && path === '/v1/me') {
+      return patchMe(client, tenantId, selfPrincipal, req.body || {});
+    }
+    if (method === 'GET' && path === '/v1/me/groups') {
+      return listMyGroups(client, tenantId, selfPrincipal);
+    }
+
+    const feedbackPrincipal = selfPrincipal;
     if (method === 'GET' && path === '/v1/feedback') {
       const sessionId =
         (req.query && (req.query.session_id || req.query.sessionId)) || '';
@@ -159,14 +178,21 @@ function createAdminHandlers(opts = {}) {
       );
     }
     if (method === 'POST' && path === '/v1/sources') {
-      return createSource(client, tenantId, actor, req.body || {});
+      return createSource(client, tenantId, actor, req.body || {}, selfPrincipal);
     }
     if (method === 'GET' && path === '/v1/sources') {
-      const principalId =
-        (req.headers &&
-          (req.headers['x-aura-principal-id'] || req.headers['X-Aura-Principal-Id'])) ||
-        null;
-      return listSources(client, tenantId, req.query || {}, principalId);
+      return listSources(client, tenantId, req.query || {}, selfPrincipal);
+    }
+
+    const visPut = path.match(/^\/v1\/sources\/([^/]+)\/visibility$/);
+    if (method === 'PUT' && visPut) {
+      return setSourceVisibility(
+        client,
+        tenantId,
+        selfPrincipal,
+        decodeURIComponent(visPut[1]),
+        req.body || {}
+      );
     }
 
     const principalId = principalFromHeaders(req.headers || {});
@@ -232,6 +258,13 @@ function createAdminHandlers(opts = {}) {
     }
     const retire = path.match(/^\/v1\/sources\/([^/]+)\/retire$/);
     if (method === 'POST' && retire) {
+      const gate = await assertOwnerOrSkip(
+        client,
+        tenantId,
+        selfPrincipal,
+        decodeURIComponent(retire[1])
+      );
+      if (!gate.ok) return gate;
       return retireSource(client, tenantId, actor, retire[1], req.body || {});
     }
     const publish = path.match(/^\/v1\/sources\/([^/]+)\/publish$/);
@@ -518,7 +551,7 @@ function assertCustomFunction(kind, functionName) {
   return 'kind_invalid';
 }
 
-async function createSource(client, tenantId, actor, body) {
+async function createSource(client, tenantId, actor, body, principalId = null) {
   if (!['agent', 'mcp'].includes(body.kind)) {
     return { status: 400, body: { error: 'kind_invalid' } };
   }
@@ -542,9 +575,15 @@ async function createSource(client, tenantId, actor, body) {
     if (!body[k]) return { status: 400, body: { error: `${k}_required` } };
   }
 
-  const config = body.config && typeof body.config === 'object' ? body.config : {};
+  const config = body.config && typeof body.config === 'object' ? { ...body.config } : {};
   if (rejectPlatformKeysInConfig(config)) {
     return { status: 400, body: { error: 'runtime_in_config_forbidden' } };
+  }
+  if (body.kind === 'agent' && principalId && !config.owner_principal_id) {
+    config.owner_principal_id = String(principalId);
+  }
+  if (body.kind === 'agent' && !config.visibility) {
+    config.visibility = 'private';
   }
 
   let entrypoint = body.entrypoint || null;
@@ -657,15 +696,13 @@ async function listSources(client, tenantId, query = {}, principalId = null) {
     );
     const groups = new Set((memRes.rows || []).map((r) => r.group_id).filter(Boolean));
     list = filterSourcesForPrincipal(list, principalId, groups, aclBySourceId, true);
-    return list.map(stripConfigForList);
+    return list.map(summarizeSourceForList);
   });
   return { status: 200, body: { sources: rows } };
 }
 
 function stripConfigForList(row) {
-  if (!row || typeof row !== 'object') return row;
-  const { config: _c, ...rest } = row;
-  return rest;
+  return summarizeSourceForList(row);
 }
 
 async function getSource(client, tenantId, sourceId) {

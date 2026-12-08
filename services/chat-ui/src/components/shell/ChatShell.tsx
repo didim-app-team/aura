@@ -5,8 +5,12 @@ import type { ChatHistoryItem } from '@/lib/chat-history';
 
 export type ChatShellProps = {
   title?: string;
+  displayName?: string;
+  groups?: Array<{ id: string; name: string }>;
   onNewChat?: () => void;
   onOpenSettings?: () => void;
+  onLogout?: () => void;
+  onRenameDisplayName?: (name: string) => void;
   onLogoClick?: () => void;
   sidebarSearch: string;
   onSidebarSearchChange: (value: string) => void;
@@ -19,8 +23,12 @@ export type ChatShellProps = {
 
 export function ChatShell({
   title,
+  displayName,
+  groups,
   onNewChat,
   onOpenSettings,
+  onLogout,
+  onRenameDisplayName,
   onLogoClick,
   sidebarSearch,
   onSidebarSearchChange,
@@ -44,8 +52,12 @@ export function ChatShell({
       <div className="flex min-w-0 flex-1 flex-col">
         <AppHeader
           title={title}
+          displayName={displayName}
+          groups={groups}
           onNewChat={onNewChat}
           onOpenSettings={onOpenSettings}
+          onLogout={onLogout}
+          onRenameDisplayName={onRenameDisplayName}
         />
         <main className="min-h-0 flex-1 overflow-hidden bg-[var(--aura-chat-bg)] p-4">
           {children}
