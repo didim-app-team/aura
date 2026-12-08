@@ -6,7 +6,8 @@ DDL: [`../sql/control_acl.sql`](../sql/control_acl.sql).
 Admin: [`admin-ui.md`](admin-ui.md) · Chat: [`chat-ui.md`](chat-ui.md).
 
 **이 문서 범위:** 테넌트 **유저·그룹·멤버십** · **에이전트 가시성** · **MCP 소스별 grant** · list/resolve/invoke/MCP tool 게이트.  
-**Non-goals:** OIDC 플로우 · 시크릿 Key UI(Admin secrets) · 스케줄 · ops 대시보드 · Admin ACL CRUD UI(후속).
+**Non-goals:** OIDC 플로우 · 시크릿 Key UI(Admin secrets) · 스케줄 · ops 대시보드.  
+Admin ACL CRUD UI: [`admin-acl-crud.md`](admin-acl-crud.md).
 
 ---
 
@@ -14,7 +15,7 @@ Admin: [`admin-ui.md`](admin-ui.md) · Chat: [`chat-ui.md`](chat-ui.md).
 
 | 역할 | UI | API |
 |------|-----|-----|
-| 테넌트 관리자 | Admin | 유저/그룹 CRUD · agent/MCP ACL · audit (UI 후속) |
+| 테넌트 관리자 | Admin | 유저/그룹 CRUD · agent/MCP ACL · audit ([`admin-acl-crud.md`](admin-acl-crud.md)) |
 | 셀프서비스 | Chat | 프로필·내 그룹 · 내 에이전트 공개범위 · 갤러리 필터 |
 
 쓰기 소유: **`svc-control`만**. 런타임 Function은 resolve **read** + 교집합 적용만.

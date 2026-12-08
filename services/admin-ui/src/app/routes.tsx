@@ -7,6 +7,7 @@ import { OverlaysPage } from '@/features/overlays/overlays-page';
 import { AuditPage } from '@/features/audit/audit-page';
 import { QuotasPage } from '@/features/quotas/quotas-page';
 import { SecretsPage } from '@/features/secrets/secrets-page';
+import { AclPage } from '@/features/acl/acl-page';
 
 export function AppRoutes() {
   return (
@@ -17,6 +18,7 @@ export function AppRoutes() {
         <Route path="bundles" element={<BundlesPage />} />
         <Route path="overlays" element={<OverlaysPage />} />
         <Route path="secrets" element={<SecretsPage />} />
+        <Route path="acl" element={<AclPage />} />
         <Route path="quotas" element={<QuotasPage />} />
         <Route path="audit" element={<AuditPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />

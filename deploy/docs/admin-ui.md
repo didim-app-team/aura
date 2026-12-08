@@ -8,7 +8,8 @@ resolve wire: [`svc-control-resolve.md`](svc-control-resolve.md).
 1차 MVP 스냅샷: [`admin-ui-mvp.md`](admin-ui-mvp.md) (역사 참조 · 정본은 이 문서).
 
 **이 문서 범위:** 플랫폼 ops Admin UI · 관리 대상 인벤토리 · PG SoR vs NATS KV · React 스택 · `svc-control` 관리 HTTP · 번들 presign/activate · Tenant picker · `control_audit` · Phase 2 quota 경로.  
-**Non-goals:** ACL/membership · 테넌트 admin SSO/OIDC · 과금 SPA · DLQ/PITR/erase 콘솔 · **Chat UI 기능/탭**(대화면은 [`chat-ui.md`](chat-ui.md) · nginx가 `/chat/` static만 합류할 수 있음 — **≠ Admin Chat feature**) · Gateway 대화면 · memory TTL/HNSW Admin 쓰기 · control-admin의 KV 직접 접속 · Admin UI→Gateway HTTP · quota **한도** 수정 UI.
+**Non-goals:** 테넌트 admin SSO/OIDC · 과금 SPA · DLQ/PITR/erase 콘솔 · **Chat UI 기능/탭**(대화면은 [`chat-ui.md`](chat-ui.md) · nginx가 `/chat/` static만 합류할 수 있음 — **≠ Admin Chat feature**) · Gateway 대화면 · memory TTL/HNSW Admin 쓰기 · control-admin의 KV 직접 접속 · Admin UI→Gateway HTTP · quota **한도** 수정 UI.  
+ACL CRUD: [`admin-acl-crud.md`](admin-acl-crud.md).
 
 ---
 
@@ -52,6 +53,7 @@ NATS **subject 자체는 관리 대상이 아님**. 관리하는 것은 subject�
 | Bundles | presign → Garage PUT → activate 서버 sha256 | Garage + PG |
 | `user_meta` overlays | principal `config` + `secrets_ref` only | PG |
 | `control_audit` | activate/retire/overlay append · **GET `/v1/audit`** | PG |
+| ACL | principals/groups/members · agent visibility · MCP grants | PG (`control_acl.sql`) · [`admin-acl-crud.md`](admin-acl-crud.md) |
 
 ### Phase 2+ 카탈로그 (문서만)
 
@@ -114,6 +116,7 @@ Deployment `aura-control-admin` · ns `aura` · replicas≥2.
 | `GET` | `/v1/audit` | `control_audit` · `limit`·`cursor`·`action`(optional prefix/exact) · RLS |
 | `GET` | `/v1/secrets` | managed K8s Secret **이름·키 메타만** · 값 없음 · [`secrets-k8s-ref.md`](secrets-k8s-ref.md) |
 | `PUT` | `/v1/secrets/{name}` | write-only upsert · blank value=keep · audit `secret.upsert` · 응답에 값 없음 |
+| ACL | `/v1/principals` · `/v1/groups` · `/v1/sources/{id}/acl` | [`admin-acl-crud.md`](admin-acl-crud.md) |
 | `GET` | `/healthz` | ok |
 
 ### activate checksum (`nodejs` / `python`)
@@ -189,6 +192,7 @@ append-only · FORCE RLS. activate / retire / overlay upsert·DELETE / source.cr
 | Sources | kind/name/version/runtime/status · activate/retire(**confirm dialog**) · **Create → Bundles** |
 | Bundle 등록 | presign → PUT → sources pending → activate |
 | Overlays | upsert · delete(**confirm + reason**) · `secrets_ref`만 |
+| ACL | principals/groups/members · agent visibility · MCP grants ([`admin-acl-crud.md`](admin-acl-crud.md)) |
 | Audit | 필터·커서 목록 (read-only) |
 
 ### UX (Sprint A · production-lean)

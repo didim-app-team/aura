@@ -77,6 +77,7 @@ assert.ok(/btn-create-tenant|Create tenant|display_name/.test(tenantsPage), 'ten
 assert.ok(/set UUID manually|customId|showCustomId/.test(tenantsPage), 'optional manual UUID');
 assert.ok(/formatTenantLabel|normalizeTenantList/.test(shell), 'shell uses tenant labels');
 assert.ok(/quotas/.test(shell), 'quotas nav');
+assert.ok(/\/acl/.test(shell) && /ACL/.test(shell), 'acl nav');
 assert.ok(/QuotasPage|\/v1\/quotas\//.test(
   fs.readFileSync(path.join(root, 'src/features/quotas/quotas-page.tsx'), 'utf8')
 ), 'quotas page');

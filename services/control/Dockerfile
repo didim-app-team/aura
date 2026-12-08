@@ -14,6 +14,7 @@ COPY services/control/admin-entrypoint.js \
      services/control/attachments.js \
      services/control/feedback.js \
      services/control/self-service.js \
+     services/control/acl-admin.js \
      services/control/tenant-tx.js \
      services/control/secrets-store.js \
      services/control/quota-rpc.js ./

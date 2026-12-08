@@ -28,6 +28,20 @@ const {
   assertOwnerOrSkip,
   summarizeSourceForList,
 } = require('./self-service');
+const {
+  listPrincipals,
+  upsertPrincipal,
+  patchPrincipal,
+  listGroups,
+  createGroup,
+  deleteGroup,
+  listGroupMembers,
+  putGroupMember,
+  deleteGroupMember,
+  getSourceAcl,
+  putSourceAcl,
+  deleteSourceAclRow,
+} = require('./acl-admin');
 
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -157,6 +171,74 @@ function createAdminHandlers(opts = {}) {
     }
     if (method === 'GET' && path === '/v1/me/groups') {
       return listMyGroups(client, tenantId, selfPrincipal);
+    }
+
+    if (method === 'GET' && path === '/v1/principals') {
+      return listPrincipals(client, tenantId);
+    }
+    if (method === 'POST' && path === '/v1/principals') {
+      return upsertPrincipal(client, tenantId, actor, req.body || {});
+    }
+    const principalPatch = path.match(/^\/v1\/principals\/([^/]+)$/);
+    if (method === 'PATCH' && principalPatch) {
+      return patchPrincipal(
+        client,
+        tenantId,
+        actor,
+        decodeURIComponent(principalPatch[1]),
+        req.body || {}
+      );
+    }
+
+    if (method === 'GET' && path === '/v1/groups') {
+      return listGroups(client, tenantId);
+    }
+    if (method === 'POST' && path === '/v1/groups') {
+      return createGroup(client, tenantId, actor, req.body || {});
+    }
+    const groupOne = path.match(/^\/v1\/groups\/([^/]+)$/);
+    if (method === 'DELETE' && groupOne) {
+      return deleteGroup(client, tenantId, actor, decodeURIComponent(groupOne[1]));
+    }
+    const groupMembers = path.match(/^\/v1\/groups\/([^/]+)\/members$/);
+    if (method === 'GET' && groupMembers) {
+      return listGroupMembers(
+        client,
+        tenantId,
+        decodeURIComponent(groupMembers[1])
+      );
+    }
+    const groupMemberOne = path.match(
+      /^\/v1\/groups\/([^/]+)\/members\/([^/]+)$/
+    );
+    if (groupMemberOne) {
+      const gid = decodeURIComponent(groupMemberOne[1]);
+      const mid = decodeURIComponent(groupMemberOne[2]);
+      if (method === 'PUT') {
+        return putGroupMember(client, tenantId, actor, gid, mid);
+      }
+      if (method === 'DELETE') {
+        return deleteGroupMember(client, tenantId, actor, gid, mid);
+      }
+    }
+
+    const sourceAcl = path.match(/^\/v1\/sources\/([^/]+)\/acl$/);
+    if (sourceAcl) {
+      const sid = decodeURIComponent(sourceAcl[1]);
+      if (method === 'GET') return getSourceAcl(client, tenantId, sid);
+      if (method === 'PUT') {
+        return putSourceAcl(client, tenantId, actor, sid, req.body || {});
+      }
+    }
+    const sourceAclRow = path.match(/^\/v1\/sources\/([^/]+)\/acl\/([^/]+)$/);
+    if (method === 'DELETE' && sourceAclRow) {
+      return deleteSourceAclRow(
+        client,
+        tenantId,
+        actor,
+        decodeURIComponent(sourceAclRow[1]),
+        decodeURIComponent(sourceAclRow[2])
+      );
     }
 
     const feedbackPrincipal = selfPrincipal;
