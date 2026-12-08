@@ -74,8 +74,9 @@ This file provides guidance to AI coding assistants (Claude Code, Codex, Gemini,
 | `deploy/sql/control_local_auth.sql` | 로컬 AuthN `local_auth_credentials` (bcrypt hash · RLS) | `deploy/sql/` |
 | `deploy/sql/memory_chat_sessions.sql` | Chat History 카탈로그 DDL | `deploy/sql/` |
 | `crates/aura-principal` | 공유 `verify_principal` → Principal | `crates/` |
-| `services/auth/` | `aura-auth` 엣지 (local bcrypt 로그인 · HMAC mint · `Dockerfile`) | `services/auth/` |
+| `services/auth/` | `aura-auth` 엣지 (local bcrypt · oidc claims exchange · HMAC mint · `Dockerfile`) | `services/auth/` |
 | `deploy/k8s/auth/` | `aura-auth` Deployment+Service (`aura/auth` · ns `aura`) | `deploy/k8s/auth/` |
+| `deploy/k8s/oauth2-proxy/` | 고객 IdP OIDC 엣지 (`aura-oauth2-proxy` · lab replicas=0) | `deploy/k8s/oauth2-proxy/` |
 | `deploy/k8s/control-admin/` | `aura-control-admin` Deployment+Service (관리 HTTP · 이미지 `aura/control-admin` · Pooler · replicas≥2 · **ns `aura`**) | `deploy/k8s/control-admin/` |
 | `deploy/k8s/admin-ui/` | Admin UI 이미지 `aura/admin-ui` (nginx · `/` ops · `/chat/` Chat · `/v1`→control-admin · `/agent/`→gateway · replicas≥2 · **ns `aura`**) | `deploy/k8s/admin-ui/` |
 | `services/agent-invoke/` | `agent_invoke` DESIGN + `nodejs/` · `python/` · testdata · checkpoints · archive | `services/agent-invoke/` |

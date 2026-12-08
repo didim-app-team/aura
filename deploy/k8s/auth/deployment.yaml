@@ -43,6 +43,11 @@ spec:
               value: "ops-dev-token"
             - name: AURA_AUTH_TTL_SECS
               value: "3600"
+            # local | oidc — exchange requires AURA_OIDC_EXCHANGE_SECRET (+ mode=oidc or AURA_OIDC_EXCHANGE_ALWAYS=1)
+            - name: AURA_AUTH_MODE
+              value: "local"
+            - name: AURA_OIDC_EXCHANGE_SECRET
+              value: ""
             - name: AURA_DATABASE_HOST
               valueFrom:
                 configMapKeyRef:

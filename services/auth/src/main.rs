@@ -1,8 +1,9 @@
-//! aura-auth HTTP — local login + admin user upsert (chat-authn-edge.md).
+//! aura-auth HTTP — local login + oidc exchange + admin user upsert (chat-authn-edge.md).
 
 use aura_auth::{
-    hash_password_with_cost, login, login_with_credential, pg_store, upsert_user, AuthError,
-    Credential, CredentialStatus, LoginRequest, MemoryStore, UpsertUserRequest, BCRYPT_COST,
+    auth_mode_response, hash_password_with_cost, login, login_with_credential, oidc_exchange,
+    oidc_gate_ok, pg_store, upsert_user, AuthError, Credential, CredentialStatus, LoginRequest,
+    MemoryStore, OidcExchangeRequest, UpsertUserRequest, BCRYPT_COST,
 };
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
@@ -27,6 +28,8 @@ struct AppState {
     admin_bearer: String,
     ttl_secs: i64,
     bcrypt_cost: u32,
+    auth_mode: String,
+    oidc_exchange_secret: String,
 }
 
 #[tokio::main]
@@ -38,12 +41,12 @@ async fn main() {
         .ok()
         .and_then(|s| s.parse().ok())
         .unwrap_or(3600);
+    let auth_mode = env::var("AURA_AUTH_MODE").unwrap_or_else(|_| "local".into());
+    let oidc_exchange_secret = env::var("AURA_OIDC_EXCHANGE_SECRET").unwrap_or_default();
     let store_kind = env::var("AURA_AUTH_STORE").unwrap_or_else(|_| "memory".into());
     let store = if store_kind.eq_ignore_ascii_case("postgres") {
         let dsn = pooler_dsn_from_env().expect("postgres store requires Pooler DSN env");
-        let pool = pg_store::connect(&dsn)
-            .await
-            .expect("pg connect");
+        let pool = pg_store::connect(&dsn).await.expect("pg connect");
         StoreKind::Postgres(pool)
     } else {
         StoreKind::Memory(Arc::new(MemoryStore::new()))
@@ -55,12 +58,16 @@ async fn main() {
         admin_bearer,
         ttl_secs,
         bcrypt_cost: BCRYPT_COST,
+        auth_mode,
+        oidc_exchange_secret,
     };
 
     let app = Router::new()
         .route("/healthz", get(|| async { "ok" }))
+        .route("/auth/mode", get(handle_mode))
         .route("/auth/login", post(handle_login))
         .route("/auth/users", put(handle_upsert))
+        .route("/auth/oidc/exchange", post(handle_oidc_exchange))
         .with_state(state);
 
     let port: u16 = env::var("PORT")
@@ -92,8 +99,11 @@ fn pooler_dsn_from_env() -> Result<String, String> {
 
 fn auth_status(err: &AuthError) -> StatusCode {
     match err {
-        AuthError::InvalidCredentials | AuthError::EmptyField(_) => StatusCode::UNAUTHORIZED,
+        AuthError::InvalidCredentials | AuthError::EmptyField(_) | AuthError::Forbidden => {
+            StatusCode::UNAUTHORIZED
+        }
         AuthError::Disabled => StatusCode::FORBIDDEN,
+        AuthError::OidcDisabled => StatusCode::NOT_FOUND,
         AuthError::HashFailed | AuthError::TokenFailed | AuthError::Store(_) => {
             StatusCode::INTERNAL_SERVER_ERROR
         }
@@ -104,16 +114,37 @@ fn err_json(err: &AuthError) -> Value {
     json!({ "error": err.to_string() })
 }
 
+fn exchange_enabled(state: &AppState) -> bool {
+    !state.oidc_exchange_secret.is_empty()
+        && (state.auth_mode.eq_ignore_ascii_case("oidc")
+            || env_flag("AURA_OIDC_EXCHANGE_ALWAYS"))
+}
+
+fn env_flag(name: &str) -> bool {
+    matches!(
+        env::var(name).unwrap_or_default().to_ascii_lowercase().as_str(),
+        "1" | "true" | "yes" | "on"
+    )
+}
+
+async fn handle_mode(State(state): State<AppState>) -> Json<Value> {
+    Json(json!(auth_mode_response(
+        &state.auth_mode,
+        exchange_enabled(&state)
+    )))
+}
+
 async fn handle_login(
     State(state): State<AppState>,
     Json(req): Json<LoginRequest>,
 ) -> (StatusCode, Json<Value>) {
     match &state.store {
-        StoreKind::Memory(store) => match login(store.as_ref(), &state.hmac_secret, &req, state.ttl_secs)
-        {
-            Ok(resp) => (StatusCode::OK, Json(json!(resp))),
-            Err(e) => (auth_status(&e), Json(err_json(&e))),
-        },
+        StoreKind::Memory(store) => {
+            match login(store.as_ref(), &state.hmac_secret, &req, state.ttl_secs) {
+                Ok(resp) => (StatusCode::OK, Json(json!(resp))),
+                Err(e) => (auth_status(&e), Json(err_json(&e))),
+            }
+        }
         StoreKind::Postgres(pool) => {
             let tenant = req.tenant_id.trim();
             let user = req.username.trim();
@@ -145,7 +176,9 @@ async fn handle_login(
 }
 
 fn admin_ok(headers: &HeaderMap, expected: &str) -> bool {
-    let Some(raw) = headers.get(axum::http::header::AUTHORIZATION).and_then(|v| v.to_str().ok())
+    let Some(raw) = headers
+        .get(axum::http::header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
     else {
         return false;
     };
@@ -154,6 +187,56 @@ fn admin_ok(headers: &HeaderMap, expected: &str) -> bool {
         .or_else(|| raw.strip_prefix("bearer "))
         .unwrap_or(raw);
     token == expected
+}
+
+fn header_str<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
+    headers.get(name).and_then(|v| v.to_str().ok())
+}
+
+async fn handle_oidc_exchange(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Option<Json<OidcExchangeRequest>>,
+) -> (StatusCode, Json<Value>) {
+    if !exchange_enabled(&state) {
+        let e = AuthError::OidcDisabled;
+        return (auth_status(&e), Json(err_json(&e)));
+    }
+    let gate = header_str(&headers, "x-aura-oidc-gate");
+    if !oidc_gate_ok(gate, &state.oidc_exchange_secret) {
+        let e = AuthError::Forbidden;
+        return (auth_status(&e), Json(err_json(&e)));
+    }
+
+    let mut req = body.map(|Json(b)| b).unwrap_or(OidcExchangeRequest {
+        tenant_id: String::new(),
+        principal_id: String::new(),
+        email: None,
+        groups: None,
+    });
+    if req.tenant_id.trim().is_empty() {
+        if let Some(t) = header_str(&headers, "x-aura-tenant-id") {
+            req.tenant_id = t.to_string();
+        }
+    }
+    if req.principal_id.trim().is_empty() {
+        if let Some(p) = header_str(&headers, "x-aura-principal-id")
+            .or_else(|| header_str(&headers, "x-auth-request-user"))
+            .or_else(|| header_str(&headers, "x-auth-request-preferred-username"))
+        {
+            req.principal_id = p.to_string();
+        }
+    }
+    if req.email.is_none() {
+        if let Some(e) = header_str(&headers, "x-auth-request-email") {
+            req.email = Some(e.to_string());
+        }
+    }
+
+    match oidc_exchange(&state.hmac_secret, &req, state.ttl_secs) {
+        Ok(resp) => (StatusCode::OK, Json(json!(resp))),
+        Err(e) => (auth_status(&e), Json(err_json(&e))),
+    }
 }
 
 async fn handle_upsert(
@@ -168,12 +251,10 @@ async fn handle_upsert(
         );
     }
     match &state.store {
-        StoreKind::Memory(store) => {
-            match upsert_user(store.as_ref(), &req, state.bcrypt_cost) {
-                Ok(resp) => (StatusCode::OK, Json(json!(resp))),
-                Err(e) => (auth_status(&e), Json(err_json(&e))),
-            }
-        }
+        StoreKind::Memory(store) => match upsert_user(store.as_ref(), &req, state.bcrypt_cost) {
+            Ok(resp) => (StatusCode::OK, Json(json!(resp))),
+            Err(e) => (auth_status(&e), Json(err_json(&e))),
+        },
         StoreKind::Postgres(pool) => {
             let tenant = req.tenant_id.trim();
             let username = req.username.trim();

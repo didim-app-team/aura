@@ -14,11 +14,12 @@
 | 모드 | 용도 | 엣지 |
 |------|------|------|
 | **`local`** (repo 기본) | 랩·부트스트랩 · 고객 IdP 없음 | `aura-auth` · user/password → bcrypt 검증 → 내부 HMAC JWT |
-| **`oidc`** | 실고객 SSO | oauth2-proxy / `aura-auth` OIDC 클라이언트 → 동일 내부 JWT (고객 IdP) |
+| **`oidc`** | 실고객 SSO | **oauth2-proxy**(고객 IdP) → nginx `/oauth2/` · claims → `aura-auth` **exchange** → 동일 내부 HMAC JWT |
 | **`bypass`** | 랩만 | `AURA_AUTHN_BYPASS=1` + `X-Aura-Tenant-Id` / `X-Aura-Principal-Id` · Prod 기본 off |
 
 `local` SoR = PG `local_auth_credentials` (일방향 **bcrypt** 해시만 · 평문·앱 계층 암복호화 없음 · etcd/K8s Secret 경로 비사용).  
-`user_meta`는 agent overlay이며 로그인 자격과 **분리**.
+`user_meta`는 agent overlay이며 로그인 자격과 **분리**.  
+**OIDC SDK는 Gateway/`control-admin`/`aura-auth`에 넣지 않는다** — IdP 클라이언트=oauth2-proxy만.
 
 ---
 
@@ -44,10 +45,14 @@ Browser → POST /auth/login {tenant_id,username,password}
 Gateway / control-admin → verify_principal → Principal
 
 # oidc (고객)
-Browser → Edge OIDC login/callback → 동일 내부 JWT → …
+Browser → /oauth2/ (oauth2-proxy · 고객 IdP)
+       → POST /auth/oidc/exchange  (X-Aura-Oidc-Gate + tenant/principal claims)
+       → aura-auth: mint_hmac_token (IdP JWT 검증 없음 · 게이트 신뢰)
+       → Authorization: Bearer <internal JWT>
+       → /chat/ · /v1/ · /agent/
 ```
 
-nginx bake (`admin-ui`): `/auth/` → `aura-auth` · `/chat/`·`/v1/`·`/agent/`는 기존 프록시(+Authorization 전달).
+nginx bake (`admin-ui`): `/auth/` → `aura-auth` · `/oauth2/` → `aura-oauth2-proxy` · `/chat/`·`/v1/`·`/agent/`는 기존 프록시(+Authorization 전달).
 
 ---
 
@@ -65,10 +70,21 @@ nginx bake (`admin-ui`): `/auth/` → `aura-auth` · `/chat/`·`/v1/`·`/agent/`
 | Method | Path | 설명 |
 |--------|------|------|
 | `GET` | `/healthz` | liveness |
+| `GET` | `/auth/mode` | `{ mode, oidc_exchange: bool, oauth2_path }` · `AURA_AUTH_MODE` |
 | `POST` | `/auth/login` | body `{ tenant_id, username, password }` → `{ token, tenant_id, principal_id, exp }` |
 | `PUT` | `/auth/users` | Admin upsert(자격) · `Authorization: Bearer $AURA_ADMIN_BEARER` · body `{ tenant_id, username, principal_id, password }` · 응답에 password 없음 |
+| `POST` | `/auth/oidc/exchange` | oidc 브리지 · 헤더 `X-Aura-Oidc-Gate: $AURA_OIDC_EXCHANGE_SECRET` · body `{ tenant_id, principal_id, email?, groups? }` → 동일 `{ token, … }` |
 
-잘못된 비밀번호·없는 유저 → `401` (`invalid_credentials`). disabled → `403`.
+잘못된 비밀번호·없는 유저 → `401` (`invalid_credentials`). disabled → `403`.  
+exchange 게이트 불일치 → `401`. `AURA_AUTH_MODE≠oidc` 이고 exchange 비활성 → `404` (`oidc_disabled`).
+
+### oauth2-proxy
+
+매니페스트: [`../k8s/oauth2-proxy/`](../k8s/oauth2-proxy/) · ns `aura` · Service `aura-oauth2-proxy`.  
+고객 IdP env(`OIDC_ISSUER_URL` · `CLIENT_ID` · `CLIENT_SECRET` · `COOKIE_SECRET`) 없으면 랩에서 replicas=0 가능.  
+nginx `auth_request`로 `/oauth2/auth` 호출 후 claims를 exchange에 넘기는 패턴 권장(쿠키/JWT 전달).
+
+IdP `groups` claim → control 멤버십 sync는 [`chat-identity-acl.md`](chat-identity-acl.md) SoR 입력(후속 Admin/배치).
 
 ---
 
@@ -79,4 +95,5 @@ bash deploy/scripts/check-chat-authn-edge.sh
 cargo test -p aura-principal
 cargo test -p aura-auth
 bash deploy/scripts/smoke-local-auth.sh
+bash deploy/scripts/smoke-oidc-auth.sh
 ```

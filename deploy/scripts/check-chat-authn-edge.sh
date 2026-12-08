@@ -35,13 +35,15 @@ fi
 grep -Eq 'aura_principal|resolve_http_principal' "$ROOT/services/gateway/src/main.rs" \
   || fail "gateway must call aura-principal"
 
-# aura-auth must not embed OIDC client either (local mode only in this slice)
-if grep -RInE 'openidconnect|oauth2::' "$ROOT/services/auth/src" 2>/dev/null | head -1 | grep -q .; then
-  fail "aura-auth must not contain OIDC client in local slice"
+# aura-auth must not embed OIDC client crates (oauth2-proxy is the IdP client)
+if grep -RInE 'openidconnect|openid::|use oauth2::' "$ROOT/services/auth/src" 2>/dev/null | head -1 | grep -q .; then
+  fail "aura-auth must not contain OIDC client crates — use oauth2-proxy + exchange"
 fi
 
 grep -Eq 'location /auth/' "$ROOT/services/admin-ui/nginx.conf" \
   || fail "nginx must proxy /auth/ to aura-auth"
+grep -Eq 'oidc_exchange|/auth/oidc/exchange' "$ROOT/services/auth/src/lib.rs" \
+  || fail "aura-auth must support oidc exchange helpers"
 
 (cd "$ROOT" && cargo test -p aura-principal --quiet) || fail "aura-principal tests"
 (cd "$ROOT" && cargo test -p aura-auth --quiet) || fail "aura-auth tests"

@@ -1,10 +1,11 @@
-# `aura-auth` — AuthN 엣지 (local 기본)
+# `aura-auth` — AuthN 엣지 (local 기본 · oidc exchange)
 
 계약: [`../../deploy/docs/chat-authn-edge.md`](../../deploy/docs/chat-authn-edge.md) · Principal: `aura-principal`.  
-DDL: [`../../deploy/sql/control_local_auth.sql`](../../deploy/sql/control_local_auth.sql).
+DDL: [`../../deploy/sql/control_local_auth.sql`](../../deploy/sql/control_local_auth.sql).  
+oauth2-proxy: [`../../deploy/k8s/oauth2-proxy/`](../../deploy/k8s/oauth2-proxy/).
 
-**이 문서 범위:** 로컬 user/password 로그인 · bcrypt · 내부 HMAC JWT mint · Admin 자격 upsert · HTTP.  
-**Non-goals:** OIDC 클라이언트 본구현(후속 `oidc` 모드) · ACL · Gateway 내장 AuthN · 비밀번호 평문/가역 암호.
+**이 문서 범위:** 로컬 user/password · bcrypt · 내부 HMAC JWT mint · **oidc claims exchange**(게이트) · Admin 자격 upsert · HTTP.  
+**Non-goals:** OIDC/openid **클라이언트 SDK** · ACL · Gateway 내장 AuthN · 비밀번호 평문/가역 암호 · IdP groups→control sync 배치.
 
 ---
 
@@ -12,11 +13,12 @@ DDL: [`../../deploy/sql/control_local_auth.sql`](../../deploy/sql/control_local_
 
 | 경로 | 역할 |
 |------|------|
-| `src/lib.rs` | password · login · store · HTTP 핸들러 |
+| `src/lib.rs` | password · login · oidc_exchange · store |
 | `src/main.rs` | axum 바이너리 `aura-auth` |
 | `Dockerfile` | distroless |
 
-Store: `memory`(테스트·랩 비상) · `postgres`(Pooler · `local_auth_credentials`).
+Store: `memory`(테스트·랩 비상) · `postgres`(Pooler · `local_auth_credentials`).  
+Env: `AURA_AUTH_MODE` · `AURA_OIDC_EXCHANGE_SECRET` · (`AURA_OIDC_EXCHANGE_ALWAYS` lab).
 
 ---
 
@@ -27,4 +29,5 @@ cargo test -p aura-auth
 cargo build -p aura-auth --release
 bash deploy/scripts/check-chat-authn-edge.sh
 bash deploy/scripts/smoke-local-auth.sh
+bash deploy/scripts/smoke-oidc-auth.sh
 ```

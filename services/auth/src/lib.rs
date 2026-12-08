@@ -1,6 +1,8 @@
-//! aura-auth — local AuthN edge (chat-authn-edge.md).
+//! aura-auth — AuthN edge (chat-authn-edge.md).
 //!
-//! bcrypt verify → [`aura_principal::mint_hmac_token`]. No OIDC client.
+//! local: bcrypt verify → [`aura_principal::mint_hmac_token`].
+//! oidc: oauth2-proxy claims → [`oidc_exchange`] → same HMAC mint.
+//! No OIDC/openid client SDK in this crate.
 
 use aura_principal::{mint_hmac_token, Principal, PrincipalError};
 use serde::{Deserialize, Serialize};
@@ -58,6 +60,10 @@ pub enum AuthError {
     HashFailed,
     #[error("token_failed")]
     TokenFailed,
+    #[error("forbidden")]
+    Forbidden,
+    #[error("oidc_disabled")]
+    OidcDisabled,
     #[error("store:{0}")]
     Store(&'static str),
 }
@@ -240,6 +246,77 @@ pub fn principal_from_login(
         None,
         None,
     )
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct OidcExchangeRequest {
+    pub tenant_id: String,
+    pub principal_id: String,
+    #[serde(default)]
+    pub email: Option<String>,
+    #[serde(default)]
+    pub groups: Option<Vec<String>>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct AuthModeResponse {
+    pub mode: String,
+    pub oidc_exchange: bool,
+    pub oauth2_path: String,
+}
+
+/// Constant-time-ish gate compare (length mismatch → false).
+pub fn oidc_gate_ok(provided: Option<&str>, expected: &str) -> bool {
+    if expected.is_empty() {
+        return false;
+    }
+    let Some(p) = provided.map(str::trim).filter(|s| !s.is_empty()) else {
+        return false;
+    };
+    if p.len() != expected.len() {
+        return false;
+    }
+    p.bytes()
+        .zip(expected.bytes())
+        .fold(0u8, |acc, (a, b)| acc | (a ^ b))
+        == 0
+}
+
+/// Mint internal HMAC JWT from oauth2-proxy / nginx edge claims (no IdP JWT verify).
+pub fn oidc_exchange(
+    hmac_secret: &str,
+    req: &OidcExchangeRequest,
+    ttl_secs: i64,
+) -> Result<LoginResponse, AuthError> {
+    let tenant_id = req.tenant_id.trim();
+    let principal_id = req.principal_id.trim();
+    if tenant_id.is_empty() {
+        return Err(AuthError::EmptyField("tenant_id"));
+    }
+    if principal_id.is_empty() {
+        return Err(AuthError::EmptyField("principal_id"));
+    }
+    let exp = now_unix().saturating_add(ttl_secs.max(60));
+    let token = mint_hmac_token(hmac_secret, tenant_id, principal_id, Some(exp))?;
+    Ok(LoginResponse {
+        token,
+        tenant_id: tenant_id.to_string(),
+        principal_id: principal_id.to_string(),
+        exp,
+    })
+}
+
+pub fn auth_mode_response(mode: &str, exchange_enabled: bool) -> AuthModeResponse {
+    let mode = match mode.trim().to_ascii_lowercase().as_str() {
+        "oidc" => "oidc",
+        "bypass" => "bypass",
+        _ => "local",
+    };
+    AuthModeResponse {
+        mode: mode.to_string(),
+        oidc_exchange: exchange_enabled,
+        oauth2_path: "/oauth2/".to_string(),
+    }
 }
 
 pub type SharedStore = Arc<dyn CredentialStore>;
@@ -433,5 +510,48 @@ mod tests {
         assert!(!json.contains("secret"));
         assert!(!json.contains("password"));
         assert!(!json.contains("$2"));
+    }
+
+    #[test]
+    fn oidc_exchange_mints_verifiable_token() {
+        let resp = oidc_exchange(
+            "hmac-test",
+            &OidcExchangeRequest {
+                tenant_id: "11111111-1111-1111-1111-111111111111".into(),
+                principal_id: "oidc-alice".into(),
+                email: Some("a@example.com".into()),
+                groups: Some(vec!["eng".into()]),
+            },
+            3600,
+        )
+        .unwrap();
+        assert_eq!(resp.principal_id, "oidc-alice");
+        let p = verify_principal(
+            &VerifyMode::Hmac {
+                secret: "hmac-test".into(),
+            },
+            Some(&format!("Bearer {}", resp.token)),
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(p.principal_id, "oidc-alice");
+    }
+
+    #[test]
+    fn oidc_gate_rejects_mismatch() {
+        assert!(oidc_gate_ok(Some("abc"), "abc"));
+        assert!(!oidc_gate_ok(Some("ab"), "abc"));
+        assert!(!oidc_gate_ok(None, "abc"));
+        assert!(!oidc_gate_ok(Some("abc"), ""));
+    }
+
+    #[test]
+    fn auth_mode_defaults_local() {
+        let m = auth_mode_response("OIDC", true);
+        assert_eq!(m.mode, "oidc");
+        assert!(m.oidc_exchange);
+        assert_eq!(m.oauth2_path, "/oauth2/");
+        assert_eq!(auth_mode_response("nope", false).mode, "local");
     }
 }
