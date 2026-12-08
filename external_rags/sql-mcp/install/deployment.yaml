@@ -1,7 +1,7 @@
 # Lab: sql-mcp 1-pod from GitHub Release linux binary (native arch).
 # Pin: docs/UPSTREAM.md — SHA verified in initContainer.
 # Apply: bash external_rags/sql-mcp/install/apply-engine.sh
-# Host: stock binary allows localhost only → nginx sidecar rewrites Host for ClusterIP.
+# Host: SQL_MCP_ALLOWED_HOSTS (+ config.toml allowed_hosts) for ClusterIP FQDN.
 ---
 apiVersion: v1
 kind: Namespace
@@ -26,25 +26,6 @@ spec:
     - name: http
       port: 8080
       targetPort: http
----
-apiVersion: v1
-kind: ConfigMap
-metadata:
-  name: sql-mcp-host-proxy
-  namespace: sql-mcp
-  labels:
-    app.kubernetes.io/name: sql-mcp
-data:
-  default.conf: |
-    server {
-      listen 8080;
-      location / {
-        proxy_http_version 1.1;
-        proxy_set_header Host 127.0.0.1:8081;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_pass http://127.0.0.1:8081;
-      }
-    }
 ---
 # ConfigMap sql-mcp-config: created from install/config.toml by apply-engine.sh
 apiVersion: apps/v1
@@ -80,11 +61,11 @@ spec:
               case "$ARCH" in
                 aarch64|arm64)
                   ASSET=sql-mcp-aarch64-unknown-linux-gnu
-                  SHA=beb05681620b02bc6e7cbaad9a477b058e782a61fa5e07e578f25f3789522f32
+                  SHA=28e0ddac707d58180a1da146793aee84ac31834e0bf9af63aa7c8b38b16b4251
                   ;;
                 x86_64|amd64)
                   ASSET=sql-mcp-x86_64-unknown-linux-gnu
-                  SHA=6dcb873ec91b3939b2e432abc3b45d9b5c1c073c1ee93c20f9a16d3af3c3fd45
+                  SHA=becd0234fc1b6429266477fe20693e1ffc6a12f9aa35ee57070cde278fc6bcfd
                   ;;
                 *)
                   echo "unsupported arch: $ARCH" >&2
@@ -101,13 +82,19 @@ spec:
               mountPath: /out
       containers:
         - name: sql-mcp
-          image: debian:bookworm-slim
+          # Release linux gnu needs GLIBC≥2.38 (bookworm=2.36 → crash).
+          image: ubuntu:24.04
           imagePullPolicy: IfNotPresent
           command: ["/opt/sql-mcp/sql-mcp"]
+          ports:
+            - name: http
+              containerPort: 8080
           env:
-            # Loopback only — ClusterIP traffic enters via host-proxy.
             - name: SQL_MCP_LISTEN
-              value: 127.0.0.1:8081
+              value: 0.0.0.0:8080
+            # Merged with config.toml allowed_hosts + localhost defaults.
+            - name: SQL_MCP_ALLOWED_HOSTS
+              value: sql-mcp,sql-mcp.sql-mcp,sql-mcp.sql-mcp.svc,sql-mcp.sql-mcp.svc.cluster.local
             - name: SQL_MCP_SEMANTIC_PATH
               value: /data/semantic.db
             - name: SQL_MCP_CONFIG
@@ -126,23 +113,6 @@ spec:
               readOnly: true
             - name: data
               mountPath: /data
-          resources:
-            requests:
-              cpu: 50m
-              memory: 128Mi
-            limits:
-              cpu: "1"
-              memory: 512Mi
-        - name: host-proxy
-          image: nginx:1.27-alpine
-          imagePullPolicy: IfNotPresent
-          ports:
-            - name: http
-              containerPort: 8080
-          volumeMounts:
-            - name: host-proxy
-              mountPath: /etc/nginx/conf.d
-              readOnly: true
           readinessProbe:
             httpGet:
               path: /health
@@ -157,11 +127,11 @@ spec:
             periodSeconds: 10
           resources:
             requests:
-              cpu: 10m
-              memory: 32Mi
+              cpu: 50m
+              memory: 128Mi
             limits:
-              cpu: 200m
-              memory: 64Mi
+              cpu: "1"
+              memory: 512Mi
       volumes:
         - name: binary
           emptyDir: {}
@@ -170,6 +140,3 @@ spec:
             name: sql-mcp-config
         - name: data
           emptyDir: {}
-        - name: host-proxy
-          configMap:
-            name: sql-mcp-host-proxy

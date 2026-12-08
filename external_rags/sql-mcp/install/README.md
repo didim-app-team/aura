@@ -12,7 +12,7 @@
 - 노드 arch = **aarch64** 또는 **x86_64** (init이 `uname -m`으로 에셋 선택).
 - DW Postgres DSN을 Secret으로 주입 (`SQL_MCP_TARGET_DW_URL`). 랩 예: Pooler `aura-pg-pooler.aura.svc` DB `aura`.
 - 시맨틱 메타 등록은 기동 후 HTTP `/api/meta`(또는 UI `/ui`) — 이 팩은 엔진+MCP만.
-- 업스트림 MCP Host 게이트(localhost만) → Deployment에 **nginx `host-proxy`** sidecar 포함.
+- MCP Host: 기본 localhost + [`config.toml`](config.toml) `allowed_hosts` ∪ env `SQL_MCP_ALLOWED_HOSTS` (ClusterIP FQDN).
 
 ## 1. Engine (1-pod)
 
@@ -41,7 +41,7 @@ node external_rags/sql-mcp/register/register.selftest.js
 kubectl -n sql-mcp port-forward svc/sql-mcp 8080:8080 &
 curl -fsS http://127.0.0.1:8080/health
 
-# MCP tools/list (일반 HTTP JSON · ClusterIP Host OK via sidecar)
+# MCP tools/list (ClusterIP Host = allowed_hosts)
 curl -fsS -H 'Content-Type: application/json' \
   -H 'Accept: application/json, text/event-stream' \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' \

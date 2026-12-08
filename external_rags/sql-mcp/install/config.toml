@@ -4,6 +4,14 @@ listen = "0.0.0.0:8080"
 max_rows = 1000
 sample_limit = 20
 timeout_ms = 30000
+# MCP Host allowlist extras (merged with localhost defaults + SQL_MCP_ALLOWED_HOSTS).
+# Port omitted → listen port auto-appended (host and host:8080).
+allowed_hosts = [
+  "sql-mcp",
+  "sql-mcp.sql-mcp",
+  "sql-mcp.sql-mcp.svc",
+  "sql-mcp.sql-mcp.svc.cluster.local",
+]
 
 [[targets]]
 id = "dw"
