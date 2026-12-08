@@ -140,4 +140,53 @@ describe('ag-ui-client', () => {
     await client.cancel('run-1');
     expect(fetchImpl).toHaveBeenCalled();
   });
+
+  it('subscribeRun streams events without invoke', async () => {
+    const chunks = [
+      'data: {"type":"TEXT_MESSAGE_CONTENT","messageId":"m","delta":"re","seq":3}\n\n',
+      'data: {"type":"RUN_FINISHED","seq":4}\n\n',
+    ];
+    let i = 0;
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (i >= chunks.length) {
+          controller.close();
+          return;
+        }
+        controller.enqueue(new TextEncoder().encode(chunks[i]));
+        i += 1;
+      },
+    });
+
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/v1/agent/invoke')) {
+        throw new Error('invoke_must_not_be_called');
+      }
+      if (url.includes('/v1/runs/run-x/events?after_seq=2')) {
+        return new Response(stream, {
+          status: 200,
+          headers: { 'content-type': 'text/event-stream' },
+        });
+      }
+      return new Response('nope', { status: 404 });
+    }) as unknown as typeof fetch;
+
+    const client = createAgUiClient({
+      gatewayBase: '/agent',
+      headers: { tenantId: 't', principalId: 'p' },
+      fetchImpl,
+    });
+
+    let last = '';
+    let lastSeq = 0;
+    for await (const step of client.subscribeRun('run-x', 2)) {
+      lastSeq = step.lastSeq;
+      const text = step.content.find((c) => c.type === 'text');
+      if (text && text.type === 'text') last = text.text;
+    }
+    expect(last).toBe('re');
+    expect(lastSeq).toBe(4);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
 });

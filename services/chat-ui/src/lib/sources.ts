@@ -6,7 +6,46 @@ export type AgentSource = {
   kind: string;
   ephemeral?: boolean;
   config?: Record<string, unknown>;
+  visibility?: 'public' | 'group' | 'private';
+  ownerPrincipalId?: string;
+  goal?: string;
 };
+
+function mapAgentRow(r: Record<string, unknown>): AgentSource {
+  const config =
+    r.config && typeof r.config === 'object'
+      ? (r.config as Record<string, unknown>)
+      : {};
+  const visRaw = config.visibility ?? r.visibility;
+  const visibility =
+    visRaw === 'public' || visRaw === 'group' || visRaw === 'private'
+      ? visRaw
+      : undefined;
+  const owner =
+    config.owner_principal_id ??
+    config.ownerPrincipalId ??
+    r.owner_principal_id ??
+    r.ownerPrincipalId;
+  const goal =
+    typeof config.goal === 'string'
+      ? config.goal
+      : typeof r.goal === 'string'
+        ? r.goal
+        : undefined;
+  return {
+    id: String(r.id ?? `${r.name}@${r.version}`),
+    name: String(r.name),
+    version: String(r.version),
+    status: String(r.status || 'active'),
+    kind: String(r.kind || 'agent'),
+    ephemeral: r.ephemeral === true,
+    config,
+    visibility,
+    ownerPrincipalId:
+      typeof owner === 'string' && owner ? owner : undefined,
+    goal,
+  };
+}
 
 export type ListAgentsOpts = {
   tenantId: string;
@@ -56,14 +95,36 @@ export async function listActiveAgents(
           typeof r.version === 'string' &&
           (opts.includeEphemeral || r.ephemeral !== true),
       )
-      .map((r) => ({
-        id: String(r.id ?? `${r.name}@${r.version}`),
-        name: String(r.name),
-        version: String(r.version),
-        status: 'active',
-        kind: 'agent',
-        ephemeral: r.ephemeral === true,
-      }));
+      .map(mapAgentRow);
+  } catch {
+    return [];
+  }
+}
+
+/** Active MCP sources for CreateAgent tool checkboxes (ACL-visible list). */
+export async function listActiveMcpSources(
+  opts: ListAgentsOpts,
+): Promise<AgentSource[]> {
+  const base = baseUrl(opts.sourcesBase);
+  const fetchImpl = opts.fetchImpl ?? fetch;
+  try {
+    const res = await fetchImpl(`${base}/sources?kind=mcp`, {
+      headers: headers(opts),
+    });
+    if (!res.ok) return [];
+    const body = (await res.json()) as {
+      sources?: Array<Record<string, unknown>>;
+    };
+    const rows = Array.isArray(body.sources) ? body.sources : [];
+    return rows
+      .filter(
+        (r) =>
+          r.kind === 'mcp' &&
+          r.status === 'active' &&
+          typeof r.name === 'string' &&
+          typeof r.version === 'string',
+      )
+      .map(mapAgentRow);
   } catch {
     return [];
   }
@@ -96,6 +157,7 @@ export async function createCreateAgentSource(
   if (b.tools?.length) config.tools = b.tools;
   if (b.reasoning) config.reasoning = b.reasoning;
   if (b.visibility) config.visibility = b.visibility;
+  if (b.goal) config.goal = b.goal;
 
   try {
     const res = await fetchImpl(`${base}/sources`, {
@@ -192,18 +254,7 @@ export async function getSource(
     const body = (await res.json()) as { source?: Record<string, unknown> };
     const s = body.source;
     if (!s) return null;
-    return {
-      id: String(s.id),
-      name: String(s.name),
-      version: String(s.version),
-      status: String(s.status),
-      kind: String(s.kind || 'agent'),
-      ephemeral: s.ephemeral === true,
-      config:
-        s.config && typeof s.config === 'object'
-          ? (s.config as Record<string, unknown>)
-          : {},
-    };
+    return mapAgentRow(s);
   } catch {
     return null;
   }

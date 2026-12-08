@@ -535,13 +535,13 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 - [x] **첨부·피드백 UI** — attachments 가드 · Composer 첨부 · 👍👎 · 오류 토스트 복사
 - [x] **체크** — `check-chat-authn-edge` · `check-chat-identity-acl` · `check-chat-history-memory` · chat-ui 게이트 연동
 
-**Prod 안정성·정합성 (P0 · Prod 차단) — 잔여**
+**Prod 안정성·정합성 (P0 · Prod 차단)**
 
-- [ ] **`subscribeRun(runId, afterSeq)`** — GET events만 재구독 · `visibilitychange`가 `client.run`/새 invoke 금지 · (선택/`[~]`) WS `/agent/v1/runs/:run_id/ws`
-- [ ] **Frontend tool** — `TOOL_CALL_END`/`status === 'complete'` 이후에만 `runFrontendTool`
-- [ ] **`listActiveAgents` 매핑** — `config`(goal·visibility·owner) 보존 · 갤러리 `includeEphemeral`로 초안 필터
-- [ ] **CreateAgent dirty** — 설정 변경 시 새 ephemeral 버전 · MCP=`GET /v1/sources?kind=mcp` · 모달 close(X/ESC) UX
-- [ ] **Lab settings 격리** — `LAB_DEFAULTS`/SettingsDrawer = `import.meta.env.DEV` 또는 명시 lab 플래그 · Prod는 엣지 쿠키/JWT만
+- [x] **`subscribeRun(runId, afterSeq)`** — GET events만 재구독 · `visibilitychange`가 `client.run`/새 invoke 금지 · (선택/`[~]`) WS `/agent/v1/runs/:run_id/ws`
+- [x] **Frontend tool** — `TOOL_CALL_END`/`status === 'complete'` 이후에만 `runFrontendTool`
+- [x] **`listActiveAgents` 매핑** — `config`(goal·visibility·owner) 보존 · 갤러리 `includeEphemeral`로 초안 필터
+- [x] **CreateAgent dirty** — 설정 변경 시 새 ephemeral 버전 · MCP=`GET /v1/sources?kind=mcp` · 모달 close(X/ESC) UX
+- [x] **Lab settings 격리** — `LAB_DEFAULTS`/SettingsDrawer = `import.meta.env.DEV` 또는 명시 lab 플래그 · Prod는 엣지 쿠키/JWT만
 
 **본배선 (live) — 잔여 · 권장 순서**
 

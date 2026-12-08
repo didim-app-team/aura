@@ -1,19 +1,20 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { X } from 'lucide-react';
 import commentsUrl from '@/assets/icons/agent/chat/comments.svg';
 import { Composer } from '@/components/Composer';
 import { MessageThread, type ChatMessage } from '@/components/MessageThread';
 import { Button } from '@/components/ui/button';
 import { createAgUiClient } from '@/lib/ag-ui-client';
+import { createAgentFormFingerprint } from '@/lib/create-agent-form';
 import { newId } from '@/lib/id';
 import { formatChatError } from '@/lib/settings';
 import {
   activateSource,
   createCreateAgentSource,
+  listActiveMcpSources,
   publishSource,
 } from '@/lib/sources';
 import { cn } from '@/lib/utils';
-
-const TOOL_OPTIONS = ['mcp_tool', 'web_search', 'calendar', 'rag'] as const;
 
 export type CreateAgentModalProps = {
   open: boolean;
@@ -48,9 +49,11 @@ export function CreateAgentModal({
     'private',
   );
   const [tools, setTools] = useState<string[]>([]);
+  const [mcpOptions, setMcpOptions] = useState<string[]>([]);
   const [sourceId, setSourceId] = useState<string | null>(null);
   const [agentName, setAgentName] = useState('');
   const [agentVersion, setAgentVersion] = useState('');
+  const [appliedFp, setAppliedFp] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
@@ -69,11 +72,42 @@ export function CreateAgentModal({
     [tenantId, principalId],
   );
 
+  const formFp = createAgentFormFingerprint({
+    goal,
+    instructions,
+    temperature,
+    tools,
+    visibility,
+  });
+  const dirty = appliedFp == null || formFp !== appliedFp;
+
   const canApply =
     Boolean(name.trim()) &&
     Boolean(goal.trim()) &&
     Boolean(instructions.trim()) &&
-    !saving;
+    !saving &&
+    dirty;
+
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    listActiveMcpSources({ tenantId, adminBearer }).then((rows) => {
+      if (cancelled) return;
+      setMcpOptions(rows.map((r) => r.name));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, tenantId, adminBearer]);
+
+  useEffect(() => {
+    if (!open) return;
+    function onKey(e: KeyboardEvent) {
+      if (e.key === 'Escape' && !busy && !saving) onClose();
+    }
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [open, busy, saving, onClose]);
 
   if (!open) return null;
 
@@ -81,9 +115,15 @@ export function CreateAgentModal({
     name: string;
     version: string;
     id: string;
+    sessionId: string;
   } | null> {
-    if (sourceId && agentName && agentVersion) {
-      return { name: agentName, version: agentVersion, id: sourceId };
+    if (sourceId && agentName && agentVersion && !dirty) {
+      return {
+        name: agentName,
+        version: agentVersion,
+        id: sourceId,
+        sessionId,
+      };
     }
     const n = name.trim() || `agent-${newId().slice(0, 8)}`;
     const v = `0.0.1-${Date.now().toString(36)}`;
@@ -114,14 +154,17 @@ export function CreateAgentModal({
       setError(act.error || 'activate_failed');
       return null;
     }
+    const sid = `sess-${newId()}`;
     setSourceId(created.source.id);
     setAgentName(created.source.name);
     setAgentVersion(created.source.version);
-    setSessionId(`sess-${newId()}`);
+    setAppliedFp(formFp);
+    setSessionId(sid);
     return {
       name: created.source.name,
       version: created.source.version,
       id: created.source.id,
+      sessionId: sid,
     };
   }
 
@@ -162,7 +205,7 @@ export function CreateAgentModal({
           agent: agent.name,
           version: agent.version,
           text,
-          sessionId,
+          sessionId: agent.sessionId,
         },
         ac.signal,
       )) {
@@ -212,26 +255,44 @@ export function CreateAgentModal({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+      role="presentation"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget && !busy && !saving) onClose();
+      }}
+    >
       <div
         className={cn(
           'flex max-h-[90vh] w-full max-w-5xl flex-col overflow-hidden rounded-xl border border-[var(--aura-chat-border)] bg-white shadow-[var(--shadow-16)]',
         )}
         role="dialog"
         aria-label="에이전트 만들기"
+        aria-modal="true"
       >
         <header className="flex items-center justify-between border-b border-[var(--aura-chat-border)] px-4 py-3">
           <h2 className="text-lg font-semibold text-[var(--aura-chat-ink)]">
             에이전트 만들기
           </h2>
-          <Button
-            type="button"
-            size="sm"
-            disabled={saving || !canApply}
-            onClick={() => void onPublish()}
-          >
-            에이전트 배포
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              size="sm"
+              disabled={saving || (!canApply && !sourceId)}
+              onClick={() => void onPublish()}
+            >
+              에이전트 배포
+            </Button>
+            <button
+              type="button"
+              className="rounded-md p-1.5 text-[var(--aura-chat-muted)] hover:bg-[#F0F0F0] hover:text-[var(--aura-chat-ink)]"
+              aria-label="닫기"
+              disabled={busy || saving}
+              onClick={onClose}
+            >
+              <X className="size-4" />
+            </button>
+          </div>
         </header>
         <div className="grid min-h-0 flex-1 grid-cols-1 overflow-hidden md:grid-cols-2">
           <form
@@ -314,19 +375,25 @@ export function CreateAgentModal({
             <fieldset className="text-xs text-[var(--aura-chat-muted)]">
               <legend className="mb-1">도구 (ACL로 허용된 MCP · RAG=MCP)</legend>
               <div className="flex flex-wrap gap-2">
-                {TOOL_OPTIONS.map((t) => (
-                  <label
-                    key={t}
-                    className="inline-flex items-center gap-1 rounded border border-[var(--aura-chat-border)] bg-white px-2 py-1"
-                  >
-                    <input
-                      type="checkbox"
-                      checked={tools.includes(t)}
-                      onChange={() => toggleTool(t)}
-                    />
-                    {t}
-                  </label>
-                ))}
+                {mcpOptions.length === 0 ? (
+                  <p className="text-[11px]">
+                    표시할 MCP가 없습니다. Admin에서 MCP 소스를 등록하세요.
+                  </p>
+                ) : (
+                  mcpOptions.map((t) => (
+                    <label
+                      key={t}
+                      className="inline-flex items-center gap-1 rounded border border-[var(--aura-chat-border)] bg-white px-2 py-1"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={tools.includes(t)}
+                        onChange={() => toggleTool(t)}
+                      />
+                      {t}
+                    </label>
+                  ))
+                )}
               </div>
               <p className="mt-2 text-[11px] text-[var(--aura-chat-muted)]">
                 API 키·연결 테스트는 Admin → Secrets에서 설정합니다.
@@ -338,7 +405,7 @@ export function CreateAgentModal({
               </Button>
               <Button
                 type="button"
-                disabled={!canApply || Boolean(sourceId)}
+                disabled={!canApply}
                 onClick={() => void onApply()}
               >
                 입력정보 적용 &gt;&gt;

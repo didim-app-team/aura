@@ -4,6 +4,19 @@
 
 export type FrontendToolHandler = (args: unknown) => Promise<unknown> | unknown;
 
+/** Only after TOOL_CALL_END / status complete — never while ARGS streaming. */
+export function isFrontendToolCallable(part: {
+  type: string;
+  status?: string;
+  argsText?: string;
+}): boolean {
+  return (
+    part.type === 'tool-call' &&
+    part.status === 'complete' &&
+    Boolean(part.argsText)
+  );
+}
+
 const registry = new Map<string, FrontendToolHandler>();
 
 export function registerFrontendTool(

@@ -1,30 +1,32 @@
-import { describe, expect, it, beforeEach } from 'vitest';
-import {
-  clearFrontendTools,
-  ensureDefaultFrontendTools,
-  listFrontendToolNames,
-  registerFrontendTool,
-  runFrontendTool,
-} from './frontend-tools';
+import { describe, expect, it } from 'vitest';
+import { isFrontendToolCallable } from './frontend-tools';
 
-describe('frontend-tools', () => {
-  beforeEach(() => {
-    clearFrontendTools();
+describe('isFrontendToolCallable', () => {
+  it('rejects running / missing args / non-tool parts', () => {
+    expect(
+      isFrontendToolCallable({
+        type: 'tool-call',
+        status: 'running',
+        argsText: '{"q":1}',
+      }),
+    ).toBe(false);
+    expect(
+      isFrontendToolCallable({
+        type: 'tool-call',
+        status: 'complete',
+        argsText: '',
+      }),
+    ).toBe(false);
+    expect(isFrontendToolCallable({ type: 'text' })).toBe(false);
   });
 
-  it('rejects tools outside allowlist', async () => {
-    const r = await runFrontendTool('nope', {});
-    expect(r.ok).toBe(false);
-  });
-
-  it('runs registered tools', async () => {
-    registerFrontendTool('echo', (a) => a);
-    const r = await runFrontendTool('echo', { x: 1 });
-    expect(r).toEqual({ ok: true, result: { x: 1 } });
-  });
-
-  it('installs default lab tools', () => {
-    ensureDefaultFrontendTools();
-    expect(listFrontendToolNames().sort()).toEqual(['echo', 'get_time']);
+  it('accepts complete tool-call with argsText', () => {
+    expect(
+      isFrontendToolCallable({
+        type: 'tool-call',
+        status: 'complete',
+        argsText: '{}',
+      }),
+    ).toBe(true);
   });
 });

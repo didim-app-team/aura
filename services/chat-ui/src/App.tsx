@@ -9,10 +9,11 @@ import { ChatShell } from '@/components/shell/ChatShell';
 import { createAgUiClient } from '@/lib/ag-ui-client';
 import {
   ensureDefaultFrontendTools,
+  isFrontendToolCallable,
   runFrontendTool,
 } from '@/lib/frontend-tools';
 import { newId } from '@/lib/id';
-import { formatChatError } from '@/lib/settings';
+import { formatChatError, isChatLabMode } from '@/lib/settings';
 import { validateAttachmentFiles } from '@/lib/attachments';
 import {
   hideChatHistory,
@@ -68,9 +69,15 @@ export function App() {
     ensureDefaultFrontendTools();
   }, [hydrate]);
 
+  const labMode = isChatLabMode();
+
   async function refreshAgents() {
     setAgentsLoaded(false);
-    const list = await listActiveAgents({ tenantId, adminBearer });
+    const list = await listActiveAgents({
+      tenantId,
+      adminBearer,
+      includeEphemeral: true,
+    });
     setAgents(list);
     setAgentsLoaded(true);
   }
@@ -78,7 +85,11 @@ export function App() {
   useEffect(() => {
     let cancelled = false;
     setAgentsLoaded(false);
-    listActiveAgents({ tenantId, adminBearer }).then((list) => {
+    listActiveAgents({
+      tenantId,
+      adminBearer,
+      includeEphemeral: true,
+    }).then((list) => {
       if (cancelled) return;
       setAgents(list);
       setAgentsLoaded(true);
@@ -178,13 +189,12 @@ export function App() {
         );
 
         for (const part of y.content) {
+          if (!isFrontendToolCallable(part)) continue;
           if (part.type !== 'tool-call') continue;
-          if (part.status !== 'complete' && part.status !== 'running') continue;
-          if (!part.argsText) continue;
           if (handledToolsRef.current.has(part.toolCallId)) continue;
           const ran = await runFrontendTool(
             part.toolName,
-            safeJson(part.argsText),
+            safeJson(part.argsText || ''),
           );
           if (!ran.ok) continue;
           handledToolsRef.current.add(part.toolCallId);
@@ -244,17 +254,7 @@ export function App() {
       const runId = runIdRef.current;
       void (async () => {
         try {
-          for await (const y of client.run(
-            {
-              agent: agentName,
-              version: agentVersion,
-              text: ' ',
-              sessionId,
-              afterSeq: seq,
-            },
-            undefined,
-          )) {
-            if (y.runId !== runId) continue;
+          for await (const y of client.subscribeRun(runId, seq)) {
             lastSeqRef.current = y.lastSeq;
             setMessages((m) => {
               const idx = [...m]
@@ -274,7 +274,7 @@ export function App() {
     }
     document.addEventListener('visibilitychange', onVis);
     return () => document.removeEventListener('visibilitychange', onVis);
-  }, [client, agentName, agentVersion, sessionId]);
+  }, [client]);
 
   function onA2uiAction(surfaceId: string, payload: unknown) {
     if (!activeRunId) return;
@@ -328,7 +328,9 @@ export function App() {
       <ChatShell
         title={view === 'chat' ? agentName || 'Aura' : undefined}
         onNewChat={view === 'chat' ? onNewChat : undefined}
-        onOpenSettings={() => setSettingsOpen(true)}
+        onOpenSettings={
+          labMode ? () => setSettingsOpen(true) : undefined
+        }
         onLogoClick={goGallery}
         sidebarSearch={sidebarSearch}
         onSidebarSearchChange={setSidebarSearch}
@@ -483,10 +485,12 @@ export function App() {
           );
         }}
       />
-      <SettingsDrawer
-        open={settingsOpen}
-        onClose={() => setSettingsOpen(false)}
-      />
+      {labMode ? (
+        <SettingsDrawer
+          open={settingsOpen}
+          onClose={() => setSettingsOpen(false)}
+        />
+      ) : null}
     </>
   );
 }

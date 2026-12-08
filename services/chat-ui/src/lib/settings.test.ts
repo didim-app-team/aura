@@ -3,6 +3,8 @@ import {
   STORAGE_KEY,
   defaultSettings,
   formatChatError,
+  isChatLabMode,
+  LAB_DEFAULTS,
   loadSettings,
   parseSettings,
   saveSettings,
@@ -33,8 +35,31 @@ function memoryStorage(seed?: Record<string, string>): Storage {
 }
 
 describe('settings', () => {
-  it('returns lab defaults when storage empty', () => {
-    expect(loadSettings(memoryStorage())).toEqual(defaultSettings());
+  const labEnv = { DEV: true } as const;
+  const prodEnv = { DEV: false, PROD: true } as const;
+
+  it('isChatLabMode gates DEV and VITE_AURA_CHAT_LAB', () => {
+    expect(isChatLabMode(labEnv)).toBe(true);
+    expect(isChatLabMode({ VITE_AURA_CHAT_LAB: '1' })).toBe(true);
+    expect(isChatLabMode(prodEnv)).toBe(false);
+  });
+
+  it('returns lab defaults when storage empty in lab mode', () => {
+    expect(loadSettings(memoryStorage(), labEnv)).toEqual(LAB_DEFAULTS);
+    expect(defaultSettings(labEnv)).toEqual(LAB_DEFAULTS);
+  });
+
+  it('returns empty defaults outside lab mode (no LAB_DEFAULTS)', () => {
+    expect(defaultSettings(prodEnv)).toEqual({
+      tenantId: '',
+      principalId: '',
+      adminBearer: '',
+    });
+    expect(loadSettings(memoryStorage({ [STORAGE_KEY]: '{"tenantId":"x"}' }), prodEnv)).toEqual({
+      tenantId: '',
+      principalId: '',
+      adminBearer: '',
+    });
   });
 
   it('persists and reloads settings', () => {
@@ -48,13 +73,13 @@ describe('settings', () => {
       store,
     );
     expect(store.getItem(STORAGE_KEY)).toContain('user-1');
-    expect(loadSettings(store)).toEqual(saved);
+    expect(loadSettings(store, labEnv)).toEqual(saved);
   });
 
   it('falls back on malformed storage', () => {
     const store = memoryStorage({ [STORAGE_KEY]: '{not-json' });
-    expect(loadSettings(store)).toEqual(defaultSettings());
-    expect(parseSettings({ tenantId: '' })).toEqual(defaultSettings());
+    expect(loadSettings(store, labEnv)).toEqual(defaultSettings(labEnv));
+    expect(parseSettings({ tenantId: '' }, labEnv)).toEqual(defaultSettings(labEnv));
   });
 
   it('formats gateway errors for humans', () => {

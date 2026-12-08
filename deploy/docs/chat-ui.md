@@ -76,7 +76,8 @@ WS /agent/v1/runs/:run_id/ws   (권장)
 ```
 
 Stop = cancel(+Abort). 채팅 UX = HITL · 툴 카드 · frontend tools · `after_seq` · 👍👎 · 첨부.  
-Settings=`aura.chat.settings` localStorage (lab tenant/principal; AuthN 엣지 전환 후 Bearer 점진 폐기).
+재연결: `subscribeRun` → `GET /events?after_seq=` (새 invoke 금지). Frontend tool=`complete`만.  
+Settings=`aura.chat.settings` localStorage — **lab only** (`import.meta.env.DEV` 또는 `VITE_AURA_CHAT_LAB=1`); Prod는 엣지 쿠키/JWT.
 
 ---
 

@@ -6,7 +6,7 @@ import type { ChatHistoryItem } from '@/lib/chat-history';
 export type ChatShellProps = {
   title?: string;
   onNewChat?: () => void;
-  onOpenSettings: () => void;
+  onOpenSettings?: () => void;
   onLogoClick?: () => void;
   sidebarSearch: string;
   onSidebarSearchChange: (value: string) => void;

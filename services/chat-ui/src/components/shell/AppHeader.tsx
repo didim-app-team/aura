@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button';
 export type AppHeaderProps = {
   title?: string;
   onNewChat?: () => void;
-  onOpenSettings: () => void;
+  onOpenSettings?: () => void;
 };
 
 export function AppHeader({
@@ -40,14 +40,16 @@ export function AppHeader({
       >
         <img src={bellUrl} alt="" className="size-5" />
       </button>
-      <button
-        type="button"
-        className="rounded-full p-1.5 hover:bg-[#F0F0F0]"
-        aria-label="설정"
-        onClick={onOpenSettings}
-      >
-        <img src={userUrl} alt="" className="size-7" />
-      </button>
+      {onOpenSettings ? (
+        <button
+          type="button"
+          className="rounded-full p-1.5 hover:bg-[#F0F0F0]"
+          aria-label="설정"
+          onClick={onOpenSettings}
+        >
+          <img src={userUrl} alt="" className="size-7" />
+        </button>
+      ) : null}
     </header>
   );
 }

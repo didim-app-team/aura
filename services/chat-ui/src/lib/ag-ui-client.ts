@@ -160,6 +160,13 @@ export function applyAgUiEvent(
   return { content: next, surfaces, done };
 }
 
+function auraHeaders(h: AgUiHeaders): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (h.tenantId) out['X-Aura-Tenant-Id'] = h.tenantId;
+  if (h.principalId) out['X-Aura-Principal-Id'] = h.principalId;
+  return out;
+}
+
 export function createAgUiClient(opts: AgUiClientOptions) {
   const base = opts.gatewayBase ?? '/agent';
   const fetchImpl = opts.fetchImpl ?? fetch;
@@ -170,13 +177,61 @@ export function createAgUiClient(opts: AgUiClientOptions) {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
-        'X-Aura-Tenant-Id': opts.headers.tenantId,
-        'X-Aura-Principal-Id': opts.headers.principalId,
+        ...auraHeaders(opts.headers),
       },
       body: JSON.stringify(body),
     });
     if (!res.ok) {
       throw new Error(`control_failed:${res.status}`);
+    }
+  }
+
+  async function* readSse(
+    runId: string,
+    afterSeq: number | undefined,
+    signal?: AbortSignal,
+  ): AsyncGenerator<{ content: AgUiContentPart[]; runId: string; lastSeq: number }> {
+    const sseQs =
+      afterSeq != null ? `?after_seq=${encodeURIComponent(String(afterSeq))}` : '';
+    const sseRes = await fetchImpl(joinUrl(base, `/v1/runs/${runId}/events${sseQs}`), {
+      headers: {
+        accept: 'text/event-stream',
+        ...auraHeaders(opts.headers),
+      },
+      signal,
+    });
+    if (!sseRes.ok || !sseRes.body) {
+      throw new Error(`sse_failed:${sseRes.status}`);
+    }
+
+    const reader = sseRes.body.getReader();
+    const decoder = new TextDecoder();
+    let buf = '';
+    let content: AgUiContentPart[] = [];
+    let surfaces = new Map<string, RenderedSurface>();
+    let lastSeq = afterSeq ?? 0;
+
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        const parts = buf.split(/\n\n/);
+        buf = parts.pop() || '';
+        for (const block of parts) {
+          for (const ev of parseAgUiSseChunk(block + '\n\n')) {
+            const seq = typeof ev.seq === 'number' ? ev.seq : Number(ev.seq);
+            if (Number.isFinite(seq) && seq > lastSeq) lastSeq = seq;
+            const out = applyAgUiEvent(content, ev, surfaces, catalog);
+            content = out.content;
+            surfaces = out.surfaces;
+            yield { content, runId, lastSeq };
+            if (out.done) return;
+          }
+        }
+      }
+    } finally {
+      reader.releaseLock();
     }
   }
 
@@ -189,8 +244,7 @@ export function createAgUiClient(opts: AgUiClientOptions) {
         method: 'POST',
         headers: {
           'content-type': 'application/json',
-          'X-Aura-Tenant-Id': opts.headers.tenantId,
-          'X-Aura-Principal-Id': opts.headers.principalId,
+          ...auraHeaders(opts.headers),
         },
         body: JSON.stringify({
           agent: req.agent,
@@ -198,7 +252,6 @@ export function createAgUiClient(opts: AgUiClientOptions) {
           input: { text: req.text },
           session_id: req.sessionId,
           stream: req.stream !== false,
-          ...(req.afterSeq != null ? { after_seq: req.afterSeq } : {}),
           ...(req.messages ? { messages: req.messages } : {}),
           ...(req.tools ? { tools: req.tools } : {}),
           ...(req.context ? { context: req.context } : {}),
@@ -214,49 +267,16 @@ export function createAgUiClient(opts: AgUiClientOptions) {
       const runId = inv.run_id;
       if (!runId) throw new Error('run_id_missing');
 
-      const sseQs =
-        req.afterSeq != null ? `?after_seq=${encodeURIComponent(String(req.afterSeq))}` : '';
-      const sseRes = await fetchImpl(joinUrl(base, `/v1/runs/${runId}/events${sseQs}`), {
-        headers: {
-          accept: 'text/event-stream',
-          'X-Aura-Tenant-Id': opts.headers.tenantId,
-          'X-Aura-Principal-Id': opts.headers.principalId,
-        },
-        signal,
-      });
-      if (!sseRes.ok || !sseRes.body) {
-        throw new Error(`sse_failed:${sseRes.status}`);
-      }
+      yield* readSse(runId, undefined, signal);
+    },
 
-      const reader = sseRes.body.getReader();
-      const decoder = new TextDecoder();
-      let buf = '';
-      let content: AgUiContentPart[] = [];
-      let surfaces = new Map<string, RenderedSurface>();
-      let lastSeq = req.afterSeq ?? 0;
-
-      try {
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          buf += decoder.decode(value, { stream: true });
-          const parts = buf.split(/\n\n/);
-          buf = parts.pop() || '';
-          for (const block of parts) {
-            for (const ev of parseAgUiSseChunk(block + '\n\n')) {
-              const seq = typeof ev.seq === 'number' ? ev.seq : Number(ev.seq);
-              if (Number.isFinite(seq) && seq > lastSeq) lastSeq = seq;
-              const out = applyAgUiEvent(content, ev, surfaces, catalog);
-              content = out.content;
-              surfaces = out.surfaces;
-              yield { content, runId, lastSeq };
-              if (out.done) return;
-            }
-          }
-        }
-      } finally {
-        reader.releaseLock();
-      }
+    /** Re-subscribe an existing run — GET /events only (no invoke). */
+    async *subscribeRun(
+      runId: string,
+      afterSeq?: number,
+      signal?: AbortSignal,
+    ): AsyncGenerator<{ content: AgUiContentPart[]; runId: string; lastSeq: number }> {
+      yield* readSse(runId, afterSeq, signal);
     },
 
     cancel(runId: string) {

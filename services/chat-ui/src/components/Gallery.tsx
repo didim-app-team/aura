@@ -51,10 +51,9 @@ export function Gallery({
     () =>
       agents.map((a) => ({
         ...a,
-        visibility: (a as { visibility?: 'public' | 'group' | 'private' })
-          .visibility,
-        ownerPrincipalId: (a as { ownerPrincipalId?: string }).ownerPrincipalId,
-        goal: (a as { goal?: string }).goal,
+        visibility: a.visibility,
+        ownerPrincipalId: a.ownerPrincipalId,
+        goal: a.goal,
         favorite: favorites.has(a.id),
       })),
     [agents, favorites],

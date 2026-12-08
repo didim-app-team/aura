@@ -59,7 +59,8 @@ AG-UI / A2UI / HITL·툴 카드 **스키마 변경 없음**.
 | `src/lib/chat-history.ts` | memory sessions list/rename/hide/hydrate |
 | `src/lib/acl-filters.ts` | 갤러리 필터(visibility/owner/draft) |
 | `src/lib/attachments.ts` | 첨부 → `content_ref` 한도 |
-| `src/lib/settings.ts` | zod · localStorage (Bearer lab only) |
+| `src/lib/settings.ts` | zod · localStorage · `isChatLabMode` (DEV/`VITE_AURA_CHAT_LAB`) |
+| `src/lib/create-agent-form.ts` | dirty fingerprint → 새 ephemeral version |
 | `src/stores/settings.ts` | zustand |
 | `src/components/shell/*` | ChatShell · AppSidebar · AppHeader |
 | `src/components/Gallery.tsx` | 히어로·필터칩·카드·즐겨찾기 |
@@ -73,7 +74,10 @@ AG-UI / A2UI / HITL·툴 카드 **스키마 변경 없음**.
 
 1. 폼 적용/테스트: `POST /v1/sources` (`aura:createAgent`, `ephemeral=true`) → activate → Gateway.  
 2. **Publish:** visibility + `ephemeral=false`.  
-3. cfg 변경: 새 version + ephemeral.
+3. cfg 변경(dirty fingerprint): **새 version** + ephemeral (캐시 hit 금지).  
+4. 재연결: `subscribeRun(runId, afterSeq)` — GET `/events`만 (새 invoke 금지).  
+5. Frontend tool: `status === 'complete'`만.  
+6. Lab Settings: `isChatLabMode`일 때만 `LAB_DEFAULTS`/SettingsDrawer.
 
 ---
 
