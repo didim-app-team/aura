@@ -1,7 +1,7 @@
 # Chat UI (Aura Chat · Agent Builder + Gateway AG-UI)
 
 계약: [ARCHITECTURE.md](../../ARCHITECTURE.md) §1 #1 · #6 · #11 · #13 · §6.1.1 · §2 · §3.5 · §7.  
-AuthN: [`chat-authn-edge.md`](chat-authn-edge.md) · ACL: [`chat-identity-acl.md`](chat-identity-acl.md) · History: [`chat-history-memory.md`](chat-history-memory.md).  
+AuthN: [`chat-authn-edge.md`](chat-authn-edge.md) · ACL: [`chat-identity-acl.md`](chat-identity-acl.md) · History: [`chat-history-memory.md`](chat-history-memory.md) · Favorites: [`chat-favorites.md`](chat-favorites.md).  
 와이어: [`gateway-sse-ws.md`](gateway-sse-ws.md) · [`agent-invoke-mqt.md`](agent-invoke-mqt.md).  
 내부: [`../../services/chat-ui/DESIGN.md`](../../services/chat-ui/DESIGN.md).  
 Admin ops / secrets: [`admin-ui.md`](admin-ui.md).  
@@ -30,6 +30,7 @@ co-located bake ≠ Admin Chat 기능.
 | 빌더 쓰기 | `POST /v1/sources`(`aura:createAgent` · `ephemeral=true`) → activate → 테스트 → publish(+visibility) |
 | 도구 선택 | ACL로 보이는 MCP만(외부 RAG=MCP) · Key/연결테스트=Admin |
 | History | `memory_chat_sessions` 목록·rename·hide · hydrate=요약+recent |
+| Favorites | `control_favorites` list/star/unstar · Gallery 토글 |
 | 첨부 | object `content_ref` · MIME/개수/크기 한도 |
 | 시크릿 | chat-ui **비포함** · Admin 안내만 |
 | 스택 | Tailwind 4 · zustand · zod · RHF · lucide · cva · `react-markdown` |

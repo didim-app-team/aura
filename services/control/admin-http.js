@@ -12,6 +12,12 @@ const {
   filterSourcesForPrincipal,
 } = require('./acl-enforce');
 const { proxyChatHistory } = require('./chat-history-proxy');
+const {
+  listFavorites,
+  putFavorite,
+  deleteFavorite,
+  principalFromHeaders,
+} = require('./favorites');
 
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -138,6 +144,22 @@ function createAdminHandlers(opts = {}) {
         null;
       return listSources(client, tenantId, req.query || {}, principalId);
     }
+
+    const principalId = principalFromHeaders(req.headers || {});
+    if (method === 'GET' && path === '/v1/favorites') {
+      return listFavorites(client, tenantId, principalId);
+    }
+    const favOne = path.match(/^\/v1\/favorites\/([^/]+)$/);
+    if (favOne) {
+      const sourceMetaId = decodeURIComponent(favOne[1]);
+      if (method === 'PUT') {
+        return putFavorite(client, tenantId, principalId, sourceMetaId);
+      }
+      if (method === 'DELETE') {
+        return deleteFavorite(client, tenantId, principalId, sourceMetaId);
+      }
+    }
+
     if (method === 'GET' && path === '/v1/audit') {
       return listAudit(client, tenantId, req.query || {});
     }

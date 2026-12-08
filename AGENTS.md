@@ -63,6 +63,7 @@ This file provides guidance to AI coding assistants (Claude Code, Codex, Gemini,
 | `deploy/docs/chat-authn-edge.md` | AuthN 엣지 분리 · `local`/`oidc`/`bypass` · `verify_principal` · IdP 교체 범위 | `deploy/docs/` |
 | `deploy/docs/chat-identity-acl.md` | 유저·그룹 · agent 가시성 · MCP grant · Chat/Admin 경계 | `deploy/docs/` |
 | `deploy/docs/chat-history-memory.md` | `memory_chat_sessions` · hydrate vs checkpoints | `deploy/docs/` |
+| `deploy/docs/chat-favorites.md` | Gallery 즐겨찾기 · `control_favorites` SoR · `/v1/favorites` | `deploy/docs/` |
 | `deploy/sql/control_acl.sql` | ACL/membership DDL (FORCE RLS) | `deploy/sql/` |
 | `deploy/sql/control_local_auth.sql` | 로컬 AuthN `local_auth_credentials` (bcrypt hash · RLS) | `deploy/sql/` |
 | `deploy/sql/memory_chat_sessions.sql` | Chat History 카탈로그 DDL | `deploy/sql/` |

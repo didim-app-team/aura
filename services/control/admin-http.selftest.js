@@ -13,6 +13,7 @@ function createMemoryStore() {
   const overlays = [];
   const audits = [];
   const tenants = [];
+  const favorites = [];
   let guc = null;
 
   const client = {
@@ -20,6 +21,7 @@ function createMemoryStore() {
     overlays,
     audits,
     tenants,
+    favorites,
     async query(text, params = []) {
       if (text === 'BEGIN' || text === 'COMMIT' || text === 'ROLLBACK') {
         if (text === 'ROLLBACK' || text === 'COMMIT') guc = null;
@@ -143,6 +145,55 @@ function createMemoryStore() {
             (s) => s.tenant_id === params[0] && s.kind === params[1] && s.name === params[2]
           ),
         };
+      }
+      if (/SELECT id::text AS id, kind FROM source_meta/.test(text)) {
+        const row = sources.find((s) => s.tenant_id === params[0] && s.id === params[1]);
+        return { rows: row ? [{ id: row.id, kind: row.kind }] : [] };
+      }
+      if (/INSERT INTO control_favorites/.test(text)) {
+        const [tenantId, principalId, sourceMetaId] = params;
+        if (
+          favorites.some(
+            (f) => f.principal_id === principalId && f.source_meta_id === sourceMetaId
+          )
+        ) {
+          return { rows: [] };
+        }
+        const row = {
+          tenant_id: tenantId,
+          principal_id: principalId,
+          source_meta_id: sourceMetaId,
+          created_at: new Date().toISOString(),
+        };
+        favorites.push(row);
+        return {
+          rows: [{ source_meta_id: sourceMetaId, created_at: row.created_at }],
+        };
+      }
+      if (/FROM control_favorites/.test(text) && /ORDER BY created_at DESC/.test(text)) {
+        const [tenantId, principalId] = params;
+        return {
+          rows: favorites
+            .filter((f) => f.tenant_id === tenantId && f.principal_id === principalId)
+            .map((f) => ({
+              source_meta_id: f.source_meta_id,
+              created_at: f.created_at,
+            })),
+        };
+      }
+      if (/DELETE FROM control_favorites/.test(text)) {
+        const [tenantId, principalId, sourceMetaId] = params;
+        for (let i = favorites.length - 1; i >= 0; i--) {
+          const f = favorites[i];
+          if (
+            f.tenant_id === tenantId &&
+            f.principal_id === principalId &&
+            f.source_meta_id === sourceMetaId
+          ) {
+            favorites.splice(i, 1);
+          }
+        }
+        return { rows: [] };
       }
       if (
         /SELECT id, kind, name, version, runtime, bundle_uri, checksum, status\s+FROM source_meta/.test(
@@ -943,6 +994,31 @@ async function main() {
   assert.strictEqual(gc.status, 200);
   assert.ok(gc.body.retired.includes(agedId));
   assert.strictEqual(agedRow.status, 'retired');
+
+  const favPrincipal = {
+    ...auth,
+    headers: { 'x-aura-tenant-id': TENANT_A, 'x-aura-principal-id': 'gallery-user' },
+  };
+  const favEmpty = await dispatch({ ...favPrincipal, method: 'GET', path: '/v1/favorites' });
+  assert.strictEqual(favEmpty.status, 200);
+  assert.deepStrictEqual(favEmpty.body.favorites, []);
+  const favPut = await dispatch({
+    ...favPrincipal,
+    method: 'PUT',
+    path: `/v1/favorites/${ephemeralId}`,
+  });
+  assert.strictEqual(favPut.status, 200);
+  assert.strictEqual(favPut.body.favorite, true);
+  const favList = await dispatch({ ...favPrincipal, method: 'GET', path: '/v1/favorites' });
+  assert.strictEqual(favList.body.favorites.length, 1);
+  assert.strictEqual(favList.body.favorites[0].source_meta_id, ephemeralId);
+  const favDel = await dispatch({
+    ...favPrincipal,
+    method: 'DELETE',
+    path: `/v1/favorites/${ephemeralId}`,
+  });
+  assert.strictEqual(favDel.status, 200);
+  assert.strictEqual(favDel.body.favorite, false);
 
   console.log('admin-http.selftest: PASS');
 }

@@ -57,6 +57,7 @@ AG-UI / A2UI / HITL·툴 카드 **스키마 변경 없음**.
 | `src/lib/frontend-tools.ts` | 브라우저 allowlist → `tool_result` |
 | `src/lib/sources.ts` | list/create/activate/publish(+visibility) |
 | `src/lib/chat-history.ts` | memory sessions list/rename/hide/hydrate |
+| `src/lib/favorites.ts` | `control_favorites` list/star/unstar/toggle |
 | `src/lib/acl-filters.ts` | 갤러리 필터(visibility/owner/draft) |
 | `src/lib/attachments.ts` | 첨부 → `content_ref` 한도 |
 | `src/lib/settings.ts` | zod · localStorage · `isChatLabMode` (DEV/`VITE_AURA_CHAT_LAB`) |

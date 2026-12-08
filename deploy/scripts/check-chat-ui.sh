@@ -97,6 +97,7 @@ ok "chat-ui test + build"
 bash "$ROOT/deploy/scripts/check-chat-authn-edge.sh"
 bash "$ROOT/deploy/scripts/check-chat-identity-acl.sh"
 bash "$ROOT/deploy/scripts/check-chat-history-memory.sh"
+bash "$ROOT/deploy/scripts/check-chat-favorites.sh"
 ok "prod authn/acl/history gates"
 
 echo "check-chat-ui: PASS"

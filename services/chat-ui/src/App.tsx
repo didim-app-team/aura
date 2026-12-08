@@ -22,6 +22,7 @@ import {
   renameChatHistory,
   type ChatHistoryItem,
 } from '@/lib/chat-history';
+import { listFavorites, toggleFavorite } from '@/lib/favorites';
 import {
   getSource,
   listActiveAgents,
@@ -96,6 +97,9 @@ export function App() {
     });
     listChatHistory({ tenantId, principalId, adminBearer }).then((rows) => {
       if (!cancelled) setHistory(rows);
+    });
+    listFavorites({ tenantId, principalId, adminBearer }).then((set) => {
+      if (!cancelled) setFavorites(set);
     });
     return () => {
       cancelled = true;
@@ -405,11 +409,27 @@ export function App() {
             principalId={principalId}
             favorites={favorites}
             onToggleFavorite={(id) => {
+              const currentlyFavorite = favorites.has(id);
               setFavorites((prev) => {
                 const next = new Set(prev);
-                if (next.has(id)) next.delete(id);
+                if (currentlyFavorite) next.delete(id);
                 else next.add(id);
                 return next;
+              });
+              void toggleFavorite({
+                tenantId,
+                principalId,
+                adminBearer,
+                sourceMetaId: id,
+                currentlyFavorite,
+              }).then((ok) => {
+                if (ok) return;
+                setFavorites((prev) => {
+                  const next = new Set(prev);
+                  if (currentlyFavorite) next.add(id);
+                  else next.delete(id);
+                  return next;
+                });
               });
             }}
             onSelect={(a) => void selectAgent(a)}
