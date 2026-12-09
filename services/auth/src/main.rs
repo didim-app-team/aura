@@ -144,19 +144,24 @@ async fn handle_login(
 ) -> (StatusCode, Json<Value>) {
     match &state.store {
         StoreKind::Memory(store) => {
+            // Memory lab: tenant_id must already be UUID (no tenant_meta).
             match login(store.as_ref(), &state.hmac_secret, &req, state.ttl_secs) {
                 Ok(resp) => (StatusCode::OK, Json(json!(resp))),
                 Err(e) => (auth_status(&e), Json(err_json(&e))),
             }
         }
         StoreKind::Postgres(pool) => {
-            let tenant = req.tenant_id.trim();
+            let tenant_raw = req.tenant_id.trim();
             let user = req.username.trim();
-            if tenant.is_empty() || user.is_empty() || req.password.is_empty() {
+            if tenant_raw.is_empty() || user.is_empty() || req.password.is_empty() {
                 let e = AuthError::EmptyField("tenant_id|username|password");
                 return (auth_status(&e), Json(err_json(&e)));
             }
-            match pg_store::get(pool, tenant, user).await {
+            let tenant = match pg_store::resolve_tenant_id(pool, tenant_raw).await {
+                Ok(id) => id,
+                Err(e) => return (auth_status(&e), Json(err_json(&e))),
+            };
+            match pg_store::get(pool, &tenant, user).await {
                 Ok(None) => {
                     let e = AuthError::InvalidCredentials;
                     (auth_status(&e), Json(err_json(&e)))
@@ -164,7 +169,7 @@ async fn handle_login(
                 Ok(Some(cred)) => {
                     match login_with_credential(
                         &state.hmac_secret,
-                        tenant,
+                        &tenant,
                         &req.password,
                         &cred,
                         state.ttl_secs,

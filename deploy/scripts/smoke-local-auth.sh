@@ -72,6 +72,24 @@ TOKEN="$(echo "$LOGIN" | python3 -c 'import sys,json; print(json.load(sys.stdin)
 [[ -n "$TOKEN" ]] || fail "empty token"
 ok "login"
 
+# tenant_meta display_name resolve
+kubectl -n "$NS" exec "$POD" -- \
+  psql -h "$HOST" -U "$USER" -d "$DB" -v ON_ERROR_STOP=1 -c \
+  "INSERT INTO tenant_meta (id, display_name) VALUES ('${TENANT}'::uuid, 'Smoke Tenant')
+   ON CONFLICT (id) DO UPDATE SET display_name = EXCLUDED.display_name, updated_at = now();" \
+  >/dev/null
+NAME_LOGIN="$(curl -sf -X POST http://127.0.0.1:18080/auth/login \
+  -H "Content-Type: application/json" \
+  -d '{"tenant_id":"Smoke Tenant","username":"smoke","password":"SmokePass1!"}')" \
+  || fail "login by tenant name failed"
+NAME_TID="$(echo "$NAME_LOGIN" | python3 -c 'import sys,json; print(json.load(sys.stdin)["tenant_id"])')"
+[[ "$NAME_TID" == "$TENANT" ]] || fail "name login tenant_id want $TENANT got $NAME_TID"
+BAD_NAME="$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:18080/auth/login \
+  -H "Content-Type: application/json" \
+  -d '{"tenant_id":"not-a-uuid","username":"smoke","password":"SmokePass1!"}')"
+[[ "$BAD_NAME" == "401" ]] || fail "bad tenant name expected 401 got $BAD_NAME"
+ok "login by tenant display_name"
+
 BAD="$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:18080/auth/login \
   -H "Content-Type: application/json" \
   -d "{\"tenant_id\":\"${TENANT}\",\"username\":\"smoke\",\"password\":\"wrong\"}")"

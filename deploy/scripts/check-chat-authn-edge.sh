@@ -48,6 +48,10 @@ grep -Eq '/auth/password|change_password' "$ROOT/services/auth/src/lib.rs" \
   "$ROOT/services/auth/src/main.rs" \
   || fail "aura-auth must support POST /auth/password"
 grep -Eq '/auth/password' "$DOC" || fail "doc must name /auth/password"
+grep -Eq 'display_name|tenant_meta' "$DOC" \
+  || fail "doc must describe tenant name resolve via tenant_meta"
+grep -Eq 'resolve_tenant_ref|looks_like_uuid' "$ROOT/services/auth/src/lib.rs" \
+  || fail "aura-auth must resolve tenant name/UUID"
 
 (cd "$ROOT" && cargo test -p aura-principal --quiet) || fail "aura-principal tests"
 (cd "$ROOT" && cargo test -p aura-auth --quiet) || fail "aura-auth tests"

@@ -13,7 +13,7 @@ oauth2-proxy: [`../../deploy/k8s/oauth2-proxy/`](../../deploy/k8s/oauth2-proxy/)
 
 | 경로 | 역할 |
 |------|------|
-| `src/lib.rs` | password · login · change_password · oidc_exchange · store |
+| `src/lib.rs` | password · login · change_password · tenant name→UUID resolve · oidc_exchange · store |
 | `src/main.rs` | axum 바이너리 `aura-auth` |
 | `Dockerfile` | distroless |
 

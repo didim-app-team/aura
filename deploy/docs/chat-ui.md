@@ -81,7 +81,7 @@ WS /agent/v1/runs/:run_id/ws   (권장)
 Stop = cancel(+Abort). 채팅 UX = HITL · 툴 카드 · frontend tools · `after_seq` · 👍👎 · 첨부 · **messageId 버블** · **STATE_SNAPSHOT 패널**.  
 재연결: `subscribeRun` → `GET /events?after_seq=` (새 invoke 금지). Frontend tool=`complete`만.  
 Settings=`aura.chat.settings` localStorage — **lab only** (`import.meta.env.DEV` 또는 `VITE_AURA_CHAT_LAB=1`).  
-**local Prod:** Login → `aura.chat.session`(`token`·`tenant_id`·`principal_id`) · API=`Authorization: Bearer <JWT>`.  
+**local Prod:** Login(Tenant **name** 또는 UUID · username/password) → `aura.chat.session`(`token`·`tenant_id` UUID·`principal_id`) · API=`Authorization: Bearer <JWT>`.  
 **oidc:** local Login/비밀번호 UI 비노출 · 미인증 시 `oauth2_path` · 로그아웃=`oauth2_path`.  
 계정 생성·비밀번호 초기화는 Admin ACL([`admin-acl-crud.md`](admin-acl-crud.md)) — Chat 비포함.
 

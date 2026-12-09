@@ -13,6 +13,31 @@ pub async fn connect(dsn: &str) -> Result<PgPool, AuthError> {
         .map_err(|_| AuthError::Store("connect"))
 }
 
+/// Resolve login `tenant_id` field: UUID as-is, else `tenant_meta.display_name` (ci).
+pub async fn resolve_tenant_id(pool: &PgPool, input: &str) -> Result<String, AuthError> {
+    let input = input.trim();
+    if input.is_empty() {
+        return Err(AuthError::EmptyField("tenant_id"));
+    }
+    if crate::looks_like_uuid(input) {
+        return Ok(uuid::Uuid::parse_str(input)
+            .map(|u| u.to_string())
+            .map_err(|_| AuthError::InvalidCredentials)?);
+    }
+    let rows = sqlx::query(
+        r#"SELECT id::text AS id
+           FROM tenant_meta
+           WHERE lower(btrim(display_name)) = lower(btrim($1))
+           LIMIT 2"#,
+    )
+    .bind(input)
+    .fetch_all(pool)
+    .await
+    .map_err(|_| AuthError::Store("select"))?;
+    let ids: Vec<String> = rows.iter().map(|r| r.get::<String, _>("id")).collect();
+    crate::resolve_tenant_ref(input, &ids)
+}
+
 pub async fn get(
     pool: &PgPool,
     tenant_id: &str,

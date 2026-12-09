@@ -192,7 +192,34 @@ fn now_unix() -> i64 {
         .unwrap_or(0)
 }
 
+/// True when `s` parses as UUID (hyphenated).
+pub fn looks_like_uuid(s: &str) -> bool {
+    uuid::Uuid::parse_str(s.trim()).is_ok()
+}
+
+/// Resolve login tenant ref: UUID passthrough, else exact case-insensitive name → UUID.
+/// 0 or >1 name matches → [`AuthError::InvalidCredentials`] (no leak).
+pub fn resolve_tenant_ref(
+    input: &str,
+    name_matches: &[String],
+) -> Result<String, AuthError> {
+    let input = input.trim();
+    if input.is_empty() {
+        return Err(AuthError::EmptyField("tenant_id"));
+    }
+    if looks_like_uuid(input) {
+        return Ok(uuid::Uuid::parse_str(input)
+            .map(|u| u.to_string())
+            .unwrap_or_else(|_| input.to_string()));
+    }
+    match name_matches.len() {
+        1 => Ok(name_matches[0].clone()),
+        _ => Err(AuthError::InvalidCredentials),
+    }
+}
+
 /// Login: bcrypt verify → HMAC mint. Default TTL 3600s.
+/// `tenant_id` on the request must already be a resolved UUID (callers resolve names first).
 pub fn login(
     store: &dyn CredentialStore,
     hmac_secret: &str,
@@ -203,6 +230,9 @@ pub fn login(
     let username = req.username.trim();
     if tenant_id.is_empty() {
         return Err(AuthError::EmptyField("tenant_id"));
+    }
+    if !looks_like_uuid(tenant_id) {
+        return Err(AuthError::InvalidCredentials);
     }
     if username.is_empty() {
         return Err(AuthError::EmptyField("username"));
@@ -515,10 +545,11 @@ mod tests {
     #[test]
     fn login_disabled() {
         let store = MemoryStore::new();
+        let tid = "22222222-2222-4222-8222-222222222222";
         let hash = hash_password_with_cost("s3cret", BCRYPT_COST_TEST).unwrap();
         store
             .upsert(Credential {
-                tenant_id: "t".into(),
+                tenant_id: tid.into(),
                 username: "bob".into(),
                 principal_id: "user-bob".into(),
                 password_hash: hash,
@@ -529,7 +560,7 @@ mod tests {
             &store,
             "hmac-test",
             &LoginRequest {
-                tenant_id: "t".into(),
+                tenant_id: tid.into(),
                 username: "bob".into(),
                 password: "s3cret".into(),
             },
@@ -542,10 +573,11 @@ mod tests {
     #[test]
     fn upsert_then_login() {
         let store = MemoryStore::new();
+        let tid = "33333333-3333-4333-8333-333333333333";
         upsert_user(
             &store,
             &UpsertUserRequest {
-                tenant_id: "tid".into(),
+                tenant_id: tid.into(),
                 username: "carol".into(),
                 principal_id: "user-carol".into(),
                 password: "passw0rd".into(),
@@ -557,7 +589,7 @@ mod tests {
             &store,
             "hmac-test",
             &LoginRequest {
-                tenant_id: "tid".into(),
+                tenant_id: tid.into(),
                 username: "carol".into(),
                 password: "passw0rd".into(),
             },
@@ -706,6 +738,57 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(err, AuthError::BadRequest("same_password"));
+    }
+
+    #[test]
+    fn resolve_tenant_ref_uuid_passthrough() {
+        let id = resolve_tenant_ref("11111111-1111-4111-8111-111111111111", &[]).unwrap();
+        assert_eq!(id, "11111111-1111-4111-8111-111111111111");
+        assert!(looks_like_uuid(&id));
+    }
+
+    #[test]
+    fn resolve_tenant_ref_name_single_match() {
+        let id = resolve_tenant_ref(
+            "Acme Lab",
+            &["11111111-1111-4111-8111-111111111111".into()],
+        )
+        .unwrap();
+        assert_eq!(id, "11111111-1111-4111-8111-111111111111");
+    }
+
+    #[test]
+    fn resolve_tenant_ref_name_missing_or_ambiguous() {
+        assert_eq!(
+            resolve_tenant_ref("ghost", &[]).unwrap_err(),
+            AuthError::InvalidCredentials
+        );
+        assert_eq!(
+            resolve_tenant_ref("dup", &["a".into(), "b".into()]).unwrap_err(),
+            AuthError::InvalidCredentials
+        );
+        assert_eq!(
+            resolve_tenant_ref("not-a-uuid", &[]).unwrap_err(),
+            AuthError::InvalidCredentials
+        );
+    }
+
+    #[test]
+    fn login_rejects_non_uuid_tenant_without_resolve() {
+        let store = MemoryStore::new();
+        seed(&store);
+        let err = login(
+            &store,
+            "hmac-test",
+            &LoginRequest {
+                tenant_id: "Acme".into(),
+                username: "alice".into(),
+                password: "s3cret".into(),
+            },
+            60,
+        )
+        .unwrap_err();
+        assert_eq!(err, AuthError::InvalidCredentials);
     }
 
     #[test]

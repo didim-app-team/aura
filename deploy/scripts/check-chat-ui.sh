@@ -59,6 +59,9 @@ grep -Eq 'ApiError|401|토스트|빈 목록' "$DOC" \
 grep -Eq 'aura\.chat\.settings|localStorage' "$DOC" || fail "chat-ui.md must document Settings localStorage"
 grep -Eq 'aura\.chat\.session|/auth/mode|Login|비밀번호' "$DOC" \
   || fail "chat-ui.md must document local Login/session/password"
+grep -Eq 'Tenant|display_name|테넌트 이름' \
+  "$UI/src/components/LoginForm.tsx" \
+  || fail "LoginForm must prompt tenant name (not UUID-only)"
 [[ -f "$UI/src/lib/auth-session.ts" ]] || fail "missing auth-session.ts"
 [[ -f "$UI/src/components/LoginForm.tsx" ]] || fail "missing LoginForm"
 [[ -f "$UI/src/components/ChangePasswordForm.tsx" ]] || fail "missing ChangePasswordForm"

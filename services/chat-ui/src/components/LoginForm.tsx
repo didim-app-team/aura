@@ -52,14 +52,18 @@ export function LoginForm({ defaultTenantId = '', onSuccess }: LoginFormProps) {
           </p>
         </div>
         <div className="grid gap-2">
-          <Label htmlFor="login-tenant">Tenant ID</Label>
+          <Label htmlFor="login-tenant">Tenant</Label>
           <Input
             id="login-tenant"
             value={tenantId}
             onChange={(e) => setTenantId(e.target.value)}
             autoComplete="organization"
+            placeholder="테넌트 이름 (또는 UUID)"
             required
           />
+          <p className="text-xs text-[var(--aura-chat-tertiary)]">
+            Admin에 등록된 display_name을 입력합니다. UUID도 허용됩니다.
+          </p>
         </div>
         <div className="grid gap-2">
           <Label htmlFor="login-username">Username</Label>
