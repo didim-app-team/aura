@@ -38,7 +38,9 @@ ok "image"
 
 echo "== apply kustomize =="
 kubectl apply -k "$ROOT/deploy/k8s/auth"
+# :local tag unchanged across rebuilds → restart so pods pick new layers.
 kubectl -n "$NS" set image deploy/aura-auth auth=aura/auth:local
+kubectl -n "$NS" rollout restart deploy/aura-auth
 kubectl -n "$NS" rollout status deploy/aura-auth --timeout=180s
 ok "deploy"
 

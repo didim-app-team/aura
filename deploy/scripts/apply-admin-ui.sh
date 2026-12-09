@@ -68,9 +68,11 @@ kubectl apply -k "$ROOT/deploy/k8s/control-admin"
 kubectl apply -k "$ROOT/deploy/k8s/admin-ui"
 
 # Lab: bake just built :local (kustomize pins ghcr sha-* which may be unpullable offline).
+# :local tag is unchanged across rebuilds → must restart or pods keep stale layers.
 echo "== pin local images =="
 kubectl -n aura set image deploy/aura-control-admin control-admin=aura/control-admin:local
 kubectl -n aura set image deploy/aura-admin-ui admin-ui=aura/admin-ui:local
+kubectl -n aura rollout restart deploy/aura-control-admin deploy/aura-admin-ui
 
 echo "== rollout =="
 kubectl -n aura rollout status deploy/aura-control-admin --timeout=180s
