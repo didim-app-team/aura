@@ -92,9 +92,12 @@ describe('self-service client', () => {
     expect(methods[1]).toContain('/sources/s1/retire');
   });
 
-  it('logout clears settings and navigates', () => {
+  it('logout clears settings+session and navigates', () => {
     const assign = vi.fn();
-    const store = new Map<string, string>([['aura.chat.settings', '{}']]);
+    const store = new Map<string, string>([
+      ['aura.chat.settings', '{}'],
+      ['aura.chat.session', '{}'],
+    ]);
     vi.stubGlobal('localStorage', {
       getItem: (k: string) => store.get(k) ?? null,
       setItem: (k: string, v: string) => {
@@ -105,9 +108,10 @@ describe('self-service client', () => {
       },
     });
     vi.stubGlobal('window', { location: { assign } });
-    logoutChat({ authPath: '/auth/' });
+    logoutChat({ authPath: '/chat/' });
     expect(store.has('aura.chat.settings')).toBe(false);
-    expect(assign).toHaveBeenCalledWith('/auth/');
+    expect(store.has('aura.chat.session')).toBe(false);
+    expect(assign).toHaveBeenCalledWith('/chat/');
     vi.unstubAllGlobals();
   });
 });

@@ -21,8 +21,8 @@ co-located bake ≠ Admin Chat 기능.
 |------|-----|
 | 소스 | [`services/chat-ui/`](../../services/chat-ui/) |
 | 배포 | `aura/admin-ui` nginx bake (`/chat/`) |
-| AuthN | 엣지([`chat-authn-edge.md`](chat-authn-edge.md)) · SPA는 세션/JWT만 · Settings Bearer 점진 폐기 |
-| AuthZ | control ACL([`chat-identity-acl.md`](chat-identity-acl.md)) · Chat=셀프서비스 · Admin=CRUD |
+| AuthN | 엣지([`chat-authn-edge.md`](chat-authn-edge.md)) · `GET /auth/mode` · **local:** Login + JWT 세션 + 본인 비밀번호 변경 · **oidc:** local 폼 숨김·`oauth2_path` · lab Settings Bearer는 DEV만 |
+| AuthZ | control ACL([`chat-identity-acl.md`](chat-identity-acl.md)) · Chat=셀프서비스 · Admin=CRUD · 계정/비번 초기화=Admin |
 | 실행 | Gateway (`/agent/` → `aura-gateway`) · **AG-UI** · `verify_principal` |
 | GenUI | A2UI catalog (`Citation` 포함) · catalog 밖 거부 |
 | 셸 | **Gallery** · **CreateAgentModal** · **Chat** · History 사이드바 |
@@ -32,7 +32,7 @@ co-located bake ≠ Admin Chat 기능.
 | History | `memory_chat_sessions` 목록·rename·hide · hydrate=요약+recent |
 | Favorites | `control_favorites` list/star/unstar · Gallery 토글 |
 | 첨부 | `POST /v1/attachments/presign` · DragOverlay · invoke `input.attachments` |
-| 셀프서비스 | `/v1/me`·groups · owner visibility/retire · 헤더 로그아웃 |
+| 셀프서비스 | `/v1/me`·groups · owner visibility/retire · 헤더 로그아웃 · **local** 비밀번호 변경(`POST /auth/password`) |
 | 시크릿 | chat-ui **비포함** · Admin 안내만 |
 | 스택 | Tailwind 4 · zustand · zod · RHF · lucide · cva · `react-markdown` · **Pretendard=`pretendard` npm 로컬**(CDN 금지) |
 | API 오류 | sources/history/favorites/groups list는 HTTP 실패 시 **`[]`로 삼키지 않음** · `ApiError` → ErrorToast(401 재로그인 · 403 권한 · 5xx 서버) · 200+빈 목록만 조용한 빈 UI |
@@ -80,7 +80,10 @@ WS /agent/v1/runs/:run_id/ws   (권장)
 
 Stop = cancel(+Abort). 채팅 UX = HITL · 툴 카드 · frontend tools · `after_seq` · 👍👎 · 첨부 · **messageId 버블** · **STATE_SNAPSHOT 패널**.  
 재연결: `subscribeRun` → `GET /events?after_seq=` (새 invoke 금지). Frontend tool=`complete`만.  
-Settings=`aura.chat.settings` localStorage — **lab only** (`import.meta.env.DEV` 또는 `VITE_AURA_CHAT_LAB=1`); Prod는 엣지 쿠키/JWT.
+Settings=`aura.chat.settings` localStorage — **lab only** (`import.meta.env.DEV` 또는 `VITE_AURA_CHAT_LAB=1`).  
+**local Prod:** Login → `aura.chat.session`(`token`·`tenant_id`·`principal_id`) · API=`Authorization: Bearer <JWT>`.  
+**oidc:** local Login/비밀번호 UI 비노출 · 미인증 시 `oauth2_path` · 로그아웃=`oauth2_path`.  
+계정 생성·비밀번호 초기화는 Admin ACL([`admin-acl-crud.md`](admin-acl-crud.md)) — Chat 비포함.
 
 ---
 

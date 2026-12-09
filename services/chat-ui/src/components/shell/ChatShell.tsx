@@ -9,6 +9,7 @@ export type ChatShellProps = {
   groups?: Array<{ id: string; name: string }>;
   onNewChat?: () => void;
   onOpenSettings?: () => void;
+  onChangePassword?: () => void;
   onLogout?: () => void;
   onRenameDisplayName?: (name: string) => void;
   onLogoClick?: () => void;
@@ -27,6 +28,7 @@ export function ChatShell({
   groups,
   onNewChat,
   onOpenSettings,
+  onChangePassword,
   onLogout,
   onRenameDisplayName,
   onLogoClick,
@@ -56,6 +58,7 @@ export function ChatShell({
           groups={groups}
           onNewChat={onNewChat}
           onOpenSettings={onOpenSettings}
+          onChangePassword={onChangePassword}
           onLogout={onLogout}
           onRenameDisplayName={onRenameDisplayName}
         />

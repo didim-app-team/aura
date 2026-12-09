@@ -9,6 +9,7 @@ export type AppHeaderProps = {
   groups?: Array<{ id: string; name: string }>;
   onNewChat?: () => void;
   onOpenSettings?: () => void;
+  onChangePassword?: () => void;
   onLogout?: () => void;
   onRenameDisplayName?: (name: string) => void;
 };
@@ -19,6 +20,7 @@ export function AppHeader({
   groups = [],
   onNewChat,
   onOpenSettings,
+  onChangePassword,
   onLogout,
   onRenameDisplayName,
 }: AppHeaderProps) {
@@ -138,6 +140,18 @@ export function AppHeader({
                 }}
               >
                 설정
+              </button>
+            ) : null}
+            {onChangePassword ? (
+              <button
+                type="button"
+                className="mt-1 w-full rounded px-2 py-1.5 text-left text-sm hover:bg-[#F5F5F5]"
+                onClick={() => {
+                  setOpen(false);
+                  onChangePassword();
+                }}
+              >
+                비밀번호 변경
               </button>
             ) : null}
             {onLogout ? (

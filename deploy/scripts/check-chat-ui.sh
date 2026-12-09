@@ -57,6 +57,17 @@ fi
 grep -Eq 'ApiError|401|토스트|빈 목록' "$DOC" \
   || fail "chat-ui.md must document API error toast vs empty list"
 grep -Eq 'aura\.chat\.settings|localStorage' "$DOC" || fail "chat-ui.md must document Settings localStorage"
+grep -Eq 'aura\.chat\.session|/auth/mode|Login|비밀번호' "$DOC" \
+  || fail "chat-ui.md must document local Login/session/password"
+[[ -f "$UI/src/lib/auth-session.ts" ]] || fail "missing auth-session.ts"
+[[ -f "$UI/src/components/LoginForm.tsx" ]] || fail "missing LoginForm"
+[[ -f "$UI/src/components/ChangePasswordForm.tsx" ]] || fail "missing ChangePasswordForm"
+grep -Eq 'LoginForm|fetchAuthMode|aura\.chat\.session' "$UI/src/App.tsx" \
+  || fail "App must gate local Login via auth mode/session"
+if grep -Eq 'onChangePassword' "$UI/src/App.tsx"; then
+  grep -Eq 'ChangePasswordForm|passwordOpen' "$UI/src/App.tsx" \
+    || fail "App must wire ChangePasswordForm when onChangePassword set"
+fi
 grep -Eq 'subscribeRun' "$UI/src/lib/ag-ui-client.ts" || fail "ag-ui-client must expose subscribeRun"
 grep -Eq 'subscribeRun' "$UI/src/App.tsx" || fail "App visibility reconnect must use subscribeRun"
 grep -Eq 'isFrontendToolCallable|status === .complete' "$UI/src/App.tsx" || fail "App must gate frontend tools on complete"

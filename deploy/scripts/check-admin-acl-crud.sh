@@ -18,6 +18,11 @@ grep -Eq 'AclPage|/acl' "$ROOT/services/admin-ui/src/app/routes.tsx" \
   || fail "routes must include ACL"
 grep -Eq "to: '/acl'|ACL" "$ROOT/services/admin-ui/src/app/shell.tsx" \
   || fail "shell nav must include ACL"
+grep -Eq '/auth/users|Set password' \
+  "$ROOT/services/admin-ui/src/features/acl/acl-page.tsx" \
+  || fail "ACL page must Set password via PUT /auth/users"
+grep -Eq '/auth/users|비밀번호 초기화|Set password' "$DOC" \
+  || fail "admin-acl-crud.md must document local password init"
 
 (cd "$ROOT" && node services/control/acl-admin.selftest.js) || fail "acl-admin.selftest"
 (cd "$ROOT/services/admin-ui" && npx tsc --noEmit) || fail "admin-ui tsc"

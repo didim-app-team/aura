@@ -139,7 +139,7 @@ M5 진행: **LLM Gateway Fallback + 과금** · **M5.1 `aura-auto` 라우터** �
 M6 진행: **관리 UI ops-only MVP** · 관리 HTTP · checksum activate · `control_audit` · resolve Pooler SELECT.  
 M6.1 진행: **Admin UI React** · Audit · PG SoR · Phase2 quota 조회·리셋.  
 M6.2: **live `aura.rpc.gateway.quota`** (control-admin→rpc-bridge→Gateway `/rpc` · MemoryKv lab) · JetStream KV=`[~]`.  
-**Chat UI:** [`deploy/docs/chat-ui.md`](deploy/docs/chat-ui.md) · `check-chat-ui.sh` · `services/chat-ui` · 갤러리+빌더+`ephemeral` · admin-ui nginx `/chat/`+`/agent/` bake · **live SSE 게이트 PASS** · **AG-UI B+(seq/`after_seq`)+A2UI** · favorites/첨부/피드백/셀프서비스 · secrets Key UI=admin.  
+**Chat UI:** [`deploy/docs/chat-ui.md`](deploy/docs/chat-ui.md) · `check-chat-ui.sh` · `services/chat-ui` · 갤러리+빌더+`ephemeral` · admin-ui nginx `/chat/`+`/agent/` bake · **live SSE 게이트 PASS** · **AG-UI B+(seq/`after_seq`)+A2UI** · favorites/첨부/피드백/셀프서비스 · **local Login·비밀번호 변경** · Admin ACL Set password · secrets Key UI=admin.  
 **GHCR 이미지:** [`deploy/docs/ghcr-images.md`](deploy/docs/ghcr-images.md) · `check-ghcr-images.sh` · `images.yml` (gateway/llm/bridges/admin/control-resolve/memory-{capture,recall,batch}/compliance-erase · `latest`+`sha-<short>` · **linux/amd64+arm64** · keep 3 · 랩 `:local` 비상).  
 **Lab E2E:** [`lab-e2e-suite.md`](deploy/docs/lab-e2e-suite.md) · `smoke-lab-e2e.sh` (register→inject→AG-UI invoke→`after_seq`).  
 다음: async 콜드 p95 · M5 잔여(NATS Account·Opik · **LLM response cache·하드 $ budget**) · Fair Queue JetStream KV · k8s GHCR 컷오버 · agent/MCP Function live canary([`ROADMAP.md`](ROADMAP.md)).

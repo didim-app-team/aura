@@ -5,6 +5,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useAdminApi } from '@/hooks/use-admin-api';
+import { buildAuthHeaders, getApiBaseUrl } from '@/lib/api';
 import { formatApiError } from '@/lib/errors';
 import { useSession } from '@/stores/session';
 import { useToast } from '@/stores/toast';
@@ -42,6 +43,7 @@ type Tab = 'users' | 'groups' | 'grants';
 export function AclPage() {
   const api = useAdminApi();
   const tenantId = useSession((s) => s.tenantId);
+  const bearer = useSession((s) => s.bearer);
   const pushToast = useToast((s) => s.push);
   const qc = useQueryClient();
   const [tab, setTab] = useState<Tab>('users');
@@ -49,6 +51,8 @@ export function AclPage() {
   const [principalId, setPrincipalId] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [email, setEmail] = useState('');
+  const [authUsername, setAuthUsername] = useState('');
+  const [authPassword, setAuthPassword] = useState('');
 
   const [groupName, setGroupName] = useState('');
   const [selectedGroupId, setSelectedGroupId] = useState<string | null>(null);
@@ -62,6 +66,21 @@ export function AclPage() {
   const [agentGroupId, setAgentGroupId] = useState('');
   const [mcpTarget, setMcpTarget] = useState<'principal' | 'group'>('principal');
   const [mcpValue, setMcpValue] = useState('');
+
+  const authMode = useQuery({
+    queryKey: ['auth-mode'],
+    queryFn: async () => {
+      const res = await fetch(`${getApiBaseUrl()}/auth/mode`);
+      if (!res.ok) return { mode: 'local' as const };
+      const body = (await res.json()) as { mode?: string };
+      const m = String(body.mode || 'local').toLowerCase();
+      return { mode: (m === 'oidc' ? 'oidc' : m === 'bypass' ? 'bypass' : 'local') as
+        | 'local'
+        | 'oidc'
+        | 'bypass' };
+    },
+  });
+  const localAuth = authMode.data?.mode === 'local';
 
   const principals = useQuery({
     queryKey: ['acl-principals', tenantId],
@@ -290,6 +309,44 @@ export function AclPage() {
     onError: (e) => pushToast(formatApiError(e), 'error'),
   });
 
+  const setPasswordMut = useMutation({
+    mutationFn: async () => {
+      const pid = principalId.trim();
+      const username = (authUsername.trim() || pid).trim();
+      const password = authPassword;
+      if (!tenantId) throw new Error('tenant_required');
+      if (!pid) throw new Error('principal_id_required');
+      if (!username) throw new Error('username_required');
+      if (!password) throw new Error('password_required');
+      const res = await fetch(`${getApiBaseUrl()}/auth/users`, {
+        method: 'PUT',
+        headers: buildAuthHeaders({ bearer, tenantId }),
+        body: JSON.stringify({
+          tenant_id: tenantId,
+          username,
+          principal_id: pid,
+          password,
+        }),
+      });
+      if (res.status >= 400) {
+        const body = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(body.error || `auth_users_${res.status}`);
+      }
+      const body = (await res.json()) as Record<string, unknown>;
+      if (
+        typeof body.password === 'string' ||
+        typeof body.password_hash === 'string'
+      ) {
+        throw new Error('password_leaked');
+      }
+    },
+    onSuccess: () => {
+      pushToast('Password set (local auth)', 'success');
+      setAuthPassword('');
+    },
+    onError: (e) => pushToast(formatApiError(e), 'error'),
+  });
+
   if (!tenantId) {
     return <p className="text-sm text-neutral-600">Select a tenant first.</p>;
   }
@@ -356,6 +413,44 @@ export function AclPage() {
             >
               Upsert user
             </Button>
+            {localAuth ? (
+              <div className="space-y-3 rounded border border-dashed p-3">
+                <p className="text-sm text-neutral-600">
+                  Set password (local AuthN) — creates or resets{' '}
+                  <code className="text-xs">local_auth_credentials</code>.
+                  Username defaults to principal_id.
+                </p>
+                <div className="grid gap-3 md:grid-cols-2">
+                  <div>
+                    <Label htmlFor="acl-auth-user">username</Label>
+                    <Input
+                      id="acl-auth-user"
+                      value={authUsername}
+                      onChange={(e) => setAuthUsername(e.target.value)}
+                      placeholder={principalId || 'same as principal_id'}
+                    />
+                  </div>
+                  <div>
+                    <Label htmlFor="acl-auth-pass">password</Label>
+                    <Input
+                      id="acl-auth-pass"
+                      type="password"
+                      autoComplete="new-password"
+                      value={authPassword}
+                      onChange={(e) => setAuthPassword(e.target.value)}
+                    />
+                  </div>
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={setPasswordMut.isPending || !principalId.trim()}
+                  onClick={() => setPasswordMut.mutate()}
+                >
+                  Set password
+                </Button>
+              </div>
+            ) : null}
             {principals.isError ? (
               <p className="text-sm text-red-600">
                 {formatApiError(principals.error)}
@@ -367,13 +462,22 @@ export function AclPage() {
                   key={p.principal_id}
                   className="flex items-center justify-between gap-2 px-3 py-2"
                 >
-                  <span>
+                  <button
+                    type="button"
+                    className="min-w-0 flex-1 text-left hover:underline"
+                    onClick={() => {
+                      setPrincipalId(p.principal_id || '');
+                      setDisplayName(p.display_name || '');
+                      setEmail(p.email || '');
+                      setAuthUsername(p.principal_id || '');
+                    }}
+                  >
                     <span className="font-medium">{p.display_name || p.principal_id}</span>
                     <span className="ml-2 text-neutral-500">{p.principal_id}</span>
                     {p.email ? (
                       <span className="ml-2 text-neutral-400">{p.email}</span>
                     ) : null}
-                  </span>
+                  </button>
                 </li>
               ))}
               {!principals.isLoading && (principals.data || []).length === 0 ? (

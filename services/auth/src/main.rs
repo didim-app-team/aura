@@ -1,10 +1,12 @@
 //! aura-auth HTTP — local login + oidc exchange + admin user upsert (chat-authn-edge.md).
 
 use aura_auth::{
-    auth_mode_response, hash_password_with_cost, login, login_with_credential, oidc_exchange,
-    oidc_gate_ok, pg_store, upsert_user, AuthError, Credential, CredentialStatus, LoginRequest,
-    MemoryStore, OidcExchangeRequest, UpsertUserRequest, BCRYPT_COST,
+    auth_mode_response, change_password, hash_password_with_cost, login, login_with_credential,
+    oidc_exchange, oidc_gate_ok, pg_store, upsert_user, AuthError, ChangePasswordRequest,
+    Credential, CredentialStatus, LoginRequest, MemoryStore, OidcExchangeRequest, UpsertUserRequest,
+    BCRYPT_COST,
 };
+use aura_principal::{verify_principal, VerifyMode};
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{get, post, put};
@@ -66,6 +68,7 @@ async fn main() {
         .route("/healthz", get(|| async { "ok" }))
         .route("/auth/mode", get(handle_mode))
         .route("/auth/login", post(handle_login))
+        .route("/auth/password", post(handle_change_password))
         .route("/auth/users", put(handle_upsert))
         .route("/auth/oidc/exchange", post(handle_oidc_exchange))
         .with_state(state);
@@ -102,6 +105,7 @@ fn auth_status(err: &AuthError) -> StatusCode {
         AuthError::InvalidCredentials | AuthError::EmptyField(_) | AuthError::Forbidden => {
             StatusCode::UNAUTHORIZED
         }
+        AuthError::BadRequest(_) => StatusCode::BAD_REQUEST,
         AuthError::Disabled => StatusCode::FORBIDDEN,
         AuthError::OidcDisabled => StatusCode::NOT_FOUND,
         AuthError::HashFailed | AuthError::TokenFailed | AuthError::Store(_) => {
@@ -236,6 +240,98 @@ async fn handle_oidc_exchange(
     match oidc_exchange(&state.hmac_secret, &req, state.ttl_secs) {
         Ok(resp) => (StatusCode::OK, Json(json!(resp))),
         Err(e) => (auth_status(&e), Json(err_json(&e))),
+    }
+}
+
+async fn handle_change_password(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<ChangePasswordRequest>,
+) -> (StatusCode, Json<Value>) {
+    let auth_header = headers
+        .get(axum::http::header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok());
+    let principal = match verify_principal(
+        &VerifyMode::Hmac {
+            secret: state.hmac_secret.clone(),
+        },
+        auth_header,
+        None,
+        None,
+    ) {
+        Ok(p) => p,
+        Err(_) => {
+            let e = AuthError::InvalidCredentials;
+            return (auth_status(&e), Json(err_json(&e)));
+        }
+    };
+
+    match &state.store {
+        StoreKind::Memory(store) => match change_password(
+            store.as_ref(),
+            &principal.tenant_id,
+            &principal.principal_id,
+            &req,
+            state.bcrypt_cost,
+        ) {
+            Ok(resp) => (StatusCode::OK, Json(json!(resp))),
+            Err(e) => (auth_status(&e), Json(err_json(&e))),
+        },
+        StoreKind::Postgres(pool) => {
+            match pg_store::get_by_principal(pool, &principal.tenant_id, &principal.principal_id)
+                .await
+            {
+                Ok(None) => {
+                    let e = AuthError::InvalidCredentials;
+                    (auth_status(&e), Json(err_json(&e)))
+                }
+                Ok(Some(cred)) => {
+                    if cred.status == CredentialStatus::Disabled {
+                        let e = AuthError::Disabled;
+                        return (auth_status(&e), Json(err_json(&e)));
+                    }
+                    if req.current_password.is_empty() {
+                        let e = AuthError::BadRequest("current_password");
+                        return (auth_status(&e), Json(err_json(&e)));
+                    }
+                    if req.new_password.is_empty() {
+                        let e = AuthError::BadRequest("new_password");
+                        return (auth_status(&e), Json(err_json(&e)));
+                    }
+                    if req.new_password == req.current_password {
+                        let e = AuthError::BadRequest("same_password");
+                        return (auth_status(&e), Json(err_json(&e)));
+                    }
+                    match aura_auth::verify_password(&req.current_password, &cred.password_hash) {
+                        Ok(false) => {
+                            let e = AuthError::InvalidCredentials;
+                            (auth_status(&e), Json(err_json(&e)))
+                        }
+                        Err(e) => (auth_status(&e), Json(err_json(&e))),
+                        Ok(true) => {
+                            let password_hash =
+                                match hash_password_with_cost(&req.new_password, state.bcrypt_cost)
+                                {
+                                    Ok(h) => h,
+                                    Err(e) => return (auth_status(&e), Json(err_json(&e))),
+                                };
+                            let next = Credential {
+                                tenant_id: cred.tenant_id,
+                                username: cred.username,
+                                principal_id: cred.principal_id,
+                                password_hash,
+                                status: CredentialStatus::Active,
+                            };
+                            match pg_store::upsert(pool, &next).await {
+                                Ok(()) => (StatusCode::OK, Json(json!({ "ok": true }))),
+                                Err(e) => (auth_status(&e), Json(err_json(&e))),
+                            }
+                        }
+                    }
+                }
+                Err(e) => (auth_status(&e), Json(err_json(&e))),
+            }
+        }
     }
 }
 

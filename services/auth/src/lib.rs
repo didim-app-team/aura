@@ -56,6 +56,8 @@ pub enum AuthError {
     Disabled,
     #[error("empty_field:{0}")]
     EmptyField(&'static str),
+    #[error("bad_request:{0}")]
+    BadRequest(&'static str),
     #[error("hash_failed")]
     HashFailed,
     #[error("token_failed")]
@@ -112,6 +114,17 @@ pub struct UpsertUserRequest {
     pub password: String,
 }
 
+#[derive(Debug, Clone, Deserialize)]
+pub struct ChangePasswordRequest {
+    pub current_password: String,
+    pub new_password: String,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct ChangePasswordResponse {
+    pub ok: bool,
+}
+
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct UpsertUserResponse {
     pub tenant_id: String,
@@ -122,6 +135,11 @@ pub struct UpsertUserResponse {
 
 pub trait CredentialStore: Send + Sync {
     fn get(&self, tenant_id: &str, username: &str) -> Result<Option<Credential>, AuthError>;
+    fn get_by_principal(
+        &self,
+        tenant_id: &str,
+        principal_id: &str,
+    ) -> Result<Option<Credential>, AuthError>;
     fn upsert(&self, cred: Credential) -> Result<(), AuthError>;
 }
 
@@ -141,6 +159,18 @@ impl CredentialStore for MemoryStore {
         let map = self.inner.lock().map_err(|_| AuthError::Store("lock"))?;
         Ok(map
             .get(&(tenant_id.to_string(), username.to_string()))
+            .cloned())
+    }
+
+    fn get_by_principal(
+        &self,
+        tenant_id: &str,
+        principal_id: &str,
+    ) -> Result<Option<Credential>, AuthError> {
+        let map = self.inner.lock().map_err(|_| AuthError::Store("lock"))?;
+        Ok(map
+            .values()
+            .find(|c| c.tenant_id == tenant_id && c.principal_id == principal_id)
             .cloned())
     }
 
@@ -197,6 +227,51 @@ pub fn login(
         principal_id: cred.principal_id,
         exp,
     })
+}
+
+/// Self-service password change for an authenticated principal.
+pub fn change_password(
+    store: &dyn CredentialStore,
+    tenant_id: &str,
+    principal_id: &str,
+    req: &ChangePasswordRequest,
+    bcrypt_cost: u32,
+) -> Result<ChangePasswordResponse, AuthError> {
+    let tenant_id = tenant_id.trim();
+    let principal_id = principal_id.trim();
+    if tenant_id.is_empty() {
+        return Err(AuthError::EmptyField("tenant_id"));
+    }
+    if principal_id.is_empty() {
+        return Err(AuthError::EmptyField("principal_id"));
+    }
+    if req.current_password.is_empty() {
+        return Err(AuthError::BadRequest("current_password"));
+    }
+    if req.new_password.is_empty() {
+        return Err(AuthError::BadRequest("new_password"));
+    }
+    if req.new_password == req.current_password {
+        return Err(AuthError::BadRequest("same_password"));
+    }
+    let cred = store
+        .get_by_principal(tenant_id, principal_id)?
+        .ok_or(AuthError::InvalidCredentials)?;
+    if cred.status == CredentialStatus::Disabled {
+        return Err(AuthError::Disabled);
+    }
+    if !verify_password(&req.current_password, &cred.password_hash)? {
+        return Err(AuthError::InvalidCredentials);
+    }
+    let password_hash = hash_password_with_cost(&req.new_password, bcrypt_cost)?;
+    store.upsert(Credential {
+        tenant_id: cred.tenant_id,
+        username: cred.username,
+        principal_id: cred.principal_id,
+        password_hash,
+        status: CredentialStatus::Active,
+    })?;
+    Ok(ChangePasswordResponse { ok: true })
 }
 
 /// Admin upsert: hash password · store. Never returns hash/password.
@@ -553,5 +628,104 @@ mod tests {
         assert!(m.oidc_exchange);
         assert_eq!(m.oauth2_path, "/oauth2/");
         assert_eq!(auth_mode_response("nope", false).mode, "local");
+    }
+
+    #[test]
+    fn change_password_then_login_with_new() {
+        let store = MemoryStore::new();
+        seed(&store);
+        let tid = "11111111-1111-1111-1111-111111111111";
+        change_password(
+            &store,
+            tid,
+            "user-alice",
+            &ChangePasswordRequest {
+                current_password: "s3cret".into(),
+                new_password: "n3wpass".into(),
+            },
+            BCRYPT_COST_TEST,
+        )
+        .unwrap();
+        let err = login(
+            &store,
+            "hmac-test",
+            &LoginRequest {
+                tenant_id: tid.into(),
+                username: "alice".into(),
+                password: "s3cret".into(),
+            },
+            60,
+        )
+        .unwrap_err();
+        assert_eq!(err, AuthError::InvalidCredentials);
+        let resp = login(
+            &store,
+            "hmac-test",
+            &LoginRequest {
+                tenant_id: tid.into(),
+                username: "alice".into(),
+                password: "n3wpass".into(),
+            },
+            60,
+        )
+        .unwrap();
+        assert_eq!(resp.principal_id, "user-alice");
+    }
+
+    #[test]
+    fn change_password_rejects_wrong_current() {
+        let store = MemoryStore::new();
+        seed(&store);
+        let err = change_password(
+            &store,
+            "11111111-1111-1111-1111-111111111111",
+            "user-alice",
+            &ChangePasswordRequest {
+                current_password: "wrong".into(),
+                new_password: "n3wpass".into(),
+            },
+            BCRYPT_COST_TEST,
+        )
+        .unwrap_err();
+        assert_eq!(err, AuthError::InvalidCredentials);
+    }
+
+    #[test]
+    fn change_password_rejects_same_password() {
+        let store = MemoryStore::new();
+        seed(&store);
+        let err = change_password(
+            &store,
+            "11111111-1111-1111-1111-111111111111",
+            "user-alice",
+            &ChangePasswordRequest {
+                current_password: "s3cret".into(),
+                new_password: "s3cret".into(),
+            },
+            BCRYPT_COST_TEST,
+        )
+        .unwrap_err();
+        assert_eq!(err, AuthError::BadRequest("same_password"));
+    }
+
+    #[test]
+    fn change_password_response_has_no_secret() {
+        let store = MemoryStore::new();
+        seed(&store);
+        let out = change_password(
+            &store,
+            "11111111-1111-1111-1111-111111111111",
+            "user-alice",
+            &ChangePasswordRequest {
+                current_password: "s3cret".into(),
+                new_password: "n3wpass".into(),
+            },
+            BCRYPT_COST_TEST,
+        )
+        .unwrap();
+        let json = serde_json::to_string(&out).unwrap();
+        assert!(!json.contains("n3wpass"));
+        assert!(!json.contains("password"));
+        assert!(out.ok);
     }
 }

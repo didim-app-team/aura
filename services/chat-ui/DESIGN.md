@@ -64,8 +64,11 @@ AG-UI / A2UI / HITL·툴 카드 **스키마 변경 없음**.
 | `src/lib/feedback.ts` | 👍👎 list/upsert/clear/toggle |
 | `src/components/DragOverlay.tsx` | 드래그 앤 드롭 첨부 |
 | `src/lib/settings.ts` | zod · localStorage · `isChatLabMode` (DEV/`VITE_AURA_CHAT_LAB`) |
+| `src/lib/auth-session.ts` | `/auth/mode` · Login · JWT `aura.chat.session` · `POST /auth/password` |
 | `src/lib/create-agent-form.ts` | dirty fingerprint → 새 ephemeral version |
 | `src/stores/settings.ts` | zustand |
+| `src/components/LoginForm.tsx` | local AuthN 로그인 (`mode=local`) |
+| `src/components/ChangePasswordForm.tsx` | 본인 비밀번호 변경 |
 | `src/components/shell/*` | ChatShell · AppSidebar · AppHeader |
 | `src/components/Gallery.tsx` | 히어로·필터칩·카드·즐겨찾기 |
 | `src/components/CreateAgentModal.tsx` | 스플릿 빌더+테스트 · MCP 선택 · 창의성 |

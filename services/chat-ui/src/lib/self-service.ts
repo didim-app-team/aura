@@ -159,14 +159,15 @@ export async function retireOwnedAgent(
   }
 }
 
-/** Clear lab settings and navigate to auth edge when available. */
+/** Clear lab settings + JWT session and navigate to login/oauth path. */
 export function logoutChat(opts?: { authPath?: string }): void {
   try {
     localStorage.removeItem('aura.chat.settings');
+    localStorage.removeItem('aura.chat.session');
   } catch {
     /* ignore */
   }
-  const path = opts?.authPath ?? '/auth/';
+  const path = opts?.authPath ?? '/chat/';
   if (typeof window !== 'undefined') {
     window.location.assign(path);
   }

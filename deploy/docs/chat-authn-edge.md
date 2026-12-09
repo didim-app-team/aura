@@ -5,7 +5,8 @@
 로컬 자격: [`../sql/control_local_auth.sql`](../sql/control_local_auth.sql) · 서비스 [`../../services/auth/`](../../services/auth/).
 
 **이 문서 범위:** 로그인·토큰 발급을 Gateway/control **바깥(엣지)** 에 두고, 서비스는 `Principal`만 소비하는 계약.  
-**Non-goals:** Gateway/control에 IdP SDK·OIDC discovery·PKCE 내장 · AuthZ(ACL) · NATS Account · Dex/Keycloak를 제품 기본 IdP로 동봉.
+**UI 경계:** Chat=`mode=local`일 때 로그인·본인 비밀번호 변경 · Admin=`PUT /auth/users`로 계정 생성·비밀번호 초기화 · `mode=oidc`면 Chat local 폼 숨김.  
+**Non-goals:** Gateway/control에 IdP SDK·OIDC discovery·PKCE 내장 · AuthZ(ACL) · NATS Account · Dex/Keycloak를 제품 기본 IdP로 동봉 · **셀프 가입** · **이메일 forgot/reset**.
 
 ---
 
@@ -44,6 +45,15 @@ Browser → POST /auth/login {tenant_id,username,password}
        → /chat/ · /v1/ · /agent/
 Gateway / control-admin → verify_principal → Principal
 
+# local self password change
+Browser → POST /auth/password {current_password,new_password}
+       → Authorization: Bearer <user JWT>
+       → aura-auth: verify_principal → bcrypt current → hash new → upsert
+
+# local admin create / password init
+Admin UI → PUT /auth/users {tenant_id,username,principal_id,password}
+         → Authorization: Bearer $AURA_ADMIN_BEARER
+
 # oidc (고객)
 Browser → /oauth2/ (oauth2-proxy · 고객 IdP)
        → POST /auth/oidc/exchange  (X-Aura-Oidc-Gate + tenant/principal claims)
@@ -72,10 +82,12 @@ nginx bake (`admin-ui`): `/auth/` → `aura-auth` · `/oauth2/` → `aura-oauth2
 | `GET` | `/healthz` | liveness |
 | `GET` | `/auth/mode` | `{ mode, oidc_exchange: bool, oauth2_path }` · `AURA_AUTH_MODE` |
 | `POST` | `/auth/login` | body `{ tenant_id, username, password }` → `{ token, tenant_id, principal_id, exp }` |
-| `PUT` | `/auth/users` | Admin upsert(자격) · `Authorization: Bearer $AURA_ADMIN_BEARER` · body `{ tenant_id, username, principal_id, password }` · 응답에 password 없음 |
+| `POST` | `/auth/password` | 본인 변경 · `Authorization: Bearer <user JWT>` · body `{ current_password, new_password }` · 응답 `{ ok: true }` · password 없음 |
+| `PUT` | `/auth/users` | Admin 생성·비밀번호 초기화 · `Authorization: Bearer $AURA_ADMIN_BEARER` · body `{ tenant_id, username, principal_id, password }` · 응답에 password 없음 |
 | `POST` | `/auth/oidc/exchange` | oidc 브리지 · 헤더 `X-Aura-Oidc-Gate: $AURA_OIDC_EXCHANGE_SECRET` · body `{ tenant_id, principal_id, email?, groups? }` → 동일 `{ token, … }` |
 
 잘못된 비밀번호·없는 유저 → `401` (`invalid_credentials`). disabled → `403`.  
+빈 `new_password`·현재와 동일 → `400` (`bad_request:…`).  
 exchange 게이트 불일치 → `401`. `AURA_AUTH_MODE≠oidc` 이고 exchange 비활성 → `404` (`oidc_disabled`).
 
 ### oauth2-proxy

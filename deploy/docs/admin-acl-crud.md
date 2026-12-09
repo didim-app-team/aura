@@ -4,8 +4,8 @@
 DDL: [`../sql/control_acl.sql`](../sql/control_acl.sql).  
 구현: [`../../services/control/acl-admin.js`](../../services/control/acl-admin.js) · UI [`../../services/admin-ui/src/features/acl/`](../../services/admin-ui/src/features/acl/).
 
-**이 문서 범위:** 테넌트 관리자용 **principals/groups/members CRUD** · **agent visibility ACL** · **MCP grant** · Admin UI ACL 탭 · audit.  
-**Non-goals:** Chat 셀프서비스(→[`chat-self-service.md`](chat-self-service.md)) · oidc IdP 유저 프로비저닝 · 역할(RBAC) 계층 · 벨 알림.
+**이 문서 범위:** 테넌트 관리자용 **principals/groups/members CRUD** · **agent visibility ACL** · **MCP grant** · Admin UI ACL 탭 · audit · **`mode=local` 비밀번호 초기화**(Chat 비포함).  
+**Non-goals:** Chat 셀프서비스(→[`chat-self-service.md`](chat-self-service.md)) · oidc IdP 유저 프로비저닝 · 역할(RBAC) 계층 · 벨 알림 · 이메일 forgot/reset.
 
 ---
 
@@ -18,8 +18,10 @@ DDL: [`../sql/control_acl.sql`](../sql/control_acl.sql).
 | 멤버십 | Admin Bearer | `GET/PUT/DELETE /v1/groups/:id/members/:principalId` |
 | agent ACL | Admin Bearer | `GET/PUT /v1/sources/:id/acl` (`visibility`·owner·group) |
 | MCP grants | Admin Bearer | `GET/PUT /v1/sources/:id/acl` (`grants[]`) · `DELETE …/acl/:aclId` |
+| local 비밀번호 초기화 | Admin Bearer | `PUT /auth/users` (`aura-auth`) · body `{ tenant_id, username, principal_id, password }` · 값 재조회 없음 · `mode≠local`이면 UI 숨김 |
 
-쓰기 소유: **`svc-control`**. Chat owner visibility는 셀프서비스 경로와 공유 SoR(`control_source_acl`).
+쓰기 소유: **`svc-control`**(디렉터리/ACL) · **`aura-auth`**(local 자격). Chat owner visibility는 셀프서비스 경로와 공유 SoR(`control_source_acl`).  
+username 기본=`principal_id`(동일 문자열 허용). Chat 본인 변경은 [`chat-authn-edge.md`](chat-authn-edge.md) `POST /auth/password`.
 
 ---
 

@@ -44,6 +44,10 @@ grep -Eq 'location /auth/' "$ROOT/services/admin-ui/nginx.conf" \
   || fail "nginx must proxy /auth/ to aura-auth"
 grep -Eq 'oidc_exchange|/auth/oidc/exchange' "$ROOT/services/auth/src/lib.rs" \
   || fail "aura-auth must support oidc exchange helpers"
+grep -Eq '/auth/password|change_password' "$ROOT/services/auth/src/lib.rs" \
+  "$ROOT/services/auth/src/main.rs" \
+  || fail "aura-auth must support POST /auth/password"
+grep -Eq '/auth/password' "$DOC" || fail "doc must name /auth/password"
 
 (cd "$ROOT" && cargo test -p aura-principal --quiet) || fail "aura-principal tests"
 (cd "$ROOT" && cargo test -p aura-auth --quiet) || fail "aura-auth tests"

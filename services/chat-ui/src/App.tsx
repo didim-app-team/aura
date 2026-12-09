@@ -1,15 +1,26 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { ChangePasswordForm } from '@/components/ChangePasswordForm';
 import { Composer } from '@/components/Composer';
 import { CreateAgentModal } from '@/components/CreateAgentModal';
 import { DragOverlay } from '@/components/DragOverlay';
+import { Drawer } from '@/components/Drawer';
 import { ErrorToast } from '@/components/ErrorToast';
 import { Gallery } from '@/components/Gallery';
+import { LoginForm } from '@/components/LoginForm';
 import { MessageThread, type ChatMessage } from '@/components/MessageThread';
 import { SettingsDrawer } from '@/components/SettingsDrawer';
 import { StatePanel } from '@/components/StatePanel';
 import { ChatShell } from '@/components/shell/ChatShell';
 import { createAgUiClient } from '@/lib/ag-ui-client';
 import { toastMessageForApiError } from '@/lib/api-error';
+import {
+  type AuthModeInfo,
+  type ChatSession,
+  fetchAuthMode,
+  loadSession,
+  logoutPathForMode,
+  resolveApiBearer,
+} from '@/lib/auth-session';
 import {
   ensureDefaultFrontendTools,
   isFrontendToolCallable,
@@ -55,11 +66,14 @@ import { useChatSettings } from '@/stores/settings';
 type View = 'gallery' | 'chat';
 
 export function App() {
-  const tenantId = useChatSettings((s) => s.tenantId);
-  const principalId = useChatSettings((s) => s.principalId);
-  const adminBearer = useChatSettings((s) => s.adminBearer);
+  const settingsTenantId = useChatSettings((s) => s.tenantId);
+  const settingsPrincipalId = useChatSettings((s) => s.principalId);
+  const settingsBearer = useChatSettings((s) => s.adminBearer);
   const hydrate = useChatSettings((s) => s.hydrate);
 
+  const [session, setSession] = useState<ChatSession | null>(null);
+  const [authMode, setAuthMode] = useState<AuthModeInfo | null>(null);
+  const [passwordOpen, setPasswordOpen] = useState(false);
   const [view, setView] = useState<View>('gallery');
   const [agents, setAgents] = useState<AgentSource[]>([]);
   const [agentsLoaded, setAgentsLoaded] = useState(false);
@@ -97,13 +111,36 @@ export function App() {
   useEffect(() => {
     hydrate();
     ensureDefaultFrontendTools();
+    setSession(loadSession());
+    void fetchAuthMode().then(setAuthMode);
   }, [hydrate]);
 
   const labMode = isChatLabMode();
+  const tenantId = labMode
+    ? settingsTenantId
+    : session?.tenantId || settingsTenantId;
+  const principalId = labMode
+    ? settingsPrincipalId
+    : session?.principalId || settingsPrincipalId;
+  const adminBearer =
+    resolveApiBearer({
+      session: labMode ? null : session,
+      adminBearer: settingsBearer,
+    }) ?? '';
 
   function reportApiError(err: unknown) {
     setError(toastMessageForApiError(err));
   }
+
+  const showLocalLogin =
+    !labMode && authMode?.mode === 'local' && !session;
+  const redirectOidc =
+    !labMode && authMode?.mode === 'oidc' && !session;
+
+  useEffect(() => {
+    if (!redirectOidc || !authMode) return;
+    window.location.assign(authMode.oauth2Path || '/oauth2/');
+  }, [redirectOidc, authMode]);
 
   async function refreshAgents() {
     setAgentsLoaded(false);
@@ -124,6 +161,8 @@ export function App() {
   }
 
   useEffect(() => {
+    if (showLocalLogin || redirectOidc) return;
+    if (!tenantId || !principalId) return;
     let cancelled = false;
     setAgentsLoaded(false);
     listActiveAgents({
@@ -176,7 +215,7 @@ export function App() {
     return () => {
       cancelled = true;
     };
-  }, [tenantId, adminBearer, principalId]);
+  }, [tenantId, adminBearer, principalId, showLocalLogin, redirectOidc]);
 
   useEffect(() => {
     let cancelled = false;
@@ -445,6 +484,31 @@ export function App() {
     setView('gallery');
   }
 
+  if (!labMode && authMode === null) {
+    return (
+      <div className="flex min-h-screen items-center justify-center text-sm text-[var(--aura-chat-muted)]">
+        AuthN 확인 중…
+      </div>
+    );
+  }
+
+  if (redirectOidc) {
+    return (
+      <div className="flex min-h-screen items-center justify-center text-sm text-[var(--aura-chat-muted)]">
+        IdP로 이동 중…
+      </div>
+    );
+  }
+
+  if (showLocalLogin) {
+    return (
+      <LoginForm
+        defaultTenantId={settingsTenantId || undefined}
+        onSuccess={(s) => setSession(s)}
+      />
+    );
+  }
+
   return (
     <>
       <ChatShell
@@ -455,7 +519,18 @@ export function App() {
         onOpenSettings={
           labMode ? () => setSettingsOpen(true) : undefined
         }
-        onLogout={() => logoutChat()}
+        onChangePassword={
+          !labMode && authMode?.mode === 'local' && session
+            ? () => setPasswordOpen(true)
+            : undefined
+        }
+        onLogout={() =>
+          logoutChat({
+            authPath: authMode
+              ? logoutPathForMode(authMode)
+              : '/chat/',
+          })
+        }
         onRenameDisplayName={(name) => {
           void patchMeDisplayName({
             tenantId,
@@ -714,6 +789,15 @@ export function App() {
           open={settingsOpen}
           onClose={() => setSettingsOpen(false)}
         />
+      ) : null}
+      {session && authMode?.mode === 'local' ? (
+        <Drawer
+          open={passwordOpen}
+          title="비밀번호 변경"
+          onClose={() => setPasswordOpen(false)}
+        >
+          <ChangePasswordForm token={session.token} />
+        </Drawer>
       ) : null}
     </>
   );

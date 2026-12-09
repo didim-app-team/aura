@@ -78,4 +78,27 @@ BAD="$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:18080/aut
 [[ "$BAD" == "401" ]] || fail "expected 401 got $BAD"
 ok "bad password → 401"
 
+CHG="$(curl -sf -X POST http://127.0.0.1:18080/auth/password \
+  -H "Authorization: Bearer ${TOKEN}" \
+  -H "Content-Type: application/json" \
+  -d '{"current_password":"SmokePass1!","new_password":"SmokePass2!"}')" \
+  || fail "change password failed"
+echo "$CHG" | grep -q '"ok":true' || fail "change body: $CHG"
+echo "$CHG" | grep -qi password && fail "change leaked password"
+ok "change password"
+
+LOGIN2="$(curl -sf -X POST http://127.0.0.1:18080/auth/login \
+  -H "Content-Type: application/json" \
+  -d "{\"tenant_id\":\"${TENANT}\",\"username\":\"smoke\",\"password\":\"SmokePass2!\"}")" \
+  || fail "login after change failed"
+ok "login with new password"
+
+RESET="$(curl -sf -X PUT http://127.0.0.1:18080/auth/users \
+  -H "Authorization: Bearer ${ADMIN}" \
+  -H "Content-Type: application/json" \
+  -d "{\"tenant_id\":\"${TENANT}\",\"username\":\"smoke\",\"principal_id\":\"user-smoke\",\"password\":\"SmokePass1!\"}")" \
+  || fail "admin reset failed"
+echo "$RESET" | grep -qi password && fail "reset leaked password"
+ok "admin password reset"
+
 echo "smoke-local-auth: PASS (live)"

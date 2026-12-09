@@ -50,6 +50,43 @@ pub async fn get(
     }))
 }
 
+pub async fn get_by_principal(
+    pool: &PgPool,
+    tenant_id: &str,
+    principal_id: &str,
+) -> Result<Option<Credential>, AuthError> {
+    let mut tx = pool
+        .begin()
+        .await
+        .map_err(|_| AuthError::Store("begin"))?;
+    sqlx::query(SET_TENANT_GUC_SQL)
+        .bind(tenant_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| AuthError::Store("tenant_guc"))?;
+    let row = sqlx::query(
+        r#"SELECT tenant_id::text, username, principal_id, password_hash, status
+           FROM local_auth_credentials
+           WHERE principal_id = $1
+           LIMIT 1"#,
+    )
+    .bind(principal_id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|_| AuthError::Store("select"))?;
+    tx.commit()
+        .await
+        .map_err(|_| AuthError::Store("commit"))?;
+    Ok(row.map(|r| Credential {
+        tenant_id: r.get("tenant_id"),
+        username: r.get("username"),
+        principal_id: r.get("principal_id"),
+        password_hash: r.get("password_hash"),
+        status: CredentialStatus::parse(r.get::<String, _>("status").as_str())
+            .unwrap_or(CredentialStatus::Disabled),
+    }))
+}
+
 pub async fn upsert(pool: &PgPool, cred: &Credential) -> Result<(), AuthError> {
     let mut tx = pool
         .begin()

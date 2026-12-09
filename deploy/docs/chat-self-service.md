@@ -4,8 +4,8 @@
 DDL: [`../sql/control_acl.sql`](../sql/control_acl.sql) (`control_principals` · `control_groups` · `control_source_acl`).  
 구현: [`../../services/control/self-service.js`](../../services/control/self-service.js) · UI [`../../services/chat-ui/src/lib/self-service.ts`](../../services/chat-ui/src/lib/self-service.ts).
 
-**이 문서 범위:** Chat 유저가 **자기 프로필·소속 그룹 조회** · **내 agent 공개범위/retire** · **헤더 유저/로그아웃**.  
-**Non-goals:** Admin 유저/그룹 CRUD UI · 그룹 join/leave · 벨 알림 · oidc IdP UI · MCP grant 편집.
+**이 문서 범위:** Chat 유저가 **자기 프로필·소속 그룹 조회** · **내 agent 공개범위/retire** · **헤더 유저/로그아웃** · **`mode=local` 본인 비밀번호 변경**.  
+**Non-goals:** Admin 유저/그룹 CRUD UI · 그룹 join/leave · 벨 알림 · oidc IdP UI · MCP grant 편집 · 셀프 가입 · 이메일 비밀번호 재설정.
 
 ---
 
@@ -17,7 +17,8 @@ DDL: [`../sql/control_acl.sql`](../sql/control_acl.sql) (`control_principals` ·
 | 내 그룹 목록 | 본인 | `GET /v1/me/groups` |
 | 공개범위 | **owner**만 | `PUT /v1/sources/:id/visibility` |
 | retire | **owner**만 (principal 헤더 시) | `POST /v1/sources/:id/retire` |
-| 로그아웃 | SPA | 로컬 세션 클리어 · `/auth/`(있으면) |
+| 로그아웃 | SPA | 세션 클리어 · `local`→Login · `oidc`→`oauth2_path` |
+| 비밀번호 변경 | 본인 · `mode=local`만 | `POST /auth/password` (`current_password`·`new_password`) · JWT |
 
 쓰기 소유: **`svc-control`**. Owner = `control_source_acl.owner_principal` 또는 `config.owner_principal_id`. create 시 principal 헤더 → config에 owner 기록.
 
