@@ -1,4 +1,5 @@
 /** Client for control_favorites SoR (chat-favorites.md). */
+import { apiErrorFromHttp, apiErrorFromNetwork } from './api-error';
 
 type Opts = {
   tenantId: string;
@@ -20,14 +21,14 @@ function root(base?: string): string {
   return (base ?? '/v1').replace(/\/$/, '');
 }
 
-/** List favorite source_meta ids — empty on failure. */
+/** List favorite source_meta ids — HTTP errors throw ApiError. */
 export async function listFavorites(opts: Opts): Promise<Set<string>> {
   const fetchImpl = opts.fetchImpl ?? fetch;
   try {
     const res = await fetchImpl(`${root(opts.base)}/favorites`, {
       headers: headers(opts),
     });
-    if (!res.ok) return new Set();
+    if (!res.ok) throw await apiErrorFromHttp(res);
     const body = (await res.json()) as {
       favorites?: Array<{ source_meta_id?: string }>;
     };
@@ -37,8 +38,8 @@ export async function listFavorites(opts: Opts): Promise<Set<string>> {
         .map((r) => r.source_meta_id)
         .filter((id): id is string => typeof id === 'string' && id.length > 0),
     );
-  } catch {
-    return new Set();
+  } catch (err) {
+    throw apiErrorFromNetwork(err);
   }
 }
 

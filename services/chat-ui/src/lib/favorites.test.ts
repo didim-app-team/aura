@@ -25,13 +25,14 @@ describe('favorites client', () => {
     expect([...set].sort()).toEqual(['a1', 'a2']);
   });
 
-  it('returns empty set on error', async () => {
-    const set = await listFavorites({
-      tenantId: 't1',
-      principalId: 'u1',
-      fetchImpl: async () => new Response('nope', { status: 500 }),
-    });
-    expect(set.size).toBe(0);
+  it('throws ApiError on HTTP failure (not empty set)', async () => {
+    await expect(
+      listFavorites({
+        tenantId: 't1',
+        principalId: 'u1',
+        fetchImpl: async () => new Response('nope', { status: 500 }),
+      }),
+    ).rejects.toMatchObject({ kind: 'server', status: 500 });
   });
 
   it('stars and unstars', async () => {

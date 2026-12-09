@@ -1,7 +1,7 @@
 # Chat UI (Aura Chat · Agent Builder + Gateway AG-UI)
 
 계약: [ARCHITECTURE.md](../../ARCHITECTURE.md) §1 #1 · #6 · #11 · #13 · §6.1.1 · §2 · §3.5 · §7.  
-AuthN: [`chat-authn-edge.md`](chat-authn-edge.md) · ACL: [`chat-identity-acl.md`](chat-identity-acl.md) · History: [`chat-history-memory.md`](chat-history-memory.md) · Favorites: [`chat-favorites.md`](chat-favorites.md) · Attachments: [`chat-attachments.md`](chat-attachments.md) · Feedback: [`chat-feedback.md`](chat-feedback.md) · Self-service: [`chat-self-service.md`](chat-self-service.md) · State: [`chat-state-snapshot.md`](chat-state-snapshot.md).  
+AuthN: [`chat-authn-edge.md`](chat-authn-edge.md) · ACL: [`chat-identity-acl.md`](chat-identity-acl.md) · History: [`chat-history-memory.md`](chat-history-memory.md) · Favorites: [`chat-favorites.md`](chat-favorites.md) · Attachments: [`chat-attachments.md`](chat-attachments.md) · Feedback: [`chat-feedback.md`](chat-feedback.md) · Self-service: [`chat-self-service.md`](chat-self-service.md) · State: [`chat-state-snapshot.md`](chat-state-snapshot.md) · P1 RTL: [`chat-rtl-p1.md`](chat-rtl-p1.md).  
 와이어: [`gateway-sse-ws.md`](gateway-sse-ws.md) · [`agent-invoke-mqt.md`](agent-invoke-mqt.md).  
 내부: [`../../services/chat-ui/DESIGN.md`](../../services/chat-ui/DESIGN.md).  
 Admin ops / secrets: [`admin-ui.md`](admin-ui.md).  
@@ -34,7 +34,8 @@ co-located bake ≠ Admin Chat 기능.
 | 첨부 | `POST /v1/attachments/presign` · DragOverlay · invoke `input.attachments` |
 | 셀프서비스 | `/v1/me`·groups · owner visibility/retire · 헤더 로그아웃 |
 | 시크릿 | chat-ui **비포함** · Admin 안내만 |
-| 스택 | Tailwind 4 · zustand · zod · RHF · lucide · cva · `react-markdown` |
+| 스택 | Tailwind 4 · zustand · zod · RHF · lucide · cva · `react-markdown` · **Pretendard=`pretendard` npm 로컬**(CDN 금지) |
+| API 오류 | sources/history/favorites/groups list는 HTTP 실패 시 **`[]`로 삼키지 않음** · `ApiError` → ErrorToast(401 재로그인 · 403 권한 · 5xx 서버) · 200+빈 목록만 조용한 빈 UI |
 
 ---
 
@@ -92,6 +93,7 @@ bash deploy/scripts/check-chat-identity-acl.sh
 bash deploy/scripts/check-chat-history-memory.sh
 bash deploy/scripts/check-chat-self-service.sh
 bash deploy/scripts/check-chat-state-snapshot.sh
+bash deploy/scripts/check-chat-rtl.sh
 (cd services/chat-ui && npm test && npm run build)
 bash deploy/scripts/smoke-admin-register-invoke.sh
 bash deploy/scripts/smoke-gateway-agent-invoke.sh

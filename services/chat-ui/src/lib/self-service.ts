@@ -1,4 +1,5 @@
 /** Chat self-service client (chat-self-service.md). */
+import { apiErrorFromHttp, apiErrorFromNetwork } from './api-error';
 
 type Opts = {
   tenantId: string;
@@ -93,15 +94,15 @@ export async function listMyGroups(opts: Opts): Promise<MyGroup[]> {
     const res = await fetchImpl(`${root(opts.base)}/me/groups`, {
       headers: headers(opts),
     });
-    if (!res.ok) return [];
+    if (!res.ok) throw await apiErrorFromHttp(res);
     const body = (await res.json()) as {
       groups?: Array<{ id?: string; name?: string }>;
     };
     return (Array.isArray(body.groups) ? body.groups : [])
       .filter((g) => typeof g.id === 'string' && typeof g.name === 'string')
       .map((g) => ({ id: String(g.id), name: String(g.name) }));
-  } catch {
-    return [];
+  } catch (err) {
+    throw apiErrorFromNetwork(err);
   }
 }
 

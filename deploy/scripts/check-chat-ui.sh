@@ -38,6 +38,24 @@ grep -Eq '"zustand"' "$UI/package.json" || fail "chat-ui must depend on zustand 
 grep -Eq '"tailwindcss"' "$UI/package.json" || fail "chat-ui must depend on tailwindcss"
 grep -Eq '"zod"' "$UI/package.json" || fail "chat-ui must depend on zod"
 grep -Eq '"lucide-react"' "$UI/package.json" || fail "chat-ui must depend on lucide-react"
+grep -Eq '"pretendard"' "$UI/package.json" || fail "chat-ui must depend on pretendard (local font bundle)"
+grep -Eq "pretendard/dist/web/static/pretendard-dynamic-subset" "$UI/src/main.tsx" \
+  || fail "main.tsx must import pretendard dynamic-subset CSS"
+if grep -RInE 'cdn\.jsdelivr\.net|fonts\.googleapis|unpkg\.com/.+pretendard' "$UI/index.html" "$UI/src" 2>/dev/null | head -1 | grep -q .; then
+  fail "chat-ui must not load fonts from CDN (use local pretendard package)"
+fi
+[[ -f "$UI/src/lib/api-error.ts" ]] || fail "missing api-error.ts"
+grep -Eq 'toastMessageForApiError|ApiError' "$UI/src/lib/api-error.ts" \
+  || fail "api-error must export ApiError / toastMessageForApiError"
+grep -Eq 'toastMessageForApiError' "$UI/src/App.tsx" \
+  || fail "App must surface list API errors via toastMessageForApiError"
+if grep -nE 'if \(!res\.ok\) return (\[\]|new Set\(\))' \
+  "$UI/src/lib/sources.ts" "$UI/src/lib/chat-history.ts" "$UI/src/lib/favorites.ts" \
+  "$UI/src/lib/self-service.ts" 2>/dev/null | head -1 | grep -q .; then
+  fail "list clients must not swallow HTTP errors as empty []/Set"
+fi
+grep -Eq 'ApiError|401|토스트|빈 목록' "$DOC" \
+  || fail "chat-ui.md must document API error toast vs empty list"
 grep -Eq 'aura\.chat\.settings|localStorage' "$DOC" || fail "chat-ui.md must document Settings localStorage"
 grep -Eq 'subscribeRun' "$UI/src/lib/ag-ui-client.ts" || fail "ag-ui-client must expose subscribeRun"
 grep -Eq 'subscribeRun' "$UI/src/App.tsx" || fail "App visibility reconnect must use subscribeRun"
@@ -100,6 +118,7 @@ bash "$ROOT/deploy/scripts/check-chat-history-memory.sh"
 bash "$ROOT/deploy/scripts/check-chat-favorites.sh"
 bash "$ROOT/deploy/scripts/check-chat-attachments.sh"
 bash "$ROOT/deploy/scripts/check-chat-feedback.sh"
+bash "$ROOT/deploy/scripts/check-chat-rtl.sh"
 ok "prod authn/acl/history gates"
 
 echo "check-chat-ui: PASS"

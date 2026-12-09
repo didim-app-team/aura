@@ -40,7 +40,7 @@ AG-UI / A2UI / HITL·툴 카드 **스키마 변경 없음**.
 | 패키지 | 용도 |
 |--------|------|
 | Tailwind 4 + `@tailwindcss/vite` | 셸 · `--aura-chat-*` 토큰 |
-| Pretendard (CDN) | 본문 글꼴 |
+| `pretendard` npm (dynamic subset) | 본문 글꼴 · CDN 금지 · Vite 번들 |
 | `clsx` · `tailwind-merge` · `cva` | `cn()` · Button |
 | `lucide-react` | 보조 아이콘 |
 | `zustand` · `zod` · RHF | settings · builder 폼 |
@@ -55,10 +55,11 @@ AG-UI / A2UI / HITL·툴 카드 **스키마 변경 없음**.
 | `src/lib/ag-ui-client.ts` | AG-UI SSE · uplink · `lastSeq` |
 | `src/lib/a2ui-renderer.ts` | A2UI catalog(+`Citation`) |
 | `src/lib/frontend-tools.ts` | 브라우저 allowlist → `tool_result` |
-| `src/lib/sources.ts` | list/create/activate/publish(+visibility) |
-| `src/lib/chat-history.ts` | memory sessions list/rename/hide/hydrate |
+| `src/lib/api-error.ts` | HTTP `ApiError` 분류 · 토스트 문구(401/403/5xx≠빈 목록) |
+| `src/lib/sources.ts` | list/create/activate/publish(+visibility) · list는 실패 시 throw |
+| `src/lib/chat-history.ts` | memory sessions list/rename/hide/hydrate · list 실패 throw |
 | `src/lib/favorites.ts` | `control_favorites` list/star/unstar/toggle |
-| `src/lib/acl-filters.ts` | 갤러리 필터(visibility/owner/draft) |
+| `src/lib/acl-filters.ts` | 갤러리 필터(visibility/owner/draft) · P1 RTL [`chat-rtl-p1.md`](../../deploy/docs/chat-rtl-p1.md) |
 | `src/lib/attachments.ts` | MIME/한도 ·presign 업로드 · invoke metas |
 | `src/lib/feedback.ts` | 👍👎 list/upsert/clear/toggle |
 | `src/components/DragOverlay.tsx` | 드래그 앤 드롭 첨부 |

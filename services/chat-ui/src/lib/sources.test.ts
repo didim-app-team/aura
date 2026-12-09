@@ -100,13 +100,7 @@ describe('listActiveAgents', () => {
     expect(agents[0].config?.goal).toBe('help');
   });
 
-  it('returns empty when catalog missing or error (no fake agent)', async () => {
-    await expect(
-      listActiveAgents({
-        tenantId: 't1',
-        fetchImpl: async () => new Response('no', { status: 500 }),
-      }),
-    ).resolves.toEqual([]);
+  it('returns empty only on 200 with empty sources (not on HTTP error)', async () => {
     await expect(
       listActiveAgents({
         tenantId: 't1',
@@ -114,6 +108,27 @@ describe('listActiveAgents', () => {
           new Response(JSON.stringify({ sources: [] }), { status: 200 }),
       }),
     ).resolves.toEqual([]);
+  });
+
+  it('throws ApiError on 401/403/5xx instead of []', async () => {
+    await expect(
+      listActiveAgents({
+        tenantId: 't1',
+        fetchImpl: async () => new Response('no', { status: 401 }),
+      }),
+    ).rejects.toMatchObject({ kind: 'auth', status: 401 });
+    await expect(
+      listActiveAgents({
+        tenantId: 't1',
+        fetchImpl: async () => new Response('no', { status: 403 }),
+      }),
+    ).rejects.toMatchObject({ kind: 'forbidden', status: 403 });
+    await expect(
+      listActiveAgents({
+        tenantId: 't1',
+        fetchImpl: async () => new Response('no', { status: 500 }),
+      }),
+    ).rejects.toMatchObject({ kind: 'server', status: 500 });
   });
 });
 

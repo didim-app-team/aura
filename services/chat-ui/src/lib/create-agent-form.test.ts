@@ -35,4 +35,20 @@ describe('createAgentFormFingerprint', () => {
       createAgentFormFingerprint({ ...base, instructions: 'i2' }),
     );
   });
+
+  it('changes when tools or visibility change (dirty → new ephemeral)', () => {
+    const base = {
+      goal: 'g',
+      instructions: 'i',
+      temperature: 1,
+      tools: ['a'] as string[],
+      visibility: 'private',
+    };
+    expect(createAgentFormFingerprint(base)).not.toBe(
+      createAgentFormFingerprint({ ...base, tools: ['a', 'b'] }),
+    );
+    expect(createAgentFormFingerprint(base)).not.toBe(
+      createAgentFormFingerprint({ ...base, visibility: 'public' }),
+    );
+  });
 });

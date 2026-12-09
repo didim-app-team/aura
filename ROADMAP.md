@@ -27,6 +27,9 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 | 2026-12-08 | **Chat UI Prod 고도화** — AuthN(local+oidc)/ACL/History/favorites/첨부/피드백/셀프서비스/Admin ACL/STATE_SNAPSHOT **코어+본배선**(`[x]`). 스케줄/ops·Suggestions=won't-do · P1 잔여 | [`chat-ui.md`](deploy/docs/chat-ui.md) · [`chat-authn-edge.md`](deploy/docs/chat-authn-edge.md) · 아래 Chat UI UX |
 | 2026-12-09 | **AuthN oidc edge** — oauth2-proxy 매니페스트 · `/auth/oidc/exchange` · nginx `/oauth2/` · 동일 HMAC JWT | [`chat-authn-edge.md`](deploy/docs/chat-authn-edge.md) · `smoke-oidc-auth.sh` |
 | 2026-12-09 | **STATE_SNAPSHOT + messageId bubbles** — AG-UI text per `messageId` · wholesale state panel | [`chat-state-snapshot.md`](deploy/docs/chat-state-snapshot.md) · `check-chat-state-snapshot.sh` |
+| 2026-12-09 | **Chat P1 RTL 게이트** — 갤러리 필터 · CreateAgent dirty · HITL/`subscribeRun` 재연결 · `check-chat-rtl` | [`chat-rtl-p1.md`](deploy/docs/chat-rtl-p1.md) |
+| 2026-12-09 | **Chat API 관측 토스트** — sources/history/favorites/groups list `ApiError`(401/403/5xx)≠`[]` · ErrorToast | [`chat-ui.md`](deploy/docs/chat-ui.md) · `api-error.ts` |
+| 2026-12-09 | **Chat Pretendard 로컬 번들** — `pretendard` npm dynamic subset · jsDelivr CDN 제거 · `check-chat-ui` 게이트 | [`chat-ui.md`](deploy/docs/chat-ui.md) · `services/chat-ui` |
 | 2026-12-09 | **Admin ACL CRUD live** — principals/groups/members · agent visibility · MCP grants · Admin `/acl` | [`admin-acl-crud.md`](deploy/docs/admin-acl-crud.md) · `smoke-admin-acl-crud.sh` |
 | 2026-12-09 | **Chat self-service live** — `/v1/me`·groups · owner visibility/retire · 헤더 유저/로그아웃 | [`chat-self-service.md`](deploy/docs/chat-self-service.md) · `smoke-chat-self-service.sh` |
 | 2026-12-08 | **AuthN local 기본** — Dex 비동봉 · PG `local_auth_credentials`+bcrypt · `aura-auth` 엣지 · 고객 SSO=oidc 후속 · etcd 자격 SoR 비사용 | [`chat-authn-edge.md`](deploy/docs/chat-authn-edge.md) · `services/auth/` · `smoke-local-auth.sh` |
@@ -573,9 +576,9 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 
 **P1 운영성 · UX — 잔여**
 
-- [ ] API 관측 — sources/history 등 `[]` 삼키지 말고 401/403(재로그인)·5xx·빈 목록 구분 토스트
-- [ ] Pretendard **로컬 번들**(`@fontsource` 등) — CDN(`cdn.jsdelivr.net`) 제거
-- [ ] 핵심 RTL — 갤러리 필터 · CreateAgent dirty 재적용 · HITL/`subscribeRun` 재연결
+- [x] API 관측 — sources/history/favorites/groups `[]` 삼키지 말고 401/403(재로그인)·5xx·빈 목록 구분 토스트 · `api-error.ts`
+- [x] Pretendard **로컬 번들**(`pretendard` npm · dynamic subset) — CDN(`cdn.jsdelivr.net`) 제거 · `check-chat-ui` 게이트
+- [x] 핵심 RTL — 갤러리 필터 · CreateAgent dirty 재적용 · HITL/`subscribeRun` 재연결 · `check-chat-rtl.sh`
 - [~] App 훅/스토어 분리 · `/chat/:sessionId` 라우팅 · 미사용 `aura-gateway-adapter` 제거 (P2)
 
 ### 검증

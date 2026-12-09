@@ -1,3 +1,6 @@
+/** Catalog client for /v1/sources (agents · MCP). */
+import { apiErrorFromHttp, apiErrorFromNetwork } from './api-error';
+
 export type AgentSource = {
   id: string;
   name: string;
@@ -75,7 +78,7 @@ function baseUrl(sourcesBase?: string): string {
   return (sourcesBase ?? '/v1').replace(/\/$/, '');
 }
 
-/** Active non-ephemeral agents by default. */
+/** Active non-ephemeral agents by default. HTTP errors throw ApiError (not []). */
 export async function listActiveAgents(
   opts: ListAgentsOpts,
 ): Promise<AgentSource[]> {
@@ -86,7 +89,7 @@ export async function listActiveAgents(
     const res = await fetchImpl(`${base}/sources${qs}`, {
       headers: headers(opts),
     });
-    if (!res.ok) return [];
+    if (!res.ok) throw await apiErrorFromHttp(res);
     const body = (await res.json()) as {
       sources?: Array<Record<string, unknown>>;
     };
@@ -109,8 +112,8 @@ export async function listActiveAgents(
           goal: r.goal,
         }),
       );
-  } catch {
-    return [];
+  } catch (err) {
+    throw apiErrorFromNetwork(err);
   }
 }
 
@@ -124,7 +127,7 @@ export async function listActiveMcpSources(
     const res = await fetchImpl(`${base}/sources?kind=mcp`, {
       headers: headers(opts),
     });
-    if (!res.ok) return [];
+    if (!res.ok) throw await apiErrorFromHttp(res);
     const body = (await res.json()) as {
       sources?: Array<Record<string, unknown>>;
     };
@@ -138,8 +141,8 @@ export async function listActiveMcpSources(
           typeof r.version === 'string',
       )
       .map(mapAgentRow);
-  } catch {
-    return [];
+  } catch (err) {
+    throw apiErrorFromNetwork(err);
   }
 }
 

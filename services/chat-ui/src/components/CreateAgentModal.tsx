@@ -5,6 +5,7 @@ import { Composer } from '@/components/Composer';
 import { MessageThread, type ChatMessage } from '@/components/MessageThread';
 import { Button } from '@/components/ui/button';
 import { createAgUiClient } from '@/lib/ag-ui-client';
+import { toastMessageForApiError } from '@/lib/api-error';
 import { createAgentFormFingerprint } from '@/lib/create-agent-form';
 import { newId } from '@/lib/id';
 import { formatChatError } from '@/lib/settings';
@@ -91,10 +92,16 @@ export function CreateAgentModal({
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
-    listActiveMcpSources({ tenantId, adminBearer }).then((rows) => {
-      if (cancelled) return;
-      setMcpOptions(rows.map((r) => r.name));
-    });
+    listActiveMcpSources({ tenantId, adminBearer })
+      .then((rows) => {
+        if (cancelled) return;
+        setMcpOptions(rows.map((r) => r.name));
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setMcpOptions([]);
+        setError(toastMessageForApiError(err));
+      });
     return () => {
       cancelled = true;
     };

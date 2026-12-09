@@ -1,4 +1,5 @@
 /** Client for memory chat_history catalog (chat-history-memory.md). */
+import { apiErrorFromHttp, apiErrorFromNetwork } from './api-error';
 
 export type ChatHistoryItem = {
   sessionId: string;
@@ -35,14 +36,14 @@ function root(base?: string): string {
   return (base ?? '/v1').replace(/\/$/, '');
 }
 
-/** List sessions — control-admin may proxy memory; empty on failure. */
+/** List sessions — HTTP errors throw ApiError; empty [] only on 200. */
 export async function listChatHistory(opts: Opts): Promise<ChatHistoryItem[]> {
   const fetchImpl = opts.fetchImpl ?? fetch;
   try {
     const res = await fetchImpl(`${root(opts.base)}/chat/sessions`, {
       headers: headers(opts),
     });
-    if (!res.ok) return [];
+    if (!res.ok) throw await apiErrorFromHttp(res);
     const body = (await res.json()) as {
       sessions?: Array<Record<string, unknown>>;
     };
@@ -57,8 +58,8 @@ export async function listChatHistory(opts: Opts): Promise<ChatHistoryItem[]> {
         agentVersion: String(r.agent_version ?? ''),
         updatedAt: r.updated_at ? String(r.updated_at) : undefined,
       }));
-  } catch {
-    return [];
+  } catch (err) {
+    throw apiErrorFromNetwork(err);
   }
 }
 

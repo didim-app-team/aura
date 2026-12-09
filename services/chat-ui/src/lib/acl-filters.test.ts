@@ -45,4 +45,19 @@ describe('acl-filters', () => {
     expect(list).toHaveLength(1);
     expect(list[0].name).toBe('Weather');
   });
+
+  it('all excludes ephemeral; public/group match visibility', () => {
+    expect(matchesGalleryFilter({ ...base, ephemeral: true }, 'all', 'u')).toBe(
+      false,
+    );
+    expect(
+      matchesGalleryFilter({ ...base, visibility: 'public' }, 'public', 'u'),
+    ).toBe(true);
+    expect(
+      matchesGalleryFilter({ ...base, visibility: 'private' }, 'public', 'u'),
+    ).toBe(false);
+    expect(
+      matchesGalleryFilter({ ...base, visibility: 'group' }, 'group', 'u'),
+    ).toBe(true);
+  });
 });

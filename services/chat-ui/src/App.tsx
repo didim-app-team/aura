@@ -9,6 +9,7 @@ import { SettingsDrawer } from '@/components/SettingsDrawer';
 import { StatePanel } from '@/components/StatePanel';
 import { ChatShell } from '@/components/shell/ChatShell';
 import { createAgUiClient } from '@/lib/ag-ui-client';
+import { toastMessageForApiError } from '@/lib/api-error';
 import {
   ensureDefaultFrontendTools,
   isFrontendToolCallable,
@@ -100,16 +101,26 @@ export function App() {
 
   const labMode = isChatLabMode();
 
+  function reportApiError(err: unknown) {
+    setError(toastMessageForApiError(err));
+  }
+
   async function refreshAgents() {
     setAgentsLoaded(false);
-    const list = await listActiveAgents({
-      tenantId,
-      principalId,
-      adminBearer,
-      includeEphemeral: true,
-    });
-    setAgents(list);
-    setAgentsLoaded(true);
+    try {
+      const list = await listActiveAgents({
+        tenantId,
+        principalId,
+        adminBearer,
+        includeEphemeral: true,
+      });
+      setAgents(list);
+    } catch (err) {
+      setAgents([]);
+      reportApiError(err);
+    } finally {
+      setAgentsLoaded(true);
+    }
   }
 
   useEffect(() => {
@@ -120,23 +131,48 @@ export function App() {
       principalId,
       adminBearer,
       includeEphemeral: true,
-    }).then((list) => {
-      if (cancelled) return;
-      setAgents(list);
-      setAgentsLoaded(true);
-    });
-    listChatHistory({ tenantId, principalId, adminBearer }).then((rows) => {
-      if (!cancelled) setHistory(rows);
-    });
-    listFavorites({ tenantId, principalId, adminBearer }).then((set) => {
-      if (!cancelled) setFavorites(set);
-    });
+    })
+      .then((list) => {
+        if (cancelled) return;
+        setAgents(list);
+        setAgentsLoaded(true);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setAgents([]);
+        setAgentsLoaded(true);
+        reportApiError(err);
+      });
+    listChatHistory({ tenantId, principalId, adminBearer })
+      .then((rows) => {
+        if (!cancelled) setHistory(rows);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setHistory([]);
+        reportApiError(err);
+      });
+    listFavorites({ tenantId, principalId, adminBearer })
+      .then((set) => {
+        if (!cancelled) setFavorites(set);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setFavorites(new Set());
+        reportApiError(err);
+      });
     fetchMe({ tenantId, principalId, adminBearer }).then((p) => {
       if (!cancelled) setMe(p);
     });
-    listMyGroups({ tenantId, principalId, adminBearer }).then((g) => {
-      if (!cancelled) setMyGroups(g);
-    });
+    listMyGroups({ tenantId, principalId, adminBearer })
+      .then((g) => {
+        if (!cancelled) setMyGroups(g);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setMyGroups([]);
+        reportApiError(err);
+      });
     return () => {
       cancelled = true;
     };
