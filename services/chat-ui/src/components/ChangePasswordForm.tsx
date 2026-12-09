@@ -1,7 +1,9 @@
 import { type FormEvent, useState } from 'react';
+import { FormErrorAlert } from '@/components/FormErrorAlert';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { userMessageForApiError } from '@/lib/api-error';
 import { changePasswordLocal } from '@/lib/auth-session';
 
 export type ChangePasswordFormProps = {
@@ -38,7 +40,7 @@ export function ChangePasswordForm({ token, onDone }: ChangePasswordFormProps) {
       setOk(true);
       onDone?.();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'password_failed');
+      setError(userMessageForApiError(err));
     } finally {
       setBusy(false);
     }
@@ -82,11 +84,7 @@ export function ChangePasswordForm({ token, onDone }: ChangePasswordFormProps) {
           required
         />
       </div>
-      {error ? (
-        <p className="text-sm text-[var(--aura-chat-danger)]" role="alert">
-          {error}
-        </p>
-      ) : null}
+      {error ? <FormErrorAlert message={error} /> : null}
       {ok ? (
         <p className="text-sm text-[var(--aura-chat-accent)]" role="status">
           비밀번호가 변경되었습니다.

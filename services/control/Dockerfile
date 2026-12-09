@@ -8,6 +8,7 @@ RUN npm install --omit=dev --no-audit --no-fund
 COPY services/control/admin-entrypoint.js \
      services/control/admin-server.js \
      services/control/admin-http.js \
+     services/control/principal-hmac.js \
      services/control/acl-enforce.js \
      services/control/chat-history-proxy.js \
      services/control/favorites.js \

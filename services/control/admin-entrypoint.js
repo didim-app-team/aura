@@ -16,6 +16,7 @@ const { Pool } = require('pg');
 const { createAdminServer } = require('./admin-server');
 const { createSecretsStoreFromEnv } = require('./secrets-store');
 const { createQuotaRpc } = require('./quota-rpc');
+const { verifyHmacPrincipal } = require('./principal-hmac');
 
 function buildPool() {
   const password =
@@ -61,20 +62,35 @@ function buildObjectStore() {
 
 function buildAuthenticate() {
   const expected = process.env.AURA_ADMIN_BEARER || '';
+  const hmacSecret = process.env.AURA_HMAC_SECRET || '';
   return (token) => {
     if (!token || !String(token).trim()) {
       return { ok: false, error: 'unauthorized' };
     }
-    if (!expected) {
-      return { ok: true, actor: 'ops' };
-    }
     const raw = String(token).startsWith('Bearer ')
       ? String(token).slice(7)
       : String(token);
-    if (raw !== expected && token !== `Bearer ${expected}`) {
-      return { ok: false, error: 'unauthorized' };
+    // Ops bearer (Admin UI / scripts) — full /v1 access.
+    if (!expected) {
+      return { ok: true, actor: 'ops', role: 'ops' };
     }
-    return { ok: true, actor: 'ops' };
+    if (raw === expected || token === `Bearer ${expected}`) {
+      return { ok: true, actor: 'ops', role: 'ops' };
+    }
+    // Chat user HMAC JWT (aura-auth mint) — chat-safe paths only.
+    if (hmacSecret) {
+      const v = verifyHmacPrincipal(token, hmacSecret);
+      if (v.ok) {
+        return {
+          ok: true,
+          actor: v.principal_id,
+          role: 'user',
+          tenant_id: v.tenant_id,
+          principal_id: v.principal_id,
+        };
+      }
+    }
+    return { ok: false, error: 'unauthorized' };
   };
 }
 

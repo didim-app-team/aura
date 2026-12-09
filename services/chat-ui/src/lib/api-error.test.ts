@@ -5,6 +5,7 @@ import {
   apiErrorFromNetwork,
   apiErrorFromStatus,
   toastMessageForApiError,
+  userMessageForApiError,
 } from './api-error';
 
 describe('apiErrorFromStatus', () => {
@@ -34,22 +35,47 @@ describe('apiErrorFromHttp', () => {
   });
 });
 
-describe('toastMessageForApiError', () => {
-  it('prompts re-login on 401', () => {
-    expect(toastMessageForApiError(apiErrorFromStatus(401))).toMatch(/로그인/);
+describe('userMessageForApiError', () => {
+  it('maps invalid_credentials for login UX', () => {
+    expect(
+      userMessageForApiError(apiErrorFromStatus(401, 'invalid_credentials')),
+    ).toMatch(/비밀번호/);
+  });
+
+  it('maps disabled', () => {
+    expect(
+      userMessageForApiError(apiErrorFromStatus(403, 'disabled')),
+    ).toMatch(/비활성화/);
+  });
+
+  it('maps store:* without leaking code', () => {
+    const msg = userMessageForApiError(
+      apiErrorFromStatus(500, 'store:select'),
+    );
+    expect(msg).toMatch(/인증 서버/);
+    expect(msg).not.toMatch(/store:select/);
+  });
+
+  it('prompts re-login on bare 401', () => {
+    expect(userMessageForApiError(apiErrorFromStatus(401))).toMatch(/로그인/);
   });
 
   it('mentions permission on 403', () => {
-    expect(toastMessageForApiError(apiErrorFromStatus(403))).toMatch(/권한/);
+    expect(userMessageForApiError(apiErrorFromStatus(403))).toMatch(/권한/);
   });
 
   it('mentions server on 5xx', () => {
-    expect(toastMessageForApiError(apiErrorFromStatus(500))).toMatch(/서버/);
+    expect(userMessageForApiError(apiErrorFromStatus(500))).toMatch(/서버/);
   });
 
   it('network copy', () => {
-    expect(toastMessageForApiError(apiErrorFromNetwork(new Error('fail')))).toMatch(
+    expect(userMessageForApiError(apiErrorFromNetwork(new Error('fail')))).toMatch(
       /네트워크/,
     );
+  });
+
+  it('toastMessageForApiError aliases userMessageForApiError', () => {
+    const e = apiErrorFromStatus(401, 'invalid_credentials');
+    expect(toastMessageForApiError(e)).toBe(userMessageForApiError(e));
   });
 });

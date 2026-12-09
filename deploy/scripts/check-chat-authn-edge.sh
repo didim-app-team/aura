@@ -53,6 +53,17 @@ grep -Eq 'display_name|tenant_meta' "$DOC" \
 grep -Eq 'resolve_tenant_ref|looks_like_uuid' "$ROOT/services/auth/src/lib.rs" \
   || fail "aura-auth must resolve tenant name/UUID"
 
+# control-admin accepts ops bearer OR HMAC user JWT (chat paths)
+grep -Eq 'AURA_HMAC_SECRET' "$ROOT/deploy/k8s/control-admin/deployment.yaml" \
+  || fail "control-admin must set AURA_HMAC_SECRET"
+grep -Eq 'verifyHmacPrincipal|principal-hmac' "$ROOT/services/control/admin-entrypoint.js" \
+  || fail "control-admin entry must verify HMAC JWT"
+grep -Eq 'principal-hmac' "$ROOT/services/control/Dockerfile" \
+  || fail "control-admin Dockerfile must COPY principal-hmac.js"
+grep -Eq 'dual auth|HMAC user JWT|AURA_HMAC_SECRET' "$DOC" \
+  || fail "doc must describe control-admin dual auth"
+
 (cd "$ROOT" && cargo test -p aura-principal --quiet) || fail "aura-principal tests"
 (cd "$ROOT" && cargo test -p aura-auth --quiet) || fail "aura-auth tests"
+node "$ROOT/services/control/principal-hmac.selftest.js" || fail "principal-hmac selftest"
 ok "chat-authn-edge"

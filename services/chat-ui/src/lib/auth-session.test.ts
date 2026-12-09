@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { ApiError } from './api-error';
 import {
   changePasswordLocal,
   clearSession,
@@ -93,6 +94,25 @@ describe('auth-session', () => {
     expect(init.headers).toMatchObject({
       authorization: 'Bearer jwt',
     });
+    vi.unstubAllGlobals();
+  });
+
+  it('loginLocal throws ApiError with wire code', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        new Response(JSON.stringify({ error: 'invalid_credentials' }), {
+          status: 401,
+        }),
+      ),
+    );
+    await expect(
+      loginLocal({ tenantId: 't', username: 'u', password: 'p' }),
+    ).rejects.toMatchObject({
+      name: 'ApiError',
+      kind: 'auth',
+      message: 'invalid_credentials',
+    } satisfies Partial<ApiError>);
     vi.unstubAllGlobals();
   });
 

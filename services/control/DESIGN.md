@@ -96,6 +96,7 @@ node services/control/quota-rpc.selftest.js
 node services/control/favorites.selftest.js
 node services/control/attachments.selftest.js
 node services/control/feedback.selftest.js
+node services/control/principal-hmac.selftest.js
 node services/control/admin-http.selftest.js
 bash deploy/scripts/check-chat-favorites.sh
 bash deploy/scripts/check-chat-attachments.sh

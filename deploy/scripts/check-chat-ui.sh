@@ -47,6 +47,12 @@ fi
 [[ -f "$UI/src/lib/api-error.ts" ]] || fail "missing api-error.ts"
 grep -Eq 'toastMessageForApiError|ApiError' "$UI/src/lib/api-error.ts" \
   || fail "api-error must export ApiError / toastMessageForApiError"
+grep -Eq 'userMessageForApiError' "$UI/src/lib/api-error.ts" \
+  || fail "api-error must export userMessageForApiError"
+grep -Eq 'userMessageForApiError|FormErrorAlert' \
+  "$UI/src/components/LoginForm.tsx" "$UI/src/components/ChangePasswordForm.tsx" \
+  || fail "Login/ChangePassword must use unified FormErrorAlert + userMessageForApiError"
+[[ -f "$UI/src/components/FormErrorAlert.tsx" ]] || fail "missing FormErrorAlert"
 grep -Eq 'toastMessageForApiError' "$UI/src/App.tsx" \
   || fail "App must surface list API errors via toastMessageForApiError"
 if grep -nE 'if \(!res\.ok\) return (\[\]|new Set\(\))' \

@@ -45,6 +45,8 @@ Browser → POST /auth/login {tenant_id,username,password}
        → Authorization: Bearer <internal JWT>
        → /chat/ · /v1/ · /agent/
 Gateway / control-admin → verify_principal → Principal
+       (control-admin: ops `AURA_ADMIN_BEARER` **또는** HMAC user JWT;
+        user JWT는 Chat 경로만 · claims→`X-Aura-*` 바인딩)
 
 # local self password change
 Browser → POST /auth/password {current_password,new_password}
@@ -64,6 +66,15 @@ Browser → /oauth2/ (oauth2-proxy · 고객 IdP)
 ```
 
 nginx bake (`admin-ui`): `/auth/` → `aura-auth` · `/oauth2/` → `aura-oauth2-proxy` · `/chat/`·`/v1/`·`/agent/`는 기존 프록시(+Authorization 전달).
+
+### control-admin dual auth
+
+| Bearer | 역할 | `/v1` 범위 |
+|--------|------|-----------|
+| `$AURA_ADMIN_BEARER` | ops | 전체 (Admin UI · scripts) |
+| HMAC JWT (`AURA_HMAC_SECRET` = aura-auth와 동일) | user | Chat 허용 경로만 (`/v1/sources*` · `/v1/me*` · favorites/feedback/attachments/bundles · chat/sessions) · ACL/tenants/quotas/secrets/principals **거부(403)** |
+
+검증 성공 시 JWT `tenant_id`/`principal_id`를 `X-Aura-Tenant-Id` / `X-Aura-Principal-Id`에 **덮어쓴다**(클라이언트 헤더 위조 불가). Node 구현: `services/control/principal-hmac.js`.
 
 ---
 
@@ -110,4 +121,6 @@ cargo test -p aura-principal
 cargo test -p aura-auth
 bash deploy/scripts/smoke-local-auth.sh
 bash deploy/scripts/smoke-oidc-auth.sh
+bash deploy/scripts/smoke-chat-login-e2e.sh   # unit; AURA_CHAT_LOGIN_E2E_LIVE=1 → login→/v1/sources
+node services/control/principal-hmac.selftest.js
 ```

@@ -1,7 +1,9 @@
 import { type FormEvent, useState } from 'react';
+import { FormErrorAlert } from '@/components/FormErrorAlert';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { userMessageForApiError } from '@/lib/api-error';
 import { loginLocal, saveSession, type ChatSession } from '@/lib/auth-session';
 
 export type LoginFormProps = {
@@ -31,7 +33,7 @@ export function LoginForm({ defaultTenantId = '', onSuccess }: LoginFormProps) {
       });
       onSuccess(session);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'login_failed');
+      setError(userMessageForApiError(err));
     } finally {
       setBusy(false);
     }
@@ -86,11 +88,7 @@ export function LoginForm({ defaultTenantId = '', onSuccess }: LoginFormProps) {
             required
           />
         </div>
-        {error ? (
-          <p className="text-sm text-[var(--aura-chat-danger)]" role="alert">
-            {error}
-          </p>
-        ) : null}
+        {error ? <FormErrorAlert message={error} /> : null}
         <Button type="submit" className="w-full" disabled={busy}>
           {busy ? '로그인 중…' : '로그인'}
         </Button>

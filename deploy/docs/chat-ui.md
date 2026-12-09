@@ -35,7 +35,7 @@ co-located bake ≠ Admin Chat 기능.
 | 셀프서비스 | `/v1/me`·groups · owner visibility/retire · 헤더 로그아웃 · **local** 비밀번호 변경(`POST /auth/password`) |
 | 시크릿 | chat-ui **비포함** · Admin 안내만 |
 | 스택 | Tailwind 4 · zustand · zod · RHF · lucide · cva · `react-markdown` · **Pretendard=`pretendard` npm 로컬**(CDN 금지) |
-| API 오류 | sources/history/favorites/groups list는 HTTP 실패 시 **`[]`로 삼키지 않음** · `ApiError` → ErrorToast(401 재로그인 · 403 권한 · 5xx 서버) · 200+빈 목록만 조용한 빈 UI |
+| API 오류 | sources/history/favorites/groups list는 HTTP 실패 시 **`[]`로 삼키지 않음** · `ApiError` → **`userMessageForApiError`**(Login/비밀번호 FormErrorAlert · ErrorToast 동일 카피) · wire code(`invalid_credentials` 등)는 한국어로 · 200+빈 목록만 조용한 빈 UI |
 
 ---
 

@@ -55,7 +55,8 @@ AG-UI / A2UI / HITL·툴 카드 **스키마 변경 없음**.
 | `src/lib/ag-ui-client.ts` | AG-UI SSE · uplink · `lastSeq` |
 | `src/lib/a2ui-renderer.ts` | A2UI catalog(+`Citation`) |
 | `src/lib/frontend-tools.ts` | 브라우저 allowlist → `tool_result` |
-| `src/lib/api-error.ts` | HTTP `ApiError` 분류 · 토스트 문구(401/403/5xx≠빈 목록) |
+| `src/lib/api-error.ts` | HTTP `ApiError` · `userMessageForApiError`(Login·토스트 공통 카피) |
+| `src/components/FormErrorAlert.tsx` | 인라인 폼 오류(ErrorToast와 동일 보이스) |
 | `src/lib/sources.ts` | list/create/activate/publish(+visibility) · list는 실패 시 throw |
 | `src/lib/chat-history.ts` | memory sessions list/rename/hide/hydrate · list 실패 throw |
 | `src/lib/favorites.ts` | `control_favorites` list/star/unstar/toggle |

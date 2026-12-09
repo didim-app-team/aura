@@ -48,6 +48,9 @@ spec:
               value: "k8s"
             - name: AURA_ADMIN_BEARER
               value: "ops-dev-token"
+            # Same secret as aura-auth mint (chat-authn-edge · verify_principal)
+            - name: AURA_HMAC_SECRET
+              value: "aura-dev-hmac-change-me"
             - name: AURA_DATABASE_HOST
               valueFrom:
                 configMapKeyRef:

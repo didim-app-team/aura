@@ -1,4 +1,9 @@
 import { z } from 'zod';
+import {
+  ApiError,
+  apiErrorFromHttp,
+  apiErrorFromNetwork,
+} from '@/lib/api-error';
 
 export const SESSION_KEY = 'aura.chat.session';
 
@@ -96,18 +101,22 @@ export async function loginLocal(opts: {
   password: string;
   base?: string;
 }): Promise<LoginResult> {
-  const res = await fetch(`${opts.base ?? ''}/auth/login`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({
-      tenant_id: opts.tenantId.trim(),
-      username: opts.username.trim(),
-      password: opts.password,
-    }),
-  });
+  let res: Response;
+  try {
+    res = await fetch(`${opts.base ?? ''}/auth/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        tenant_id: opts.tenantId.trim(),
+        username: opts.username.trim(),
+        password: opts.password,
+      }),
+    });
+  } catch (err) {
+    throw apiErrorFromNetwork(err);
+  }
   if (!res.ok) {
-    const body = (await res.json().catch(() => ({}))) as { error?: string };
-    throw new Error(body.error || `login_${res.status}`);
+    throw await apiErrorFromHttp(res);
   }
   const body = (await res.json()) as {
     token?: string;
@@ -116,7 +125,7 @@ export async function loginLocal(opts: {
     exp?: number;
   };
   if (!body.token || !body.tenant_id || !body.principal_id) {
-    throw new Error('login_invalid_response');
+    throw new ApiError('server', res.status, 'login_invalid_response');
   }
   return {
     token: body.token,
@@ -132,20 +141,24 @@ export async function changePasswordLocal(opts: {
   newPassword: string;
   base?: string;
 }): Promise<void> {
-  const res = await fetch(`${opts.base ?? ''}/auth/password`, {
-    method: 'POST',
-    headers: {
-      'content-type': 'application/json',
-      authorization: `Bearer ${opts.token}`,
-    },
-    body: JSON.stringify({
-      current_password: opts.currentPassword,
-      new_password: opts.newPassword,
-    }),
-  });
+  let res: Response;
+  try {
+    res = await fetch(`${opts.base ?? ''}/auth/password`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${opts.token}`,
+      },
+      body: JSON.stringify({
+        current_password: opts.currentPassword,
+        new_password: opts.newPassword,
+      }),
+    });
+  } catch (err) {
+    throw apiErrorFromNetwork(err);
+  }
   if (!res.ok) {
-    const body = (await res.json().catch(() => ({}))) as { error?: string };
-    throw new Error(body.error || `password_${res.status}`);
+    throw await apiErrorFromHttp(res);
   }
 }
 

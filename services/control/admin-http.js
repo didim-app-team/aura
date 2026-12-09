@@ -42,6 +42,7 @@ const {
   putSourceAcl,
   deleteSourceAclRow,
 } = require('./acl-admin');
+const { isChatUserPath } = require('./principal-hmac');
 
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -62,7 +63,7 @@ const CONTENT_IMMUTABLE = new Set([
  * @param {object} opts
  * @param {{ query: Function }} opts.client
  * @param {{ getObject: (uri: string) => Promise<Buffer|null>, presignPut?: Function }} [opts.objectStore]
- * @param {(token: string|null) => {ok:boolean, actor?:string, error?:string}} [opts.authenticate]
+ * @param {(token: string|null) => {ok:boolean, actor?:string, role?:string, tenant_id?:string, principal_id?:string, error?:string}} [opts.authenticate]
  * @param {{ peek: Function, reset: Function }} [opts.quotaLimiter] Phase 2 local/injectable (live = NATS RR→Gateway)
  * @param {(req: {op:string, tenant_id:string}) => Promise<object>} [opts.quotaRpc]
  * @param {{ list: Function, upsert: Function }} [opts.secretsStore] K8s Secret names/keys (write-only values)
@@ -118,6 +119,21 @@ function createAdminHandlers(opts = {}) {
       return { status: 401, body: { error: auth.error || 'unauthorized' } };
     }
     const actor = auth.actor || 'ops';
+    const role = auth.role || 'ops';
+
+    // HMAC user JWT: bind tenant/principal from claims (client headers are not trusted).
+    const headers = { ...(req.headers || {}) };
+    if (auth.tenant_id) {
+      headers['x-aura-tenant-id'] = String(auth.tenant_id);
+    }
+    if (auth.principal_id) {
+      headers['x-aura-principal-id'] = String(auth.principal_id);
+    }
+    req = { ...req, headers };
+
+    if (role === 'user' && !isChatUserPath(method, path)) {
+      return { status: 403, body: { error: 'forbidden' } };
+    }
 
     // Chat History → memory-recall (before tenant-scoped ops that require UUID tenant)
     if (path === '/v1/chat/sessions' || path.startsWith('/v1/chat/sessions/')) {
@@ -125,7 +141,7 @@ function createAdminHandlers(opts = {}) {
       return chatProxy({
         method,
         path: pathOnly,
-        headers: req.headers || {},
+        headers,
         body: req.body,
       });
     }
@@ -150,7 +166,7 @@ function createAdminHandlers(opts = {}) {
       return resetQuota(quotaRpc, quotaLimiter, client, actor, decodeURIComponent(quotaReset[1]), req);
     }
 
-    const tenantId = req.headers && req.headers['x-aura-tenant-id'];
+    const tenantId = headers['x-aura-tenant-id'];
     if (!tenantId || !UUID_RE.test(tenantId)) {
       return { status: 400, body: { error: 'tenant_id_required' } };
     }
