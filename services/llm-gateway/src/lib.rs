@@ -1,10 +1,15 @@
 //! LLM Gateway core — aura-auto router + ordered Fallback + billing stub (Phase 2B).
 //! `client.js` / `client.py` remain the Function egress clients (non-goals for Rust).
 
+mod budget;
 mod cache;
 mod providers;
 mod router;
 
+pub use budget::{
+    budget_book_from_providers_json, parse_budget_duration, policy_from_json, BudgetPolicy,
+    TenantBudgetBook,
+};
 pub use cache::{
     cache_marker, exact_match_cache_key, ResponseCache, DEFAULT_CACHE_TTL_SECS,
 };
@@ -14,6 +19,7 @@ pub use router::*;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 #[cfg(test)]
 mod parity_tests;
@@ -135,6 +141,8 @@ pub struct UsageEntry {
     pub provider: String,
     pub fallback_used: bool,
     pub route_tier: Option<String>,
+    /// Epoch ms — same axis as hard-budget window (`budget_duration`).
+    pub recorded_at_ms: u64,
 }
 
 #[derive(Default)]
@@ -142,9 +150,26 @@ pub struct BillingStore {
     entries: Mutex<Vec<UsageEntry>>,
 }
 
+fn wall_now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
 impl BillingStore {
     pub fn record(&self, entry: UsageEntry) {
         self.entries.lock().unwrap().push(entry);
+    }
+
+    /// Sum `cost_usd` for tenant entries with `recorded_at_ms >= from_ms` (budget SoR).
+    pub fn cost_usd_since(&self, tenant: &str, from_ms: u64) -> f64 {
+        let entries = self.entries.lock().unwrap();
+        entries
+            .iter()
+            .filter(|e| e.tenant_id == tenant && e.recorded_at_ms >= from_ms)
+            .map(|e| e.cost_usd)
+            .sum()
     }
 
     pub fn usage(&self, tenant: &str) -> Value {
@@ -166,6 +191,7 @@ impl BillingStore {
                 "provider": e.provider,
                 "fallback_used": e.fallback_used,
                 "route_tier": e.route_tier,
+                "recorded_at_ms": e.recorded_at_ms,
             })).collect::<Vec<_>>(),
         })
     }
@@ -298,6 +324,7 @@ fn estimate_cost(prompt: u64, completion: u64) -> f64 {
 
 /// Ordered Fallback over providers; first success wins. Live HTTP providers = canary.
 /// Optional `cache`: exact-match hit skips upstream + billing re-record (`aura.cache` marker).
+/// Optional `budget`: hard $ cap on the same `BillingStore` SoR; exceeded → 402 before provider.
 #[allow(clippy::too_many_arguments)]
 pub fn chat_completions(
     tenant_id: &str,
@@ -309,6 +336,7 @@ pub fn chat_completions(
     rate_limiter: Option<&LlmRateLimiter>,
     circuit: Option<&CircuitBreaker>,
     cache: Option<&ResponseCache>,
+    budget: Option<&TenantBudgetBook>,
 ) -> ChatResult {
     if tenant_id.is_empty() {
         return ChatResult {
@@ -374,6 +402,21 @@ pub fn chat_completions(
         }
     }
 
+    // Hard $ budget: after cache miss, before any provider call (rate_limited stays 429).
+    if let Some(book) = budget {
+        if let Some(ex) = book.check_exceeded(tenant_id, billing) {
+            return ChatResult {
+                status: 402,
+                body: json!({
+                    "error": "budget_exceeded",
+                    "cost_usd": ex.cost_usd,
+                    "max_budget": ex.max_budget,
+                    "budget_duration": ex.budget_duration,
+                }),
+            };
+        }
+    }
+
     let mut attempts = Vec::new();
     let mut last_err: Option<(String, String)> = None;
 
@@ -402,6 +445,7 @@ pub fn chat_completions(
                     "ok": true,
                 }));
                 let cost = estimate_cost(resp.prompt_tokens, resp.completion_tokens);
+                let recorded_at_ms = budget.map(|b| b.now_ms()).unwrap_or_else(wall_now_ms);
                 billing.record(UsageEntry {
                     tenant_id: tenant_id.into(),
                     prompt_tokens: resp.prompt_tokens,
@@ -410,6 +454,7 @@ pub fn chat_completions(
                     provider: resp.provider.clone(),
                     fallback_used,
                     route_tier: route.route.as_ref().map(|r| r.tier.clone()),
+                    recorded_at_ms,
                 });
                 let mut message = json!({
                     "role": "assistant",
@@ -518,7 +563,18 @@ pub fn chat_completions_stub(
             }) as Box<dyn ChatProvider>
         })
         .collect();
-    chat_completions(tenant_id, body, pin, tiers, &boxed, billing, None, None, None)
+    chat_completions(
+        tenant_id,
+        body,
+        pin,
+        tiers,
+        &boxed,
+        billing,
+        None,
+        None,
+        None,
+        None,
+    )
 }
 
 /// Legacy metadata used by main/Dockerfile smoke path.

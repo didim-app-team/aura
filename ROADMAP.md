@@ -398,14 +398,14 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 
 ## M5 — 엔터프라이즈 경화 (P2 잔여)
 
-**목표**: §9 잔여 — LLM Gateway Fallback/과금 고도화(+ **response cache** · **하드 $ budget** 잔여), 테넌트별 Pod 격리 정책, erase 운영화, Account 이전 단계.
+**목표**: §9 잔여 — LLM Gateway Fallback/과금 고도화(+ **response cache** · **하드 $ budget**), 테넌트별 Pod 격리 정책, erase 운영화, Account 이전 단계.
 
 **작업**
 
 - [x] LLM Gateway Fallback 모델 + 테넌트 과금 대시보드 — [`deploy/docs/llm-gateway-fallback-billing.md`](deploy/docs/llm-gateway-fallback-billing.md) · `check-llm-gateway-fallback-billing.sh` · [`services/llm-gateway/`](services/llm-gateway/)
 - [x] LLM Gateway 콘텐츠 라우터(휴리스틱) — [`deploy/docs/llm-gateway-router.md`](deploy/docs/llm-gateway-router.md) · `check-llm-gateway-router.sh` · `src/router.rs` · `aura-auto` + `X-Aura-Route-Pin`
 - [x] LLM Gateway **response exact-match cache** — 요청 해시 키 · process-local TTL 300s(lab/CI) · multi-replica preferred=NATS KV · hit 시 공급자 미호출 · `aura.cache` 표식 · semantic cache 비채택 · [`deploy/docs/llm-gateway-cache.md`](deploy/docs/llm-gateway-cache.md) · `check-llm-gateway-cache.sh`
-- [ ] LLM Gateway **테넌트 하드 $ budget** — `max_budget`+`budget_duration` · 초과 시 차단(429/402) · usage 집계와 동일 SoR 축 · 플랜/Admin 한도 UI는 후속
+- [x] LLM Gateway **테넌트 하드 $ budget** — `max_budget`+`budget_duration` · 초과 시 차단(**402** `budget_exceeded`; rate limit은 429) · usage 집계와 동일 SoR 축 · 플랜/Admin 한도 UI는 후속 — [`deploy/docs/llm-gateway-budget.md`](deploy/docs/llm-gateway-budget.md) · `check-llm-gateway-budget.sh` · `src/budget.rs`
 - [x] 고위험 테넌트 전용 RuntimeClass/노드풀 정책 — [`deploy/docs/high-risk-tenant-nodepool.md`](deploy/docs/high-risk-tenant-nodepool.md) · `check-high-risk-tenant-nodepool.sh` · `deploy/k8s/sandbox-egress/runtimeclass-kata.yaml` · `services/sandbox-egress/high-risk-placement.js`
 - [x] DLQ Replay 운영 도구 + 런북 — [`deploy/docs/dlq-replay.md`](deploy/docs/dlq-replay.md) · `check-dlq-replay.sh` · `dlq-replay.sh` · [`services/ops/dlq-replay/`](services/ops/dlq-replay/)
 - [x] 정기 PG 복구 훈련 캘린더 — [`deploy/docs/pg-pitr-drill-calendar.md`](deploy/docs/pg-pitr-drill-calendar.md) · `check-pg-pitr-drill-calendar.sh` · [`services/ops/pitr-drill/calendar.js`](services/ops/pitr-drill/calendar.js) (분기≥1 · 스택변경≤14일 · lab-1이 2026-Q4 시드)

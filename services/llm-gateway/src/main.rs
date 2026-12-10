@@ -2,8 +2,9 @@
 //! Function clients stay at services/llm-gateway/clients/client.js · client.py.
 
 use aura_llm_gateway::{
-    chat_completions, load_providers_file, BillingStore, LlmRateLimiter, ProviderCatalog,
-    ResponseCache, DEFAULT_BURST, DEFAULT_RATE_PER_SEC,
+    budget_book_from_providers_json, chat_completions, load_providers_file, BillingStore,
+    LlmRateLimiter, ProviderCatalog, ResponseCache, TenantBudgetBook, DEFAULT_BURST,
+    DEFAULT_RATE_PER_SEC,
 };
 use axum::extract::State;
 use axum::routing::{get, post};
@@ -17,6 +18,7 @@ struct AppState {
     catalog: ProviderCatalog,
     rate: LlmRateLimiter,
     cache: ResponseCache,
+    budget: TenantBudgetBook,
 }
 
 #[tokio::main]
@@ -38,11 +40,15 @@ async fn main() {
             .unwrap_or(0)
     });
 
+    let providers_raw = std::fs::read_to_string(&path).unwrap_or_default();
+    let budget = budget_book_from_providers_json(&providers_raw, now.clone());
+
     let state = Arc::new(AppState {
         billing: BillingStore::default(),
         catalog,
         rate: LlmRateLimiter::new(DEFAULT_RATE_PER_SEC, DEFAULT_BURST, now.clone()),
         cache: ResponseCache::with_default_ttl(now),
+        budget,
     });
 
     let app = Router::new()
@@ -90,6 +96,7 @@ async fn chat(
                 Some(&st.rate),
                 None,
                 Some(&st.cache),
+                Some(&st.budget),
             )
         }
     })

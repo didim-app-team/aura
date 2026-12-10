@@ -78,6 +78,7 @@ fn validation_and_defaults() {
         None,
         None,
         None,
+        None,
     );
     assert_eq!(missing.status, 400);
     assert_eq!(missing.body["error"], "tenant_id_required");
@@ -89,6 +90,7 @@ fn validation_and_defaults() {
         &tiers(),
         &providers,
         &billing,
+        None,
         None,
         None,
         None,
@@ -115,6 +117,7 @@ fn chat_happy_path_and_billing() {
         &tiers(),
         &providers,
         &billing,
+        None,
         None,
         None,
         None,
@@ -185,6 +188,7 @@ fn fallback_on_primary_failure() {
         None,
         None,
         None,
+        None,
     );
     assert_eq!(res.status, 200);
     assert_eq!(primary_calls.load(Ordering::SeqCst), 1);
@@ -219,6 +223,7 @@ fn aura_auto_routes_and_records_tier() {
         None,
         None,
         None,
+        None,
     );
     assert_eq!(hi.status, 200);
     assert_eq!(hi.body["model"], "model-cheap");
@@ -244,6 +249,7 @@ fn tenant_rate_limit_429() {
         Some(&rl),
         None,
         None,
+        None,
     );
     assert_eq!(a.status, 200);
 
@@ -255,6 +261,7 @@ fn tenant_rate_limit_429() {
         &providers,
         &billing,
         Some(&rl),
+        None,
         None,
         None,
     );
@@ -269,6 +276,7 @@ fn tenant_rate_limit_429() {
         &providers,
         &billing,
         Some(&rl),
+        None,
         None,
         None,
     );
@@ -289,6 +297,7 @@ fn all_providers_fail_returns_502() {
         &tiers(),
         &providers,
         &billing,
+        None,
         None,
         None,
         None,
@@ -325,6 +334,7 @@ fn circuit_breaker_opens_after_failures() {
         None,
         Some(&cb),
         None,
+        None,
     );
     assert_eq!(r1.status, 502);
 
@@ -338,6 +348,7 @@ fn circuit_breaker_opens_after_failures() {
         None,
         Some(&cb),
         None,
+        None,
     );
     assert_eq!(r2.status, 502);
 
@@ -350,6 +361,7 @@ fn circuit_breaker_opens_after_failures() {
         &billing,
         None,
         Some(&cb),
+        None,
         None,
     );
     assert_eq!(r3.status, 503);
@@ -418,6 +430,7 @@ fn fallback_skips_open_circuit() {
         None,
         Some(&cb),
         None,
+        None,
     );
     assert_eq!(res.status, 200);
     assert_eq!(
@@ -471,6 +484,7 @@ fn tools_forwarded_and_tool_calls_preserved() {
         None,
         None,
         None,
+        None,
     );
     assert_eq!(res.status, 200);
     assert_eq!(saw_tools.load(Ordering::SeqCst), 1);
@@ -519,6 +533,7 @@ fn exact_match_cache_hit_skips_upstream_and_billing() {
         None,
         None,
         Some(&cache),
+        None,
     );
     assert_eq!(miss.status, 200);
     assert_eq!(miss.body["aura"]["cache"]["hit"], false);
@@ -537,6 +552,7 @@ fn exact_match_cache_hit_skips_upstream_and_billing() {
         None,
         None,
         Some(&cache),
+        None,
     );
     assert_eq!(hit.status, 200);
     assert_eq!(hit.body["aura"]["cache"]["hit"], true);
@@ -558,8 +574,174 @@ fn exact_match_cache_hit_skips_upstream_and_billing() {
         None,
         None,
         Some(&cache),
+        None,
     );
     assert_eq!(other.status, 200);
     assert_eq!(other.body["aura"]["cache"]["hit"], false);
     assert_eq!(calls.load(Ordering::SeqCst), 2);
+}
+
+#[test]
+fn hard_budget_402_skips_provider_same_billing_sor() {
+    let billing = BillingStore::default();
+    let calls = Arc::new(AtomicU32::new(0));
+    let c = Arc::clone(&calls);
+    let providers: Vec<Box<dyn ChatProvider>> = vec![Box::new(FnProvider {
+        id: "p".into(),
+        f: Box::new(move |model, _msgs, _extras| {
+            c.fetch_add(1, Ordering::SeqCst);
+            ProviderOutcome::Ok(ProviderResponse {
+                id: "chatcmpl-b".into(),
+                model: model.to_string(),
+                content: "spent".into(),
+                prompt_tokens: 1000,
+                completion_tokens: 1000,
+                provider: "p".into(),
+                tool_calls: None,
+                finish_reason: "stop".into(),
+            })
+        }),
+    })];
+    // Stub cost = 1000*1e-5 + 1000*3e-5 = 0.04 USD per call → cap equals one call.
+    let clock = Arc::new(AtomicU32::new(1_000_000));
+    let clock_ref = Arc::clone(&clock);
+    let now = Arc::new(move || clock_ref.load(Ordering::SeqCst) as u64);
+    let book = TenantBudgetBook::new(
+        Some(BudgetPolicy {
+            max_budget: 0.04,
+            budget_duration_ms: 86_400_000,
+            budget_duration: "1d".into(),
+        }),
+        now,
+    );
+
+    let first = chat_completions(
+        "t-budget",
+        &json!({"model":"m","messages":[{"role":"user","content":"a"}]}),
+        None,
+        &tiers(),
+        &providers,
+        &billing,
+        None,
+        None,
+        None,
+        Some(&book),
+    );
+    assert_eq!(first.status, 200);
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    let spent = billing.usage("t-budget")["cost_usd"].as_f64().unwrap();
+    assert!((spent - 0.04).abs() < 1e-9);
+    assert_eq!(
+        billing.usage("t-budget")["entries"][0]["recorded_at_ms"],
+        1_000_000
+    );
+
+    let blocked = chat_completions(
+        "t-budget",
+        &json!({"model":"m","messages":[{"role":"user","content":"b"}]}),
+        None,
+        &tiers(),
+        &providers,
+        &billing,
+        None,
+        None,
+        None,
+        Some(&book),
+    );
+    assert_eq!(blocked.status, 402);
+    assert_eq!(blocked.body["error"], "budget_exceeded");
+    assert_eq!(blocked.body["budget_duration"], "1d");
+    assert!((blocked.body["cost_usd"].as_f64().unwrap() - 0.04).abs() < 1e-9);
+    assert!((blocked.body["max_budget"].as_f64().unwrap() - 0.04).abs() < 1e-9);
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        1,
+        "provider must not be called when over budget"
+    );
+    assert_eq!(
+        billing.usage("t-budget")["entries"].as_array().unwrap().len(),
+        1,
+        "blocked request must not record usage"
+    );
+
+    // Other tenant unaffected.
+    let other = chat_completions(
+        "t-other",
+        &json!({"model":"m","messages":[{"role":"user","content":"c"}]}),
+        None,
+        &tiers(),
+        &providers,
+        &billing,
+        None,
+        None,
+        None,
+        Some(&book),
+    );
+    assert_eq!(other.status, 200);
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+}
+
+#[test]
+fn budget_duration_window_resets_allowance() {
+    let billing = BillingStore::default();
+    let providers: Vec<Box<dyn ChatProvider>> =
+        vec![Box::new(StubProvider::ok("p", "x"))];
+    let clock = Arc::new(AtomicU32::new(1_000));
+    let clock_ref = Arc::clone(&clock);
+    let now = Arc::new(move || clock_ref.load(Ordering::SeqCst) as u64);
+    let book = TenantBudgetBook::new(
+        Some(BudgetPolicy {
+            max_budget: 0.0005, // stub cost 10*1e-5 + 20*3e-5 = 0.0007 → first call exceeds for 2nd
+            budget_duration_ms: 1_000,
+            budget_duration: "1s".into(),
+        }),
+        now,
+    );
+
+    let a = chat_completions(
+        "t-win",
+        &json!({"model":"m","messages":[{"role":"user","content":"a"}]}),
+        None,
+        &tiers(),
+        &providers,
+        &billing,
+        None,
+        None,
+        None,
+        Some(&book),
+    );
+    assert_eq!(a.status, 200);
+
+    let blocked = chat_completions(
+        "t-win",
+        &json!({"model":"m","messages":[{"role":"user","content":"b"}]}),
+        None,
+        &tiers(),
+        &providers,
+        &billing,
+        None,
+        None,
+        None,
+        Some(&book),
+    );
+    assert_eq!(blocked.status, 402);
+
+    clock.store(1_000 + 1_001, Ordering::SeqCst);
+    let after = chat_completions(
+        "t-win",
+        &json!({"model":"m","messages":[{"role":"user","content":"c"}]}),
+        None,
+        &tiers(),
+        &providers,
+        &billing,
+        None,
+        None,
+        None,
+        Some(&book),
+    );
+    assert_eq!(after.status, 200, "window roll must allow spend again");
+    assert_eq!(
+        billing.usage("t-win")["entries"].as_array().unwrap().len(),
+        2
+    );
 }
