@@ -7,6 +7,7 @@
 **이 문서 범위:** Function Egress는 Gateway만 · `POST /v1/chat/completions` · 테넌트 rate limit · circuit breaker · 토큰·비용 로그.  
 **M5 확장:** Fallback + 테넌트 과금 대시보드 → [`llm-gateway-fallback-billing.md`](llm-gateway-fallback-billing.md).  
 **M5 cache:** response exact-match → [`llm-gateway-cache.md`](llm-gateway-cache.md).  
+**M5 budget:** 테넌트 하드 $ `max_budget`+`budget_duration` → [`llm-gateway-budget.md`](llm-gateway-budget.md).  
 **Non-goals:** live 공급자 키 CI 필수 · 모델 가중치 호스팅 · F1 · semantic cache. (NATS mTLS·시크릿 mask/TTL → [`nats-mtls-secrets.md`](nats-mtls-secrets.md).)
 
 ---
