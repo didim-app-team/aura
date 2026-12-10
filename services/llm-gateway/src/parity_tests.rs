@@ -77,6 +77,7 @@ fn validation_and_defaults() {
         &billing,
         None,
         None,
+        None,
     );
     assert_eq!(missing.status, 400);
     assert_eq!(missing.body["error"], "tenant_id_required");
@@ -88,6 +89,7 @@ fn validation_and_defaults() {
         &tiers(),
         &providers,
         &billing,
+        None,
         None,
         None,
     );
@@ -113,6 +115,7 @@ fn chat_happy_path_and_billing() {
         &tiers(),
         &providers,
         &billing,
+        None,
         None,
         None,
     );
@@ -181,6 +184,7 @@ fn fallback_on_primary_failure() {
         &billing,
         None,
         None,
+        None,
     );
     assert_eq!(res.status, 200);
     assert_eq!(primary_calls.load(Ordering::SeqCst), 1);
@@ -214,6 +218,7 @@ fn aura_auto_routes_and_records_tier() {
         &billing,
         None,
         None,
+        None,
     );
     assert_eq!(hi.status, 200);
     assert_eq!(hi.body["model"], "model-cheap");
@@ -238,6 +243,7 @@ fn tenant_rate_limit_429() {
         &billing,
         Some(&rl),
         None,
+        None,
     );
     assert_eq!(a.status, 200);
 
@@ -249,6 +255,7 @@ fn tenant_rate_limit_429() {
         &providers,
         &billing,
         Some(&rl),
+        None,
         None,
     );
     assert_eq!(b.status, 429);
@@ -262,6 +269,7 @@ fn tenant_rate_limit_429() {
         &providers,
         &billing,
         Some(&rl),
+        None,
         None,
     );
     assert_eq!(other.status, 200);
@@ -281,6 +289,7 @@ fn all_providers_fail_returns_502() {
         &tiers(),
         &providers,
         &billing,
+        None,
         None,
         None,
     );
@@ -315,6 +324,7 @@ fn circuit_breaker_opens_after_failures() {
         &billing,
         None,
         Some(&cb),
+        None,
     );
     assert_eq!(r1.status, 502);
 
@@ -327,6 +337,7 @@ fn circuit_breaker_opens_after_failures() {
         &billing,
         None,
         Some(&cb),
+        None,
     );
     assert_eq!(r2.status, 502);
 
@@ -339,6 +350,7 @@ fn circuit_breaker_opens_after_failures() {
         &billing,
         None,
         Some(&cb),
+        None,
     );
     assert_eq!(r3.status, 503);
     assert_eq!(r3.body["error"], "circuit_open");
@@ -405,6 +417,7 @@ fn fallback_skips_open_circuit() {
         &billing,
         None,
         Some(&cb),
+        None,
     );
     assert_eq!(res.status, 200);
     assert_eq!(
@@ -457,6 +470,7 @@ fn tools_forwarded_and_tool_calls_preserved() {
         &billing,
         None,
         None,
+        None,
     );
     assert_eq!(res.status, 200);
     assert_eq!(saw_tools.load(Ordering::SeqCst), 1);
@@ -465,4 +479,87 @@ fn tools_forwarded_and_tool_calls_preserved() {
         res.body["choices"][0]["message"]["tool_calls"][0]["function"]["name"],
         "weather"
     );
+}
+
+#[test]
+fn exact_match_cache_hit_skips_upstream_and_billing() {
+    let billing = BillingStore::default();
+    let calls = Arc::new(AtomicU32::new(0));
+    let c = Arc::clone(&calls);
+    let providers: Vec<Box<dyn ChatProvider>> = vec![Box::new(FnProvider {
+        id: "p".into(),
+        f: Box::new(move |model, _msgs, _extras| {
+            c.fetch_add(1, Ordering::SeqCst);
+            ProviderOutcome::Ok(ProviderResponse {
+                id: "chatcmpl-1".into(),
+                model: model.to_string(),
+                content: "cached-body".into(),
+                prompt_tokens: 5,
+                completion_tokens: 7,
+                provider: "p".into(),
+                tool_calls: None,
+                finish_reason: "stop".into(),
+            })
+        }),
+    })];
+    let cache = ResponseCache::with_default_ttl(Arc::new(|| 1_000_000u64));
+    let body = json!({
+        "model": "m1",
+        "messages": [{"role":"user","content":"same"}],
+        "temperature": 0.0
+    });
+
+    let miss = chat_completions(
+        "t-cache",
+        &body,
+        None,
+        &tiers(),
+        &providers,
+        &billing,
+        None,
+        None,
+        Some(&cache),
+    );
+    assert_eq!(miss.status, 200);
+    assert_eq!(miss.body["aura"]["cache"]["hit"], false);
+    assert_eq!(miss.body["aura"]["cache"]["kind"], "exact_match");
+    assert!(miss.body["aura"]["cache"]["key"].as_str().unwrap().len() == 64);
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(billing.usage("t-cache")["entries"].as_array().unwrap().len(), 1);
+
+    let hit = chat_completions(
+        "t-cache",
+        &body,
+        None,
+        &tiers(),
+        &providers,
+        &billing,
+        None,
+        None,
+        Some(&cache),
+    );
+    assert_eq!(hit.status, 200);
+    assert_eq!(hit.body["aura"]["cache"]["hit"], true);
+    assert_eq!(hit.body["choices"][0]["message"]["content"], "cached-body");
+    assert_eq!(calls.load(Ordering::SeqCst), 1, "provider must not be called on hit");
+    assert_eq!(
+        billing.usage("t-cache")["entries"].as_array().unwrap().len(),
+        1,
+        "billing must not re-record on hit"
+    );
+
+    let other = chat_completions(
+        "t-other",
+        &body,
+        None,
+        &tiers(),
+        &providers,
+        &billing,
+        None,
+        None,
+        Some(&cache),
+    );
+    assert_eq!(other.status, 200);
+    assert_eq!(other.body["aura"]["cache"]["hit"], false);
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
 }

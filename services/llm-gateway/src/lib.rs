@@ -1,9 +1,13 @@
 //! LLM Gateway core — aura-auto router + ordered Fallback + billing stub (Phase 2B).
 //! `client.js` / `client.py` remain the Function egress clients (non-goals for Rust).
 
+mod cache;
 mod providers;
 mod router;
 
+pub use cache::{
+    cache_marker, exact_match_cache_key, ResponseCache, DEFAULT_CACHE_TTL_SECS,
+};
 pub use providers::{load_providers_file, load_providers_json, OpenAiCompatProvider, ProviderCatalog};
 pub use router::*;
 
@@ -293,6 +297,7 @@ fn estimate_cost(prompt: u64, completion: u64) -> f64 {
 }
 
 /// Ordered Fallback over providers; first success wins. Live HTTP providers = canary.
+/// Optional `cache`: exact-match hit skips upstream + billing re-record (`aura.cache` marker).
 #[allow(clippy::too_many_arguments)]
 pub fn chat_completions(
     tenant_id: &str,
@@ -303,6 +308,7 @@ pub fn chat_completions(
     billing: &BillingStore,
     rate_limiter: Option<&LlmRateLimiter>,
     circuit: Option<&CircuitBreaker>,
+    cache: Option<&ResponseCache>,
 ) -> ChatResult {
     if tenant_id.is_empty() {
         return ChatResult {
@@ -352,6 +358,21 @@ pub fn chat_completions(
     } else {
         requested.to_string()
     };
+
+    let cache_key = exact_match_cache_key(tenant_id, &model, &messages, body);
+    if let Some(store) = cache {
+        if let Some(mut hit_body) = store.get(&cache_key) {
+            if let Some(aura) = hit_body.get_mut("aura") {
+                aura["cache"] = cache_marker(true, &cache_key);
+            } else {
+                hit_body["aura"] = json!({ "cache": cache_marker(true, &cache_key) });
+            }
+            return ChatResult {
+                status: 200,
+                body: hit_body,
+            };
+        }
+    }
 
     let mut attempts = Vec::new();
     let mut last_err: Option<(String, String)> = None;
@@ -426,6 +447,7 @@ pub fn chat_completions(
                         "model_served": resp.model,
                         "model_requested": requested,
                         "attempts": attempts,
+                        "cache": cache_marker(false, &cache_key),
                     }
                 });
                 if let Some(r) = &route.route {
@@ -435,6 +457,9 @@ pub fn chat_completions(
                         "model_selected": r.model_selected,
                         "pin": r.pin,
                     });
+                }
+                if let Some(store) = cache {
+                    store.put(&cache_key, out.clone());
                 }
                 return ChatResult {
                     status: 200,
@@ -493,7 +518,7 @@ pub fn chat_completions_stub(
             }) as Box<dyn ChatProvider>
         })
         .collect();
-    chat_completions(tenant_id, body, pin, tiers, &boxed, billing, None, None)
+    chat_completions(tenant_id, body, pin, tiers, &boxed, billing, None, None, None)
 }
 
 /// Legacy metadata used by main/Dockerfile smoke path.
