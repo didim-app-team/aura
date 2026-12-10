@@ -20,9 +20,9 @@ pub async fn resolve_tenant_id(pool: &PgPool, input: &str) -> Result<String, Aut
         return Err(AuthError::EmptyField("tenant_id"));
     }
     if crate::looks_like_uuid(input) {
-        return Ok(uuid::Uuid::parse_str(input)
+        return uuid::Uuid::parse_str(input)
             .map(|u| u.to_string())
-            .map_err(|_| AuthError::InvalidCredentials)?);
+            .map_err(|_| AuthError::InvalidCredentials);
     }
     let rows = sqlx::query(
         r#"SELECT id::text AS id

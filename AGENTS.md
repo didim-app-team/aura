@@ -81,7 +81,7 @@ This file provides guidance to AI coding assistants (Claude Code, Codex, Gemini,
 | `deploy/k8s/control-admin/` | `aura-control-admin` Deployment+Service (관리 HTTP · 이미지 `aura/control-admin` · Pooler · replicas≥2 · **ns `aura`**) | `deploy/k8s/control-admin/` |
 | `deploy/k8s/admin-ui/` | Admin UI 이미지 `aura/admin-ui` (nginx · `/` ops · `/chat/` Chat · `/v1`→control-admin · `/agent/`→gateway · replicas≥2 · **ns `aura`**) | `deploy/k8s/admin-ui/` |
 | `services/agent-invoke/` | `agent_invoke` DESIGN + `nodejs/` · `python/` · testdata · checkpoints · archive | `services/agent-invoke/` |
-| `services/llm-gateway/` | LLM Gateway 내부 DESIGN + client egress 가드 + Fallback/과금 집계 + **`aura-auto` 휴리스틱 라우터** (`aura-llm-gateway`만) | `services/llm-gateway/` |
+| `services/llm-gateway/` | LLM Gateway 내부 DESIGN + client egress 가드 + Fallback/과금 집계 + **`aura-auto` 휴리스틱 라우터** + **exact-match `ResponseCache`**([`llm-gateway-cache.md`](deploy/docs/llm-gateway-cache.md)) (`aura-llm-gateway`만) | `services/llm-gateway/` |
 | `services/otel/` | OTel attribute 허용 목록 + Function·NATS·PG span 빌더 (`maskSecrets` 재사용) | `services/otel/` |
 | `services/compliance/` | `compliance.erase` 초안 — OpenBao Transit crypto-shred + content_ref | `services/compliance/` |
 | `deploy/k8s/compliance-erase/` | `aura.tasks.compliance.erase` **별도 Deployment** (memory 파드 비포함 · durable `aura_compliance_erase` · ns `aura`) | `deploy/k8s/compliance-erase/` |
@@ -135,7 +135,7 @@ M3.5 진행: Node/Python **`createAgent` → LLM Gateway(ollama lab) + MCP tool 
 M3.6 진행: **python-env 병행** · **fastapi-env 전환** (`python-fastapi-env:1.35.0` · async `concurrency:2` Untap 완화) · `source_meta.runtime` · task/rpc 브리지 · `services/*/nodejs|python` ([`deploy/docs/multi-env-followup.md`](deploy/docs/multi-env-followup.md)).
 인프라 핀: NATS `2.15.3` · RustFS `1.0.7` · KEDA `2.20.2`·Fission `1.27.0`·CNPG/PG16 유지 · poolmgr 완화([`infra-version-pins.md`](deploy/docs/infra-version-pins.md) · [`fission-poolmgr-leak-mitigation.md`](deploy/docs/fission-poolmgr-leak-mitigation.md)).  
 M4 진행: consolidate **실 PG 승격** · **graph write** · TTL/archive/object_gc · **CronJob only**(`aura/memory-batch`) · **OTel** · **compliance.erase** · **PITR 드릴 #1(lab)** · **live sqlx/Pooler+S3 배선** (Collector live·erase 운영화·CNPG/Barman 재드릴=M5).  
-M5 진행: **LLM Gateway Fallback + 과금** · **M5.1 `aura-auto` 라우터** · **고위험 RuntimeClass/노드풀** · **DLQ Replay** · **정기 PITR 캘린더** (NATS Account=잔여).  
+M5 진행: **LLM Gateway Fallback + 과금** · **M5.1 `aura-auto` 라우터** · **exact-match cache** · **고위험 RuntimeClass/노드풀** · **DLQ Replay** · **정기 PITR 캘린더** (하드 $ budget·NATS Account=잔여).  
 M6 진행: **관리 UI ops-only MVP** · 관리 HTTP · checksum activate · `control_audit` · resolve Pooler SELECT.  
 M6.1 진행: **Admin UI React** · Audit · PG SoR · Phase2 quota 조회·리셋.  
 M6.2: **live `aura.rpc.gateway.quota`** (control-admin→rpc-bridge→Gateway `/rpc` · MemoryKv lab) · JetStream KV=`[~]`.  

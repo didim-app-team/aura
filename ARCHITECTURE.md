@@ -824,13 +824,14 @@ M4 OTel (Function·NATS·PG) attribute allowlist + 상관 ID + `maskSecrets` 재
 | 규칙 | 내용 |
 |------|------|
 | 범위 | **모델 서빙(가중치 호스팅)은 여전히 범위 밖**. Aura Function은 공급자 API를 **직접 호출하지 않고** 클러스터 내 **LLM Gateway**만 호출 |
-| 기능 | 테넌트/플랜 **Rate limit**, **Fallback 모델**(가용성), **Circuit Breaker**, **토큰·비용 로깅**(과금·이상 탐지), **콘텐츠 라우팅**(`model: aura-auto` → 휴리스틱 `simple\|medium\|complex` 티어; 가용성 Fallback과 축 분리) |
+| 기능 | 테넌트/플랜 **Rate limit**, **Fallback 모델**(가용성), **Circuit Breaker**, **토큰·비용 로깅**(과금·이상 탐지), **콘텐츠 라우팅**(`model: aura-auto` → 휴리스틱 `simple\|medium\|complex` 티어; 가용성 Fallback과 축 분리), **response exact-match cache**(요청 해시 · hit 시 공급자/billing 스킵 · `aura.cache`; semantic 비채택; lab=process-local TTL 300s · multi-replica preferred=NATS JetStream KV · Redis=cache only) |
 | 적용 | `agent_invoke`, `memory_capture`, consolidate 등 모든 LLM 호출 |
 | 배포 | `services/llm-gateway` (또는 동등 관리형). Egress Policy의 유일한 LLM 출구. 최소 와이어: [`deploy/docs/llm-gateway.md`](deploy/docs/llm-gateway.md) · `deploy/k8s/llm-gateway/` · `check-llm-gateway.sh` |
 
 M3 최소 경로·Function 클라이언트 egress 가드: [`deploy/docs/llm-gateway.md`](deploy/docs/llm-gateway.md) · `deploy/k8s/llm-gateway/` · `check-llm-gateway.sh`.  
 M5 Fallback + 테넌트 과금 대시보드: [`deploy/docs/llm-gateway-fallback-billing.md`](deploy/docs/llm-gateway-fallback-billing.md) · `check-llm-gateway-fallback-billing.sh`.  
-M5.1 콘텐츠 라우터(휴리스틱): [`deploy/docs/llm-gateway-router.md`](deploy/docs/llm-gateway-router.md) · `check-llm-gateway-router.sh`. live provider 배선 고도화·학습형 분류기는 후속.
+M5.1 콘텐츠 라우터(휴리스틱): [`deploy/docs/llm-gateway-router.md`](deploy/docs/llm-gateway-router.md) · `check-llm-gateway-router.sh`.  
+M5 response exact-match cache: [`deploy/docs/llm-gateway-cache.md`](deploy/docs/llm-gateway-cache.md) · `check-llm-gateway-cache.sh`. live provider 배선 고도화·학습형 분류기·NATS KV 본배선은 후속.
 
 ### 9.5 콜드스타트 · Warm Pool SLA
 

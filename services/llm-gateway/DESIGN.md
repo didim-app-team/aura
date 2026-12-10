@@ -2,11 +2,11 @@
 
 계약: [ARCHITECTURE.md](../../ARCHITECTURE.md) §1 #17 · §9.4 · Function→공급자 **직접 금지**.  
 일정: [ROADMAP.md](../../ROADMAP.md) M3 최소 · **M5 Fallback + 테넌트 과금 대시보드** · **M5.1 콘텐츠 라우터**.  
-와이어: [`deploy/docs/llm-gateway.md`](../../deploy/docs/llm-gateway.md) · [`deploy/docs/llm-gateway-fallback-billing.md`](../../deploy/docs/llm-gateway-fallback-billing.md) · [`deploy/docs/llm-gateway-router.md`](../../deploy/docs/llm-gateway-router.md).  
+와이어: [`deploy/docs/llm-gateway.md`](../../deploy/docs/llm-gateway.md) · [`deploy/docs/llm-gateway-fallback-billing.md`](../../deploy/docs/llm-gateway-fallback-billing.md) · [`deploy/docs/llm-gateway-router.md`](../../deploy/docs/llm-gateway-router.md) · [`deploy/docs/llm-gateway-cache.md`](../../deploy/docs/llm-gateway-cache.md).  
 Egress NP: [`deploy/docs/egress-block-verify.md`](../../deploy/docs/egress-block-verify.md) (`app: aura-llm-gateway`).
 
-**이 문서 범위:** OpenAI 호환 `POST /v1/chat/completions` · 테넌트 rate limit · provider circuit · **ordered Fallback** · **`aura-auto` 휴리스틱 티어 라우팅** · usage/cost 로그 · **`GET /v1/billing/usage`** · Function 클라이언트 egress 가드.  
-**Non-goals:** live provider API 키를 CI PASS 조건으로 두지 않음 · 가중치 서빙 · streaming SSE 본배선 · PG/외부 invoice ledger · SPA · 학습형 분류기 · 품질 cascade · 전 트래픽 강제 라우팅.
+**이 문서 범위:** OpenAI 호환 `POST /v1/chat/completions` · 테넌트 rate limit · provider circuit · **ordered Fallback** · **`aura-auto` 휴리스틱 티어 라우팅** · **exact-match `ResponseCache`**(`aura.cache`) · usage/cost 로그 · **`GET /v1/billing/usage`** · Function 클라이언트 egress 가드.  
+**Non-goals:** live provider API 키를 CI PASS 조건으로 두지 않음 · 가중치 서빙 · streaming SSE 본배선 · PG/외부 invoice ledger · SPA · 학습형 분류기 · 품질 cascade · 전 트래픽 강제 라우팅 · **semantic cache**.
 
 ---
 
@@ -29,13 +29,13 @@ Egress NP: [`deploy/docs/egress-block-verify.md`](../../deploy/docs/egress-block
 | 메서드 | 경로 | 의미 |
 |--------|------|------|
 | `GET` | `/healthz` | readiness |
-| `POST` | `/v1/chat/completions` | 테넌트 쿼터 → (**`aura-auto`면 라우트**) → Fallback chain(circuit skip) → usage log |
+| `POST` | `/v1/chat/completions` | 테넌트 쿼터 → (**`aura-auto`면 라우트**) → exact-match cache → Fallback chain(circuit skip) → usage log |
 | `POST` | `/v1/embeddings` | ConfigMap `embeddings` → OpenAI `POST {baseUrl}/embeddings` (미설정 시 **503** `embeddings_not_configured`) · **Rust live 배선=후속** |
 | `GET` | `/v1/billing/usage` | 테넌트별 tokens/`cost_usd` 집계 |
 
 헤더: `X-Aura-Tenant-Id` (chat 필수). 선택 `X-Aura-Route-Pin: simple|medium|complex` (하향 금지).  
 본문: `{ model, messages[] }` (OpenAI chat 최소) · 선택 `tools` / `tool_choice` / `max_tokens`(tools 있으면 기본 1024).  
-성공 chat 응답에 `aura.fallback_used` · `aura.attempts[]` · (`aura-auto`면) `aura.route` · provider `tool_calls`/`finish_reason` 보존.
+성공 chat 응답에 `aura.fallback_used` · `aura.attempts[]` · `aura.cache`(`hit`/`key`/`kind: exact_match`) · (`aura-auto`면) `aura.route` · provider `tool_calls`/`finish_reason` 보존. Cache hit는 공급자·billing 재기록 생략.
 
 ---
 
@@ -56,10 +56,11 @@ Egress NP: [`deploy/docs/egress-block-verify.md`](../../deploy/docs/egress-block
 
 | 경로 | 역할 |
 |------|------|
-| `src/lib.rs` | `chat_completions` · Fallback · billing · circuit · rate limit |
+| `src/lib.rs` | `chat_completions` · Fallback · billing · circuit · rate limit · cache hook |
+| `src/cache.rs` | `ResponseCache` · `exact_match_cache_key` · TTL 300s (lab/CI process-local; multi-replica → NATS KV preferred) |
 | `src/providers.rs` | ConfigMap `providers.json` → `OpenAiCompatProvider`(ollama/…) · stub fallback |
 | `src/router.rs` | `aura-auto` 휴리스틱 · pin 하향 금지 |
-| `src/main.rs` | axum HTTP · `AURA_LLM_PROVIDERS_FILE` 로드 |
+| `src/main.rs` | axum HTTP · `AURA_LLM_PROVIDERS_FILE` 로드 · `ResponseCache` |
 | `src/parity_tests.rs` | Node selftest 패리티 |
 | `clients/client.js` / `clients/client.py` | Function egress 가드 · `chatCompletions` / `chat_completions` · `X-Aura-Route-Pin` · 기본 transport=js `fetch` / py `httpx.AsyncClient`(sync http 금지) · `client.selftest.js` · `test_client.py` |
 
@@ -95,6 +96,7 @@ bash deploy/scripts/build-gateway-images.sh
 bash deploy/scripts/check-llm-gateway.sh
 bash deploy/scripts/check-llm-gateway-fallback-billing.sh
 bash deploy/scripts/check-llm-gateway-router.sh
+bash deploy/scripts/check-llm-gateway-cache.sh
 cargo test -p aura-llm-gateway
 docker build -f services/llm-gateway/Dockerfile -t aura/llm-gateway:local .
 node services/llm-gateway/clients/client.selftest.js
