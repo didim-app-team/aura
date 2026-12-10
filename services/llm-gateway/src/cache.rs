@@ -64,6 +64,10 @@ impl ResponseCache {
     pub fn len(&self) -> usize {
         self.entries.lock().unwrap().len()
     }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
 }
 
 /// Build stable hash key: tenant + resolved model + messages + tools/tool_choice/max_tokens/temperature.
