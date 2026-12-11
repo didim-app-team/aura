@@ -119,6 +119,10 @@ bash "$ROOT/deploy/scripts/apply-admin-ui.sh"
 echo "== aura-auth (local AuthN edge) =="
 bash "$ROOT/deploy/scripts/apply-local-auth.sh"
 
+# Service must exist even at replicas=0 — admin-ui nginx resolves oauth2 upstream at start.
+echo "== oauth2-proxy (lab replicas=0; IdP Secret optional) =="
+kubectl apply -k "$ROOT/deploy/k8s/oauth2-proxy"
+
 echo "== agent/mcp functions (task-bridge; no language MQT) =="
 # Retire legacy agent/mcp MessageQueueTriggers (M3.6 multi-runtime).
 kubectl -n default delete messagequeuetrigger.fission.io/aura-agent-invoke \
