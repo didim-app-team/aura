@@ -23,12 +23,40 @@ grep -Eq '최근 3|keep.?3|retain.?3|keep-n-tagged:\s*3' "$DOC" \
 grep -q 'ghcr-pull\|imagePullSecrets' "$DOC" || fail "doc must name ghcr-pull / imagePullSecrets"
 grep -Eq '컷오버|cutover|tenant_cd|deploy\.yml' "$DOC" || fail "doc must describe GHCR cutover / tenant_cd"
 
+PRODUCT_IMAGES=(
+  aura-gateway
+  aura-llm-gateway
+  aura-nats-rpc-bridge
+  aura-nats-task-bridge
+  aura-control-admin
+  aura-control-resolve
+  aura-admin-ui
+  aura-memory-capture
+  aura-memory-recall
+  aura-memory-batch
+  aura-compliance-erase
+  aura-auth
+)
+
 for img in gateway llm-gateway control-admin control-resolve admin-ui \
   nats-rpc-bridge nats-task-bridge memory-capture memory-recall memory-batch \
   compliance-erase auth; do
   grep -q "$img" "$DOC" || fail "doc must list $img"
   grep -q "aura-$img\|aura-${img}" "$WF" || fail "workflow must build aura-$img"
 done
+
+# Tags are written only in merge; cleanup must retain the same package set.
+merge_names="$(awk '/^  merge:/{p=1} /^  cleanup:/{p=0} p' "$WF" | grep -E '^\s+- aura-' | sed 's/^[[:space:]]*-[[:space:]]*//' || true)"
+cleanup_names="$(awk '/^  cleanup:/{p=1} /^  [a-z]/{if(/^  cleanup:/)next; p=0} p' "$WF" | grep -E '^\s+- aura-' | sed 's/^[[:space:]]*-[[:space:]]*//' || true)"
+for pkg in "${PRODUCT_IMAGES[@]}"; do
+  echo "$merge_names" | grep -qx "$pkg" || fail "workflow merge matrix must include $pkg"
+  echo "$cleanup_names" | grep -qx "$pkg" || fail "workflow cleanup matrix must include $pkg"
+done
+
+# apply-ghcr-pin must cover auth (and every GHCR product deploy/cron)
+rows="$(ghcr_workload_rows)"
+echo "$rows" | grep -q '|auth$' || fail "ghcr_workload_rows must include auth deploy"
+grep -q 'services/auth/' "$WF" || fail "workflow paths/matrix must cover services/auth"
 
 grep -q 'ghcr.io' "$WF" || fail "workflow must push to ghcr.io"
 grep -q 'latest' "$WF" || fail "workflow must tag latest"

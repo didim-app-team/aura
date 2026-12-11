@@ -73,6 +73,6 @@ GHCR 자동 보존 없음 → 워크플로 cleanup:
 ## 운영 메모
 
 1. 패키지 Settings → Actions에 저장소 `GITHUB_TOKEN` write 허용.
-2. 첫 푸시 후 Packages에 `aura-*` 11개가 생긴다. **repo public ≠ package public** — GHCR는 기본 `private`. 익명 pull: (a) org Settings → Packages → Package creation → **Public** 허용, (b) 각 패키지 Package settings → Danger Zone → Change visibility → **Public**(원타임; REST visibility API 없음).
+2. 첫 푸시 후 Packages에 `aura-*` 12개가 생긴다. **repo public ≠ package public** — GHCR는 기본 `private`. 익명 pull: (a) org Settings → Packages → Package creation → **Public** 허용, (b) 각 패키지 Package settings → Danger Zone → Change visibility → **Public**(원타임; REST visibility API 없음).
 3. 클러스터 적용은 GitHub Actions가 하지 않는다. 호스트에 `kubectl`이 있고 ns `aura`에 `ghcr-pull`이 있으면 추가 repo secret 없이 핀한다. private 패키지인데 secret이 없을 때만 `GHCR_READ_TOKEN`. public 패키지면 익명 pull 가능.
 4. 랩 핀 태그: 매니페스트·`DEFAULT_GHCR_PIN_TAG`는 게시된 `sha-<short>`만(존재하지 않는 핀 → `manifest unknown`). multi-arch 게시 후 orbstack(arm64)·amd64 노드는 동일 `sha-<short>`/`latest`로 pull된다. 구 amd64-only 태그·레지스트리 장애 시만 `:local` 비상.

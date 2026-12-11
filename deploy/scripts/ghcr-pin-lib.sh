@@ -61,6 +61,7 @@ deploy|aura-admin-ui|admin-ui|admin-ui
 deploy|aura-memory-capture|worker|memory-capture
 deploy|aura-memory-recall|recall|memory-recall
 deploy|aura-compliance-erase|worker|compliance-erase
+deploy|aura-auth|auth|auth
 cronjob|aura-memory-ttl-cron|ttl|memory-batch
 cronjob|aura-memory-archive-cron|archive|memory-batch
 cronjob|aura-memory-object-gc-cron|object-gc|memory-batch

@@ -27,7 +27,7 @@ spec:
         - name: ghcr-pull
       containers:
         - name: auth
-          image: ghcr.io/didim-app-team/aura-auth:sha-pending000
+          image: ghcr.io/didim-app-team/aura-auth:sha-0c08a52
           imagePullPolicy: IfNotPresent
           ports:
             - name: http

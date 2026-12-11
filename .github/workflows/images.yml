@@ -16,6 +16,7 @@ on:
       - "services/chat-ui/**"
       - "services/memory/**"
       - "services/compliance/**"
+      - "services/auth/**"
       - "crates/**"
       - "Cargo.toml"
       - "Cargo.lock"
@@ -257,6 +258,7 @@ jobs:
           - aura-memory-recall
           - aura-memory-batch
           - aura-compliance-erase
+          - aura-auth
     steps:
       - uses: actions/download-artifact@v7
         with:
@@ -316,6 +318,7 @@ jobs:
           - aura-memory-recall
           - aura-memory-batch
           - aura-compliance-erase
+          - aura-auth
     steps:
       - name: Retain last 3 tagged versions
         uses: dataaxiom/ghcr-cleanup-action@v1
