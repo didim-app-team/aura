@@ -1,0 +1,74 @@
+# Remotely-managed Cloudflare Tunnel → aura-admin-ui (lab opt-in).
+# Token: Secret aura-cloudflared-tunnel key=token (see secret.example.yaml).
+# Route in Dashboard: http://aura-admin-ui.aura.svc.cluster.local:8080
+# Docs: deploy/docs/cloudflare-tunnel-admin-ui.md
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: aura-cloudflared
+  namespace: aura
+  labels:
+    aura.runtime/class: cloudflared
+    app.kubernetes.io/part-of: aura
+    app.kubernetes.io/name: aura-cloudflared
+spec:
+  # Lab=1. HA: fixed replicas=2 (do not HPA — downscale drops long-lived SSE/WS).
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: aura-cloudflared
+  template:
+    metadata:
+      labels:
+        aura.runtime/class: cloudflared
+        app.kubernetes.io/part-of: aura
+        app.kubernetes.io/name: aura-cloudflared
+        app: aura-cloudflared
+    spec:
+      containers:
+        - name: cloudflared
+          image: cloudflare/cloudflared:2026.12.0
+          imagePullPolicy: IfNotPresent
+          args:
+            - tunnel
+            - --no-autoupdate
+            - --loglevel
+            - info
+            - --output
+            - json
+            - --metrics
+            - 0.0.0.0:2000
+            - run
+          env:
+            - name: TUNNEL_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: aura-cloudflared-tunnel
+                  key: token
+          ports:
+            - name: metrics
+              containerPort: 2000
+          livenessProbe:
+            httpGet:
+              path: /ready
+              port: metrics
+            failureThreshold: 1
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: metrics
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 25m
+              memory: 64Mi
+            limits:
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL

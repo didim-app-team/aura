@@ -14,6 +14,7 @@ Related: [`fission-poolmgr-leak-mitigation.md`](fission-poolmgr-leak-mitigation.
 | CNPG | chart **0.29.2** / app **1.30.2** | 동일 | **유지** (이미 최신) |
 | PostgreSQL major | **16** (+ pgvector ≥ 0.8) | 17/18 이미지 존재 | **major 보류** |
 | RustFS | `rustfs/rustfs:1.0.7@sha256:69bd3c4d…` | 1.0.7 | **패치 적용** |
+| cloudflared (lab Tunnel) | `cloudflare/cloudflared:2026.12.0` | 2026.12.0 | **핀** — [`cloudflare-tunnel-admin-ui.md`](cloudflare-tunnel-admin-ui.md) · `--no-autoupdate` |
 
 ## Hold reasons
 

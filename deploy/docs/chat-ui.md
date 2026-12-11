@@ -62,6 +62,8 @@ co-located bake ≠ Admin Chat 기능.
 | `/agent/` | `aura-gateway` (`proxy_buffering off` · SSE/WS) |
 | `/healthz` | nginx 200 |
 
+외부 접속(lab): Cloudflare Tunnel in-cluster → 동일 nginx origin — [`cloudflare-tunnel-admin-ui.md`](cloudflare-tunnel-admin-ui.md).
+
 ---
 
 ## Wire (브라우저)

@@ -270,6 +270,7 @@ node services/admin-ui/ui.selftest.cjs
 cd services/admin-ui && npm test && npm run build
 # kubectl -n aura port-forward svc/aura-admin-ui 18080:8080
 # open http://localhost:18080  Bearer=ops-dev-token
+# 외부(lab opt-in Cloudflare Tunnel): deploy/docs/cloudflare-tunnel-admin-ui.md
 ```
 
 PASS = 문서·DDL·API·상태머신·서버 checksum·audit GET·Pooler lookup·React Admin UI 계약 일치. live Garage/Pooler = Non-goal(injectable).
