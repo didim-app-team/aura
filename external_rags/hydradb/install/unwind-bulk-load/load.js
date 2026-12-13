@@ -9,6 +9,7 @@ const fs = require('fs');
 const BATCH_CAP = 1024;
 const DEFAULT_CHUNK = 1000;
 const IDENT_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const EDGE_META = new Set(['src', 'dst', 'type', 'id', 'src_label', 'dst_label']);
 
 function chunk(items, size) {
   const n = Number(size);
@@ -52,12 +53,30 @@ function assertWholeNumber(value, field) {
   }
 }
 
+/** Hydra OSS property types: integer, float, boolean, string — no list/vector/object. */
+function assertScalarProp(value, field) {
+  if (typeof value === 'string' || typeof value === 'boolean') return;
+  if (typeof value === 'number' && Number.isFinite(value)) return;
+  throw new Error(
+    `${field} must be string|number|boolean (Hydra has no list/vector props): ${JSON.stringify(value)}`,
+  );
+}
+
+function assertRowScalars(row, skipKeys) {
+  for (const [k, v] of Object.entries(row)) {
+    if (skipKeys.has(k)) continue;
+    validateIdentifier(k, 'property');
+    assertScalarProp(v, k);
+  }
+}
+
 function validateNodeRow(row) {
   if (!row || typeof row !== 'object' || Array.isArray(row)) {
     throw new Error(`node row must be an object, got ${JSON.stringify(row)}`);
   }
   assertWholeNumber(row.id, 'id');
   validateIdentifier(row.label, 'label');
+  assertRowScalars(row, new Set(['id', 'label']));
   return row;
 }
 
@@ -68,7 +87,26 @@ function validateEdgeRow(row) {
   assertWholeNumber(row.src, 'src');
   assertWholeNumber(row.dst, 'dst');
   validateIdentifier(row.type, 'type');
+  if (row.id !== undefined) assertWholeNumber(row.id, 'id');
+  if (row.src_label !== undefined) validateIdentifier(row.src_label, 'src_label');
+  if (row.dst_label !== undefined) validateIdentifier(row.dst_label, 'dst_label');
+  assertRowScalars(row, EDGE_META);
   return row;
+}
+
+function edgeNeedsPropPath(row) {
+  return Object.keys(row).some((k) => k !== 'src' && k !== 'dst' && k !== 'type');
+}
+
+function edgePropertyKeys(rows) {
+  const keys = new Set();
+  for (const row of rows) {
+    for (const key of Object.keys(row)) {
+      if (EDGE_META.has(key)) continue;
+      keys.add(key);
+    }
+  }
+  return [...keys].sort();
 }
 
 function parseJsonl(text, validateRow) {
@@ -117,11 +155,32 @@ function buildNodeQuery(label, props) {
   );
 }
 
-function buildEdgeQuery(type) {
+/**
+ * Topology-only: CREATE endpoints by id.
+ * With props/id/labels: MATCH labelled endpoints + MERGE edge by id + SET props
+ * (cypher-compat batch form).
+ */
+function buildEdgeQuery(type, opts = {}) {
   validateIdentifier(type, 'type');
-  return (
-    `UNWIND $rows AS row CREATE (a {id: row.src})-[:${type}]->(b {id: row.dst})`
-  );
+  if (!opts.withProps) {
+    return (
+      `UNWIND $rows AS row CREATE (a {id: row.src})-[:${type}]->(b {id: row.dst})`
+    );
+  }
+  const srcLabel = validateIdentifier(opts.srcLabel, 'src_label');
+  const dstLabel = validateIdentifier(opts.dstLabel, 'dst_label');
+  const props = opts.props || [];
+  let q =
+    `UNWIND $rows AS row MATCH (a:${srcLabel} {id: row.src}), (b:${dstLabel} {id: row.dst}) ` +
+    `MERGE (a)-[r:${type} {id: row.id}]->(b)`;
+  if (props.length) {
+    const sets = props.map((p) => {
+      validateIdentifier(p, 'property');
+      return `r.${p} = row.${p}`;
+    });
+    q += ` SET ${sets.join(', ')}`;
+  }
+  return q;
 }
 
 function nodeParams(rows) {
@@ -135,8 +194,41 @@ function nodeParams(rows) {
   });
 }
 
-function edgeParams(rows) {
-  return rows.map((row) => ({ src: row.src, dst: row.dst }));
+function edgeParams(rows, withProps) {
+  return rows.map((row) => {
+    if (!withProps) {
+      return { src: row.src, dst: row.dst };
+    }
+    const out = { id: row.id, src: row.src, dst: row.dst };
+    for (const [k, v] of Object.entries(row)) {
+      if (EDGE_META.has(k)) continue;
+      out[k] = v;
+    }
+    return out;
+  });
+}
+
+function enrichEdges(edges, nodes) {
+  const labelById = new Map();
+  for (const n of nodes) {
+    labelById.set(n.id, n.label);
+  }
+  return edges.map((row, idx) => {
+    if (!edgeNeedsPropPath(row)) return row;
+    const srcLabel = row.src_label || labelById.get(row.src);
+    const dstLabel = row.dst_label || labelById.get(row.dst);
+    if (row.id === undefined) {
+      throw new Error(
+        `edge[${idx}] with properties/id/labels requires integer id (relationship id)`,
+      );
+    }
+    if (!srcLabel || !dstLabel) {
+      throw new Error(
+        `edge[${idx}] id=${row.id}: need src_label/dst_label (or matching nodes.jsonl ids)`,
+      );
+    }
+    return { ...row, src_label: srcLabel, dst_label: dstLabel };
+  });
 }
 
 async function postQuery(cfg, query, parameters) {
@@ -172,7 +264,7 @@ async function postQuery(cfg, query, parameters) {
 async function runBulkLoad(cfg) {
   const chunkSize = cfg.chunk ?? DEFAULT_CHUNK;
   const nodes = readJsonlFile(cfg.nodesPath, validateNodeRow);
-  const edges = readJsonlFile(cfg.edgesPath, validateEdgeRow);
+  const edges = enrichEdges(readJsonlFile(cfg.edgesPath, validateEdgeRow), nodes);
 
   let nodeBatches = 0;
   let edgeBatches = 0;
@@ -187,11 +279,22 @@ async function runBulkLoad(cfg) {
     }
   }
 
-  const byType = groupBy(edges, (r) => r.type);
-  for (const [type, typeRows] of byType) {
-    const query = buildEdgeQuery(type);
-    for (const part of chunk(typeRows, chunkSize)) {
-      await postQuery(cfg, query, { rows: edgeParams(part) });
+  const byEdgeGroup = groupBy(edges, (r) => {
+    if (!edgeNeedsPropPath(r)) return `topo\0${r.type}`;
+    return `prop\0${r.type}\0${r.src_label}\0${r.dst_label}`;
+  });
+  for (const [, groupRows] of byEdgeGroup) {
+    const sample = groupRows[0];
+    const withProps = edgeNeedsPropPath(sample);
+    const props = withProps ? edgePropertyKeys(groupRows) : [];
+    const query = buildEdgeQuery(sample.type, {
+      withProps,
+      srcLabel: sample.src_label,
+      dstLabel: sample.dst_label,
+      props,
+    });
+    for (const part of chunk(groupRows, chunkSize)) {
+      await postQuery(cfg, query, { rows: edgeParams(part, withProps) });
       edgeBatches += 1;
     }
   }
@@ -269,12 +372,17 @@ async function main(argv = process.argv.slice(2)) {
 module.exports = {
   BATCH_CAP,
   DEFAULT_CHUNK,
+  EDGE_META,
   chunk,
   groupBy,
   parseArgs,
   parseJsonl,
   buildNodeQuery,
   buildEdgeQuery,
+  edgeNeedsPropPath,
+  edgePropertyKeys,
+  enrichEdges,
+  assertScalarProp,
   validateIdentifier,
   validateNodeRow,
   validateEdgeRow,

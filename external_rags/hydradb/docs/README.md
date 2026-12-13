@@ -33,5 +33,6 @@ Aura 등록: [`../register/`](../register/).
 
 ## 그래프 적재 (참고)
 
-- **얇은 sink:** [`../install/unwind-bulk-load/`](../install/unwind-bulk-load/) — JSONL nodes→edges `UNWIND` 배치(≤1024). ETL/스케줄은 팩 밖.
+- **얇은 sink:** [`../install/unwind-bulk-load/`](../install/unwind-bulk-load/) — JSONL nodes→edges `UNWIND` 배치(≤1024). 노드/엣지 **스칼라 속성** 지원. ETL/스케줄은 팩 밖.
+- **벡터:** 셀프호스트 그래프에 float[] embedding **불가** — 벡터는 Aura memory 등 별도 SoR, 그래프에는 `embedding_ref` 문자열만.
 - **비범위:** `falkor-dump-import`(FalkorDB dump 이사) · 클라우드 `/context/ingest` · `hydradb graph load`.

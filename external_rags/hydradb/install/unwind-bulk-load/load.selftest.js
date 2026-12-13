@@ -14,6 +14,8 @@ const {
   parseJsonl,
   buildNodeQuery,
   buildEdgeQuery,
+  edgeNeedsPropPath,
+  enrichEdges,
   validateIdentifier,
   validateNodeRow,
   validateEdgeRow,
@@ -59,10 +61,40 @@ function main() {
   assert.throws(() => validateNodeRow({ id: 'x', label: 'Person' }), /id/);
   assert.throws(() => validateNodeRow({ id: 1.5, label: 'Person' }), /id/);
   assert.throws(() => validateNodeRow({ id: 1 }), /label/);
+  assert.throws(
+    () => validateNodeRow({ id: 1, label: 'Person', embedding: [0.1, 0.2] }),
+    /list\/vector/,
+  );
 
   validateEdgeRow({ src: 1, dst: 2, type: 'FOLLOWS' });
+  validateEdgeRow({ id: 9, src: 1, dst: 2, type: 'FOLLOWS', since: 2020 });
   assert.throws(() => validateEdgeRow({ src: 1, dst: 2 }), /type/);
   assert.throws(() => validateEdgeRow({ src: 'a', dst: 2, type: 'T' }), /src/);
+  assert.throws(
+    () => validateEdgeRow({ src: 1, dst: 2, type: 'T', vec: { x: 1 } }),
+    /list\/vector/,
+  );
+
+  assert.strictEqual(edgeNeedsPropPath({ src: 1, dst: 2, type: 'FOLLOWS' }), false);
+  assert.strictEqual(edgeNeedsPropPath({ src: 1, dst: 2, type: 'T', since: 1 }), true);
+
+  const enriched = enrichEdges(
+    [
+      { src: 1, dst: 2, type: 'FOLLOWS' },
+      { id: 10, src: 1, dst: 3, type: 'WORKS_AT', since: 2021 },
+    ],
+    [
+      { id: 1, label: 'Person' },
+      { id: 2, label: 'Person' },
+      { id: 3, label: 'Org' },
+    ],
+  );
+  assert.strictEqual(enriched[1].src_label, 'Person');
+  assert.strictEqual(enriched[1].dst_label, 'Org');
+  assert.throws(
+    () => enrichEdges([{ src: 1, dst: 9, type: 'T', since: 1 }], [{ id: 1, label: 'Person' }]),
+    /requires integer id/,
+  );
 
   const nq = buildNodeQuery('Person', ['name', 'city']);
   assert.match(nq, /UNWIND \$rows AS row/);
@@ -74,6 +106,16 @@ function main() {
 
   const eq = buildEdgeQuery('FOLLOWS');
   assert.match(eq, /CREATE \(a \{id: row\.src\}\)-\[:FOLLOWS\]->\(b \{id: row\.dst\}\)/);
+
+  const eqProps = buildEdgeQuery('WORKS_AT', {
+    withProps: true,
+    srcLabel: 'Person',
+    dstLabel: 'Org',
+    props: ['since', 'role'],
+  });
+  assert.match(eqProps, /MATCH \(a:Person \{id: row\.src\}\), \(b:Org \{id: row\.dst\}\)/);
+  assert.match(eqProps, /MERGE \(a\)-\[r:WORKS_AT \{id: row\.id\}\]->\(b\)/);
+  assert.match(eqProps, /SET r\.since = row\.since, r\.role = row\.role/);
 
   const nodesText = [
     '{"id":1,"label":"Person","name":"Alice"}',
@@ -137,7 +179,7 @@ function main() {
     assert.strictEqual(summary.nodeRows, 3);
     assert.strictEqual(summary.edgeRows, 2);
     assert.strictEqual(summary.nodeBatches, 2); // Person + Org
-    assert.strictEqual(summary.edgeBatches, 2); // FOLLOWS + WORKS_AT
+    assert.strictEqual(summary.edgeBatches, 2); // FOLLOWS topo + WORKS_AT props
 
     const calls = withMockFetch.calls;
     assert.strictEqual(calls.length, 4);
@@ -148,8 +190,17 @@ function main() {
     // nodes before edges
     assert.match(calls[0].body.query, /MERGE/);
     assert.match(calls[1].body.query, /MERGE/);
-    assert.match(calls[2].body.query, /CREATE/);
-    assert.match(calls[3].body.query, /CREATE/);
+
+    const topoEdge = calls.find((c) =>
+      c.body.query.includes('CREATE (a {id: row.src})-[:FOLLOWS]->'),
+    );
+    assert.ok(topoEdge);
+
+    const propEdge = calls.find((c) => c.body.query.includes('MERGE (a)-[r:WORKS_AT'));
+    assert.ok(propEdge);
+    assert.match(propEdge.body.query, /SET r\.role = row\.role, r\.since = row\.since|SET r\.since = row\.since, r\.role = row\.role/);
+    assert.strictEqual(propEdge.body.parameters.rows[0].id, 10);
+    assert.strictEqual(propEdge.body.parameters.rows[0].since, 2021);
 
     const personBatch = calls.find((c) => c.body.query.includes('SET n:Person'));
     assert.ok(personBatch);
