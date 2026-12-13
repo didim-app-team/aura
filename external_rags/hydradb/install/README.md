@@ -104,6 +104,15 @@ wget -qO- http://hydradb-mcp.hydradb.svc.cluster.local/health
 
 Aura 등록은 [`../register/README.md`](../register/README.md).
 
+## 6. unwind-bulk-load (참고 · 그래프 JSONL 적재)
+
+nodes → edges 순 OpenCypher `UNWIND` 청크 로더(파이프라인 아님).  
+상세·Commands: [`unwind-bulk-load/README.md`](unwind-bulk-load/README.md).
+
+```bash
+node external_rags/hydradb/install/unwind-bulk-load/load.selftest.js
+```
+
 체크리스트: [`checklist.md`](checklist.md).
 
 ## Teardown (랩)

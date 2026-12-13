@@ -30,3 +30,8 @@ Aura 등록: [`../register/`](../register/).
 - **랩 기본:** [`../install/mcp-bridge/`](../install/mcp-bridge/) — Streamable HTTP · tool `graph_query` · Service `hydradb-mcp.hydradb.svc.cluster.local`.
 - **후속:** 업스트림 `hydradb-mcp` 바이너리가 이미지에 포함되면 [`../install/mcp-deployment.example.yaml`](../install/mcp-deployment.example.yaml)으로 교체 검토.
 - **금지(이 팩):** npm `@hydradb/mcp` → `api.hydradb.com` (RustFS SoR와 무관).
+
+## 그래프 적재 (참고)
+
+- **얇은 sink:** [`../install/unwind-bulk-load/`](../install/unwind-bulk-load/) — JSONL nodes→edges `UNWIND` 배치(≤1024). ETL/스케줄은 팩 밖.
+- **비범위:** `falkor-dump-import`(FalkorDB dump 이사) · 클라우드 `/context/ingest` · `hydradb graph load`.
