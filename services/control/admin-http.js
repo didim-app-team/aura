@@ -605,9 +605,20 @@ function customChecksum(functionName) {
 }
 
 const PLATFORM_CREATE_AGENT = 'aura:createAgent';
+const PLATFORM_STREAMABLE_HTTP = 'aura:streamableHttp';
 
 function isPlatformCreateAgent(entrypoint) {
   return String(entrypoint || '') === PLATFORM_CREATE_AGENT;
+}
+
+function isPlatformStreamableHttp(entrypoint) {
+  return String(entrypoint || '') === PLATFORM_STREAMABLE_HTTP;
+}
+
+function usesStreamableHttpConfig(config) {
+  if (!config || typeof config !== 'object' || Array.isArray(config)) return false;
+  if (config.transport === 'streamable_http') return true;
+  return typeof config.mcp_endpoint === 'string' && Boolean(config.mcp_endpoint);
 }
 
 /** Marker URI — no Garage object (invoke uses cfg-only createAgent). */
@@ -621,6 +632,21 @@ function createAgentChecksum(kind, name, version) {
     crypto
       .createHash('sha256')
       .update(`createAgent:${kind}:${name}@${version}`, 'utf8')
+      .digest('hex')
+  );
+}
+
+/** Marker URI — no Garage object (shared mcp-invoke → cfg.mcp_endpoint). */
+function streamableHttpBundleUri(name, version) {
+  return `platform://streamable-http/${name}@${version}`;
+}
+
+function streamableHttpChecksum(name, version) {
+  return (
+    'sha256:' +
+    crypto
+      .createHash('sha256')
+      .update(`streamableHttp:${name}@${version}`, 'utf8')
       .digest('hex')
   );
 }
@@ -659,14 +685,19 @@ async function createSource(client, tenantId, actor, body, principalId = null) {
   }
 
   const createAgent = runtime !== 'custom' && isPlatformCreateAgent(body.entrypoint);
+  const streamableHttp =
+    runtime !== 'custom' && isPlatformStreamableHttp(body.entrypoint);
   if (createAgent && body.kind !== 'agent') {
     return { status: 400, body: { error: 'createAgent_agent_only' } };
+  }
+  if (streamableHttp && body.kind !== 'mcp') {
+    return { status: 400, body: { error: 'streamableHttp_mcp_only' } };
   }
 
   const required =
     runtime === 'custom'
       ? ['kind', 'name', 'version', 'function']
-      : createAgent
+      : createAgent || streamableHttp
         ? ['kind', 'name', 'version', 'entrypoint']
         : ['kind', 'name', 'version', 'entrypoint', 'bundle_uri', 'checksum'];
   for (const k of required) {
@@ -676,6 +707,12 @@ async function createSource(client, tenantId, actor, body, principalId = null) {
   const config = body.config && typeof body.config === 'object' ? { ...body.config } : {};
   if (rejectPlatformKeysInConfig(config)) {
     return { status: 400, body: { error: 'runtime_in_config_forbidden' } };
+  }
+  if (
+    streamableHttp &&
+    !(typeof config.mcp_endpoint === 'string' && Boolean(config.mcp_endpoint))
+  ) {
+    return { status: 400, body: { error: 'mcp_endpoint_required' } };
   }
   if (body.kind === 'agent' && principalId && !config.owner_principal_id) {
     config.owner_principal_id = String(principalId);
@@ -700,6 +737,11 @@ async function createSource(client, tenantId, actor, body, principalId = null) {
     entrypoint = PLATFORM_CREATE_AGENT;
     bundle_uri = createAgentBundleUri(body.kind, body.name, body.version);
     checksum = createAgentChecksum(body.kind, body.name, body.version);
+  } else if (streamableHttp) {
+    functionName = null;
+    entrypoint = PLATFORM_STREAMABLE_HTTP;
+    bundle_uri = streamableHttpBundleUri(body.name, body.version);
+    checksum = streamableHttpChecksum(body.name, body.version);
   } else {
     functionName = null;
     if (!String(checksum).startsWith('sha256:')) {
@@ -926,6 +968,12 @@ async function activateSource(client, objectStore, tenantId, actor, sourceId) {
       const expectSum = createAgentChecksum(row.kind, row.name, row.version);
       if (row.bundle_uri !== expectUri || row.checksum !== expectSum) {
         return { status: 422, body: { error: 'createAgent_marker_mismatch' } };
+      }
+    } else if (isPlatformStreamableHttp(row.entrypoint)) {
+      const expectUri = streamableHttpBundleUri(row.name, row.version);
+      const expectSum = streamableHttpChecksum(row.name, row.version);
+      if (row.bundle_uri !== expectUri || row.checksum !== expectSum) {
+        return { status: 422, body: { error: 'streamableHttp_marker_mismatch' } };
       }
     } else {
       let buf;
@@ -1265,7 +1313,12 @@ module.exports = {
   customChecksum,
   assertCustomFunction,
   PLATFORM_CREATE_AGENT,
+  PLATFORM_STREAMABLE_HTTP,
   isPlatformCreateAgent,
+  isPlatformStreamableHttp,
+  usesStreamableHttpConfig,
   createAgentBundleUri,
   createAgentChecksum,
+  streamableHttpBundleUri,
+  streamableHttpChecksum,
 };

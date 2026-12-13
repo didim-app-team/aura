@@ -7,7 +7,7 @@
 - [ ] `POST /mcp` `tools/list`에 `execute_sql` / `search_columns` 등 존재 (ClusterIP Host, sidecar 없음)
 - [ ] `/api/meta`로 cube 등 시맨틱 문서 등록 (또는 UI)
 - [ ] `node …/register/register.selftest.js` PASS
-- [ ] Aura Admin MCP 등록(`sql-mcp-rag`) + agent tools + egress ([`../register/`](../register/))
-- [ ] Fission `aura-mcp-invoke-rpc-sql-mcp` + resolve stub · `aura.rpc.mcp.tool` PASS
+- [ ] Aura Admin MCP 등록(`sql-mcp-rag` · `entrypoint=aura:streamableHttp` · runtime=nodejs) + agent tools + egress ([`../register/`](../register/))
+- [ ] 공유 `aura-mcp-invoke-rpc` + resolve stub · `aura.rpc.mcp.tool` PASS (RAG별 Function alias 금지)
 - [ ] 턴 inject는 여전히 `aura.rpc.memory.recall`만
 - [ ] stdio `--stdio`를 Aura `mcp_endpoint`로 등록하지 않음

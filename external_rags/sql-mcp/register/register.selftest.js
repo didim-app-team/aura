@@ -13,7 +13,9 @@ const doc = JSON.parse(fs.readFileSync(p, 'utf8'));
 
 assert.strictEqual(doc.mcp_source.kind, 'mcp');
 assert.strictEqual(doc.mcp_source.name, 'sql-mcp-rag');
-assert.strictEqual(doc.mcp_source.function, 'aura-mcp-invoke-rpc-sql-mcp');
+assert.strictEqual(doc.mcp_source.runtime, 'nodejs');
+assert.strictEqual(doc.mcp_source.entrypoint, 'aura:streamableHttp');
+assert.ok(!('function' in doc.mcp_source) || doc.mcp_source.function == null);
 assert.strictEqual(doc.mcp_source.config.transport, 'streamable_http');
 assert.match(doc.mcp_source.config.mcp_endpoint, /\/mcp$/);
 assert.ok(!/stdio/i.test(doc.mcp_source.config.mcp_endpoint));
@@ -34,5 +36,6 @@ for (const t of doc.agent_tools_fragment) {
 
 assert.deepStrictEqual(doc.egress_hosts, ['sql-mcp.sql-mcp.svc.cluster.local']);
 assert.ok(Array.isArray(doc.non_goals) && doc.non_goals.length >= 3);
+assert.ok(doc.non_goals.some((g) => /runtime=custom|Function alias/i.test(g)));
 
 process.stdout.write('sql-mcp register.selftest PASS\n');

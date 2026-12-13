@@ -109,11 +109,11 @@ Aura 등록은 [`../register/README.md`](../register/README.md).
 ## Teardown (랩)
 
 ```bash
-kubectl delete -f external_rags/hydradb/register/function-rpc-hydradb.yaml --ignore-not-found
 kubectl delete -f external_rags/hydradb/install/mcp-bridge/k8s.yaml --ignore-not-found
 helm uninstall hydradb -n hydradb || true
 kubectl delete ns hydradb --ignore-not-found --wait=false
 # 선택: RustFS 버킷 aura-hydradb 객체/버킷 정리 (aura-content와 혼용 금지)
+# 랩에 옛 Function alias가 있으면: kubectl delete function aura-mcp-invoke-rpc-hydradb -n default --ignore-not-found
 ```
 
 ## 범용 values (비-RustFS)

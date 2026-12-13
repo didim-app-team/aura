@@ -149,6 +149,20 @@ agent + nodejs|python. Package/zip/Garage 업로드 **없음**(invoke도 GetObje
 | `bundle_uri` / `checksum` | 서버 마커 `platform://createAgent/{kind}/{name}@{version}` + 결정적 sha256 |
 | activate | Garage **미호출** · 마커 일치만 · download 거부 |
 
+### `entrypoint=aura:streamableHttp` (외부 MCP HTTP)
+
+Package/zip/Garage 업로드 **없음**. 엔진은 테넌트 Deployment·Service; Aura는 공유 `aura-mcp-invoke-rpc`(+py)만. RAG별 Function alias · `runtime=custom` **금지**([`external-rag-mcp.md`](external-rag-mcp.md)).
+
+| 필드 | 내용 |
+|------|------|
+| `entrypoint` | `aura:streamableHttp` |
+| `kind` | **mcp only** (`agent` → `streamableHttp_mcp_only`) |
+| `runtime` | `nodejs` 또는 `python` (브리지 → 공유 Function) |
+| `function` | **NULL** |
+| `config` | `transport=streamable_http` · **`mcp_endpoint` 필수** |
+| `bundle_uri` / `checksum` | 서버 마커 `platform://streamable-http/{name}@{version}` + 결정적 sha256 |
+| activate | Garage **미호출** · 마커 일치만 · download 거부 |
+
 ### Tenant picker / `tenant_meta`
 
 `GET /v1/tenants` = `tenant_meta` ∪ `DISTINCT source_meta.tenant_id` ∪ UI UUID 입력.  

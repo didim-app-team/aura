@@ -12,17 +12,14 @@
 
 클라우드 `@hydradb/mcp`의 `hydradb_query` / `hydradb_graph_query`를 이 팩에 넣지 말 것.
 
-## 2. Fission Function alias
+## 2. 공유 `mcp_invoke` (Function alias 없음)
 
-```bash
-kubectl apply -f external_rags/hydradb/register/function-rpc-hydradb.yaml
-```
-
-`runtime=custom` · `function=aura-mcp-invoke-rpc-hydradb` (접두사 `aura-mcp-invoke-rpc-`).
+엔진/bridge는 Deployment Service만. Aura 호출은 제품 Function **`aura-mcp-invoke-rpc`**(runtime=`nodejs`)가 `cfg.mcp_endpoint`로 HTTP한다.  
+RAG별 Fission Function · `runtime=custom` **금지**.
 
 ## 3. Admin 등록
 
-1. `POST /v1/sources` — [`register.example.json`](register.example.json)의 `mcp_source` → activate.
+1. `POST /v1/sources` — [`register.example.json`](register.example.json)의 `mcp_source` (`entrypoint=aura:streamableHttp`) → activate.
 2. Agent source `config.tools`에 `agent_tools_fragment` 추가(새 agent version 권장).
 3. 랩 resolve stub(`AURA_RESOLVE_STUB_SOURCES` / CM `aura-resolve-stub-sources`)에도 동일 MCP·tools를 넣는다 — lab resolve는 stub 우선.
 
@@ -40,7 +37,7 @@ hydradb-mcp.hydradb.svc.cluster.local
 
 ## 5. 검증 (Aura)
 
-1. `aura.rpc.control.resolve` — `kind=mcp` `name=hydradb-rag` `version=1` → `cfg.transport=streamable_http` · `mcp_endpoint` · `function=aura-mcp-invoke-rpc-hydradb`.
+1. `aura.rpc.control.resolve` — `kind=mcp` `name=hydradb-rag` `version=1` → `cfg.transport=streamable_http` · `mcp_endpoint` · `runtime=nodejs` · `function` NULL.
 2. Agent resolve `research-agent` / `1-nodejs` → `cfg.tools`에 `graph_query`@`hydradb-rag`.
 3. `aura.rpc.mcp.tool` — `server=hydradb-rag` · `tool=graph_query` · MATCH Cypher → `mode=streamable_http` · rows.
 4. 턴 inject는 여전히 `aura.rpc.memory.recall`만.

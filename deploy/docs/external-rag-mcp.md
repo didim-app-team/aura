@@ -43,7 +43,7 @@ external_rags/<name>/
 ## 등록 절차 (요약)
 
 1. 테넌트/랩이 `install/`(또는 자체 SoR)로 MCP HTTPS 엔드포인트를 띄운다.
-2. Admin `POST /v1/sources` — `kind=mcp`, `config.transport=streamable_http`, `config.mcp_endpoint=https://…` ([`mcp-streamable-http.md`](mcp-streamable-http.md)).
+2. Admin `POST /v1/sources` — `kind=mcp`, `runtime=nodejs`|`python`, `entrypoint=aura:streamableHttp`, `config.transport=streamable_http`, `config.mcp_endpoint=https://…` ([`mcp-streamable-http.md`](mcp-streamable-http.md)). zip/`runtime=custom`/RAG별 Fission Function **금지** — 호출은 공유 `aura-mcp-invoke-rpc`(+py)만.
 3. Agent `cfg.tools`에 `{ server, version, name }` 추가(해당 MCP의 tool 이름).
 4. 테넌트 egress allowlist(`mcpHosts` / `aura-mcp-egress-hosts`)에 **엔드포인트 호스트**를 넣는다 — RAG가 여러 개면 호스트도 여러 개.
 

@@ -47,7 +47,7 @@ resolve 한 번에 `source`(`entrypoint`·`bundle_uri`·`checksum`·`sig_uri`)�
 | 3 | 테스트가 `listTools`/`runTool`을 주입 | 그 함수 |
 | 4 | 그 외 | `mcp_backend_missing` |
 
-기본 `loadBundle`은 [`services/object-store/DESIGN.md`](../object-store/DESIGN.md)의 Pod LRU다. 미스가 `aura-content` `GetObject`다. 테스트가 `loadBundle`을 넘기면 캐시와 GetObject를 타지 않는다. sha256 대조는 `sha256:` + hex이며 activate와 같다. 커스텀 이미지 빌드·gVisor 설치·서명 알고리즘 검증은 하지 않는다. 미서명 서버는 `runtime=custom`으로 남는다.
+기본 `loadBundle`은 [`services/object-store/DESIGN.md`](../object-store/DESIGN.md)의 Pod LRU다. 미스가 `aura-content` `GetObject`다. 테스트가 `loadBundle`을 넘기면 캐시와 GetObject를 타지 않는다. sha256 대조는 `sha256:` + hex이며 activate와 같다. 커스텀 이미지 빌드·gVisor 설치·서명 알고리즘 검증은 하지 않는다. **외부 RAG / Streamable HTTP**는 `entrypoint=aura:streamableHttp` + 공유 Function(`aura-mcp-invoke-rpc`) — `runtime=custom`·RAG별 Function alias 금지([`external-rag-mcp.md`](../../deploy/docs/external-rag-mcp.md)). BYO container executor만 `runtime=custom`.
 
 ---
 

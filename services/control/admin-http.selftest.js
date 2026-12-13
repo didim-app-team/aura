@@ -943,6 +943,88 @@ async function main() {
   assert.strictEqual(createAgentDl.status, 400);
   assert.strictEqual(createAgentDl.body.error, 'bundle_not_downloadable');
 
+  const {
+    streamableHttpBundleUri,
+    streamableHttpChecksum,
+    PLATFORM_STREAMABLE_HTTP,
+  } = require('./admin-http');
+  const streamableHttpAgent = await dispatch({
+    ...auth,
+    method: 'POST',
+    path: '/v1/sources',
+    body: {
+      kind: 'agent',
+      name: 'bad-streamable',
+      version: '1',
+      entrypoint: PLATFORM_STREAMABLE_HTTP,
+      runtime: 'nodejs',
+      config: { transport: 'streamable_http', mcp_endpoint: 'http://x/mcp' },
+    },
+  });
+  assert.strictEqual(streamableHttpAgent.status, 400);
+  assert.strictEqual(streamableHttpAgent.body.error, 'streamableHttp_mcp_only');
+
+  const streamableHttpNoEp = await dispatch({
+    ...auth,
+    method: 'POST',
+    path: '/v1/sources',
+    body: {
+      kind: 'mcp',
+      name: 'no-endpoint',
+      version: '1',
+      entrypoint: PLATFORM_STREAMABLE_HTTP,
+      runtime: 'nodejs',
+      config: { transport: 'streamable_http' },
+    },
+  });
+  assert.strictEqual(streamableHttpNoEp.status, 400);
+  assert.strictEqual(streamableHttpNoEp.body.error, 'mcp_endpoint_required');
+
+  const streamableHttpCreated = await dispatch({
+    ...auth,
+    method: 'POST',
+    path: '/v1/sources',
+    body: {
+      kind: 'mcp',
+      name: 'sql-mcp-rag',
+      version: '1-http',
+      entrypoint: PLATFORM_STREAMABLE_HTTP,
+      runtime: 'nodejs',
+      config: {
+        transport: 'streamable_http',
+        mcp_endpoint: 'http://sql-mcp.sql-mcp.svc.cluster.local:8080/mcp',
+      },
+    },
+  });
+  assert.strictEqual(streamableHttpCreated.status, 201);
+  assert.strictEqual(streamableHttpCreated.body.source.entrypoint, PLATFORM_STREAMABLE_HTTP);
+  assert.strictEqual(streamableHttpCreated.body.source.function, null);
+  assert.strictEqual(streamableHttpCreated.body.source.runtime, 'nodejs');
+  assert.strictEqual(
+    streamableHttpCreated.body.source.bundle_uri,
+    streamableHttpBundleUri('sql-mcp-rag', '1-http')
+  );
+  assert.strictEqual(
+    streamableHttpCreated.body.source.checksum,
+    streamableHttpChecksum('sql-mcp-rag', '1-http')
+  );
+  const streamableHttpId = streamableHttpCreated.body.source.id;
+  const streamableHttpActivated = await dispatch({
+    ...auth,
+    method: 'POST',
+    path: `/v1/sources/${streamableHttpId}/activate`,
+  });
+  assert.strictEqual(streamableHttpActivated.status, 200);
+  assert.strictEqual(streamableHttpActivated.body.source.status, 'active');
+
+  const streamableHttpDl = await dispatch({
+    ...auth,
+    method: 'GET',
+    path: `/v1/sources/${streamableHttpId}/bundle`,
+  });
+  assert.strictEqual(streamableHttpDl.status, 400);
+  assert.strictEqual(streamableHttpDl.body.error, 'bundle_not_downloadable');
+
   const zipDl = await dispatch({
     ...auth,
     method: 'GET',
