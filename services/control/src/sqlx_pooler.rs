@@ -1,13 +1,13 @@
 //! Live sqlx Pooler path for `aura.rpc.control.resolve`.
 //! Transaction-local GUC (Node `withTenantTx` parity) + `pooler_select` SQL + ACL gate.
 
-use crate::acl::enforce_from_env;
+use crate::acl::{enforce_from_env, platform_tenant_id_from_env};
 use crate::acl_gate::{
     gate_source_access, granted_mcp_names, member_group_set, SELECT_MEMBER_GROUPS_SQL,
     SELECT_MCP_ACL_WITH_NAME_SQL, SELECT_SOURCE_ACL_SQL,
 };
 use crate::pooler_select::{
-    PoolerSelectError, SELECT_SOURCE_META_SQL, SELECT_USER_META_SQL,
+    platform_catalog_eligible, PoolerSelectError, SELECT_SOURCE_META_SQL, SELECT_USER_META_SQL,
 };
 use crate::{build_resolve_response, validate_resolve_request};
 use aura_tenant_tx::SET_TENANT_GUC_SQL;
@@ -91,6 +91,7 @@ pub async fn connect_pool(database_url: &str) -> Result<PgPool, PoolerSelectErro
 }
 
 /// Full resolve: BEGIN → GUC → source_meta → user_meta → COMMIT (Node withTenantTx).
+/// Miss on caller tenant → platform catalog TX (`global` only).
 pub async fn resolve_with_sqlx_pool(
     pool: &PgPool,
     req: &Value,
@@ -102,27 +103,51 @@ pub async fn resolve_with_sqlx_pool(
     let version = req.get("version").and_then(|v| v.as_str()).unwrap();
     let principal_id = req["principal"]["id"].as_str();
 
+    let (source, user, from_platform) =
+        match lookup_in_tenant(pool, tenant_id, kind, name, version, principal_id).await? {
+            Some((s, u)) => (s, u, false),
+            None => {
+                let platform_id = platform_tenant_id_from_env();
+                if platform_id == tenant_id {
+                    return Ok(json!({
+                        "type": "control.resolve.error",
+                        "error": "source_not_found",
+                    }));
+                }
+                match lookup_in_tenant(pool, &platform_id, kind, name, version, None).await? {
+                    Some((s, _)) => (s, None, true),
+                    None => {
+                        return Ok(json!({
+                            "type": "control.resolve.error",
+                            "error": "source_not_found",
+                        }));
+                    }
+                }
+            }
+        };
+
+    let source_id = source
+        .get("id")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let lookup_tenant = source
+        .get("tenant_id")
+        .and_then(|v| v.as_str())
+        .unwrap_or(tenant_id);
+
     let mut tx = pool
         .begin()
         .await
         .map_err(|e| PoolerSelectError::Query(e.to_string()))?;
-
     sqlx::query(SET_TENANT_GUC_SQL)
-        .bind(tenant_id)
+        .bind(lookup_tenant)
         .execute(&mut *tx)
         .await
         .map_err(|e| PoolerSelectError::Query(e.to_string()))?;
 
-    let source_row = sqlx::query(SELECT_SOURCE_META_SQL)
-        .bind(tenant_id)
-        .bind(kind)
-        .bind(name)
-        .bind(version)
-        .fetch_optional(&mut *tx)
-        .await
-        .map_err(|e| PoolerSelectError::Query(e.to_string()))?;
-
-    let Some(source_row) = source_row else {
+    let acl_rows = load_acl_json_rows(&mut tx, &source_id).await?;
+    if from_platform && !platform_catalog_eligible(kind, &source, &acl_rows) {
         tx.commit()
             .await
             .map_err(|e| PoolerSelectError::Query(e.to_string()))?;
@@ -130,25 +155,19 @@ pub async fn resolve_with_sqlx_pool(
             "type": "control.resolve.error",
             "error": "source_not_found",
         }));
-    };
-
-    let source = row_to_source(&source_row)?;
-    let source_id = source
-        .get("id")
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .to_string();
+    }
 
     let enforce = enforce_from_env();
     let (source, user) = if enforce {
-        let acl_rows = load_acl_json_rows(&mut tx, &source_id).await?;
         let pid = principal_id.filter(|p| !p.is_empty()).unwrap_or("");
-        let member_rows = if pid.is_empty() {
-            vec![]
+        // Membership is caller-tenant scoped; for platform fallback use empty groups
+        // (global ACL does not need them). Re-bind caller GUC for group lookup when not platform.
+        let groups = if from_platform || pid.is_empty() {
+            HashSet::new()
         } else {
-            load_member_group_rows(&mut tx, pid).await?
+            let member_rows = load_member_group_rows(&mut tx, pid).await?;
+            member_group_set(&member_rows)
         };
-        let groups = member_group_set(&member_rows);
         let mcp_acl_rows = load_mcp_acl_name_rows(&mut tx).await?;
         let granted = if pid.is_empty() {
             HashSet::new()
@@ -175,38 +194,8 @@ pub async fn resolve_with_sqlx_pool(
                 }));
             }
         };
-        let user = if let Some(pid) = principal_id.filter(|p| !p.is_empty()) {
-            let user_row = sqlx::query(SELECT_USER_META_SQL)
-                .bind(tenant_id)
-                .bind(&source_id)
-                .bind(pid)
-                .fetch_optional(&mut *tx)
-                .await
-                .map_err(|e| PoolerSelectError::Query(e.to_string()))?;
-            match user_row {
-                Some(r) => Some(row_to_user(&r)?),
-                None => None,
-            }
-        } else {
-            None
-        };
         (gated, user)
     } else {
-        let user = if let Some(pid) = principal_id.filter(|p| !p.is_empty()) {
-            let user_row = sqlx::query(SELECT_USER_META_SQL)
-                .bind(tenant_id)
-                .bind(&source_id)
-                .bind(pid)
-                .fetch_optional(&mut *tx)
-                .await
-                .map_err(|e| PoolerSelectError::Query(e.to_string()))?;
-            match user_row {
-                Some(r) => Some(row_to_user(&r)?),
-                None => None,
-            }
-        } else {
-            None
-        };
         (source, user)
     };
 
@@ -215,6 +204,64 @@ pub async fn resolve_with_sqlx_pool(
         .map_err(|e| PoolerSelectError::Query(e.to_string()))?;
 
     Ok(build_resolve_response(&source, user.as_ref()))
+}
+
+async fn lookup_in_tenant(
+    pool: &PgPool,
+    tenant_id: &str,
+    kind: &str,
+    name: &str,
+    version: &str,
+    principal_id: Option<&str>,
+) -> Result<Option<(Value, Option<Value>)>, PoolerSelectError> {
+    let mut tx = pool
+        .begin()
+        .await
+        .map_err(|e| PoolerSelectError::Query(e.to_string()))?;
+    sqlx::query(SET_TENANT_GUC_SQL)
+        .bind(tenant_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| PoolerSelectError::Query(e.to_string()))?;
+    let source_row = sqlx::query(SELECT_SOURCE_META_SQL)
+        .bind(tenant_id)
+        .bind(kind)
+        .bind(name)
+        .bind(version)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(|e| PoolerSelectError::Query(e.to_string()))?;
+    let Some(source_row) = source_row else {
+        tx.commit()
+            .await
+            .map_err(|e| PoolerSelectError::Query(e.to_string()))?;
+        return Ok(None);
+    };
+    let source = row_to_source(&source_row)?;
+    let source_id = source
+        .get("id")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let user = if let Some(pid) = principal_id.filter(|p| !p.is_empty()) {
+        let user_row = sqlx::query(SELECT_USER_META_SQL)
+            .bind(tenant_id)
+            .bind(&source_id)
+            .bind(pid)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(|e| PoolerSelectError::Query(e.to_string()))?;
+        match user_row {
+            Some(r) => Some(row_to_user(&r)?),
+            None => None,
+        }
+    } else {
+        None
+    };
+    tx.commit()
+        .await
+        .map_err(|e| PoolerSelectError::Query(e.to_string()))?;
+    Ok(Some((source, user)))
 }
 
 async fn load_acl_json_rows(
@@ -274,6 +321,7 @@ async fn load_mcp_acl_name_rows(
                 "name": r.try_get::<String, _>("name").unwrap_or_default(),
                 "principal_id": r.try_get::<Option<String>, _>("principal_id").ok().flatten(),
                 "group_id": r.try_get::<Option<String>, _>("group_id").ok().flatten(),
+                "visibility": r.try_get::<String, _>("visibility").unwrap_or_default(),
             })
         })
         .collect())

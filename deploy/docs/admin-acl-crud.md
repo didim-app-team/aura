@@ -39,12 +39,13 @@ username 기본=`principal_id`(동일 문자열 허용). Chat 본인 변경은 [
 | add member | `PUT /v1/groups/:groupId/members/:principalId` | |
 | remove member | `DELETE /v1/groups/:groupId/members/:principalId` | |
 | get source ACL | `GET /v1/sources/:id/acl` | agent=`{visibility,…}` · mcp=`{grants:[…]}` |
-| put source ACL | `PUT /v1/sources/:id/acl` | agent: `{visibility,owner_principal?,group_id?}` · mcp: `{grants:[{principal_id?\|group_id?}]}` replace |
+| put source ACL | `PUT /v1/sources/:id/acl` | agent: `{visibility,owner_principal?,group_id?}` · mcp: `{grants:[{principal_id?\|group_id?\|visibility?}]}` replace |
 | delete acl row | `DELETE /v1/sources/:id/acl/:aclId` | mcp grant row |
 
 헤더: `Authorization: Bearer` · `X-Aura-Tenant-Id`. 모든 쓰기 → `control_audit`.
 
-MCP grant 행은 `resource_kind=mcp` · `visibility=private`(체크 충족용) · `principal_id` 또는 `group_id` 중 하나.
+Agent visibility=`private|group|tenant|global` (`public`→`tenant` alias). **`global`은 source가 `AURA_PLATFORM_TENANT_ID`일 때만**(아니면 400).  
+MCP grant: principal 또는 group **또는** `visibility=tenant|global`(principal/group null). `global`은 platform source만.
 
 ---
 

@@ -35,8 +35,18 @@ type McpAcl = {
     id?: string;
     principal_id?: string | null;
     group_id?: string | null;
+    visibility?: string | null;
   }>;
 };
+
+const PLATFORM_TENANT_ID =
+  (typeof import.meta !== 'undefined' &&
+    (import.meta as { env?: { VITE_AURA_PLATFORM_TENANT_ID?: string } }).env
+      ?.VITE_AURA_PLATFORM_TENANT_ID) ||
+  '00000000-0000-4000-a000-000000000001';
+
+type AgentVis = 'private' | 'group' | 'tenant' | 'global';
+type McpTarget = 'principal' | 'group' | 'tenant' | 'global';
 
 type Tab = 'users' | 'groups' | 'grants';
 
@@ -59,13 +69,12 @@ export function AclPage() {
   const [memberId, setMemberId] = useState('');
 
   const [selectedSourceId, setSelectedSourceId] = useState<string | null>(null);
-  const [agentVis, setAgentVis] = useState<'public' | 'group' | 'private'>(
-    'private',
-  );
+  const [agentVis, setAgentVis] = useState<AgentVis>('private');
   const [agentOwner, setAgentOwner] = useState('');
   const [agentGroupId, setAgentGroupId] = useState('');
-  const [mcpTarget, setMcpTarget] = useState<'principal' | 'group'>('principal');
+  const [mcpTarget, setMcpTarget] = useState<McpTarget>('principal');
   const [mcpValue, setMcpValue] = useState('');
+  const isPlatformTenant = tenantId === PLATFORM_TENANT_ID;
 
   const authMode = useQuery({
     queryKey: ['auth-mode'],
@@ -144,8 +153,16 @@ export function AclPage() {
   useEffect(() => {
     const acl = sourceAcl.data;
     if (!acl || acl.kind !== 'agent') return;
-    if (acl.visibility === 'public' || acl.visibility === 'group' || acl.visibility === 'private') {
-      setAgentVis(acl.visibility);
+    if (
+      acl.visibility === 'public' ||
+      acl.visibility === 'tenant' ||
+      acl.visibility === 'group' ||
+      acl.visibility === 'private' ||
+      acl.visibility === 'global'
+    ) {
+      setAgentVis(
+        acl.visibility === 'public' ? 'tenant' : (acl.visibility as AgentVis),
+      );
     }
     setAgentOwner(acl.owner_principal || '');
     setAgentGroupId(acl.group_id || '');
@@ -269,14 +286,23 @@ export function AclPage() {
       const next: Array<{
         principal_id?: string;
         group_id?: string;
+        visibility?: string;
       }> = existing.map((g) => ({
         principal_id: g.principal_id || undefined,
         group_id: g.group_id || undefined,
+        visibility: g.visibility || undefined,
       }));
-      const v = mcpValue.trim();
-      if (!v) throw new Error('grant_target_required');
-      if (mcpTarget === 'principal') next.push({ principal_id: v });
-      else next.push({ group_id: v });
+      if (mcpTarget === 'tenant' || mcpTarget === 'global') {
+        if (mcpTarget === 'global' && !isPlatformTenant) {
+          throw new Error('global_platform_only');
+        }
+        next.push({ visibility: mcpTarget });
+      } else {
+        const v = mcpValue.trim();
+        if (!v) throw new Error('grant_target_required');
+        if (mcpTarget === 'principal') next.push({ principal_id: v });
+        else next.push({ group_id: v });
+      }
       const r = await api.put(
         `/v1/sources/${encodeURIComponent(selectedSourceId)}/acl`,
         { grants: next },
@@ -633,15 +659,21 @@ export function AclPage() {
                       className="h-9 rounded border px-2 text-sm"
                       value={agentVis}
                       onChange={(e) =>
-                        setAgentVis(
-                          e.target.value as 'public' | 'group' | 'private',
-                        )
+                        setAgentVis(e.target.value as AgentVis)
                       }
                     >
-                      <option value="public">public</option>
-                      <option value="group">group</option>
-                      <option value="private">private</option>
+                      <option value="private">private (나만)</option>
+                      <option value="group">group (내 그룹)</option>
+                      <option value="tenant">tenant (테넌트 전체)</option>
+                      <option value="global" disabled={!isPlatformTenant}>
+                        global (플랫폼 전역)
+                      </option>
                     </select>
+                    {!isPlatformTenant && agentVis === 'global' ? (
+                      <p className="text-xs text-amber-700">
+                        global은 platform 테넌트에서만 저장됩니다.
+                      </p>
+                    ) : null}
                     <Label htmlFor="acl-owner">owner_principal</Label>
                     <Input
                       id="acl-owner"
@@ -686,18 +718,22 @@ export function AclPage() {
               ) : (
                 <>
                   <p className="text-sm text-neutral-600">
-                    MCP grants (principal or group)
+                    MCP grants (principal · group · tenant · global)
                   </p>
                   <div className="flex flex-wrap gap-2">
                     <select
                       className="h-9 rounded border px-2 text-sm"
                       value={mcpTarget}
                       onChange={(e) =>
-                        setMcpTarget(e.target.value as 'principal' | 'group')
+                        setMcpTarget(e.target.value as McpTarget)
                       }
                     >
                       <option value="principal">principal</option>
                       <option value="group">group</option>
+                      <option value="tenant">tenant (전체)</option>
+                      <option value="global" disabled={!isPlatformTenant}>
+                        global (플랫폼)
+                      </option>
                     </select>
                     {mcpTarget === 'group' ? (
                       <select
@@ -712,14 +748,14 @@ export function AclPage() {
                           </option>
                         ))}
                       </select>
-                    ) : (
+                    ) : mcpTarget === 'principal' ? (
                       <Input
                         className="min-w-[10rem] flex-1"
                         value={mcpValue}
                         onChange={(e) => setMcpValue(e.target.value)}
                         placeholder="principal_id"
                       />
-                    )}
+                    ) : null}
                     <Button
                       type="button"
                       disabled={putMcpGrant.isPending}
@@ -737,7 +773,9 @@ export function AclPage() {
                         <span>
                           {g.principal_id
                             ? `user:${g.principal_id}`
-                            : `group:${g.group_id}`}
+                            : g.group_id
+                              ? `group:${g.group_id}`
+                              : `scope:${g.visibility || 'tenant'}`}
                         </span>
                         <Button
                           type="button"

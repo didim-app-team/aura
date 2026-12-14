@@ -1,23 +1,32 @@
 /** Gallery ACL filter helpers (chat-identity-acl.md). */
 
-export type Visibility = 'public' | 'group' | 'private';
+export type Visibility = 'private' | 'group' | 'tenant' | 'global';
 
 export type GalleryFilterId =
   | 'all'
-  | 'public'
+  | 'tenant'
   | 'group'
   | 'mine'
+  | 'platform'
   | 'draft';
+
+/** Wire/legacy `public` → `tenant`. */
+export function normalizeVisibility(v: unknown): Visibility | undefined {
+  if (v === 'public' || v === 'tenant') return 'tenant';
+  if (v === 'group' || v === 'private' || v === 'global') return v;
+  return undefined;
+}
 
 export type GalleryAgent = {
   id: string;
   name: string;
   version: string;
   ephemeral?: boolean;
-  visibility?: Visibility;
+  visibility?: Visibility | 'public';
   ownerPrincipalId?: string;
   favorite?: boolean;
   goal?: string;
+  catalog?: 'tenant' | 'platform';
 };
 
 export function matchesGalleryFilter(
@@ -25,19 +34,22 @@ export function matchesGalleryFilter(
   filter: GalleryFilterId,
   principalId: string,
 ): boolean {
+  const vis = normalizeVisibility(agent.visibility) ?? 'tenant';
   switch (filter) {
     case 'all':
       return !agent.ephemeral;
-    case 'public':
-      return !agent.ephemeral && (agent.visibility ?? 'public') === 'public';
+    case 'tenant':
+      return !agent.ephemeral && vis === 'tenant' && agent.catalog !== 'platform';
     case 'group':
-      return !agent.ephemeral && agent.visibility === 'group';
+      return !agent.ephemeral && vis === 'group';
     case 'mine':
       return (
         Boolean(principalId) &&
         agent.ownerPrincipalId === principalId &&
         !agent.ephemeral
       );
+    case 'platform':
+      return !agent.ephemeral && (agent.catalog === 'platform' || vis === 'global');
     case 'draft':
       return Boolean(agent.ephemeral);
     default:

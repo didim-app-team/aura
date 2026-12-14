@@ -9,11 +9,21 @@ DOC="$ROOT/deploy/docs/chat-identity-acl.md"
 SQL="$ROOT/deploy/sql/control_acl.sql"
 [[ -f "$DOC" ]] || fail "missing $DOC"
 [[ -f "$SQL" ]] || fail "missing $SQL"
-grep -Eq 'visibility|MCP grant|public|group|private' "$DOC" || fail "doc ACL rules"
+grep -Eq 'visibility|MCP grant|tenant|global|private|group' "$DOC" || fail "doc ACL rules"
+grep -Eq 'AURA_PLATFORM_TENANT_ID|platform' "$DOC" || fail "doc must name platform catalog"
 grep -Eq 'AURA_ACL_ENFORCE' "$DOC" || fail "doc must name AURA_ACL_ENFORCE"
 grep -Eq 'acl_denied' "$DOC" || fail "doc must name acl_denied"
 grep -Eq 'control_groups|control_source_acl' "$SQL" || fail "sql must define groups/acl"
+grep -Eq "visibility IN \\('public', 'group', 'private', 'tenant', 'global'\\)" "$SQL" \
+  || fail "sql must allow tenant/global visibility"
+grep -Eq '00000000-0000-4000-a000-000000000001' "$SQL" || fail "sql must seed platform tenant"
 grep -Eq 'FORCE ROW LEVEL SECURITY' "$SQL" || fail "sql must FORCE RLS"
+grep -Eq 'platform_tenant_id_from_env|Visibility::Global|is_global_catalog' \
+  "$ROOT/services/control/src/acl.rs" || fail "acl.rs platform helpers"
+grep -Eq 'platform_catalog_eligible|platform_tenant_id_from_env' \
+  "$ROOT/services/control/src/pooler_select.rs" || fail "resolve must platform-fallback"
+grep -Eq 'isPlatformCatalogRow|platformTenantIdFromEnv|catalog' \
+  "$ROOT/services/control/admin-http.js" || fail "list must merge platform catalog"
 [[ -f "$ROOT/services/control/src/acl.rs" ]] || fail "missing acl.rs"
 [[ -f "$ROOT/services/control/src/acl_gate.rs" ]] || fail "missing acl_gate.rs"
 grep -Eq 'agent_allowed|mcp_tool_allowed|enforce_from_env' "$ROOT/services/control/src/acl.rs" \

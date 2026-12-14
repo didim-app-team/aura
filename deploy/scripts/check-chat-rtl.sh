@@ -13,13 +13,13 @@ grep -Eq '새 .*(run|invoke)|invoke 금지' "$DOC" || fail "doc must forbid new 
 
 FILTERS="$UI/src/lib/acl-filters.ts"
 [[ -f "$FILTERS" ]] || fail "missing acl-filters"
-grep -Eq "'all'|'public'|'group'|'mine'|'draft'" "$FILTERS" \
+grep -Eq "'all'|'tenant'|'group'|'mine'|'platform'|'draft'" "$FILTERS" \
   || fail "acl-filters must define all gallery filter ids"
 grep -Eq 'filterAgents|matchesGalleryFilter' "$FILTERS" || fail "acl-filters helpers missing"
 
 GALLERY="$UI/src/components/Gallery.tsx"
 grep -Eq 'filterAgents' "$GALLERY" || fail "Gallery must call filterAgents"
-grep -Eq "id: 'all'|id: 'public'|id: 'group'|id: 'mine'|id: 'draft'" "$GALLERY" \
+grep -Eq "id: 'all'|id: 'tenant'|id: 'group'|id: 'mine'|id: 'platform'|id: 'draft'" "$GALLERY" \
   || fail "Gallery must expose five filter chips"
 
 DIRTY="$UI/src/lib/create-agent-form.ts"

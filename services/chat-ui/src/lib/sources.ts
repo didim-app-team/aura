@@ -1,5 +1,6 @@
 /** Catalog client for /v1/sources (agents · MCP). */
 import { apiErrorFromHttp, apiErrorFromNetwork } from './api-error';
+import { normalizeVisibility, type Visibility } from './acl-filters';
 
 export type AgentSource = {
   id: string;
@@ -9,9 +10,10 @@ export type AgentSource = {
   kind: string;
   ephemeral?: boolean;
   config?: Record<string, unknown>;
-  visibility?: 'public' | 'group' | 'private';
+  visibility?: Visibility;
   ownerPrincipalId?: string;
   goal?: string;
+  catalog?: 'tenant' | 'platform';
 };
 
 function mapAgentRow(r: Record<string, unknown>): AgentSource {
@@ -20,10 +22,7 @@ function mapAgentRow(r: Record<string, unknown>): AgentSource {
       ? (r.config as Record<string, unknown>)
       : {};
   const visRaw = config.visibility ?? r.visibility;
-  const visibility =
-    visRaw === 'public' || visRaw === 'group' || visRaw === 'private'
-      ? visRaw
-      : undefined;
+  const visibility = normalizeVisibility(visRaw);
   const owner =
     config.owner_principal_id ??
     config.ownerPrincipalId ??
@@ -35,6 +34,10 @@ function mapAgentRow(r: Record<string, unknown>): AgentSource {
       : typeof r.goal === 'string'
         ? r.goal
         : undefined;
+  const catalog =
+    r.catalog === 'platform' || r.catalog === 'tenant'
+      ? r.catalog
+      : undefined;
   return {
     id: String(r.id ?? `${r.name}@${r.version}`),
     name: String(r.name),
@@ -47,6 +50,7 @@ function mapAgentRow(r: Record<string, unknown>): AgentSource {
     ownerPrincipalId:
       typeof owner === 'string' && owner ? owner : undefined,
     goal,
+    catalog,
   };
 }
 
@@ -156,7 +160,7 @@ export type CreateAgentBody = {
   model?: string;
   reasoning?: string;
   ephemeral?: boolean;
-  visibility?: 'public' | 'group' | 'private';
+  visibility?: Visibility;
 };
 
 export async function createCreateAgentSource(

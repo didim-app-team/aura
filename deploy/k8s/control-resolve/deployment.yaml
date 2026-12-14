@@ -36,6 +36,8 @@ spec:
               value: "8080"
             - name: AURA_ACL_ENFORCE
               value: "0"
+            - name: AURA_PLATFORM_TENANT_ID
+              value: "00000000-0000-4000-a000-000000000001"
             - name: AURA_DATABASE_HOST
               valueFrom:
                 configMapKeyRef:

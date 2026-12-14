@@ -31,7 +31,7 @@ DDL: [`../sql/control_acl.sql`](../sql/control_acl.sql) (`control_principals` ·
 | me | `GET /v1/me` | `{ principal: { principal_id, display_name, email? } }` · 없으면 upsert stub |
 | patch me | `PATCH /v1/me` | `{ display_name }` |
 | my groups | `GET /v1/me/groups` | `{ groups: [{ id, name }] }` |
-| visibility | `PUT /v1/sources/:id/visibility` | `{ visibility, group_id? }` · agent only · owner |
+| visibility | `PUT /v1/sources/:id/visibility` | `{ visibility, group_id? }` · agent only · owner · `private\|group\|tenant`(+`public` alias) · **`global` 거부** |
 | retire | `POST /v1/sources/:id/retire` | `{ reason }` · principal 있으면 owner 검사 |
 
 헤더: `X-Aura-Tenant-Id` · `X-Aura-Principal-Id` · Admin Bearer.

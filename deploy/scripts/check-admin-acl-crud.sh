@@ -8,6 +8,13 @@ ok() { echo "OK: $*"; }
 DOC="$ROOT/deploy/docs/admin-acl-crud.md"
 [[ -f "$DOC" ]] || fail "missing $DOC"
 grep -Eq '/v1/principals|/v1/groups|grants' "$DOC" || fail "doc contract"
+grep -Eq 'global_platform_only|tenant\|global|AURA_PLATFORM_TENANT_ID' "$DOC" \
+  || fail "doc must cover platform global ACL"
+grep -Eq 'global_platform_only|normalizeVisibility|platformTenantIdFromEnv' \
+  "$ROOT/services/control/acl-admin.js" || fail "acl-admin platform guards"
+grep -Eq 'global \(플랫폼|tenant \(테넌트' \
+  "$ROOT/services/admin-ui/src/features/acl/acl-page.tsx" \
+  || fail "ACL UI must expose tenant/global"
 [[ -f "$ROOT/services/control/acl-admin.js" ]] || fail "missing acl-admin.js"
 [[ -f "$ROOT/services/admin-ui/src/features/acl/acl-page.tsx" ]] || fail "missing ACL page"
 grep -Eq 'acl-admin\.js|listPrincipals|putSourceAcl|/v1/principals|/v1/groups' \

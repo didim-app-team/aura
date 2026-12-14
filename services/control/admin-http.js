@@ -10,6 +10,8 @@ const { withTenantTx } = require('./tenant-tx');
 const {
   enforceFromEnv,
   filterSourcesForPrincipal,
+  platformTenantIdFromEnv,
+  isPlatformCatalogRow,
 } = require('./acl-enforce');
 const { proxyChatHistory } = require('./chat-history-proxy');
 const {
@@ -793,13 +795,8 @@ async function createSource(client, tenantId, actor, body, principalId = null) {
   }
 }
 
-async function listSources(client, tenantId, query = {}, principalId = null) {
-  const includeEphemeral =
-    query.ephemeral === 'true' ||
-    query.ephemeral === '1' ||
-    query.ephemeral === true;
-  const enforce = enforceFromEnv();
-  const rows = await withTenantTx(client, tenantId, async (c) => {
+async function loadTenantSourceList(client, tenantId, includeEphemeral, principalId, enforce) {
+  return withTenantTx(client, tenantId, async (c) => {
     const res = await c.query(
       includeEphemeral
         ? `SELECT id, tenant_id, kind, name, version, runtime, status, ephemeral, created_at, config
@@ -811,9 +808,6 @@ async function listSources(client, tenantId, query = {}, principalId = null) {
       [tenantId]
     );
     let list = res.rows || [];
-    if (!enforce || !principalId) {
-      return list.map(stripConfigForList);
-    }
     const ids = list.map((r) => r.id).filter(Boolean);
     const aclBySourceId = {};
     if (ids.length > 0) {
@@ -830,15 +824,60 @@ async function listSources(client, tenantId, query = {}, principalId = null) {
         aclBySourceId[key].push(row);
       }
     }
-    const memRes = await c.query(
-      `SELECT group_id::text AS group_id FROM control_group_members WHERE principal_id = $1`,
-      [principalId]
-    );
-    const groups = new Set((memRes.rows || []).map((r) => r.group_id).filter(Boolean));
-    list = filterSourcesForPrincipal(list, principalId, groups, aclBySourceId, true);
-    return list.map(summarizeSourceForList);
+    if (enforce && principalId) {
+      const memRes = await c.query(
+        `SELECT group_id::text AS group_id FROM control_group_members WHERE principal_id = $1`,
+        [principalId]
+      );
+      const groups = new Set((memRes.rows || []).map((r) => r.group_id).filter(Boolean));
+      list = filterSourcesForPrincipal(list, principalId, groups, aclBySourceId, true);
+    }
+    return { list, aclBySourceId };
   });
-  return { status: 200, body: { sources: rows } };
+}
+
+async function listSources(client, tenantId, query = {}, principalId = null) {
+  const includeEphemeral =
+    query.ephemeral === 'true' ||
+    query.ephemeral === '1' ||
+    query.ephemeral === true;
+  const enforce = enforceFromEnv();
+  const platformId = platformTenantIdFromEnv();
+  const { list: ownList } = await loadTenantSourceList(
+    client,
+    tenantId,
+    includeEphemeral,
+    principalId,
+    enforce
+  );
+  const ownMarked = ownList.map((r) => {
+    const s = summarizeSourceForList(r);
+    return { ...s, catalog: 'tenant' };
+  });
+
+  if (String(tenantId) === String(platformId)) {
+    return { status: 200, body: { sources: ownMarked } };
+  }
+
+  const { list: platList, aclBySourceId: platAcl } = await loadTenantSourceList(
+    client,
+    platformId,
+    false,
+    null,
+    false
+  );
+  const platGlobal = platList.filter((r) =>
+    isPlatformCatalogRow(r, platAcl[r.id] || [])
+  );
+  const keys = new Set(ownMarked.map((r) => `${r.kind}|${r.name}|${r.version}`));
+  const merged = [...ownMarked];
+  for (const r of platGlobal) {
+    const k = `${r.kind}|${r.name}|${r.version}`;
+    if (keys.has(k)) continue;
+    const s = summarizeSourceForList(r);
+    merged.push({ ...s, catalog: 'platform' });
+  }
+  return { status: 200, body: { sources: merged } };
 }
 
 function stripConfigForList(row) {

@@ -113,4 +113,54 @@ ALLOW="$(cat /tmp/acl-allow.json)"
 echo "$ALLOW" | grep -q 'control.resolve.done' || fail "expected done got $ALLOW"
 ok "owner allowed"
 
+# Platform catalog: global agent visible via other-tenant resolve fallback
+PLATFORM="00000000-0000-4000-a000-000000000001"
+PNAME="acl-plat-agent"
+PVER="1.0.0"
+kubectl -n "$NS" set env deploy/aura-control-resolve \
+  AURA_PLATFORM_TENANT_ID="$PLATFORM" AURA_ACL_ENFORCE=1
+kubectl -n "$NS" rollout status deploy/aura-control-resolve --timeout=120s
+kubectl -n "$NS" exec "$POD" -- \
+  psql -h "$HOST" -U "$USER" -d "$DB" -v ON_ERROR_STOP=1 -c \
+  "BEGIN;
+   INSERT INTO tenant_meta (id, display_name)
+   VALUES ('$PLATFORM'::uuid, 'platform')
+   ON CONFLICT (id) DO UPDATE SET display_name = EXCLUDED.display_name;
+   SELECT set_config('app.tenant_id', '$PLATFORM', true);
+   INSERT INTO source_meta (
+     tenant_id, kind, name, version, entrypoint, bundle_uri, checksum, config, runtime, status, ephemeral
+   ) VALUES (
+     '$PLATFORM'::uuid, 'agent', '$PNAME', '$PVER', 'main:factory',
+     's3://aura-content/tenants/$PLATFORM/bundles/agent/$PNAME/$PVER',
+     'sha256:aclplat', '{\"visibility\":\"global\"}'::jsonb, 'nodejs', 'active', false
+   )
+   ON CONFLICT (tenant_id, kind, name, version) DO UPDATE
+     SET status = 'active', ephemeral = false, config = EXCLUDED.config;
+   COMMIT;"
+PSID="$(kubectl -n "$NS" exec "$POD" -- \
+  psql -h "$HOST" -U "$USER" -d "$DB" -At -v ON_ERROR_STOP=1 -c \
+  "BEGIN;
+   SELECT set_config('app.tenant_id', '$PLATFORM', true);
+   SELECT id::text FROM source_meta
+    WHERE tenant_id='$PLATFORM'::uuid AND kind='agent' AND name='$PNAME' AND version='$PVER'
+    LIMIT 1;
+   COMMIT;" | grep -Eo '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}' | tail -1)"
+[[ -n "$PSID" ]] || fail "platform source id missing"
+kubectl -n "$NS" exec "$POD" -- \
+  psql -h "$HOST" -U "$USER" -d "$DB" -v ON_ERROR_STOP=1 -c \
+  "BEGIN;
+   SELECT set_config('app.tenant_id', '$PLATFORM', true);
+   DELETE FROM control_source_acl WHERE source_meta_id = '$PSID'::uuid AND resource_kind = 'agent';
+   INSERT INTO control_source_acl (tenant_id, source_meta_id, resource_kind, visibility)
+   VALUES ('$PLATFORM'::uuid, '$PSID'::uuid, 'agent', 'global');
+   COMMIT;"
+
+PLAT_CODE="$(curl -s -o /tmp/acl-plat.json -w '%{http_code}' -X POST http://127.0.0.1:18081/rpc \
+  -H 'Content-Type: application/json' \
+  -d "{\"tenant_id\":\"$TENANT\",\"kind\":\"agent\",\"name\":\"$PNAME\",\"version\":\"$PVER\",\"principal\":{\"id\":\"other-tenant-user\",\"tenant_id\":\"$TENANT\"}}")"
+PLAT="$(cat /tmp/acl-plat.json)"
+[[ "$PLAT_CODE" == "200" ]] || fail "platform fallback http $PLAT_CODE body $PLAT"
+echo "$PLAT" | grep -q 'control.resolve.done' || fail "expected platform resolve.done got $PLAT"
+ok "platform global resolve fallback"
+
 echo "smoke-acl-enforce: PASS (live)"

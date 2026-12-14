@@ -46,18 +46,28 @@ describe('acl-filters', () => {
     expect(list[0].name).toBe('Weather');
   });
 
-  it('all excludes ephemeral; public/group match visibility', () => {
+  it('all excludes ephemeral; tenant/group/platform match', () => {
     expect(matchesGalleryFilter({ ...base, ephemeral: true }, 'all', 'u')).toBe(
       false,
     );
     expect(
-      matchesGalleryFilter({ ...base, visibility: 'public' }, 'public', 'u'),
+      matchesGalleryFilter({ ...base, visibility: 'public' }, 'tenant', 'u'),
     ).toBe(true);
     expect(
-      matchesGalleryFilter({ ...base, visibility: 'private' }, 'public', 'u'),
+      matchesGalleryFilter({ ...base, visibility: 'tenant' }, 'tenant', 'u'),
+    ).toBe(true);
+    expect(
+      matchesGalleryFilter({ ...base, visibility: 'private' }, 'tenant', 'u'),
     ).toBe(false);
     expect(
       matchesGalleryFilter({ ...base, visibility: 'group' }, 'group', 'u'),
+    ).toBe(true);
+    expect(
+      matchesGalleryFilter(
+        { ...base, catalog: 'platform', visibility: 'global' },
+        'platform',
+        'u',
+      ),
     ).toBe(true);
   });
 });

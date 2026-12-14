@@ -48,7 +48,7 @@ describe('createAgentFormFingerprint', () => {
       createAgentFormFingerprint({ ...base, tools: ['a', 'b'] }),
     );
     expect(createAgentFormFingerprint(base)).not.toBe(
-      createAgentFormFingerprint({ ...base, visibility: 'public' }),
+      createAgentFormFingerprint({ ...base, visibility: 'tenant' }),
     );
   });
 });

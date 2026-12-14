@@ -144,9 +144,15 @@ async function resolveOwner(c, tenantId, sourceId) {
 async function setSourceVisibility(client, tenantId, principalId, sourceId, body) {
   const pid = requirePrincipal(principalId);
   if (pid.error) return pid.error;
-  const visibility =
+  const rawVis =
     body && body.visibility != null ? String(body.visibility).trim() : '';
-  if (!['public', 'group', 'private'].includes(visibility)) {
+  // Chat: private|group|tenant (+ public alias). global rejected.
+  let visibility = rawVis;
+  if (rawVis === 'public') visibility = 'tenant';
+  if (rawVis === 'global') {
+    return { status: 400, body: { error: 'visibility_global_forbidden' } };
+  }
+  if (!['group', 'private', 'tenant'].includes(visibility)) {
     return { status: 400, body: { error: 'visibility_invalid' } };
   }
   const groupId =
@@ -289,8 +295,14 @@ function summarizeSourceForList(row) {
   const out = { ...rest };
   if (config && typeof config === 'object') {
     const vis = config.visibility;
-    if (vis === 'public' || vis === 'group' || vis === 'private') {
-      out.visibility = vis;
+    if (
+      vis === 'public' ||
+      vis === 'group' ||
+      vis === 'private' ||
+      vis === 'tenant' ||
+      vis === 'global'
+    ) {
+      out.visibility = vis === 'public' ? 'tenant' : vis;
     }
     const owner = config.owner_principal_id || config.ownerPrincipalId;
     if (typeof owner === 'string' && owner) out.owner_principal_id = owner;

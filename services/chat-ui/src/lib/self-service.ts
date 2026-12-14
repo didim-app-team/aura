@@ -109,7 +109,7 @@ export async function listMyGroups(opts: Opts): Promise<MyGroup[]> {
 export async function setAgentVisibility(
   opts: Opts & {
     sourceId: string;
-    visibility: 'public' | 'group' | 'private';
+    visibility: 'private' | 'group' | 'tenant' | 'public';
     groupId?: string;
   },
 ): Promise<boolean> {

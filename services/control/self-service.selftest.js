@@ -152,7 +152,13 @@ async function main() {
     visibility: 'public',
   });
   assert.strictEqual(vis.status, 200);
-  assert.strictEqual(vis.body.source.visibility, 'public');
+  assert.strictEqual(vis.body.source.visibility, 'tenant');
+
+  const globalDenied = await setSourceVisibility(client, TENANT, 'alice', AGENT, {
+    visibility: 'global',
+  });
+  assert.strictEqual(globalDenied.status, 400);
+  assert.strictEqual(globalDenied.body.error, 'visibility_global_forbidden');
 
   const denied = await setSourceVisibility(client, TENANT, 'bob', AGENT, {
     visibility: 'private',

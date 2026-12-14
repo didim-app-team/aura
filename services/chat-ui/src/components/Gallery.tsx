@@ -21,7 +21,7 @@ export type GalleryProps = {
   onCreate: () => void;
   onSetVisibility?: (
     agent: AgentSource,
-    visibility: 'public' | 'group' | 'private',
+    visibility: 'private' | 'group' | 'tenant',
   ) => void;
   onRetire?: (agent: AgentSource) => void;
   heroInput: string;
@@ -31,9 +31,10 @@ export type GalleryProps = {
 
 const FILTERS: { id: GalleryFilterId; label: string }[] = [
   { id: 'all', label: '전체' },
-  { id: 'public', label: '모두 공개' },
+  { id: 'tenant', label: '전체(테넌트)' },
   { id: 'group', label: '그룹 공개' },
   { id: 'mine', label: '내가 제작' },
+  { id: 'platform', label: '플랫폼' },
   { id: 'draft', label: '초안' },
 ];
 
@@ -193,20 +194,24 @@ export function Gallery({
                       <select
                         className="h-7 flex-1 rounded border border-[var(--aura-chat-border)] bg-white px-1 text-[11px]"
                         aria-label="공개범위"
-                        value={a.visibility || 'private'}
+                        value={
+                          a.visibility === 'public' || a.visibility === 'tenant'
+                            ? 'tenant'
+                            : a.visibility || 'private'
+                        }
                         onClick={(e) => e.stopPropagation()}
                         onChange={(e) => {
                           const src = agents.find((x) => x.id === a.id);
                           if (!src) return;
                           onSetVisibility?.(
                             src,
-                            e.target.value as 'public' | 'group' | 'private',
+                            e.target.value as 'private' | 'group' | 'tenant',
                           );
                         }}
                       >
-                        <option value="public">모두 공개</option>
+                        <option value="private">나만</option>
                         <option value="group">그룹</option>
-                        <option value="private">비공개</option>
+                        <option value="tenant">전체(테넌트)</option>
                       </select>
                       <button
                         type="button"

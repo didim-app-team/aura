@@ -38,7 +38,7 @@ CREATE INDEX IF NOT EXISTS idx_control_group_members_principal
   ON control_group_members (tenant_id, principal_id);
 
 -- Agent / MCP ACL rows. resource_kind: agent | mcp
--- visibility: public | group | private (agent); mcp uses grant via group_id or principal_id
+-- visibility: private | group | tenant | global (public legacy → migrate to tenant)
 CREATE TABLE IF NOT EXISTS control_source_acl (
   id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   tenant_id       UUID NOT NULL,
@@ -50,8 +50,16 @@ CREATE TABLE IF NOT EXISTS control_source_acl (
   principal_id    TEXT,
   created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
   CONSTRAINT chk_control_source_acl_kind CHECK (resource_kind IN ('agent', 'mcp')),
-  CONSTRAINT chk_control_source_acl_vis CHECK (visibility IN ('public', 'group', 'private'))
+  CONSTRAINT chk_control_source_acl_vis CHECK (visibility IN ('public', 'group', 'private', 'tenant', 'global'))
 );
+
+-- Ensure widen: drop old CHECK then re-add (idempotent for labs that already have the table)
+ALTER TABLE control_source_acl DROP CONSTRAINT IF EXISTS chk_control_source_acl_vis;
+ALTER TABLE control_source_acl
+  ADD CONSTRAINT chk_control_source_acl_vis
+  CHECK (visibility IN ('public', 'group', 'private', 'tenant', 'global'));
+
+UPDATE control_source_acl SET visibility = 'tenant' WHERE visibility = 'public';
 
 CREATE INDEX IF NOT EXISTS idx_control_source_acl_source
   ON control_source_acl (tenant_id, source_meta_id);
@@ -100,5 +108,10 @@ DROP POLICY IF EXISTS control_favorites_tenant ON control_favorites;
 CREATE POLICY control_favorites_tenant ON control_favorites
   FOR ALL USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid)
   WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid);
+
+-- Platform catalog tenant (chat-identity-acl.md · AURA_PLATFORM_TENANT_ID lab pin)
+INSERT INTO tenant_meta (id, display_name)
+VALUES ('00000000-0000-4000-a000-000000000001'::uuid, 'platform')
+ON CONFLICT (id) DO UPDATE SET display_name = EXCLUDED.display_name;
 
 COMMIT;

@@ -18,7 +18,7 @@ pub const SELECT_MEMBER_GROUPS_SQL: &str = "SELECT group_id::text AS group_id \
 
 /// All active MCP ACL rows with source name — filter in-process with membership.
 pub const SELECT_MCP_ACL_WITH_NAME_SQL: &str = "SELECT s.name AS name, a.principal_id, \
-                a.group_id::text AS group_id \
+                a.group_id::text AS group_id, a.visibility \
            FROM control_source_acl a \
            JOIN source_meta s ON s.id = a.source_meta_id \
           WHERE a.resource_kind = 'mcp' \
@@ -91,6 +91,11 @@ pub fn mcp_grants_from_acl_rows(acl_rows: &[Value]) -> Vec<McpGrant> {
                 .and_then(|v| v.as_str())
                 .filter(|s| !s.is_empty())
                 .map(|s| s.to_string()),
+            visibility: r
+                .get("visibility")
+                .and_then(|v| v.as_str())
+                .and_then(Visibility::parse)
+                .map(|v| v.normalize()),
         })
         .collect()
 }
@@ -118,6 +123,11 @@ pub fn granted_mcp_names(
                 .and_then(|v| v.as_str())
                 .filter(|s| !s.is_empty())
                 .map(|s| s.to_string()),
+            visibility: row
+                .get("visibility")
+                .and_then(|v| v.as_str())
+                .and_then(Visibility::parse)
+                .map(|v| v.normalize()),
         };
         if mcp_tool_allowed(principal_id, member_groups, &[grant], true) {
             out.insert(name.to_string());

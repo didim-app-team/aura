@@ -347,7 +347,7 @@ topic LTM 계층. ENUM 이름은 유지 · 의미 재정의. 정본 [`deploy/doc
 
 **Tenant picker:** `tenant_meta` ∪ `DISTINCT source_meta.tenant_id` ∪ UI UUID 직접 입력. `display_name`은 `tenant_meta`만. env CSV tenant seed 비범위. **AuthN**=엣지([`chat-authn-edge.md`](deploy/docs/chat-authn-edge.md)) · **ACL**=[`chat-identity-acl.md`](deploy/docs/chat-identity-acl.md) · DDL [`control_acl.sql`](deploy/sql/control_acl.sql).
 
-**Agent visibility / MCP grant (요약):** visibility=`public|group|private` · MCP는 source→group/user grant · list/resolve/invoke·`mcp.tool`는 cfg.tools ∩ grants. Chat=셀프서비스 · Admin=CRUD.
+**Agent visibility / MCP grant (요약):** visibility=`private|group|tenant|global` (`public`=`tenant` alias) · `global`은 platform 카탈로그(`AURA_PLATFORM_TENANT_ID`)만 · MCP grant도 principal/group/`tenant`/`global` 대칭 · list/resolve는 caller TX∪platform TX 합성(RLS 구멍 없음) · cfg.tools ∩ grants. Chat=셀프서비스(`global` 제외) · Admin=CRUD. 복제/Promote 비범위 — [`chat-identity-acl.md`](deploy/docs/chat-identity-acl.md).
 
 **Principal:** `crates/aura-principal` `verify_principal` — GW/`control-admin` 공유. IdP 클라이언트 코드 금지. **Local AuthN:** `aura-auth` · DDL [`deploy/sql/control_local_auth.sql`](deploy/sql/control_local_auth.sql) · k8s [`deploy/k8s/auth/`](deploy/k8s/auth/).
 

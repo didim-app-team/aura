@@ -157,12 +157,23 @@ pub fn lookup_source_user(
     Ok((Some(source), user))
 }
 
+pub fn platform_catalog_eligible(kind: &str, source: &Value, acl_rows: &[Value]) -> bool {
+    use crate::acl::{is_global_catalog_agent, is_global_catalog_mcp};
+    use crate::acl_gate::{agent_row_from_acl_rows, mcp_grants_from_acl_rows};
+    let config = source.get("config").cloned().unwrap_or_else(|| json!({}));
+    if kind == "mcp" {
+        return is_global_catalog_mcp(&mcp_grants_from_acl_rows(acl_rows));
+    }
+    let agent_acl = agent_row_from_acl_rows(acl_rows, &config);
+    is_global_catalog_agent(&agent_acl)
+}
+
 /// Full resolve via Pooler SELECT SQL (RecordingClient unit path).
 pub fn resolve_with_pg_client(
     req: &Value,
     client: &mut dyn PgClient,
 ) -> Result<Value, PoolerSelectError> {
-    use crate::acl::enforce_from_env;
+    use crate::acl::{enforce_from_env, platform_tenant_id_from_env};
     use crate::acl_gate::{
         gate_source_access, granted_mcp_names, member_group_set, SELECT_MEMBER_GROUPS_SQL,
         SELECT_MCP_ACL_WITH_NAME_SQL, SELECT_SOURCE_ACL_SQL,
@@ -176,18 +187,28 @@ pub fn resolve_with_pg_client(
     let version = req.get("version").and_then(|v| v.as_str()).unwrap();
     let principal_id = req["principal"]["id"].as_str();
 
-    let (source, user) =
+    let (mut source, mut user) =
         lookup_source_user(client, tenant_id, kind, name, version, principal_id)?;
+    let mut from_platform = false;
+    if source.is_none() {
+        let platform_id = platform_tenant_id_from_env();
+        if platform_id != tenant_id {
+            // Platform catalog fallback: no cross-tenant user_meta overlay.
+            let (plat_source, _) =
+                lookup_source_user(client, &platform_id, kind, name, version, None)?;
+            if let Some(s) = plat_source {
+                source = Some(s);
+                user = None;
+                from_platform = true;
+            }
+        }
+    }
     let Some(source) = source else {
         return Ok(json!({
             "type": "control.resolve.error",
             "error": "source_not_found",
         }));
     };
-
-    if !enforce_from_env() {
-        return Ok(build_resolve_response(&source, user.as_ref()));
-    }
 
     let source_id = source
         .get("id")
@@ -197,6 +218,18 @@ pub fn resolve_with_pg_client(
     let acl_rows = client
         .query(SELECT_SOURCE_ACL_SQL, &[json!(source_id)])
         .unwrap_or_default();
+
+    if from_platform && !platform_catalog_eligible(kind, &source, &acl_rows) {
+        return Ok(json!({
+            "type": "control.resolve.error",
+            "error": "source_not_found",
+        }));
+    }
+
+    if !enforce_from_env() {
+        return Ok(build_resolve_response(&source, user.as_ref()));
+    }
+
     let pid = principal_id.unwrap_or("");
     let member_rows = if pid.is_empty() {
         vec![]
@@ -335,6 +368,7 @@ mod tests {
         let err = resolve_with_pg_client(&req, &mut miss).unwrap();
         assert_eq!(err["type"], "control.resolve.error");
         assert_eq!(err["error"], "source_not_found");
-        assert_eq!(miss.calls.len(), 2); // GUC + source only
+        // caller GUC+source miss, then platform GUC+source miss
+        assert_eq!(miss.calls.len(), 4);
     }
 }

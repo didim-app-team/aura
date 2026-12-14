@@ -5,9 +5,22 @@
  */
 
 const { withTenantTx } = require('./tenant-tx');
+const {
+  normalizeVisibility,
+  platformTenantIdFromEnv,
+} = require('./acl-enforce');
 
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+function assertGlobalOnPlatform(tenantId, visibility) {
+  if (visibility !== 'global') return;
+  if (String(tenantId) !== platformTenantIdFromEnv()) {
+    const err = new Error('global_platform_only');
+    err.code = 'GLOBAL_PLATFORM';
+    throw err;
+  }
+}
 
 async function audit(c, tenantId, actor, action, resource_type, resource_id, reason) {
   await c.query(
@@ -344,6 +357,7 @@ async function getSourceAcl(client, tenantId, sourceId) {
             id: r.id,
             principal_id: r.principal_id || null,
             group_id: r.group_id || null,
+            visibility: r.visibility || null,
           })),
       };
     });
@@ -369,13 +383,15 @@ async function putSourceAcl(client, tenantId, actor, sourceId, body) {
         throw err;
       }
       if (src.kind === 'agent') {
-        const visibility =
+        const rawVis =
           body && body.visibility != null ? String(body.visibility).trim() : '';
-        if (!['public', 'group', 'private'].includes(visibility)) {
+        const visibility = normalizeVisibility(rawVis);
+        if (!visibility || !['group', 'private', 'tenant', 'global'].includes(visibility)) {
           const err = new Error('visibility_invalid');
           err.code = 'VISIBILITY';
           throw err;
         }
+        assertGlobalOnPlatform(tenantId, visibility);
         const owner =
           body && body.owner_principal != null && String(body.owner_principal).trim()
             ? String(body.owner_principal).trim()
@@ -464,6 +480,22 @@ async function putSourceAcl(client, tenantId, actor, sourceId, body) {
           g && g.group_id != null && String(g.group_id).trim()
             ? String(g.group_id).trim()
             : null;
+        const scopeVis = normalizeVisibility(
+          g && g.visibility != null ? String(g.visibility).trim() : ''
+        );
+        const isScope =
+          (scopeVis === 'tenant' || scopeVis === 'global') &&
+          !principal_id &&
+          !group_id;
+        if (isScope) {
+          assertGlobalOnPlatform(tenantId, scopeVis);
+          normalized.push({
+            principal_id: null,
+            group_id: null,
+            visibility: scopeVis,
+          });
+          continue;
+        }
         if (!principal_id && !group_id) {
           const err = new Error('grant_target_required');
           err.code = 'GRANT_TARGET';
@@ -479,7 +511,11 @@ async function putSourceAcl(client, tenantId, actor, sourceId, body) {
           err.code = 'GROUP_INVALID';
           throw err;
         }
-        normalized.push({ principal_id, group_id });
+        normalized.push({
+          principal_id,
+          group_id,
+          visibility: group_id ? 'group' : 'private',
+        });
       }
       await c.query(
         `DELETE FROM control_source_acl
@@ -491,9 +527,9 @@ async function putSourceAcl(client, tenantId, actor, sourceId, body) {
         const ins = await c.query(
           `INSERT INTO control_source_acl
              (tenant_id, source_meta_id, resource_kind, visibility, principal_id, group_id)
-           VALUES ($1::uuid, $2::uuid, 'mcp', 'private', $3, $4::uuid)
-           RETURNING id::text AS id, principal_id, group_id::text AS group_id`,
-          [tenantId, sourceId, g.principal_id, g.group_id]
+           VALUES ($1::uuid, $2::uuid, 'mcp', $3, $4, $5::uuid)
+           RETURNING id::text AS id, principal_id, group_id::text AS group_id, visibility`,
+          [tenantId, sourceId, g.visibility, g.principal_id, g.group_id]
         );
         outGrants.push(ins.rows[0]);
       }
@@ -527,6 +563,9 @@ async function putSourceAcl(client, tenantId, actor, sourceId, body) {
     }
     if (err.code === 'GROUP_INVALID') {
       return { status: 400, body: { error: 'group_id_invalid' } };
+    }
+    if (err.code === 'GLOBAL_PLATFORM') {
+      return { status: 400, body: { error: 'global_platform_only' } };
     }
     throw err;
   }

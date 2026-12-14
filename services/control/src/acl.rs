@@ -5,12 +5,18 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::env;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// Lab / default platform tenant UUID (chat-identity-acl.md).
+pub const DEFAULT_PLATFORM_TENANT_ID: &str = "00000000-0000-4000-a000-000000000001";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Visibility {
+    /// Alias wire value; treated as [`Visibility::Tenant`].
     Public,
     Group,
     Private,
+    Tenant,
+    Global,
 }
 
 impl Visibility {
@@ -19,7 +25,27 @@ impl Visibility {
             "public" => Some(Self::Public),
             "group" => Some(Self::Group),
             "private" => Some(Self::Private),
+            "tenant" => Some(Self::Tenant),
+            "global" => Some(Self::Global),
             _ => None,
+        }
+    }
+
+    /// Normalize `public` → `tenant` for storage.
+    pub fn normalize(self) -> Self {
+        match self {
+            Self::Public => Self::Tenant,
+            other => other,
+        }
+    }
+
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Public => "public",
+            Self::Group => "group",
+            Self::Private => "private",
+            Self::Tenant => "tenant",
+            Self::Global => "global",
         }
     }
 }
@@ -35,6 +61,17 @@ pub struct AgentAclRow {
 pub struct McpGrant {
     pub group_id: Option<String>,
     pub principal_id: Option<String>,
+    /// When set to Tenant/Global (and principal/group empty), whole-tenant or platform scope.
+    pub visibility: Option<Visibility>,
+}
+
+/// `AURA_PLATFORM_TENANT_ID` or lab default.
+pub fn platform_tenant_id_from_env() -> String {
+    env::var("AURA_PLATFORM_TENANT_ID")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| DEFAULT_PLATFORM_TENANT_ID.to_string())
 }
 
 /// Whether principal may see/invoke an agent.
@@ -47,8 +84,8 @@ pub fn agent_allowed(
     if !enforce {
         return true;
     }
-    match acl.visibility {
-        Visibility::Public => true,
+    match acl.visibility.normalize() {
+        Visibility::Tenant | Visibility::Public | Visibility::Global => true,
         Visibility::Private => acl
             .owner_principal
             .as_deref()
@@ -60,7 +97,7 @@ pub fn agent_allowed(
     }
 }
 
-/// MCP tool allowed iff cfg allowlist name is granted to principal/groups.
+/// MCP tool allowed iff cfg allowlist name is granted to principal/groups/scope.
 pub fn mcp_tool_allowed(
     principal_id: &str,
     member_group_ids: &HashSet<String>,
@@ -74,6 +111,14 @@ pub fn mcp_tool_allowed(
         return false;
     }
     grants.iter().any(|g| {
+        if let Some(vis) = g.visibility.as_ref().map(|v| v.normalize()) {
+            if matches!(vis, Visibility::Tenant | Visibility::Global)
+                && g.principal_id.is_none()
+                && g.group_id.is_none()
+            {
+                return true;
+            }
+        }
         if let Some(p) = g.principal_id.as_deref() {
             if p == principal_id {
                 return true;
@@ -108,13 +153,30 @@ pub fn enforce_from_env() -> bool {
     }
 }
 
-/// Fallback when no `control_source_acl` row: `config.visibility` (default public) + owner.
+/// Cross-tenant platform catalog: agent must be `global`.
+pub fn is_global_catalog_agent(acl: &AgentAclRow) -> bool {
+    matches!(acl.visibility.normalize(), Visibility::Global)
+}
+
+/// Cross-tenant platform catalog: MCP needs a `global` scope grant.
+pub fn is_global_catalog_mcp(grants: &[McpGrant]) -> bool {
+    grants.iter().any(|g| {
+        matches!(
+            g.visibility.map(|v| v.normalize()),
+            Some(Visibility::Global)
+        ) && g.principal_id.is_none()
+            && g.group_id.is_none()
+    })
+}
+
+/// Fallback when no `control_source_acl` row: `config.visibility` (default tenant) + owner.
 pub fn agent_acl_from_config(config: &serde_json::Value) -> AgentAclRow {
     let visibility = config
         .get("visibility")
         .and_then(|v| v.as_str())
         .and_then(Visibility::parse)
-        .unwrap_or(Visibility::Public);
+        .unwrap_or(Visibility::Tenant)
+        .normalize();
     let owner = config
         .get("owner_principal_id")
         .or_else(|| config.get("owner"))
@@ -138,13 +200,30 @@ mod tests {
     use super::*;
 
     #[test]
-    fn public_always() {
+    fn tenant_and_public_alias() {
         let acl = AgentAclRow {
-            visibility: Visibility::Public,
+            visibility: Visibility::Tenant,
             owner_principal: None,
             group_id: None,
         };
         assert!(agent_allowed("u1", &HashSet::new(), &acl, true));
+        let pub_acl = AgentAclRow {
+            visibility: Visibility::Public,
+            owner_principal: None,
+            group_id: None,
+        };
+        assert!(agent_allowed("u1", &HashSet::new(), &pub_acl, true));
+        assert_eq!(Visibility::parse("public").unwrap().normalize(), Visibility::Tenant);
+    }
+
+    #[test]
+    fn global_allows() {
+        let acl = AgentAclRow {
+            visibility: Visibility::Global,
+            owner_principal: None,
+            group_id: None,
+        };
+        assert!(agent_allowed("anyone", &HashSet::new(), &acl, true));
     }
 
     #[test]
@@ -186,11 +265,29 @@ mod tests {
         let grants = vec![McpGrant {
             group_id: Some("g1".into()),
             principal_id: None,
+            visibility: None,
         }];
         let mut groups = HashSet::new();
         groups.insert("g1".into());
         assert!(mcp_tool_allowed("u", &groups, &grants, true));
         assert!(!mcp_tool_allowed("u", &HashSet::new(), &grants, true));
+    }
+
+    #[test]
+    fn mcp_grant_tenant_and_global_scope() {
+        let tenant = vec![McpGrant {
+            group_id: None,
+            principal_id: None,
+            visibility: Some(Visibility::Tenant),
+        }];
+        assert!(mcp_tool_allowed("u", &HashSet::new(), &tenant, true));
+        let global = vec![McpGrant {
+            group_id: None,
+            principal_id: None,
+            visibility: Some(Visibility::Global),
+        }];
+        assert!(mcp_tool_allowed("u", &HashSet::new(), &global, true));
+        assert!(!mcp_tool_allowed("u", &HashSet::new(), &[], true));
     }
 
     #[test]
@@ -214,5 +311,18 @@ mod tests {
         let acl = agent_acl_from_config(&cfg);
         assert_eq!(acl.visibility, Visibility::Private);
         assert_eq!(acl.owner_principal.as_deref(), Some("u1"));
+        let pub_cfg = serde_json::json!({"visibility": "public"});
+        assert_eq!(
+            agent_acl_from_config(&pub_cfg).visibility,
+            Visibility::Tenant
+        );
+    }
+
+    #[test]
+    fn platform_tenant_default() {
+        assert_eq!(
+            platform_tenant_id_from_env(),
+            DEFAULT_PLATFORM_TENANT_ID
+        );
     }
 }

@@ -46,7 +46,7 @@ export function CreateAgentModal({
   const [goal, setGoal] = useState('');
   const [instructions, setInstructions] = useState('');
   const [temperature, setTemperature] = useState(1);
-  const [visibility, setVisibility] = useState<'public' | 'group' | 'private'>(
+  const [visibility, setVisibility] = useState<'private' | 'group' | 'tenant'>(
     'private',
   );
   const [tools, setTools] = useState<string[]>([]);
@@ -376,7 +376,7 @@ export function CreateAgentModal({
               >
                 <option value="private">나만</option>
                 <option value="group">그룹 공개</option>
-                <option value="public">모두 공개</option>
+                <option value="tenant">전체(테넌트)</option>
               </select>
             </label>
             <fieldset className="text-xs text-[var(--aura-chat-muted)]">
@@ -384,7 +384,8 @@ export function CreateAgentModal({
               <div className="flex flex-wrap gap-2">
                 {mcpOptions.length === 0 ? (
                   <p className="text-[11px]">
-                    표시할 MCP가 없습니다. Admin에서 MCP 소스를 등록하세요.
+                    표시할 MCP가 없습니다. Admin에서 MCP grant(테넌트/플랫폼
+                    global 포함)를 등록하세요.
                   </p>
                 ) : (
                   mcpOptions.map((t) => (
