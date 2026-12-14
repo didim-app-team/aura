@@ -20,9 +20,28 @@ assert.ok(/active-tenant|tenant-banner/.test(shell), 'tenant banner required');
 assert.ok(/header-tenant-select/.test(shell), 'header tenant switcher');
 assert.ok(/ToastHost/.test(shell), 'toast host in shell');
 assert.ok(/queryKey:\s*\['tenants'\]/.test(shell) || /enabled: !!bearer/.test(shell), 'tenants auto-fetch');
-assert.ok(/btn-presign|Bundles|presign/.test(
-  fs.readFileSync(path.join(root, 'src/features/bundles/bundles-page.tsx'), 'utf8')
-), 'bundle flow controls');
+const bundlesPage = fs.readFileSync(
+  path.join(root, 'src/features/bundles/bundles-page.tsx'),
+  'utf8'
+);
+assert.ok(/btn-presign|Bundles|presign/.test(bundlesPage), 'bundle flow controls');
+assert.ok(
+  /ENTRYPOINT_STREAMABLE_HTTP|aura:streamableHttp/.test(bundlesPage),
+  'bundles streamableHttp platform path'
+);
+assert.ok(
+  /createPlatformStreamableHttpSchema/.test(bundlesPage),
+  'bundles streamableHttp schema path'
+);
+const entrypointPresets = fs.readFileSync(
+  path.join(root, 'src/lib/entrypoint-presets.ts'),
+  'utf8'
+);
+assert.ok(
+  /ENTRYPOINT_STREAMABLE_HTTP/.test(entrypointPresets) &&
+    /aura:streamableHttp/.test(entrypointPresets),
+  'entrypoint presets include streamableHttp'
+);
 assert.ok(/secrets_ref/.test(overlays), 'secrets_ref field');
 assert.ok(!/secret_value|plaintext|api_key/.test(overlays), 'no plaintext secret inputs');
 assert.ok(!/type="password"[^>]*id="ov-/.test(overlays), 'no overlay secret value password field');

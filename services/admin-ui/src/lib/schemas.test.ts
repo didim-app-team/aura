@@ -3,6 +3,7 @@ import {
   auditListSchema,
   createCustomSourceSchema,
   createPlatformCreateAgentSchema,
+  createPlatformStreamableHttpSchema,
   createSourceSchema,
   overlaySchema,
   reasonSchema,
@@ -72,6 +73,48 @@ describe('schemas', () => {
         version: '1',
         entrypoint: 'aura:createAgent',
         runtime: 'nodejs',
+      }).success
+    ).toBe(false);
+  });
+
+  it('accepts aura:streamableHttp without bundle_uri/checksum', () => {
+    const parsed = createPlatformStreamableHttpSchema.parse({
+      kind: 'mcp',
+      name: 'hydradb-rag',
+      version: '1',
+      entrypoint: 'aura:streamableHttp',
+      runtime: 'nodejs',
+      config: {
+        transport: 'streamable_http',
+        mcp_endpoint: 'http://hydradb-mcp.hydradb.svc.cluster.local/mcp',
+      },
+    });
+    expect(parsed.entrypoint).toBe('aura:streamableHttp');
+    expect(parsed).not.toHaveProperty('bundle_uri');
+  });
+
+  it('rejects streamableHttp without mcp_endpoint', () => {
+    expect(
+      createPlatformStreamableHttpSchema.safeParse({
+        kind: 'mcp',
+        name: 'x',
+        version: '1',
+        entrypoint: 'aura:streamableHttp',
+        runtime: 'nodejs',
+        config: { transport: 'streamable_http' },
+      }).success
+    ).toBe(false);
+  });
+
+  it('rejects agent for platform streamableHttp schema', () => {
+    expect(
+      createPlatformStreamableHttpSchema.safeParse({
+        kind: 'agent',
+        name: 'x',
+        version: '1',
+        entrypoint: 'aura:streamableHttp',
+        runtime: 'nodejs',
+        config: { mcp_endpoint: 'https://x/mcp' },
       }).success
     ).toBe(false);
   });

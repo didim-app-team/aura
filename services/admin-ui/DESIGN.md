@@ -20,7 +20,7 @@ API: [`../control/DESIGN.md`](../control/DESIGN.md) 관리 HTTP · 이미지 `au
 | Quotas | 조회·리셋만 · `/quotas` |
 | 시크릿 | combobox=`GET /v1/secrets` · Create/Rotate write-only=`PUT /v1/secrets/{name}` · 값 재조회 없음 |
 | 이미지 | `aura/admin-ui:local` · ops `dist/` + chat-ui `/chat/` + `nginx.conf` 베이크 · dist ConfigMap 금지 |
-| Scaffold | SoT=`scaffolds/` · zip 루트 **`config.defaults.json`**(factory Config 시드) · Bundles selector: `aura:createAgent`=플랫폼 cfg 시드·무업로드 · `main:factory`=Upload→defaults.json · Config value=pretty JSON textarea |
+| Scaffold | SoT=`scaffolds/` · zip 루트 **`config.defaults.json`**(factory Config 시드) · Bundles selector: `aura:createAgent`=플랫폼 cfg 시드·무업로드 · `aura:streamableHttp`(mcp)=`mcp_endpoint` 시드·무업로드 · `main:factory`=Upload→defaults.json · Config value=pretty JSON textarea |
 
 ## 표시 규칙
 

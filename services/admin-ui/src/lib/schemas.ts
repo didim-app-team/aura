@@ -54,6 +54,25 @@ export const createPlatformCreateAgentSchema = z.object({
   config: configObjectSchema.default({}),
 });
 
+/** Platform external MCP Streamable HTTP — no Garage zip; server fills markers. */
+export const createPlatformStreamableHttpSchema = z.object({
+  kind: z.literal('mcp'),
+  name: z.string().min(1),
+  version: z.string().min(1),
+  entrypoint: z.literal('aura:streamableHttp'),
+  runtime: z.enum(['nodejs', 'python']).default('nodejs'),
+  sig_uri: z.string().optional(),
+  config: configObjectSchema.default({}).superRefine((val, ctx) => {
+    if (typeof val.mcp_endpoint !== 'string' || !val.mcp_endpoint.trim()) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'mcp_endpoint_required',
+        path: ['mcp_endpoint'],
+      });
+    }
+  }),
+});
+
 /** custom = container executor; `function` = Router name; no entrypoint/Garage. */
 export const createCustomSourceSchema = z
   .object({
@@ -123,6 +142,9 @@ export const auditListSchema = z.object({
 export type CreateSourceInput = z.infer<typeof createSourceSchema>;
 export type CreatePlatformCreateAgentInput = z.infer<
   typeof createPlatformCreateAgentSchema
+>;
+export type CreatePlatformStreamableHttpInput = z.infer<
+  typeof createPlatformStreamableHttpSchema
 >;
 export type CreateCustomSourceInput = z.infer<typeof createCustomSourceSchema>;
 export type OverlayInput = z.infer<typeof overlaySchema>;
