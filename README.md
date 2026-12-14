@@ -1,5 +1,7 @@
 # Aura
 
+이름: **A**gent / MCP **U**niversal **R**untime for **A**pps · 그리스 αὔρα = 산들바람 — Agent·MCP를 감싸 흐르는 가벼운 런타임 기운.
+
 **Agent + MCP Serverless Runtime** — NATS MSA + Fission. 태스크 MQT(+DLQ)·Fair Queue, sync Warm Pool, **`aura.stream.<run_id>`** + Gateway SSE, **LLM Gateway**, PG Pooler/HA, 샌드박스·mTLS. 메모리는 **`svc-memory`** + 파티션/TTL.
 
 계약·인터페이스: [ARCHITECTURE.md](ARCHITECTURE.md).  
