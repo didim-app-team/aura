@@ -352,6 +352,48 @@ function subAgentTools(ctx, stack, depth, publish, opts) {
  * @param {object} ctx — same shape as handler defaultRunTurn
  * @param {object} [opts]
  */
+// Conversation history sent to the LLM (DESIGN «대화 이력» · parity with python run_turn).
+const HISTORY_MAX_MESSAGES = 12;
+const HISTORY_MAX_CHARS = 6000;
+const HISTORY_MAX_MESSAGE_CHARS = 2000;
+
+function messageText(content) {
+  if (typeof content === 'string') return content;
+  if (Array.isArray(content)) {
+    return content
+      .filter((p) => p && typeof p === 'object' && typeof p.text === 'string')
+      .map((p) => p.text)
+      .join('');
+  }
+  return '';
+}
+
+/**
+ * Prior user/assistant text turns (AG-UI messages) → bounded LLM history.
+ * Drops a trailing user message equal to the current input (AG-UI threads include it).
+ */
+function historyMessages(raw, currentText) {
+  if (!Array.isArray(raw)) return [];
+  let msgs = [];
+  for (const m of raw) {
+    if (!m || typeof m !== 'object' || (m.role !== 'user' && m.role !== 'assistant')) continue;
+    const text = messageText(m.content).trim();
+    if (text) msgs.push({ role: m.role, content: text.slice(0, HISTORY_MAX_MESSAGE_CHARS) });
+  }
+  const cur = String(currentText || '').trim().slice(0, HISTORY_MAX_MESSAGE_CHARS);
+  const last = msgs[msgs.length - 1];
+  if (last && last.role === 'user' && last.content === cur) msgs.pop();
+  msgs = msgs.slice(-HISTORY_MAX_MESSAGES);
+  const out = [];
+  let total = 0;
+  for (let i = msgs.length - 1; i >= 0; i -= 1) {
+    total += msgs[i].content.length;
+    if (total > HISTORY_MAX_CHARS) break;
+    out.unshift(msgs[i]);
+  }
+  return out;
+}
+
 async function createAgentRunTurn(ctx, opts) {
   const o = opts || {};
   const depth = ctx.depth || 1;
@@ -448,6 +490,8 @@ async function createAgentRunTurn(ctx, opts) {
   ].join('');
   const userText =
     ctx.input && typeof ctx.input.text === 'string' ? ctx.input.text : '';
+  const history = Array.isArray(ctx.history) ? ctx.history : [];
+  const llmMessages = [...history, { role: 'user', content: userText }];
 
   // Skip langchain import when offline stub is enough (no Gateway model).
   if (!createAgentInjected && !chatModel) {
@@ -475,12 +519,13 @@ async function createAgentRunTurn(ctx, opts) {
   let result;
   if (typeof agent.stream === 'function' && stream && publish) {
     const iterable = await agent.stream({
-      messages: [{ role: 'user', content: userText }],
+      messages: llmMessages,
     });
     let text = '';
     let lastLen = 0;
     for await (const ev of iterable) {
-      const piece = extractStreamText(ev);
+      // "values" chunks repeat the input messages: skip them so a previous answer is not re-streamed.
+      const piece = extractStreamText(ev, llmMessages.length);
       if (typeof piece === 'string' && piece && piece.length > lastLen) {
         const delta = piece.slice(lastLen);
         lastLen = piece.length;
@@ -494,7 +539,7 @@ async function createAgentRunTurn(ctx, opts) {
     if (!text) {
       // LangGraph stream shapes vary; fall back to invoke for final text.
       const out = await agent.invoke({
-        messages: [{ role: 'user', content: userText }],
+        messages: llmMessages,
       });
       text = String(evContent(out) || (out && out.content) || (out && out.text) || '');
       if (text) await publish(ctx.run_id, { type: 'token', text });
@@ -504,7 +549,7 @@ async function createAgentRunTurn(ctx, opts) {
     }
   } else {
     const out = await agent.invoke({
-      messages: [{ role: 'user', content: userText }],
+      messages: llmMessages,
     });
     const text = String(
       evContent(out) || (out && out.content) || (out && out.text) || '',
@@ -553,19 +598,20 @@ function aiContent(msg) {
 }
 
 /** Pull assistant text from LangGraph createAgent stream chunks (AI only). */
-function extractStreamText(ev) {
+function extractStreamText(ev, skip = 0) {
   if (!ev || typeof ev !== 'object') return '';
   if (typeof ev.content === 'string' && ev.content && messageRole(ev) === 'ai') {
     return ev.content;
   }
   if (Array.isArray(ev.messages) && ev.messages.length) {
-    for (let i = ev.messages.length - 1; i >= 0; i -= 1) {
+    for (let i = ev.messages.length - 1; i >= skip; i -= 1) {
       const c = aiContent(ev.messages[i]);
       if (c) return c;
     }
   }
   for (const val of Object.values(ev)) {
     if (!val || typeof val !== 'object') continue;
+    // node-keyed "updates" chunks carry only new messages: no input prefix to skip.
     if (Array.isArray(val.messages) && val.messages.length) {
       for (let i = val.messages.length - 1; i >= 0; i -= 1) {
         const c = aiContent(val.messages[i]);
@@ -578,6 +624,9 @@ function extractStreamText(ev) {
 
 module.exports = {
   createAgentRunTurn,
+  historyMessages,
+  HISTORY_MAX_MESSAGES,
+  HISTORY_MAX_CHARS,
   tryLoadCreateAgent,
   wrapMcpTools,
   stubAgentLoop,

@@ -173,7 +173,12 @@ async def test_recall_injects_memory_and_turn_publishes_capture(fixtures):
     assert prompt.startswith("Base.")
     assert "name is Minkyung\nuser likes spicy food" in prompt
     assert "dropped" not in prompt
-    assert any("mem:name is Minkyung" in str(f.get("delta") or f.get("text") or "") for f in frames)
+    # Evidence arrives as AG-UI RAW, never as answer text (the Chat UI would render it in the bubble).
+    raw = [f for f in frames if f.get("type") == "RAW" and (f.get("event") or {}).get("type") == "memory.injected"]
+    assert raw and "mem:name is Minkyung" in raw[0]["event"]["text"]
+    assert not any(
+        f.get("type") == "TEXT_MESSAGE_CONTENT" and str(f.get("delta") or "").startswith("mem:") for f in frames
+    )
 
     assert len(captures) == 1
     env = captures[0]
@@ -183,6 +188,8 @@ async def test_recall_injects_memory_and_turn_publishes_capture(fixtures):
     assert env["payload"]["session_id"] == "s-1"
     assert env["payload"]["turn_id"] == f"turn:{task['run_id']}"
     assert env["payload"]["principal_id"] == task["principal"]["id"]
+    assert env["payload"]["agent_name"] == task["agent"]
+    assert env["payload"]["agent_version"] == task["version"]
     assert env["payload"]["text"] == "hi"
     assert env["payload"]["recent_turns"] == [
         {"role": "user", "content": "hi"},
@@ -452,3 +459,38 @@ async def test_platform_marker_skips_get_object(fixtures):
     )
     assert out["ok"] is True
     assert calls["n"] == 0
+
+
+@pytest.mark.asyncio
+async def test_task_messages_become_llm_history(fixtures):
+    """Chat UI sends prior turns as top-level messages (AG-UI RunAgentInput)."""
+    task = {
+        **fixtures["valid"],
+        "session_id": "s-h",
+        "input": {"text": "서울"},
+        "messages": [
+            {"role": "user", "content": "오늘 날씨"},
+            {"role": "assistant", "content": "지역을 알려주세요"},
+            {"role": "user", "content": "서울"},
+        ],
+    }
+    payloads = []
+
+    def create_agent(_args):
+        class Agent:
+            async def invoke(self, payload):
+                payloads.append(payload)
+                return {"content": "ok"}
+
+        return Agent()
+
+    async def resolve(_req):
+        return {"runtime": "python", "cfg": {"tools": []}}
+
+    out = await invoke_once(task, {"resolve": resolve, "create_agent": create_agent})
+    assert out["ok"] is True
+    assert payloads[0]["messages"] == [
+        {"role": "user", "content": "오늘 날씨"},
+        {"role": "assistant", "content": "지역을 알려주세요"},
+        {"role": "user", "content": "서울"},
+    ]

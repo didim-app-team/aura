@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from run_turn import run_agent_turn
+from run_turn import HISTORY_MAX_CHARS, HISTORY_MAX_MESSAGES, history_messages, run_agent_turn
 
 FIX = Path(__file__).resolve().parents[1] / "testdata" / "agent_specs.json"
 
@@ -270,3 +270,55 @@ async def test_depth_and_cycle_rejected():
             ),
             {"create_agent": lambda args: args},
         )
+
+
+def test_history_messages_normalizes_and_drops_current_input():
+    raw = [
+        {"role": "system", "content": "ignored"},
+        {"role": "user", "content": "오늘 날씨"},
+        {"role": "assistant", "content": [{"type": "text", "text": "지역을 "}, {"type": "text", "text": "알려주세요"}]},
+        {"role": "tool", "content": "ignored"},
+        {"role": "assistant", "content": ""},
+        {"role": "user", "content": "서울"},
+    ]
+    assert history_messages(raw, "서울") == [
+        {"role": "user", "content": "오늘 날씨"},
+        {"role": "assistant", "content": "지역을 알려주세요"},
+    ]
+    assert history_messages(None, "x") == []
+    assert history_messages("bad", "x") == []
+
+
+def test_history_messages_caps_count_and_chars():
+    raw = [{"role": "user" if i % 2 == 0 else "assistant", "content": f"m{i}"} for i in range(40)]
+    out = history_messages(raw, "now")
+    assert len(out) == HISTORY_MAX_MESSAGES
+    assert out[-1]["content"] == "m39", "keeps the most recent"
+    big = [{"role": "user", "content": "x" * 5000} for _ in range(5)]
+    out = history_messages(big, "now")
+    assert sum(len(m["content"]) for m in out) <= HISTORY_MAX_CHARS
+    assert all(len(m["content"]) <= 2000 for m in out)
+
+
+@pytest.mark.asyncio
+async def test_history_precedes_current_input_in_llm_messages():
+    payloads = []
+
+    def create_agent(_args):
+        class Agent:
+            async def invoke(self, payload):
+                payloads.append(payload)
+                return {"content": "서울 날씨는 맑아요"}
+
+        return Agent()
+
+    history = [
+        {"role": "user", "content": "오늘 날씨"},
+        {"role": "assistant", "content": "지역을 알려주세요"},
+    ]
+    out = await run_agent_turn(
+        _ctx(input={"text": "서울"}, history=history, cfg={}),
+        {"create_agent": create_agent},
+    )
+    assert out["text"] == "서울 날씨는 맑아요"
+    assert payloads[0]["messages"] == history + [{"role": "user", "content": "서울"}]
