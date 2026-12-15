@@ -175,6 +175,66 @@ function bindMcpToolLc(toolFn, mcpTool, principal, publish, runId, stream, spec)
   );
 }
 
+/** cfg.temperature as a finite number in [0, 2], else undefined (provider default). */
+function cfgTemperature(cfg) {
+  const t = cfg && cfg.temperature;
+  if (typeof t !== 'number' || !Number.isFinite(t) || t < 0 || t > 2) return undefined;
+  return t;
+}
+
+function serverOnlyEntry(spec) {
+  return (
+    spec &&
+    typeof spec.server === 'string' &&
+    spec.server &&
+    typeof spec.version === 'string' &&
+    spec.version &&
+    (spec.name == null || spec.name === '')
+  );
+}
+
+/**
+ * cfg.tools may name a whole MCP server (`{server, version}` without `name`):
+ * expand it to one entry per tool via aura.rpc.mcp.tool action=list.
+ * A server whose list fails contributes no tools (the turn still runs).
+ */
+async function expandServerTools(mcpTool, principal, allowlist) {
+  if (!Array.isArray(allowlist)) return allowlist;
+  if (!allowlist.some(serverOnlyEntry)) return allowlist;
+  const out = [];
+  for (const spec of allowlist) {
+    if (!serverOnlyEntry(spec)) {
+      out.push(spec);
+      continue;
+    }
+    if (typeof mcpTool !== 'function') continue;
+    let listed;
+    try {
+      listed = await mcpTool({
+        action: 'list',
+        server: spec.server,
+        version: spec.version,
+        principal,
+      });
+    } catch (_) {
+      continue;
+    }
+    if (!listed || listed.ok === false || !Array.isArray(listed.tools)) continue;
+    for (const t of listed.tools) {
+      if (!t || typeof t.name !== 'string' || !t.name) continue;
+      out.push({
+        server: spec.server,
+        version: spec.version,
+        name: t.name,
+        ...(typeof t.description === 'string' && t.description
+          ? { description: t.description }
+          : {}),
+      });
+    }
+  }
+  return out;
+}
+
 async function wrapMcpTools(mcpTool, principal, publish, runId, stream, allowlist) {
   // Legacy: no cfg.tools → single plain mcp_tool so input.tool can set server/name/version.
   if (!Array.isArray(allowlist)) {
@@ -406,7 +466,11 @@ async function createAgentRunTurn(ctx, opts) {
     if (!rawPublish) return undefined;
     return rawPublish(id, withAgent(frame, agentName));
   };
-  const allowlist = ctx.cfg && Array.isArray(ctx.cfg.tools) ? ctx.cfg.tools : undefined;
+  const allowlist = await expandServerTools(
+    ctx.mcpTool,
+    ctx.principal,
+    ctx.cfg && Array.isArray(ctx.cfg.tools) ? ctx.cfg.tools : undefined,
+  );
   const { emitA2uiAndWait, DEFAULT_A2UI_CATALOG } = require('./a2ui');
   const a2uiEnabled = !(ctx.cfg && ctx.cfg.a2ui === false);
   const toolFn = await tryLoadTool();
@@ -465,6 +529,7 @@ async function createAgentRunTurn(ctx, opts) {
       model: (ctx.cfg && ctx.cfg.model) || 'aura-default',
       transport: ctx.llmTransport,
       routePin: ctx.routePin || (ctx.cfg && ctx.cfg.route_pin) || null,
+      temperature: cfgTemperature(ctx.cfg),
     });
   }
 

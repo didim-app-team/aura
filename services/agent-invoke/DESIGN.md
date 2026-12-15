@@ -56,6 +56,8 @@ resolve `cfg` 최상위. `runtime` 키는 금지. user overlay는 기존 1-depth
 | `system_prompt` | string | 없으면 `You are an Aura agent.` |
 | `model` | string | 없으면 `aura-default`. LLM은 Gateway client만. `aura-auto`면 Gateway 휴리스틱 라우팅 + 턴 간 `X-Aura-Route-Pin` 재전달(하향 금지) |
 | `tools` | `{ server, version, name }[]` | 이 목록만 MCP 바인딩. 키 없음=레거시 범용 `mcp_tool`(input.tool). `[]`=툴 없음 |
+| `tools[]` (서버 단위) | `{ server, version }` (`name` 없음) | 턴 시작에 `aura.rpc.mcp.tool` `action=list`로 그 서버의 툴 전부로 펼친다(Chat 빌더 형식). list 실패한 서버는 툴 0개(턴은 진행) |
+| `temperature` | number `0..2` | 있으면 Gateway 요청 `temperature`로 전달. 범위 밖·비숫자는 무시(공급자 기본값) |
 | `sub_agents` | `{ name, version, description }[]` | 같은 테넌트 `kind=agent` active 행 참조. 프롬프트·툴 인라인 금지 |
 
 플랫폼 표식 entrypoint(`aura:createAgent`)는 이 cfg만 적용하고 GetObject를 호출하지 않는다. LLM은 `AURA_LLM_GATEWAY_URL`(기본 `http://aura-llm-gateway.aura.svc.cluster.local:8080`) → **`GatewayChatModel`(BaseChatModel)** → Gateway만. `cfg.tools` allowlist는 LangChain `tool`/`StructuredTool`로 바인딩해 `createAgent` 툴 루프(MCP 2+)를 탄다. `module.path:attr`이면서 `sig_uri`가 있으면 같은 object-store LRU로 읽고 `factory(cfg, secrets_ref)`가 `{ runTurn }`를 반환한다. 절차는 [`services/object-store/DESIGN.md`](../object-store/DESIGN.md). `runtime=custom` 이미지는 #11·격리 문서다.  

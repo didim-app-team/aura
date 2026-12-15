@@ -27,7 +27,7 @@ co-located bake ≠ Admin Chat 기능.
 | GenUI | A2UI catalog (`Citation` 포함) · catalog 밖 거부 |
 | 셸 | **Gallery** · **CreateAgentModal** · **Chat** · History 사이드바 |
 | 카탈로그 | `GET /v1/sources` ACL 필터 · `kind=agent` · `status=active` · 기본 `ephemeral=false` |
-| 빌더 쓰기 | `POST /v1/sources`(`aura:createAgent` · `ephemeral=true`) → activate → 테스트 → publish(+visibility) |
+| 빌더 쓰기 | `POST /v1/sources`(`aura:createAgent` · `ephemeral=true`) → activate → 테스트 → publish(+visibility) · `config.tools`=`[{server, version}]`(선택 MCP · 턴마다 `tools/list`로 확장) · `temperature` 0..2 |
 | 도구 선택 | ACL로 보이는 MCP만(외부 RAG=MCP) · Key/연결테스트=Admin |
 | History | `memory_chat_sessions` 목록·rename·hide · hydrate=요약+recent |
 | Favorites | `control_favorites` list/star/unstar · Gallery 토글 |

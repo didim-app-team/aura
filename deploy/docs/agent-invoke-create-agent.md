@@ -19,7 +19,7 @@ MQT 프레임: [`agent-invoke-mqt.md`](agent-invoke-mqt.md).
 | 셸 | `invokeOnce` 불변 (validate → admit → resolve → recall pack → `runTurn` → done) |
 | 인지 루프 | `createAgent` in [`run-turn-create-agent.js`](../../services/agent-invoke/run-turn-create-agent.js) |
 | LLM | **`assertFunctionLlmEgress` + `GatewayChatModel`(BaseChatModel) → Gateway client만**. 공급자 `ChatOpenAI.baseURL` 직행 금지 |
-| 툴 | `cfg.tools` allowlist → LangChain tool + MCP RPC. 키 없음=범용 plain `mcp_tool`. `sub_agents`는 같은 Function의 자식 `createAgent` |
+| 툴 | `cfg.tools` allowlist → LangChain tool + MCP RPC. `{server, version}`(name 없음)=그 서버 `tools/list` 전부. 키 없음=범용 plain `mcp_tool`. `sub_agents`는 같은 Function의 자식 `createAgent` |
 | 스트림 | `token` / `tool.*` 에 `agent` 이름 |
 | 깊이 | 서브에이전트 2(루트+1). 초과=`agent_depth_exceeded`. 사이클=`agent_cycle` |
 | PG | `memory_*` 금지. **`agent_checkpoints`만** Pooler + `set_config(..., true)`. `state.agent`=루트 이름 |

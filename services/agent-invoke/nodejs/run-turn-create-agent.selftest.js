@@ -141,14 +141,11 @@ async function main() {
   );
   assert.ok(supportOut.text.startsWith('You are support.'));
   assert.ok(researchOut.text.startsWith('You are research.'));
-  assert.deepStrictEqual(
-    seen[0].tools.map((t) => t.name),
-    ['search', 'subagent_researcher'],
-  );
-  assert.deepStrictEqual(seen[1].tools.map((t) => t.name), [
-    'fetch',
-    'subagent_support',
-  ]);
+  // emit_a2ui is appended when langchain is installed; compare the rest.
+  const nonA2ui = (args) =>
+    args.tools.map((t) => t.name).filter((n) => n !== 'emit_a2ui');
+  assert.deepStrictEqual(nonA2ui(seen[0]), ['search', 'subagent_researcher']);
+  assert.deepStrictEqual(nonA2ui(seen[1]), ['fetch', 'subagent_support']);
 
   // Allowlist: outside tool is not called; listed tool is.
   const mcpCalls = [];
@@ -217,10 +214,7 @@ async function main() {
   assert.strictEqual(resolves[0].version, '1.0.0');
   assert.strictEqual(nested.length, 2);
   assert.ok(nested[1].systemPrompt.startsWith('You are research.'));
-  assert.deepStrictEqual(
-    nested[1].tools.map((t) => t.name),
-    ['fetch'],
-  );
+  assert.deepStrictEqual(nonA2ui(nested[1]), ['fetch']);
   assert.ok(nestedFrames.some((f) => f.type === 'token' && f.agent === 'researcher'));
 
   // Depth 3 and cycle rejected.
@@ -249,6 +243,71 @@ async function main() {
       ),
     /agent_cycle/,
   );
+
+  // Server-level tools entry ({server, version}, no name) expands via MCP tools/list.
+  const listCalls = [];
+  const expandSeen = [];
+  await createAgentRunTurn(
+    baseCtx({
+      cfg: {
+        tools: [
+          { server: 'weather', version: '1' },
+          { server: 'docs', version: '1.0.0', name: 'search' },
+          { server: 'broken', version: '1' },
+        ],
+      },
+      mcpTool: async (req) => {
+        listCalls.push(req);
+        if (req.action === 'list' && req.server === 'weather') {
+          return {
+            ok: true,
+            action: 'list',
+            tools: [
+              { name: 'weather', description: 'forecast' },
+              { name: 'alerts' },
+            ],
+          };
+        }
+        if (req.action === 'list') return { ok: false, error: 'down' };
+        return { ok: true };
+      },
+    }),
+    {
+      createAgent: (args) => {
+        expandSeen.push(args);
+        return { async invoke() { return { content: 'ok' }; } };
+      },
+    },
+  );
+  assert.deepStrictEqual(
+    listCalls.filter((c) => c.action === 'list').map((c) => c.server),
+    ['weather', 'broken'],
+  );
+  assert.strictEqual(listCalls[0].principal.tenant_id, 't');
+  assert.deepStrictEqual(
+    expandSeen[0].tools
+      .map((t) => t.name)
+      .filter((n) => n !== 'emit_a2ui'),
+    ['weather', 'alerts', 'search'],
+  );
+
+  // cfg.temperature reaches the LLM Gateway request body.
+  const tempCalls = [];
+  const tempModel = createGatewayChatModel({
+    baseUrl: 'http://aura-llm-gateway.aura.svc.cluster.local:8080',
+    tenantId: 't',
+    temperature: 0.2,
+    transport: async (req) => {
+      tempCalls.push(req);
+      return { status: 200, body: { choices: [{ message: { content: 'x' } }] } };
+    },
+  });
+  await tempModel.bindTools([]).invoke([{ role: 'user', content: 'hi' }]);
+  const tempBody =
+    typeof tempCalls[0].body === 'string'
+      ? JSON.parse(tempCalls[0].body)
+      : tempCalls[0].body;
+  assert.strictEqual(tempBody.temperature, 0.2);
 
   console.log('OK: run-turn-create-agent.selftest');
 }

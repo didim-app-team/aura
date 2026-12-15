@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { listActiveAgents, listActiveMcpSources } from './sources';
+import {
+  createCreateAgentSource,
+  listActiveAgents,
+  listActiveMcpSources,
+} from './sources';
 
 describe('listActiveAgents', () => {
   it('filters active agents only', async () => {
@@ -162,5 +166,57 @@ describe('listActiveMcpSources', () => {
       },
     });
     expect(mcps.map((m) => m.name)).toEqual(['weather']);
+  });
+});
+
+describe('createCreateAgentSource', () => {
+  it('sends tools as server-level {server, version} refs', async () => {
+    let sent: Record<string, unknown> | null = null;
+    const res = await createCreateAgentSource({
+      tenantId: 't1',
+      fetchImpl: async (_input, init) => {
+        sent = JSON.parse(String(init?.body));
+        return new Response(
+          JSON.stringify({
+            source: {
+              id: 's1',
+              kind: 'agent',
+              name: 'a',
+              version: '0.0.1',
+              status: 'draft',
+            },
+          }),
+          { status: 201 },
+        );
+      },
+      body: {
+        name: 'a',
+        version: '0.0.1',
+        temperature: 0.3,
+        tools: [{ server: 'weather', version: '1' }],
+      },
+    });
+    expect(res.ok).toBe(true);
+    const config = (sent as unknown as { config: Record<string, unknown> })
+      .config;
+    expect(config.tools).toEqual([{ server: 'weather', version: '1' }]);
+    expect(config.temperature).toBe(0.3);
+  });
+
+  it('omits tools when none are selected', async () => {
+    let sent: Record<string, unknown> | null = null;
+    await createCreateAgentSource({
+      tenantId: 't1',
+      fetchImpl: async (_input, init) => {
+        sent = JSON.parse(String(init?.body));
+        return new Response(JSON.stringify({ source: { id: 's1' } }), {
+          status: 201,
+        });
+      },
+      body: { name: 'a', version: '0.0.1', tools: [] },
+    });
+    const config = (sent as unknown as { config: Record<string, unknown> })
+      .config;
+    expect('tools' in config).toBe(false);
   });
 });
