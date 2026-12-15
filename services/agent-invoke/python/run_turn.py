@@ -78,6 +78,48 @@ def _allowlisted(spec: Any) -> bool:
     )
 
 
+TOOL_RESULT_MAX_CHARS = 4000
+
+
+def tool_result_content(out: Any) -> str:
+    """MCP output → AG-UI TOOL_CALL_RESULT content (string, capped)."""
+    if isinstance(out, str):
+        text = out
+    else:
+        text = __import__("json").dumps(out, ensure_ascii=False, default=str)
+    if len(text) > TOOL_RESULT_MAX_CHARS:
+        return text[:TOOL_RESULT_MAX_CHARS] + "…"
+    return text
+
+
+def tool_call_frames(tool: Any, server: Any, args: Any):
+    """tool.started frame + finished(out) builder sharing one tool_call_id (AG-UI pairing)."""
+    import uuid
+
+    call_id = f"call-{uuid.uuid4().hex[:16]}"
+    started = {
+        "type": "tool.started",
+        "tool": tool,
+        "server": server,
+        "tool_call_id": call_id,
+        "args": args if args is not None else {},
+    }
+
+    def finished(out: Any) -> dict[str, Any]:
+        frame = {
+            "type": "tool.finished",
+            "tool": tool,
+            "server": server,
+            "tool_call_id": call_id,
+            "result": tool_result_content(out),
+        }
+        if isinstance(out, dict) and out.get("ok") is False:
+            frame["error"] = str(out.get("error") or "tool_error")
+        return frame
+
+    return started, finished
+
+
 def _bind_mcp_plain(mcp_tool, principal, publish, run_id, stream, spec) -> dict[str, Any]:
     tool = spec["name"]
     server = spec["server"]
@@ -89,8 +131,9 @@ def _bind_mcp_plain(mcp_tool, principal, publish, run_id, stream, spec) -> dict[
         call_server = src.get("server") or server
         call_version = src.get("version") or version
         args = src.get("arguments") if isinstance(src.get("arguments"), dict) else src
+        started, finished = tool_call_frames(call_tool, call_server, args)
         if stream and publish:
-            await publish(run_id, {"type": "tool.started", "tool": call_tool, "server": call_server})
+            await publish(run_id, started)
         if callable(mcp_tool):
             out = await mcp_tool(
                 {
@@ -105,15 +148,7 @@ def _bind_mcp_plain(mcp_tool, principal, publish, run_id, stream, spec) -> dict[
         else:
             out = {"ok": False, "error": "mcp_tool_required"}
         if stream and publish:
-            await publish(
-                run_id,
-                {
-                    "type": "tool.finished",
-                    "tool": call_tool,
-                    "server": call_server,
-                    "summary": "error" if isinstance(out, dict) and out.get("ok") is False else "ok",
-                },
-            )
+            await publish(run_id, finished(out))
         return out
 
     return {
@@ -164,8 +199,9 @@ def _bind_mcp_lc(mcp_tool, principal, publish, run_id, stream, spec):
 
     async def _run(**kwargs: Any) -> str:
         args = kwargs if isinstance(kwargs, dict) else {}
+        started, finished = tool_call_frames(tool_name, server, args)
         if stream and publish:
-            await publish(run_id, {"type": "tool.started", "tool": tool_name, "server": server})
+            await publish(run_id, started)
         if callable(mcp_tool):
             out = await mcp_tool(
                 {
@@ -180,15 +216,7 @@ def _bind_mcp_lc(mcp_tool, principal, publish, run_id, stream, spec):
         else:
             out = {"ok": False, "error": "mcp_tool_required"}
         if stream and publish:
-            await publish(
-                run_id,
-                {
-                    "type": "tool.finished",
-                    "tool": tool_name,
-                    "server": server,
-                    "summary": "error" if isinstance(out, dict) and out.get("ok") is False else "ok",
-                },
-            )
+            await publish(run_id, finished(out))
         return out if isinstance(out, str) else __import__("json").dumps(out)
 
     return StructuredTool.from_function(

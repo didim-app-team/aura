@@ -54,6 +54,7 @@ class AgUiPublisher:
         self.seq = 0
         self.message_id: Optional[str] = None
         self.text_open = False
+        self._tool_open: list[str] = []
 
     async def emit(self, event: dict) -> dict:
         self.seq += 1
@@ -124,6 +125,7 @@ class AgUiPublisher:
                 frame.get("tool_call_id") or frame.get("toolCallId") or _new_id("call")
             )
             tool_call_name = frame.get("tool") or frame.get("toolCallName") or "tool"
+            self._tool_open.append(tool_call_id)
             await self.emit(
                 {
                     "type": "TOOL_CALL_START",
@@ -140,19 +142,25 @@ class AgUiPublisher:
                 )
             return None
         if t == "tool.finished":
+            # Pair with the open TOOL_CALL_START when the frame has no id (older emit sites).
             tool_call_id = (
-                frame.get("tool_call_id") or frame.get("toolCallId") or "call-unknown"
+                frame.get("tool_call_id")
+                or frame.get("toolCallId")
+                or (self._tool_open[-1] if self._tool_open else "call-unknown")
             )
+            if tool_call_id in self._tool_open:
+                self._tool_open.remove(tool_call_id)
             await self.emit({"type": "TOOL_CALL_END", "toolCallId": tool_call_id})
             if "summary" in frame or "result" in frame:
-                content = frame["summary"] if "summary" in frame else frame.get("result")
-                return await self.emit(
-                    {
-                        "type": "TOOL_CALL_RESULT",
-                        "toolCallId": tool_call_id,
-                        "content": content,
-                    }
-                )
+                content = frame["result"] if "result" in frame else frame.get("summary")
+                result = {
+                    "type": "TOOL_CALL_RESULT",
+                    "toolCallId": tool_call_id,
+                    "content": content,
+                }
+                if frame.get("error") is not None:
+                    result["error"] = frame["error"]
+                return await self.emit(result)
             return None
         if t == "hitl.request":
             await self._close_text()

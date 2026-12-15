@@ -105,16 +105,11 @@ async def _finish_stream(
         tool_req = inp.get("tool") if isinstance(inp.get("tool"), dict) else {}
         tool_name = tool_req.get("name") or tool_req.get("tool") or (tr.get("tool") if isinstance(tr, dict) else None) or "tool"
         server = tool_req.get("server") or (tr.get("server") if isinstance(tr, dict) else None)
-        await publish(run_id, {"type": "tool.started", "tool": tool_name, "server": server})
-        await publish(
-            run_id,
-            {
-                "type": "tool.finished",
-                "tool": tool_name,
-                "server": server,
-                "ok": not (isinstance(tr, dict) and tr.get("ok") is False),
-            },
-        )
+        from run_turn import tool_call_frames
+
+        started, finished = tool_call_frames(tool_name, server, tool_req.get("arguments") or {})
+        await publish(run_id, started)
+        await publish(run_id, finished(tr))
     text = turn_out.get("text")
     if isinstance(text, str) and text and seen["token"] == 0:
         await publish(run_id, {"type": "token", "text": text})
