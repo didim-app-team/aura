@@ -322,3 +322,70 @@ async def test_history_precedes_current_input_in_llm_messages():
     )
     assert out["text"] == "서울 날씨는 맑아요"
     assert payloads[0]["messages"] == history + [{"role": "user", "content": "서울"}]
+
+
+@pytest.mark.asyncio
+async def test_server_level_tools_expand_via_list():
+    calls = []
+    seen = []
+
+    async def mcp_tool(req):
+        calls.append(req)
+        if req.get("action") == "list" and req.get("server") == "weather":
+            return {
+                "ok": True,
+                "action": "list",
+                "tools": [{"name": "weather", "description": "forecast"}, {"name": "alerts"}],
+            }
+        if req.get("action") == "list":
+            return {"ok": False, "error": "down"}
+        return {"ok": True}
+
+    def create_agent(args):
+        seen.append(args)
+
+        class Agent:
+            async def invoke(self, _payload):
+                return {"content": "ok"}
+
+        return Agent()
+
+    await run_agent_turn(
+        _ctx(
+            cfg={
+                "tools": [
+                    {"server": "weather", "version": "1"},
+                    {"server": "docs", "version": "1.0.0", "name": "search"},
+                    {"server": "broken", "version": "1"},
+                ]
+            },
+            mcp_tool=mcp_tool,
+        ),
+        {"create_agent": create_agent},
+    )
+    assert [c["server"] for c in calls if c.get("action") == "list"] == ["weather", "broken"]
+    assert calls[0]["principal"]["tenant_id"] == "t"
+    assert [t["name"] for t in seen[0]["tools"]] == ["weather", "alerts", "search"]
+
+
+@pytest.mark.asyncio
+async def test_temperature_reaches_gateway_request():
+    from llm_gateway_model import create_gateway_chat_model
+
+    calls = []
+
+    async def transport(req):
+        calls.append(req)
+        return {"status": 200, "body": {"choices": [{"message": {"content": "x"}}]}}
+
+    model = create_gateway_chat_model(
+        base_url="http://aura-llm-gateway.aura.svc.cluster.local:8080",
+        tenant_id="t",
+        temperature=0.2,
+        transport=transport,
+    )
+    await model.bind_tools([]).ainvoke([{"role": "user", "content": "hi"}])
+    body = calls[0]["body"]
+    if isinstance(body, str):
+        body = json.loads(body)
+    assert body["temperature"] == 0.2

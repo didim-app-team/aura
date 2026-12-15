@@ -150,13 +150,16 @@ export async function listActiveMcpSources(
   }
 }
 
+/** Server-level MCP ref: agent-invoke expands it via tools/list at turn start. */
+export type McpToolRef = { server: string; version: string };
+
 export type CreateAgentBody = {
   name: string;
   version: string;
   systemPrompt?: string;
   goal?: string;
   temperature?: number;
-  tools?: string[];
+  tools?: McpToolRef[];
   model?: string;
   reasoning?: string;
   ephemeral?: boolean;

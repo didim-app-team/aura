@@ -122,7 +122,7 @@ function parseToolCalls(raw) {
 }
 
 /**
- * @param {{ baseUrl: string, tenantId: string, model?: string, transport?: Function, routePin?: string|null, boundTools?: any[], maxTokens?: number }} fields
+ * @param {{ baseUrl: string, tenantId: string, model?: string, transport?: Function, routePin?: string|null, boundTools?: any[], maxTokens?: number, temperature?: number }} fields
  */
 class GatewayChatModel extends BaseChatModel {
   constructor(fields) {
@@ -146,6 +146,10 @@ class GatewayChatModel extends BaseChatModel {
     this.transport = f.transport;
     this.boundTools = Array.isArray(f.boundTools) ? f.boundTools : [];
     this.maxTokens = f.maxTokens != null ? f.maxTokens : 1024;
+    this.temperature =
+      typeof f.temperature === 'number' && Number.isFinite(f.temperature)
+        ? f.temperature
+        : undefined;
     this._routePin =
       f.routePin != null && f.routePin !== '' ? String(f.routePin) : null;
     this._client = createLlmGatewayClient({
@@ -170,6 +174,7 @@ class GatewayChatModel extends BaseChatModel {
       routePin: this._routePin,
       boundTools: tools || [],
       maxTokens: this.maxTokens,
+      temperature: this.temperature,
     });
   }
 
@@ -185,6 +190,9 @@ class GatewayChatModel extends BaseChatModel {
       messages: openaiMsgs,
       max_tokens: this.maxTokens,
     };
+    if (this.temperature !== undefined) {
+      req.temperature = this.temperature;
+    }
     if (this.boundTools && this.boundTools.length) {
       req.tools = this.boundTools.map((t) => convertToOpenAITool(t));
     }
@@ -310,7 +318,7 @@ class GatewayChatModel extends BaseChatModel {
 }
 
 /**
- * @param {{ baseUrl: string, tenantId: string, model?: string, transport?: Function, routePin?: string|null, maxTokens?: number }} opts
+ * @param {{ baseUrl: string, tenantId: string, model?: string, transport?: Function, routePin?: string|null, maxTokens?: number, temperature?: number }} opts
  */
 function createGatewayChatModel(opts) {
   return new GatewayChatModel(opts);

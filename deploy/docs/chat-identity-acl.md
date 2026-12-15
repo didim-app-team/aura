@@ -44,7 +44,7 @@ Admin ACL CRUD UI: [`admin-acl-crud.md`](admin-acl-crud.md).
 | `visibility=tenant` · principal/group null | 테넌트 전원 |
 | `visibility=global` · principal/group null | 플랫폼 MCP · 전 테넌트 (platform source만) |
 
-Agent `cfg.tools` allowlist와 **교집합**(resolve 시 필터). grant 없으면 MCP resolve/`aura.rpc.mcp.tool` 거부(`acl_denied`).
+Agent `cfg.tools` allowlist와 **교집합**(resolve 시 필터 · 항목은 서버 이름 문자열 또는 `{server, …}` 객체 — 객체는 `server`로 판정하고 모양은 유지). grant 없으면 MCP resolve/`aura.rpc.mcp.tool` 거부(`acl_denied`).
 
 갤러리 필터: 전체 / 테넌트전체 / 그룹 / 내가제작 / 플랫폼 / 초안(`ephemeral`·owner만) — Chat 클라이언트 + **서버 list 필터**(enforce 시).
 

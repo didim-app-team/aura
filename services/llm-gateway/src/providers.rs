@@ -66,6 +66,9 @@ impl OpenAiCompatProvider {
         if let Some(tc) = extras.get("tool_choice") {
             body["tool_choice"] = tc.clone();
         }
+        if let Some(t) = extras.get("temperature").filter(|v| v.is_number()) {
+            body["temperature"] = t.clone();
+        }
         if let Some(mt) = extras.get("max_tokens") {
             body["max_tokens"] = mt.clone();
         } else if extras.get("tools").is_some() {
@@ -391,5 +394,17 @@ mod tests {
             "http://host.orb.internal:11434/v1/chat/completions"
         );
         assert_eq!(p.fixed_model.as_deref(), Some("gemma4:e2b-mlx"));
+    }
+
+    #[test]
+    fn request_body_forwards_numeric_temperature_only() {
+        let p = OpenAiCompatProvider::new("ollama", "http://h/v1", None, None);
+        let msgs = [json!({"role":"user","content":"x"})];
+        let with = p.request_body("m", &msgs, &json!({"temperature": 0.2}), false);
+        assert_eq!(with["temperature"], json!(0.2));
+        let bad = p.request_body("m", &msgs, &json!({"temperature": "hot"}), false);
+        assert!(bad.get("temperature").is_none());
+        let none = p.request_body("m", &msgs, &json!({}), false);
+        assert!(none.get("temperature").is_none());
     }
 }

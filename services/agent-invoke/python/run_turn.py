@@ -81,6 +81,66 @@ def _allowlisted(spec: Any) -> bool:
 TOOL_RESULT_MAX_CHARS = 4000
 
 
+def _server_only(spec: Any) -> bool:
+    return (
+        isinstance(spec, dict)
+        and isinstance(spec.get("server"), str)
+        and bool(spec["server"])
+        and isinstance(spec.get("version"), str)
+        and bool(spec["version"])
+        and spec.get("name") in (None, "")
+    )
+
+
+async def expand_server_tools(mcp_tool, principal, allowlist):
+    """cfg.tools may name a whole MCP server ({server, version} without name):
+    expand it to one entry per tool via aura.rpc.mcp.tool action=list.
+    A server whose list fails contributes no tools (the turn still runs)."""
+    if not isinstance(allowlist, list) or not any(_server_only(s) for s in allowlist):
+        return allowlist
+    out: list[Any] = []
+    for spec in allowlist:
+        if not _server_only(spec):
+            out.append(spec)
+            continue
+        if not callable(mcp_tool):
+            continue
+        try:
+            listed = await mcp_tool(
+                {
+                    "action": "list",
+                    "server": spec["server"],
+                    "version": spec["version"],
+                    "principal": principal,
+                }
+            )
+        except Exception:
+            continue
+        if not isinstance(listed, dict) or listed.get("ok") is False:
+            continue
+        tools = listed.get("tools")
+        if not isinstance(tools, list):
+            continue
+        for t in tools:
+            if not isinstance(t, dict) or not isinstance(t.get("name"), str) or not t["name"]:
+                continue
+            entry = {"server": spec["server"], "version": spec["version"], "name": t["name"]}
+            if isinstance(t.get("description"), str) and t["description"]:
+                entry["description"] = t["description"]
+            out.append(entry)
+    return out
+
+
+def cfg_temperature(cfg: dict[str, Any]) -> float | None:
+    """cfg.temperature as a number in [0, 2], else None (provider default)."""
+    t = cfg.get("temperature")
+    if isinstance(t, bool) or not isinstance(t, (int, float)):
+        return None
+    if t != t or t < 0 or t > 2:
+        return None
+    return float(t)
+
+
 def tool_result_content(out: Any) -> str:
     """MCP output → AG-UI TOOL_CALL_RESULT content (string, capped)."""
     if isinstance(out, str):
@@ -411,7 +471,11 @@ async def run_agent_turn(ctx: dict[str, Any], opts: dict[str, Any] | None = None
         return await raw_publish(run_id, with_agent(frame, agent_name))
 
     cfg = ctx.get("cfg") if isinstance(ctx.get("cfg"), dict) else {}
-    allowlist = cfg.get("tools") if isinstance(cfg.get("tools"), list) else None
+    allowlist = await expand_server_tools(
+        ctx.get("mcp_tool"),
+        ctx.get("principal"),
+        cfg.get("tools") if isinstance(cfg.get("tools"), list) else None,
+    )
     create_agent_injected = "create_agent" in o or "create_agent" in ctx
     create_agent = o.get("create_agent", ctx.get("create_agent"))
     if create_agent is None:
@@ -444,6 +508,7 @@ async def run_agent_turn(ctx: dict[str, Any], opts: dict[str, Any] | None = None
             model=cfg.get("model") or "aura-default",
             transport=ctx.get("llm_transport"),
             route_pin=ctx.get("route_pin") or cfg.get("route_pin"),
+            temperature=cfg_temperature(cfg),
         )
 
     # Parity with nodejs: offline stub when no injected agent and no Gateway model.

@@ -171,12 +171,17 @@ pub fn gate_source_access(
 
     let mut out = source.clone();
     if let Some(tools) = config.get("tools").and_then(|t| t.as_array()) {
-        let cfg_servers: Vec<String> = tools
-            .iter()
-            .filter_map(|v| v.as_str().map(|s| s.to_string()))
-            .collect();
-        if !cfg_servers.is_empty() {
-            let filtered = tools_intersection(&cfg_servers, granted_mcp_names);
+        if !tools.is_empty() {
+            // Entries are MCP server names (legacy strings) or `{server, version, name?}` objects;
+            // keep each entry's shape, drop those whose server is not granted.
+            let cfg_servers: Vec<String> = tools.iter().filter_map(tool_server).collect();
+            let granted: HashSet<String> =
+                tools_intersection(&cfg_servers, granted_mcp_names).into_iter().collect();
+            let filtered: Vec<Value> = tools
+                .iter()
+                .filter(|v| tool_server(v).is_some_and(|s| granted.contains(&s)))
+                .cloned()
+                .collect();
             if let Some(obj) = out.as_object_mut() {
                 let mut cfg = config.clone();
                 if let Some(c) = cfg.as_object_mut() {
@@ -187,6 +192,17 @@ pub fn gate_source_access(
         }
     }
     Ok(out)
+}
+
+/// MCP server name of one `cfg.tools` entry: a string, or an object's `server`.
+fn tool_server(v: &Value) -> Option<String> {
+    let s = match v {
+        Value::String(s) => s.as_str(),
+        Value::Object(o) => o.get("server").and_then(|x| x.as_str())?,
+        _ => return None,
+    };
+    let s = s.trim();
+    (!s.is_empty()).then(|| s.to_string())
 }
 
 #[cfg(test)]
@@ -235,6 +251,42 @@ mod tests {
         )
         .unwrap();
         assert_eq!(out["config"]["tools"], json!(["rag"]));
+    }
+
+    #[test]
+    fn filter_object_tools_by_server() {
+        let source = json!({
+            "id": "s1",
+            "config": {
+                "visibility": "private",
+                "owner_principal_id": "owner",
+                "tools": [
+                    {"server": "rag", "version": "1"},
+                    {"server": "slack", "version": "1", "name": "post"},
+                    {"server": "rag", "version": "1", "name": "search"},
+                    {"name": "orphan"}
+                ]
+            }
+        });
+        let mut granted = HashSet::new();
+        granted.insert("rag".into());
+        let out = gate_source_access(
+            true,
+            "agent",
+            Some("owner"),
+            &source,
+            &[],
+            &HashSet::new(),
+            &granted,
+        )
+        .unwrap();
+        assert_eq!(
+            out["config"]["tools"],
+            json!([
+                {"server": "rag", "version": "1"},
+                {"server": "rag", "version": "1", "name": "search"}
+            ])
+        );
     }
 
     #[test]

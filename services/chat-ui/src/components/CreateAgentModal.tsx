@@ -10,6 +10,7 @@ import { createAgentFormFingerprint } from '@/lib/create-agent-form';
 import { newId } from '@/lib/id';
 import { formatChatError } from '@/lib/settings';
 import {
+  type AgentSource,
   activateSource,
   createCreateAgentSource,
   listActiveMcpSources,
@@ -50,7 +51,7 @@ export function CreateAgentModal({
     'private',
   );
   const [tools, setTools] = useState<string[]>([]);
-  const [mcpOptions, setMcpOptions] = useState<string[]>([]);
+  const [mcpOptions, setMcpOptions] = useState<AgentSource[]>([]);
   const [sourceId, setSourceId] = useState<string | null>(null);
   const [agentName, setAgentName] = useState('');
   const [agentVersion, setAgentVersion] = useState('');
@@ -95,7 +96,7 @@ export function CreateAgentModal({
     listActiveMcpSources({ tenantId, adminBearer })
       .then((rows) => {
         if (cancelled) return;
-        setMcpOptions(rows.map((r) => r.name));
+        setMcpOptions(rows);
       })
       .catch((err) => {
         if (cancelled) return;
@@ -143,7 +144,9 @@ export function CreateAgentModal({
         goal: goal.trim() || undefined,
         systemPrompt: instructions.trim() || undefined,
         temperature,
-        tools,
+        tools: mcpOptions
+          .filter((m) => tools.includes(m.name))
+          .map((m) => ({ server: m.name, version: m.version })),
         visibility,
         ephemeral: true,
       },
@@ -388,7 +391,7 @@ export function CreateAgentModal({
                     global 포함)를 등록하세요.
                   </p>
                 ) : (
-                  mcpOptions.map((t) => (
+                  mcpOptions.map(({ name: t }) => (
                     <label
                       key={t}
                       className="inline-flex items-center gap-1 rounded border border-[var(--aura-chat-border)] bg-white px-2 py-1"
