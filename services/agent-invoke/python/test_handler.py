@@ -82,6 +82,125 @@ async def test_invoke_once_applies_cfg(fixtures):
     assert seen[0]["system_prompt"].startswith("You are support.")
 
 
+@pytest.mark.asyncio
+async def test_mcp_tool_gets_server_runtime_and_principal(fixtures):
+    """Parity with Node handler: rpc-bridge routes aura.rpc.mcp.tool by req.runtime."""
+    sent = []
+    resolves = []
+
+    async def resolve(req):
+        resolves.append(req)
+        if req["kind"] == "mcp":
+            return {"runtime": "python" if req["name"] == "weather" else "nodejs"}
+        return {"runtime": "python", "cfg": {}}
+
+    async def mcp_tool(req):
+        sent.append(req)
+        return {"ok": True}
+
+    async def run_turn(task, deps):
+        await deps["mcp_tool"]({"action": "call", "server": "weather", "version": "1", "tool": "weather"})
+        await deps["mcp_tool"]({"action": "call", "server": "naver-search", "tool": "naver_search"})
+        await deps["mcp_tool"]({"action": "call", "server": "x", "runtime": "custom", "function": "f"})
+        return {"text": "ok"}
+
+    out = await invoke_once(
+        fixtures["valid"],
+        {"resolve": resolve, "mcp_tool": mcp_tool, "run_turn": run_turn},
+    )
+    assert out["ok"] is True
+    assert [r.get("runtime") for r in sent] == ["python", "nodejs", "custom"]
+    assert all(r["principal"] == fixtures["valid"]["principal"] for r in sent)
+    mcp_resolves = [r for r in resolves if r["kind"] == "mcp"]
+    assert [(r["name"], r["version"]) for r in mcp_resolves] == [("weather", "1"), ("naver-search", "1")]
+
+
+@pytest.mark.asyncio
+async def test_recall_injects_memory_and_turn_publishes_capture(fixtures):
+    """Parity with Node: recall → packed memory in system prompt + mem: evidence; capture at turn end."""
+    task = {**fixtures["valid"], "session_id": "s-1"}
+    seen_prompts = []
+    recalls = []
+    captures = []
+    frames = []
+
+    def create_agent(args):
+        seen_prompts.append(args["system_prompt"])
+
+        class Agent:
+            async def invoke(self, _payload):
+                return {"content": "answer"}
+
+        return Agent()
+
+    async def resolve(_req):
+        return {"runtime": "python", "cfg": {"system_prompt": "Base.", "tools": []}}
+
+    async def recall(req):
+        recalls.append(req)
+        return {
+            "type": "memory.recall.done",
+            "payload": {
+                "items": [
+                    {"memory_type": "long_term", "content": "user likes spicy food"},
+                    {"memory_type": "short_term", "content": "name is Minkyung"},
+                    {"memory_type": "unknown", "content": "dropped"},
+                ]
+            },
+        }
+
+    async def publish_capture(env):
+        captures.append(env)
+
+    async def publish_stream(_run_id, frame=None):
+        frames.append(frame or {})
+
+    out = await invoke_once(
+        task,
+        {
+            "resolve": resolve,
+            "recall": recall,
+            "create_agent": create_agent,
+            "publish_capture": publish_capture,
+            "publish_stream": publish_stream,
+        },
+    )
+    assert out["ok"] is True
+    assert recalls[0]["session_id"] == "s-1"
+    assert recalls[0]["query"] == "hi"
+    assert recalls[0]["tenant_id"] == task["principal"]["tenant_id"]
+    prompt = seen_prompts[0]
+    assert prompt.startswith("Base.")
+    assert "name is Minkyung\nuser likes spicy food" in prompt
+    assert "dropped" not in prompt
+    assert any("mem:name is Minkyung" in str(f.get("delta") or f.get("text") or "") for f in frames)
+
+    assert len(captures) == 1
+    env = captures[0]
+    assert env["id"] == f"capture:{task['run_id']}"
+    assert env["type"] == "memory.capture"
+    assert env["tenant_id"] == task["principal"]["tenant_id"]
+    assert env["payload"]["session_id"] == "s-1"
+    assert env["payload"]["turn_id"] == f"turn:{task['run_id']}"
+    assert env["payload"]["text"] == "hi"
+    assert env["payload"]["recent_turns"] == [
+        {"role": "user", "content": "hi"},
+        {"role": "assistant", "content": "answer"},
+    ]
+
+
+@pytest.mark.asyncio
+async def test_capture_failure_does_not_fail_turn(fixtures):
+    async def resolve(_req):
+        return {"runtime": "python", "cfg": {}}
+
+    async def publish_capture(_env):
+        raise RuntimeError("nats down")
+
+    out = await invoke_once(fixtures["valid"], {"resolve": resolve, "publish_capture": publish_capture})
+    assert out["ok"] is True
+
+
 async def _json_request(payload: dict) -> Request:
     body = json.dumps(payload).encode("utf-8")
 

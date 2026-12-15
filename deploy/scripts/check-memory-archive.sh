@@ -36,7 +36,7 @@ CJ="$K8S_DIR/cronjob.yaml"
 [[ -f "$CJ" ]] || fail "missing cronjob.yaml"
 [[ ! -f "$K8S_DIR/deployment.yaml" ]] || fail "batch Deployment must be removed (CronJob-only)"
 grep -q '/aura-memory-archive' "$CJ" || fail "cronjob must run /aura-memory-archive"
-grep -q 'aura/memory-batch' "$CJ" || fail "image aura/memory-batch"
+grep -Eq 'aura[/-]memory-batch' "$CJ" || fail "image aura/memory-batch"
 
 ok "memory archive docs + CronJob one-shot"
 echo "check-memory-archive: PASS"

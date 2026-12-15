@@ -2,14 +2,12 @@
 -- Contract: ARCHITECTURE §1 #5·#15 · §6 DDL · §6.2.4 · Pooler + set_config(..., true)
 -- Tickets: fa6351fa (tables+RLS) · 8d3fb9cd (idx out/in + 순회 한도 DESIGN).
 -- Non-goals: embeddings/HNSW · TTL job · svc-memory store / graph walk 본구현 (M4).
--- Idempotent for M1 smoke/dev (DROP CASCADE).
+-- Apply path: non-destructive ensure (IF NOT EXISTS) — deploy/scripts/apply-memory-ddl.sh.
+-- Lab wipe: memory_reset.sql + init-memory.sh. Month/active-embedding partitions: memory_partitions_ensure.sql.
 
 BEGIN;
 
-DROP TABLE IF EXISTS memory_edges CASCADE;
-DROP TABLE IF EXISTS memory_nodes CASCADE;
-
-CREATE TABLE memory_nodes (
+CREATE TABLE IF NOT EXISTS memory_nodes (
   id           UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   tenant_id    UUID NOT NULL,
   entity_type  TEXT NOT NULL,
@@ -20,7 +18,7 @@ CREATE TABLE memory_nodes (
   UNIQUE (tenant_id, entity_type, name)
 );
 
-CREATE TABLE memory_edges (
+CREATE TABLE IF NOT EXISTS memory_edges (
   id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   tenant_id       UUID NOT NULL,
   source_node_id  UUID NOT NULL REFERENCES memory_nodes(id) ON DELETE CASCADE,
@@ -34,10 +32,10 @@ CREATE TABLE memory_edges (
 );
 
 -- Hot-path valid edges only. valid_until IS NULL = currently valid (or no expiry).
-CREATE INDEX idx_memory_edges_out
+CREATE INDEX IF NOT EXISTS idx_memory_edges_out
   ON memory_edges (tenant_id, source_node_id, relation_type)
   WHERE valid_until IS NULL;
-CREATE INDEX idx_memory_edges_in
+CREATE INDEX IF NOT EXISTS idx_memory_edges_in
   ON memory_edges (tenant_id, target_node_id, relation_type)
   WHERE valid_until IS NULL;
 

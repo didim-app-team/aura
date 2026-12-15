@@ -71,6 +71,15 @@ async def create_nats_deps(
             if hasattr(sub, "unsubscribe"):
                 await sub.unsubscribe()
 
+    async def publish_capture(envelope: dict[str, Any] | None) -> None:
+        """Turn end → JetStream aura.tasks.memory.capture (memory-capture Deployment)."""
+        payload = json.dumps(envelope or {}).encode("utf-8")
+        js = nc.jetstream() if hasattr(nc, "jetstream") else None
+        if js is not None:
+            await js.publish("aura.tasks.memory.capture", payload)
+            return
+        await nc.publish("aura.tasks.memory.capture", payload)
+
     async def close() -> None:
         if nc is not None and hasattr(nc, "drain"):
             await nc.drain()
@@ -84,6 +93,7 @@ async def create_nats_deps(
         "mcp_tool": mcp_tool,
         "publish_stream": publish_stream,
         "subscribe_control": subscribe_control,
+        "publish_capture": publish_capture,
         "close": close,
     }
 

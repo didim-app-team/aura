@@ -15,3 +15,7 @@ spec:
     initdb:
       database: aura
       owner: aura
+      # pgvector is not a trusted extension: the app owner cannot CREATE it, so memory DDL
+      # (apply-memory-ddl.sh · memory_embeddings.sql) relies on this on new clusters.
+      postInitApplicationSQL:
+        - CREATE EXTENSION IF NOT EXISTS vector

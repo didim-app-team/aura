@@ -22,10 +22,10 @@ TTL 수치(14일/24개월/12개월)는 이 문서 범위 밖 — [`memory-ttl-po
 
 Serving 힌트(참고, SoR 아님): 클러스터 Deploy/Service 이름 `bge-m3-tei`(TEI). Aura 로컬 ns에는 TEI가 없을 수 있다 — 핀은 **모델·차원·세대**이지 엔드포인트 URL이 아니다.
 
-파티션 리프(생산, 스모크 fixture와 구분):
+파티션 리프(생산, 스모크 fixture와 구분) — 적용 = `deploy/sql/memory_partitions_ensure.sql` (`apply-memory-ddl.sh` · 멱등):
 
 ```sql
--- 예시 — 적용 스크립트는 ops/후속; fixture:v* 와 혼용 금지
+-- fixture:v* 와 혼용 금지
 CREATE TABLE memory_embeddings_p_bge_m3_1
   PARTITION OF memory_embeddings FOR VALUES IN ('BAAI/bge-m3:1');
 ALTER TABLE memory_embeddings_p_bge_m3_1

@@ -83,7 +83,12 @@ SELECT 'idx_in_pred=' || CASE WHEN indexdef ILIKE '%valid_until IS NULL%' THEN '
 EOF
 )
 
-FULL_SQL="$(cat "$SQL")
+# Fresh fixture table: explicit narrow DROP here (ensure DDL in deploy/sql never drops;
+# full lab wipe = init-memory.sh). Destroys this table's rows in the target cluster.
+SMOKE_RESET_SQL="DROP TABLE IF EXISTS memory_edges CASCADE;
+DROP TABLE IF EXISTS memory_nodes CASCADE;"
+FULL_SQL="${SMOKE_RESET_SQL}
+$(cat "$SQL")
 ${VERIFY_SQL}"
 
 echo "== 2 apply DDL + RLS via pooler =="

@@ -39,9 +39,9 @@ Fallback/과금: [`llm-gateway-fallback-billing.md`](llm-gateway-fallback-billin
 {
   "routing": {
     "tiers": {
-      "simple": "gemma4:e2b-mlx",
-      "medium": "gemma4:e2b-mlx",
-      "complex": "gemma4:e2b-mlx"
+      "simple": "gemma-4-12b-it",
+      "medium": "gemma-4-12b-it",
+      "complex": "gemma-4-12b-it"
     }
   }
 }

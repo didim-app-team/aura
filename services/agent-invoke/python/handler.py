@@ -132,6 +132,135 @@ def _done_body(task: dict[str, Any], text: str) -> dict[str, Any]:
     }
 
 
+# Recall inject (agent-inject-contract) — parity with nodejs/handler.js packRecallItems.
+SHORT_TERM_ITEM_CAP = 4
+TOKEN_BUDGET = {"short_term": 512, "episodic": 768, "long_term_semantic": 768}
+
+
+def estimate_tokens(text: Any) -> int:
+    s = text if isinstance(text, str) else ""
+    return -(-len(s.encode("utf-8")) // 4)
+
+
+def pack_recall_items(items: Any) -> dict[str, list[dict[str, Any]]]:
+    short_term: list[dict[str, Any]] = []
+    episodic: list[dict[str, Any]] = []
+    long_term_semantic: list[dict[str, Any]] = []
+    for item in items if isinstance(items, list) else []:
+        if not isinstance(item, dict):
+            continue
+        content = item.get("content")
+        if not isinstance(content, str) or not content:
+            continue
+        mt = item.get("memory_type")
+        if mt == "short_term":
+            if len(short_term) < SHORT_TERM_ITEM_CAP:
+                short_term.append(item)
+        elif mt == "episodic":
+            episodic.append(item)
+        elif mt in ("long_term", "semantic"):
+            long_term_semantic.append(item)
+
+    def trim(arr: list[dict[str, Any]], budget: int) -> list[dict[str, Any]]:
+        out, used = [], 0
+        for it in arr:
+            t = estimate_tokens(it["content"])
+            if used + t > budget:
+                break
+            out.append(it)
+            used += t
+        return out
+
+    return {
+        "short_term": trim(short_term, TOKEN_BUDGET["short_term"]),
+        "episodic": trim(episodic, TOKEN_BUDGET["episodic"]),
+        "long_term_semantic": trim(long_term_semantic, TOKEN_BUDGET["long_term_semantic"]),
+    }
+
+
+def packed_context_text(packed: dict[str, list[dict[str, Any]]]) -> str:
+    parts = [it["content"] for slot in ("short_term", "episodic", "long_term_semantic") for it in packed[slot]]
+    return "\n".join(parts)
+
+
+def _recall_items(res: Any) -> list[Any]:
+    if not isinstance(res, dict):
+        return []
+    if isinstance(res.get("items"), list):
+        return res["items"]
+    payload = res.get("payload")
+    if isinstance(payload, dict) and isinstance(payload.get("items"), list):
+        return payload["items"]
+    return []
+
+
+async def _publish_capture(d: dict[str, Any], task: dict[str, Any], answer: str) -> None:
+    """Turn end → aura.tasks.memory.capture (parity with Node). Never fails the turn."""
+    pub = d.get("publish_capture") or d.get("publishCapture")
+    if not callable(pub):
+        return
+    inp = task.get("input") if isinstance(task.get("input"), dict) else {}
+    text = inp.get("text") if isinstance(inp.get("text"), str) and inp.get("text") else (answer or "")
+    messages = inp.get("messages") if isinstance(inp.get("messages"), list) else None
+    recent_turns = []
+    if text:
+        recent_turns.append({"role": "user", "content": text})
+    if isinstance(answer, str) and answer:
+        recent_turns.append({"role": "assistant", "content": answer})
+    if not (text or messages or recent_turns):
+        return
+    payload: dict[str, Any] = {"session_id": task.get("session_id"), "turn_id": f"turn:{task['run_id']}"}
+    if text:
+        payload["text"] = text
+    if recent_turns:
+        payload["recent_turns"] = recent_turns
+    if messages:
+        payload["messages"] = messages
+    try:
+        await pub(
+            {
+                "id": f"capture:{task['run_id']}",
+                "type": "memory.capture",
+                "tenant_id": task["principal"]["tenant_id"],
+                "payload": payload,
+            }
+        )
+    except Exception:
+        pass
+
+
+def _bind_mcp_runtime(mcp_tool, resolve, task: dict[str, Any]):
+    """Inject principal + MCP server runtime (parity with Node handler).
+
+    aura-nats-rpc-bridge routes aura.rpc.mcp.tool by req.runtime (default nodejs),
+    so a python MCP bundle without it lands on the Node function → bundle_entry_missing.
+    """
+    principal = task["principal"]
+
+    async def bound(req: dict[str, Any] | None = None) -> Any:
+        r = dict(req or {})
+        if not r.get("principal"):
+            r["principal"] = principal
+        if not r.get("runtime") and r.get("server") and callable(resolve):
+            try:
+                rs = await resolve(
+                    {
+                        "tenant_id": principal["tenant_id"],
+                        "kind": "mcp",
+                        "name": r["server"],
+                        "version": r.get("version") or "1",
+                        "principal": principal,
+                    }
+                )
+                if isinstance(rs, dict) and isinstance(rs.get("runtime"), str) and rs["runtime"]:
+                    r["runtime"] = rs["runtime"]
+            except Exception:
+                pass  # keep bridge default runtime
+        return await mcp_tool(r)
+
+    return bound
+
+
 async def invoke_once(task: dict[str, Any], deps: dict[str, Any] | None = None) -> dict[str, Any]:
     d = deps or {}
     v = validate_invoke_task(task)
@@ -171,6 +300,11 @@ async def invoke_once(task: dict[str, Any], deps: dict[str, Any] | None = None) 
     rt = assert_runtime_stamp(task, resolved_runtime)
     if not rt.get("ok"):
         return {"type": "agent.invoke.error", "ok": False, "error": rt["error"]}
+
+    raw_mcp = d.get("mcp_tool") or d.get("mcpTool")
+    if callable(raw_mcp):
+        bound = _bind_mcp_runtime(raw_mcp, resolve, task)
+        d = {**d, "mcp_tool": bound, "mcpTool": bound}
 
     control = d.get("run_control")
     control_task = None
@@ -215,6 +349,26 @@ async def invoke_once(task: dict[str, Any], deps: dict[str, Any] | None = None) 
                 await publish(task["run_id"], {"type": "error", "message": "cancelled"})
             return {"type": "agent.invoke.error", "ok": False, "error": "cancelled"}
 
+        memory_text = ""
+        recall = d.get("recall")
+        if callable(recall):
+            inp = task.get("input") if isinstance(task.get("input"), dict) else {}
+            try:
+                recall_res = await recall(
+                    {
+                        "tenant_id": task["principal"]["tenant_id"],
+                        "session_id": task.get("session_id"),
+                        "query": inp.get("text") or "",
+                        "principal": task["principal"],
+                    }
+                )
+                memory_text = packed_context_text(pack_recall_items(_recall_items(recall_res)))
+            except Exception:
+                memory_text = ""
+            # Inject evidence on stream (lab E2E contract: mem:<packed text>).
+            if stream and memory_text:
+                await publish(task["run_id"], {"type": "token", "text": f"mem:{memory_text[:64]}"})
+
         source = resolved.get("source") if isinstance(resolved, dict) else {}
         mcp_tool = d.get("mcp_tool") or d.get("mcpTool")
         try:
@@ -247,6 +401,8 @@ async def invoke_once(task: dict[str, Any], deps: dict[str, Any] | None = None) 
                     "mcpTool": mcp_tool,
                     "mcp_tool": mcp_tool,
                     "run_control": control,
+                    "memory_text": memory_text,
+                    "memoryText": memory_text,
                 }
             )
             text = (turn or {}).get("text") if isinstance(turn, dict) else ""
@@ -258,11 +414,14 @@ async def invoke_once(task: dict[str, Any], deps: dict[str, Any] | None = None) 
                 task=task,
                 turn=turn if isinstance(turn, dict) else None,
             )
+            await _publish_capture(d, task, text or "")
             return _done_body(task, text or "")
 
         run_turn = d.get("run_turn")
         if callable(run_turn):
-            result = await run_turn(task, {**d, "publish_stream": publish, "run_control": control})
+            result = await run_turn(
+                task, {**d, "publish_stream": publish, "run_control": control, "memory_text": memory_text}
+            )
             if isinstance(result, dict):
                 result.setdefault("type", "agent.invoke.done")
                 result.setdefault("ok", True)
@@ -279,6 +438,7 @@ async def invoke_once(task: dict[str, Any], deps: dict[str, Any] | None = None) 
                     task=task,
                     turn={"text": text, "toolResult": result.get("toolResult")},
                 )
+                await _publish_capture(d, task, text)
                 return result
 
         from run_turn import run_agent_turn
@@ -303,7 +463,7 @@ async def invoke_once(task: dict[str, Any], deps: dict[str, Any] | None = None) 
                 "resolve": resolve,
                 "depth": 1,
                 "agent_stack": [],
-                "memory_text": "",
+                "memory_text": memory_text,
                 "llm_gateway_base_url": resolve_llm_gateway_base_url(d),
                 "llm_transport": d.get("llm_transport"),
                 "route_pin": d.get("route_pin"),
@@ -320,6 +480,7 @@ async def invoke_once(task: dict[str, Any], deps: dict[str, Any] | None = None) 
             task=task,
             turn=turn if isinstance(turn, dict) else None,
         )
+        await _publish_capture(d, task, text or "")
         return _done_body(task, text or "")
     finally:
         await _stop_control()
@@ -353,6 +514,8 @@ async def main(request: Request, deps: dict[str, Any] | None = None) -> Response
                 d["publish_stream"] = nats_ready["publish_stream"]
             if not callable(d.get("subscribe_control")):
                 d["subscribe_control"] = nats_ready.get("subscribe_control")
+            if not callable(d.get("publish_capture")):
+                d["publish_capture"] = nats_ready.get("publish_capture")
         except Exception:
             pass
     if not callable(d.get("publish_stream")) and callable(d.get("publishStream")):

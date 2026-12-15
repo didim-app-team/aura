@@ -15,7 +15,7 @@ grep -q 'PARTITION BY RANGE (created_at)' "$SQL" || fail "parent must PARTITION 
 grep -q 'PRIMARY KEY (id, created_at)' "$SQL" || fail "PK must include partition key created_at"
 grep -q 'FORCE ROW LEVEL SECURITY' "$SQL" || fail "must FORCE ROW LEVEL SECURITY"
 grep -q "current_setting('app.tenant_id'" "$SQL" || fail "RLS must use app.tenant_id GUC"
-grep -q 'CREATE TABLE memory_audit' "$SQL" || fail "memory_audit table required"
+grep -Eq 'CREATE TABLE (IF NOT EXISTS )?memory_audit' "$SQL" || fail "memory_audit table required"
 
 # Soft delete / session GUC / FK to memory_items(id) alone are out of contract.
 if grep -Eiq 'valid_until|soft[[:space:]]*delete' "$SQL"; then

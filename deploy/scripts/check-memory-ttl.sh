@@ -37,7 +37,7 @@ grep -Eq '\[x\].*aura\.tasks\.memory\.ttl' "$ROADMAP" || fail "ROADMAP M4 ttl ch
 CJ="$K8S_DIR/cronjob.yaml"
 [[ -f "$CJ" ]] || fail "missing cronjob.yaml"
 [[ ! -f "$K8S_DIR/deployment.yaml" ]] || fail "batch Deployment must be removed (CronJob-only)"
-grep -q 'aura/memory-batch' "$CJ" || fail "cronjob image aura/memory-batch"
+grep -Eq 'aura[/-]memory-batch' "$CJ" || fail "cronjob image aura/memory-batch"
 grep -q '/aura-memory-ttl' "$CJ" || fail "cronjob must run /aura-memory-ttl"
 grep -q 'cronjob.yaml' "$K8S_DIR/kustomization.yaml" || fail "kustomization must list cronjob"
 

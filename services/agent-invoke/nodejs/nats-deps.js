@@ -76,15 +76,26 @@ async function createNatsDeps(opts) {
         await nc.flush();
       }
     },
-    async *subscribeControl(runId) {
+    async *subscribeControl(runId, opts) {
       const { buildControlSubject } = require('./run-control');
       const sub = nc.subscribe(buildControlSubject(runId));
-      for await (const msg of sub) {
-        try {
-          yield JSON.parse(sc.decode(msg.data));
-        } catch {
-          /* ignore */
+      const signal = opts && opts.signal;
+      const stop = () => sub.unsubscribe();
+      if (signal) {
+        if (signal.aborted) stop();
+        else signal.addEventListener('abort', stop, { once: true });
+      }
+      try {
+        for await (const msg of sub) {
+          try {
+            yield JSON.parse(sc.decode(msg.data));
+          } catch {
+            /* ignore */
+          }
         }
+      } finally {
+        if (signal) signal.removeEventListener('abort', stop);
+        if (!sub.isClosed()) sub.unsubscribe();
       }
     },
     async publishCapture(envelope) {

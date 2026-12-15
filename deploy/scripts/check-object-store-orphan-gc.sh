@@ -38,7 +38,7 @@ CJ="$K8S_DIR/cronjob.yaml"
 [[ -f "$CJ" ]] || fail "missing cronjob.yaml"
 [[ ! -f "$K8S_DIR/deployment.yaml" ]] || fail "batch Deployment must be removed (CronJob-only)"
 grep -q '/aura-memory-object-gc' "$CJ" || fail "cronjob must run /aura-memory-object-gc"
-grep -q 'aura/memory-batch' "$CJ" || fail "image aura/memory-batch"
+grep -Eq 'aura[/-]memory-batch' "$CJ" || fail "image aura/memory-batch"
 
 ok "object-store-orphan-gc docs + CronJob one-shot"
 echo "check-object-store-orphan-gc: PASS"

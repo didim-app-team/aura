@@ -22,7 +22,7 @@ ok() { echo "OK: $*"; }
 [[ -f "$ROADMAP" ]] || fail "missing $ROADMAP"
 
 # DDL: table + FORCE RLS + tenant GUC + uniqueness
-grep -q 'CREATE TABLE agent_checkpoints' "$SQL" || fail "SQL must create agent_checkpoints"
+grep -Eq 'CREATE TABLE (IF NOT EXISTS )?agent_checkpoints' "$SQL" || fail "SQL must create agent_checkpoints"
 grep -q 'FORCE ROW LEVEL SECURITY' "$SQL" || fail "SQL must FORCE ROW LEVEL SECURITY"
 grep -q "current_setting('app.tenant_id'" "$SQL" || fail "RLS must use app.tenant_id GUC"
 grep -Eq 'UNIQUE[[:space:]]*\([[:space:]]*tenant_id[[:space:]]*,[[:space:]]*run_id[[:space:]]*,[[:space:]]*seq[[:space:]]*\)' "$SQL" \

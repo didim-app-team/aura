@@ -85,6 +85,9 @@ kubectl apply -k "$ROOT/deploy/k8s/nats-task-bridge"
 # Legacy ConfigMap mount retired (M3.6).
 kubectl -n aura delete configmap aura-nats-rpc-bridge-app --ignore-not-found
 
+echo "== memory + agent_checkpoints DDL (Pooler ensure; rows preserved) =="
+bash "$ROOT/deploy/scripts/apply-memory-ddl.sh"
+
 echo "== product kustomize =="
 PRODUCT=(
   gateway
@@ -115,6 +118,10 @@ kubectl apply -k "$ROOT/deploy/k8s/rustfs"
 
 echo "== control-admin + admin-ui (Pooler DDL + SPA) =="
 bash "$ROOT/deploy/scripts/apply-admin-ui.sh"
+
+# Idempotent: apply-admin-ui also applies this, keep product path explicit.
+echo "== control-admin secrets RBAC =="
+kubectl apply -f "$ROOT/deploy/k8s/mcp-secrets/rbac-control-admin-secrets.yaml"
 
 echo "== aura-auth (local AuthN edge) =="
 bash "$ROOT/deploy/scripts/apply-local-auth.sh"

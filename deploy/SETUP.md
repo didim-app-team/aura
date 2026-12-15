@@ -213,7 +213,7 @@ bash deploy/scripts/smoke-memory-items.sh              # live via pooler: seed m
 
 | 항목 | 값 |
 |------|-----|
-| DDL | `deploy/sql/memory_items.sql` — LIST(`memory_type`); short_term/episodic → 월 RANGE; long_term/semantic 리프 |
+| DDL | `deploy/sql/memory_items.sql` — LIST(`memory_type`); short_term/episodic → 월 RANGE; long_term/semantic 리프 · **제품 적용** = `apply-memory-ddl.sh`(ensure · `apply-product.sh` 경유; 월 파티션 = `memory_partitions_ensure.sql`) · 랩 wipe = `init-memory.sh --yes` |
 | RLS | `FORCE` + `tenant_id::text = current_setting('app.tenant_id', true)` |
 | 시드 월 | smoke가 UTC prev/current/next 월 파티션 ATTACH |
 | TTL | 핫/DROP 수치 = [`docs/memory-ttl-policy.md`](docs/memory-ttl-policy.md) · job = [`docs/memory-ttl-drop.md`](docs/memory-ttl-drop.md) |

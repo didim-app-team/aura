@@ -72,7 +72,7 @@ secrets-resolver → mount/map (앱 decrypt 없음)
 ## Ops (랩)
 
 1. 클러스터: **etcd encryption at rest** 켜기 — [`../SETUP.md`](../SETUP.md).
-2. `kubectl apply -k deploy/k8s/mcp-secrets/` · `kubectl apply -k deploy/k8s/control-admin/` (SA+RBAC).
+2. `kubectl apply -k deploy/k8s/mcp-secrets/` · `kubectl apply -k deploy/k8s/control-admin/` (SA+RBAC). 제품 적용은 `apply-product.sh` · `apply-admin-ui.sh` · `apply-ghcr-pin.sh`가 `rbac-control-admin-secrets.yaml`만 적용한다. `mcp-secrets` kustomize 전체 적용은 placeholder Secret 값을 다시 쓸 수 있어 배포 경로에 넣지 않는다.
 3. Admin Overlay: Secrets ref combobox에서 선택하거나 **Create secret**으로 write-only upsert · `secrets_ref` 자동 기입.
 4. (대안) `kubectl`로 placeholder `REPLACE_ME_*` 교체 후 동일 ref 선택.
 
@@ -86,5 +86,6 @@ node services/control/secrets-store.selftest.js
 node services/control/admin-http.selftest.js
 node services/secrets-resolver/resolve-secrets.selftest.js
 kubectl apply -k deploy/k8s/mcp-secrets/
+kubectl apply -f deploy/k8s/mcp-secrets/rbac-control-admin-secrets.yaml
 kubectl apply -k deploy/k8s/control-admin/
 ```

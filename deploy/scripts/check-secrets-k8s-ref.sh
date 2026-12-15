@@ -57,6 +57,20 @@ grep -Eq 'resourceNames:\s*\[aura-naver-search\]|resourceNames: \[\"aura-naver-s
 grep -Eq 'name: aura-mcp-invoke' "$RBAC_YAML" || fail "RBAC must define SA aura-mcp-invoke"
 [[ -f "$RBAC_ADMIN_YAML" ]] || fail "missing control-admin secrets RBAC"
 grep -Eq 'aura-control-admin' "$RBAC_ADMIN_YAML" || fail "admin secrets RBAC must bind aura-control-admin"
+# Product/admin apply must install list/upsert RBAC without rewriting Secret values.
+for apply in \
+  "$ROOT/deploy/scripts/apply-product.sh" \
+  "$ROOT/deploy/scripts/apply-admin-ui.sh" \
+  "$ROOT/deploy/scripts/apply-ghcr-pin.sh"
+do
+  grep -Eq 'rbac-control-admin-secrets\.yaml' "$apply" \
+    || fail "$(basename "$apply") must apply rbac-control-admin-secrets.yaml"
+  if grep -Eq 'apply -k .*mcp-secrets' "$apply"; then
+    fail "$(basename "$apply") must not apply mcp-secrets kustomize (would rewrite placeholder Secret values)"
+  fi
+done
+grep -Eq 'rbac-control-admin-secrets\.yaml' "$DOC" \
+  || fail "doc must name rbac-control-admin-secrets.yaml apply"
 grep -Eq 'aura.secret/managed' "$SECRET_YAML" || fail "Secret YAML must carry aura.secret/managed"
 grep -Eq '/v1/secrets' "$ADMIN_HTTP" || fail "admin-http must expose /v1/secrets"
 grep -Eq 'createK8sSecretsStore|createMemorySecretsStore' "$SECRETS_STORE" \
