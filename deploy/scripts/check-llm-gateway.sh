@@ -57,6 +57,7 @@ if grep -q 'urllib.request.urlopen\|urllib.request.Request' "$CLIENT_PY"; then
   fail "client.py must not use sync urllib.request on default transport"
 fi
 (node "$CLIENT_JS_TEST") || fail "client.js selftest failed"
+(node "$ROOT/services/llm-gateway/clients/client-stream.selftest.js") || fail "client-stream selftest failed"
 PYTEST_PY=python3
 [[ -x "$ROOT/.venv/bin/python" ]] && PYTEST_PY="$ROOT/.venv/bin/python"
 (cd "$ROOT" && "$PYTEST_PY" -m pytest "$CLIENT_PY_TEST" -q) || fail "client.py pytest failed"

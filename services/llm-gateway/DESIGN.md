@@ -6,7 +6,7 @@
 Egress NP: [`deploy/docs/egress-block-verify.md`](../../deploy/docs/egress-block-verify.md) (`app: aura-llm-gateway`).
 
 **이 문서 범위:** OpenAI 호환 `POST /v1/chat/completions` · 테넌트 rate limit · provider circuit · **ordered Fallback** · **`aura-auto` 휴리스틱 티어 라우팅** · **exact-match `ResponseCache`**(`aura.cache`) · **하드 $ budget**(`max_budget`+`budget_duration` → 402) · usage/cost 로그 · **`GET /v1/billing/usage`** · Function 클라이언트 egress 가드.  
-**Non-goals:** live provider API 키를 CI PASS 조건으로 두지 않음 · 가중치 서빙 · streaming SSE 본배선 · PG/외부 invoice ledger · SPA/Admin 한도 UI · 학습형 분류기 · 품질 cascade · 전 트래픽 강제 라우팅 · **semantic cache**.
+**Non-goals:** live provider API 키를 CI PASS 조건으로 두지 않음 · 가중치 서빙 · PG/외부 invoice ledger · SPA/Admin 한도 UI · 학습형 분류기 · 품질 cascade · 전 트래픽 강제 라우팅 · **semantic cache**.
 
 ---
 
@@ -36,6 +36,7 @@ Egress NP: [`deploy/docs/egress-block-verify.md`](../../deploy/docs/egress-block
 헤더: `X-Aura-Tenant-Id` (chat 필수). 선택 `X-Aura-Route-Pin: simple|medium|complex` (하향 금지).  
 본문: `{ model, messages[] }` (OpenAI chat 최소) · 선택 `tools` / `tool_choice` / `max_tokens`(tools 있으면 기본 1024).  
 성공 chat 응답에 `aura.fallback_used` · `aura.attempts[]` · `aura.cache`(`hit`/`key`/`kind: exact_match`) · (`aura-auto`면) `aura.route` · provider `tool_calls`/`finish_reason` 보존. Cache hit는 공급자·billing 재기록 생략.  
+**스트리밍(`stream: true`):** 쿼터·라우트·cache·budget·billing은 위와 같고, 공급자에 `stream: true`(+`stream_options.include_usage`)로 요청해 받은 content 조각을 SSE로 바로 넘긴다 — `data: {"object":"chat.completion.chunk","choices":[{"delta":{"content":…}}]}` 반복 → 마지막에 위와 같은 **완성 `chat.completion` 본문**(tool_calls·usage·aura) 한 번 → `data: [DONE]`. 조각이 하나도 나가기 전에 끝난 경우(에러·cache hit·tool_calls만 있는 답)는 비스트림과 **같은 JSON** 응답이다. Fallback은 **첫 조각 전까지만** — 조각이 나간 뒤 공급자가 끊기면 다음 공급자로 넘기지 않고(한 답에 두 모델 섞임 방지) 마지막 이벤트가 `{"error":"stream_interrupted","status":502}`. 공급자가 SSE를 안 주면(JSON) 그 content를 조각 하나로 보낸다. 클라이언트는 `stream: true` + `onDelta`(js) / `on_delta`(py)로 받고, 응답 Content-Type이 `text/event-stream`이 아니면 기존 JSON으로 읽는다.  
 예산 초과 → **402** `budget_exceeded`(+ `cost_usd`/`max_budget`/`budget_duration`) · 공급자 미호출. Rate limit은 **429** `rate_limited`.
 
 ---
@@ -57,14 +58,16 @@ Egress NP: [`deploy/docs/egress-block-verify.md`](../../deploy/docs/egress-block
 
 | 경로 | 역할 |
 |------|------|
-| `src/lib.rs` | `chat_completions` · Fallback · billing · circuit · rate limit · cache · budget hook |
+| `src/lib.rs` | `chat_completions` · `chat_completions_stream`(첫 조각 전까지만 Fallback) · billing · circuit · rate limit · cache · budget hook |
+| `src/stream.rs` | `StreamAccumulator` — 공급자 SSE 줄 → content 조각 + tool_calls·usage 조립 |
+| `src/stream_tests.rs` | 스트리밍 조각·Fallback 경계·누적기 테스트 |
 | `src/cache.rs` | `ResponseCache` · `exact_match_cache_key` · TTL 300s (lab/CI process-local; multi-replica → NATS KV preferred) |
 | `src/budget.rs` | `TenantBudgetBook` · `max_budget`+`budget_duration` · `cost_usd_since` 축 · 402 `budget_exceeded` |
 | `src/providers.rs` | ConfigMap `providers.json` → `OpenAiCompatProvider`(ollama/…) · stub fallback |
 | `src/router.rs` | `aura-auto` 휴리스틱 · pin 하향 금지 |
-| `src/main.rs` | axum HTTP · `AURA_LLM_PROVIDERS_FILE` 로드 · `ResponseCache` · `TenantBudgetBook` |
+| `src/main.rs` | axum HTTP · `AURA_LLM_PROVIDERS_FILE` 로드 · `ResponseCache` · `TenantBudgetBook` · `stream: true` SSE 응답 |
 | `src/parity_tests.rs` | Node selftest 패리티 |
-| `clients/client.js` / `clients/client.py` | Function egress 가드 · `chatCompletions` / `chat_completions` · `X-Aura-Route-Pin` · 기본 transport=js `fetch` / py `httpx.AsyncClient`(sync http 금지) · `client.selftest.js` · `test_client.py` |
+| `clients/client.js` / `clients/client.py` | Function egress 가드 · `chatCompletions` / `chat_completions` · `X-Aura-Route-Pin` · 기본 transport=js `fetch` / py `httpx.AsyncClient`(sync http 금지) · `stream`+`onDelta`/`on_delta` SSE 수신(`consumeChatSse`/`consume_chat_sse`) · `client.selftest.js` · `client-stream.selftest.js` · `test_client.py` |
 
 기본 쿼터: rate **20**/s · burst **40** (`DEFAULT_RATE_PER_SEC` / `DEFAULT_BURST`).  
 Deps: ConfigMap `providers[]` (또는 단일 `provider`) · `fallbackModels` · `routing` (`tiers`) · 선택 `budget` (`max_budget`/`budget_duration`/`tenants`).

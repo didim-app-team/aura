@@ -476,7 +476,11 @@ async def run_agent_turn(ctx: dict[str, Any], opts: dict[str, Any] | None = None
             name=agent,
         )
     history = ctx.get("history") if isinstance(ctx.get("history"), list) else []
-    out = await _call_agent(agent_obj, user_text, history)
+    published = False
+    if stream and callable(raw_publish) and callable(getattr(agent_obj, "astream", None)):
+        out, published = await _stream_agent(agent_obj, user_text, history, publish, ctx.get("run_id"))
+    else:
+        out = await _call_agent(agent_obj, user_text, history)
     text = ""
     if isinstance(out, dict):
         text = str(out.get("content") or out.get("text") or "")
@@ -485,11 +489,43 @@ async def run_agent_turn(ctx: dict[str, Any], opts: dict[str, Any] | None = None
             text = str(getattr(last, "content", None) or (last.get("content") if isinstance(last, dict) else "") or "")
     elif isinstance(out, str):
         text = out
-    if stream and text:
+    if stream and text and not published:
         await publish(ctx.get("run_id"), {"type": "token", "text": text})
     tool_req = inp.get("tool") if isinstance(inp, dict) else None
     tool_result = await _invoke_matched_tool(match_input_tool(tools, tool_req), tool_req or {})
-    return {"text": text, "toolResult": tool_result, "mode": "create_agent_invoke"}
+    return {"text": text, "toolResult": tool_result, "mode": "create_agent_stream" if published else "create_agent_invoke"}
+
+
+def _model_token_text(data: Any) -> str:
+    """Text of one LangGraph `messages`-mode item (message chunk, metadata) when it is a token
+    of this agent's own model call: AI chunks only, not tool output, not nested graphs."""
+    msg, meta = data if isinstance(data, tuple) and len(data) == 2 else (data, {})
+    if getattr(msg, "type", "") not in ("AIMessageChunk", "ai"):
+        return ""
+    ns = meta.get("langgraph_checkpoint_ns") if isinstance(meta, dict) else ""
+    if isinstance(ns, str) and "|" in ns:
+        return ""
+    content = getattr(msg, "content", "")
+    return content if isinstance(content, str) else ""
+
+
+async def _stream_agent(agent_obj: Any, user_text: str, history: list[dict[str, str]], publish, run_id) -> tuple[Any, bool]:
+    """`messages` mode: each model token → `token` frame as it arrives. `values`: final state."""
+    payload = {"messages": [*(history or []), {"role": "user", "content": user_text}]}
+    final: Any = None
+    published = False
+    async for item in agent_obj.astream(payload, stream_mode=["messages", "values"]):
+        if not (isinstance(item, tuple) and len(item) == 2 and isinstance(item[0], str)):
+            continue
+        mode, data = item
+        if mode == "messages":
+            piece = _model_token_text(data)
+            if piece:
+                published = True
+                await publish(run_id, {"type": "token", "text": piece})
+        elif mode == "values":
+            final = data
+    return final, published
 
 
 async def _call_agent(agent_obj: Any, user_text: str, history: list[dict[str, str]] | None = None) -> Any:

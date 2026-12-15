@@ -507,24 +507,48 @@ async function createAgentRunTurn(ctx, opts) {
 
   let result;
   if (typeof agent.stream === 'function' && stream && publish) {
-    const iterable = await agent.stream({
-      messages: llmMessages,
-    });
+    // "messages": one chunk per model token → `token` frames as they arrive.
+    // "values": full state → final answer text (the input messages are skipped).
+    const iterable = await agent.stream(
+      { messages: llmMessages },
+      { streamMode: ['messages', 'values'] },
+    );
     let text = '';
+    let published = false;
     let lastLen = 0;
     for await (const ev of iterable) {
+      if (Array.isArray(ev) && ev.length === 2 && typeof ev[0] === 'string') {
+        const [mode, payload] = ev;
+        if (mode === 'messages') {
+          const piece = modelTokenText(payload);
+          if (piece) {
+            published = true;
+            await publish(ctx.run_id, { type: 'token', text: piece });
+          }
+        } else if (mode === 'values') {
+          const t = extractStreamText(payload, llmMessages.length);
+          if (t) text = t;
+        }
+        continue;
+      }
+      // Agents that ignore streamMode yield plain state chunks: publish the growth.
       // "values" chunks repeat the input messages: skip them so a previous answer is not re-streamed.
       const piece = extractStreamText(ev, llmMessages.length);
       if (typeof piece === 'string' && piece && piece.length > lastLen) {
         const delta = piece.slice(lastLen);
         lastLen = piece.length;
         text = piece;
-        if (delta) await publish(ctx.run_id, { type: 'token', text: delta });
+        if (delta) {
+          published = true;
+          await publish(ctx.run_id, { type: 'token', text: delta });
+        }
       } else if (typeof piece === 'string' && piece && !text) {
         text = piece;
+        published = true;
         await publish(ctx.run_id, { type: 'token', text: piece });
       }
     }
+    if (text && !published) await publish(ctx.run_id, { type: 'token', text });
     if (!text) {
       // LangGraph stream shapes vary; fall back to invoke for final text.
       const out = await agent.invoke({
@@ -584,6 +608,19 @@ function aiContent(msg) {
     return msg.kwargs.content;
   }
   return '';
+}
+
+/**
+ * Text of one LangGraph `messages`-mode item ([messageChunk, metadata]) when it is a token of
+ * this agent's own model call: AI chunks only, not tool output, not nested graphs.
+ */
+function modelTokenText(payload) {
+  const [msg, meta] = Array.isArray(payload) ? payload : [payload, {}];
+  const role = messageRole(msg);
+  if (role !== 'ai' && role !== 'aimessagechunk' && role !== 'aimessage') return '';
+  const ns = meta && typeof meta.langgraph_checkpoint_ns === 'string' ? meta.langgraph_checkpoint_ns : '';
+  if (ns.includes('|')) return '';
+  return msg && typeof msg.content === 'string' ? msg.content : '';
 }
 
 /** Pull assistant text from LangGraph createAgent stream chunks (AI only). */

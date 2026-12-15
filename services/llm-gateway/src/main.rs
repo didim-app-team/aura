@@ -2,11 +2,12 @@
 //! Function clients stay at services/llm-gateway/clients/client.js · client.py.
 
 use aura_llm_gateway::{
-    budget_book_from_providers_json, chat_completions, load_providers_file, BillingStore,
-    LlmRateLimiter, ProviderCatalog, ResponseCache, TenantBudgetBook, DEFAULT_BURST,
-    DEFAULT_RATE_PER_SEC,
+    budget_book_from_providers_json, chat_completions, chat_completions_stream,
+    load_providers_file, BillingStore, ChatResult, LlmRateLimiter, ProviderCatalog,
+    ResponseCache, TenantBudgetBook, DEFAULT_BURST, DEFAULT_RATE_PER_SEC,
 };
 use axum::extract::State;
+use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde_json::{json, Value};
@@ -71,45 +72,121 @@ async fn chat(
     State(st): State<Arc<AppState>>,
     headers: axum::http::HeaderMap,
     Json(body): Json<Value>,
-) -> (axum::http::StatusCode, Json<Value>) {
+) -> Response {
     let tenant = headers
         .get("x-aura-tenant-id")
         .and_then(|v| v.to_str().ok())
-        .unwrap_or("");
+        .unwrap_or("")
+        .to_string();
     let pin = headers
         .get("x-aura-route-pin")
-        .and_then(|v| v.to_str().ok());
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
+    if body.get("stream").and_then(Value::as_bool) == Some(true) {
+        return chat_stream(st, tenant, pin, body).await;
+    }
     // ChatProvider::complete is sync (ureq); keep off the async runtime worker.
-    let out = tokio::task::spawn_blocking({
-        let tenant = tenant.to_string();
-        let body = body.clone();
-        let pin = pin.map(str::to_string);
-        let st = st.clone();
-        move || {
-            chat_completions(
-                &tenant,
-                &body,
-                pin.as_deref(),
-                &st.catalog.tiers,
-                &st.catalog.providers,
-                &st.billing,
-                Some(&st.rate),
-                None,
-                Some(&st.cache),
-                Some(&st.budget),
-            )
-        }
+    let out = tokio::task::spawn_blocking(move || {
+        chat_completions(
+            &tenant,
+            &body,
+            pin.as_deref(),
+            &st.catalog.tiers,
+            &st.catalog.providers,
+            &st.billing,
+            Some(&st.rate),
+            None,
+            Some(&st.cache),
+            Some(&st.budget),
+        )
     })
     .await
-    .unwrap_or_else(|e| aura_llm_gateway::ChatResult {
+    .unwrap_or_else(join_error);
+    json_response(out)
+}
+
+enum StreamMsg {
+    Delta(String),
+    Done(ChatResult),
+}
+
+/// `stream: true` → SSE: `chat.completion.chunk` deltas, then the final `chat.completion` body
+/// (tool_calls · usage · aura), then `[DONE]`. When nothing streamed before the result
+/// (error · cache hit · tool-call-only reply) the reply is the same plain JSON as non-stream.
+async fn chat_stream(st: Arc<AppState>, tenant: String, pin: Option<String>, body: Value) -> Response {
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<StreamMsg>();
+    tokio::task::spawn_blocking(move || {
+        let delta_tx = tx.clone();
+        let out = chat_completions_stream(
+            &tenant,
+            &body,
+            pin.as_deref(),
+            &st.catalog.tiers,
+            &st.catalog.providers,
+            &st.billing,
+            Some(&st.rate),
+            None,
+            Some(&st.cache),
+            Some(&st.budget),
+            &mut |d: &str| {
+                let _ = delta_tx.send(StreamMsg::Delta(d.to_string()));
+            },
+        );
+        let _ = tx.send(StreamMsg::Done(out));
+    });
+    let first = match rx.recv().await {
+        Some(StreamMsg::Done(out)) => return json_response(out),
+        Some(StreamMsg::Delta(d)) => d,
+        None => return json_response(join_error("stream_worker_gone")),
+    };
+    let head = futures_util::stream::once(async move { Ok::<_, std::convert::Infallible>(delta_event(&first)) });
+    let rest = futures_util::stream::unfold(Some(rx), |rx| async move {
+        let mut rx = rx?;
+        match rx.recv().await {
+            Some(StreamMsg::Delta(d)) => Some((Ok(delta_event(&d)), Some(rx))),
+            Some(StreamMsg::Done(out)) => {
+                let mut final_body = out.body;
+                if out.status != 200 {
+                    final_body["status"] = json!(out.status);
+                }
+                Some((Ok(format!("data: {final_body}\n\ndata: [DONE]\n\n")), None))
+            }
+            None => None,
+        }
+    });
+    let stream = futures_util::StreamExt::chain(head, rest);
+    (
+        [
+            (axum::http::header::CONTENT_TYPE, "text/event-stream"),
+            (axum::http::header::CACHE_CONTROL, "no-cache"),
+        ],
+        axum::body::Body::from_stream(stream),
+    )
+        .into_response()
+}
+
+fn delta_event(text: &str) -> String {
+    let chunk = json!({
+        "object": "chat.completion.chunk",
+        "choices": [{"index": 0, "delta": {"content": text}}],
+    });
+    format!("data: {chunk}\n\n")
+}
+
+fn join_error(e: impl std::fmt::Display) -> ChatResult {
+    ChatResult {
         status: 500,
         body: json!({"error": format!("join:{e}")}),
-    });
+    }
+}
+
+fn json_response(out: ChatResult) -> Response {
     (
         axum::http::StatusCode::from_u16(out.status)
             .unwrap_or(axum::http::StatusCode::INTERNAL_SERVER_ERROR),
         Json(out.body),
     )
+        .into_response()
 }
 
 async fn usage(

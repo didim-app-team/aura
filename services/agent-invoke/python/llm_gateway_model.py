@@ -10,17 +10,18 @@ import concurrent.futures
 import importlib.util
 import json
 from pathlib import Path
-from typing import Any, Awaitable, Callable, Mapping, Sequence
+from typing import Any, AsyncIterator, Awaitable, Callable, Mapping, Sequence
 
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import (
     AIMessage,
+    AIMessageChunk,
     BaseMessage,
     HumanMessage,
     SystemMessage,
     ToolMessage,
 )
-from langchain_core.outputs import ChatGeneration, ChatResult
+from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, ChatResult
 from pydantic import Field, PrivateAttr
 
 
@@ -213,13 +214,7 @@ class GatewayChatModel(BaseChatModel):
         # create_agent sync model node requires this (not async invoke).
         return _run_coro_sync(self._agenerate(messages, stop=stop, run_manager=run_manager, **kwargs))
 
-    async def _agenerate(
-        self,
-        messages: list[BaseMessage],
-        stop: list[str] | None = None,
-        run_manager: Any = None,
-        **kwargs: Any,
-    ) -> ChatResult:
+    def _build_request(self, messages: list[BaseMessage]) -> dict[str, Any]:
         openai_msgs = _to_openai_messages(messages)
         req: dict[str, Any] = {
             "tenant_id": self.tenant_id,
@@ -246,7 +241,10 @@ class GatewayChatModel(BaseChatModel):
                 ]
         if self.model_name == AUTO_MODEL and self._route_pin:
             req["route_pin"] = self._route_pin
-        res = await self._client.chat_completions(req)
+        return req
+
+    def _reply(self, res: Any) -> tuple[str, list[dict[str, Any]]]:
+        """Final Gateway body → (content, tool_calls); remembers the aura-auto route tier."""
         body = res.get("body") if isinstance(res, dict) else None
         if (
             self.model_name == AUTO_MODEL
@@ -263,9 +261,67 @@ class GatewayChatModel(BaseChatModel):
                 choice = choices[0]
         msg = choice.get("message") if isinstance(choice.get("message"), dict) else {}
         content = msg.get("content") if isinstance(msg.get("content"), str) else ""
-        tool_calls = _parse_tool_calls(msg.get("tool_calls"))
+        return content, _parse_tool_calls(msg.get("tool_calls"))
+
+    async def _agenerate(
+        self,
+        messages: list[BaseMessage],
+        stop: list[str] | None = None,
+        run_manager: Any = None,
+        **kwargs: Any,
+    ) -> ChatResult:
+        res = await self._client.chat_completions(self._build_request(messages))
+        content, tool_calls = self._reply(res)
         ai = AIMessage(content=content, tool_calls=tool_calls)
         return ChatResult(generations=[ChatGeneration(message=ai)])
+
+    async def _astream(
+        self,
+        messages: list[BaseMessage],
+        stop: list[str] | None = None,
+        run_manager: Any = None,
+        **kwargs: Any,
+    ) -> AsyncIterator[ChatGenerationChunk]:
+        """Token streaming (LangGraph `messages` mode / astream): Gateway SSE deltas → one
+        AIMessageChunk each. Tool calls and content the Gateway did not stream (cache hit ·
+        tool-only reply) come from the final body. BaseChatModel fires on_llm_new_token."""
+        done = object()
+        queue: asyncio.Queue[Any] = asyncio.Queue()
+        req = {**self._build_request(messages), "stream": True, "on_delta": queue.put_nowait}
+        task = asyncio.ensure_future(self._client.chat_completions(req))
+        task.add_done_callback(lambda _t: queue.put_nowait(done))
+        streamed = ""
+        try:
+            while True:
+                item = await queue.get()
+                if item is done:
+                    break
+                streamed += item
+                yield ChatGenerationChunk(message=AIMessageChunk(content=item))
+        finally:
+            if not task.done():
+                task.cancel()
+        content, tool_calls = self._reply(task.result())
+        if not streamed and content:
+            yield ChatGenerationChunk(message=AIMessageChunk(content=content))
+        if tool_calls:
+            yield ChatGenerationChunk(
+                message=AIMessageChunk(
+                    content="",
+                    tool_call_chunks=[
+                        {
+                            "id": tc.get("id"),
+                            "name": tc.get("name"),
+                            "args": json.dumps(tc.get("args") or {}),
+                            "index": i,
+                            "type": "tool_call_chunk",
+                        }
+                        for i, tc in enumerate(tool_calls)
+                    ],
+                )
+            )
+        if not streamed and not content and not tool_calls:
+            yield ChatGenerationChunk(message=AIMessageChunk(content=""))
 
     def invoke(self, input: Any, config: Any = None, **kwargs: Any) -> Any:  # noqa: A003
         # Sync parity with BaseChatModel — create_agent calls this.
