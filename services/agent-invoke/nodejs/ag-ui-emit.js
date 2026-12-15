@@ -133,15 +133,16 @@ function createAgUiPublisher(rawPublish, meta) {
       case 'tool.finished': {
         const toolCallId =
           frame.tool_call_id || frame.toolCallId || [...toolOpen.keys()].pop() || 'call-unknown';
+        toolOpen.delete(toolCallId);
         await emit({ type: 'TOOL_CALL_END', toolCallId });
         if (frame.summary != null || frame.result != null) {
           return emit({
             type: 'TOOL_CALL_RESULT',
             toolCallId,
-            content: frame.summary != null ? frame.summary : frame.result,
+            content: frame.result != null ? frame.result : frame.summary,
+            ...(frame.error != null ? { error: frame.error } : {}),
           });
         }
-        toolOpen.delete(toolCallId);
         return null;
       }
       case 'hitl.request':

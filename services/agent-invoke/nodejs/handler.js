@@ -10,6 +10,7 @@
  */
 
 const { createAgentRunTurn, historyMessages } = require('./run-turn-create-agent');
+const { toolCallFrames } = require('./tool-frames');
 const { createCheckpointStore } = require('./checkpoints');
 const { resolveAgentRunTurn } = require('./bundle-turn');
 const { RunControl, pumpControl } = require('./run-control');
@@ -203,27 +204,20 @@ async function defaultRunTurn(ctx) {
   if (toolReq && ctx.mcpTool) {
     const server = toolReq.server || 'default';
     const tool = toolReq.name || toolReq.tool;
+    const args = toolReq.arguments || {};
+    const { started, finished } = toolCallFrames(tool, server, args);
     if (ctx.stream && ctx.publishStream) {
-      await ctx.publishStream(ctx.run_id, {
-        type: 'tool.started',
-        tool,
-        server,
-      });
+      await ctx.publishStream(ctx.run_id, started);
     }
     toolResult = await ctx.mcpTool({
       server,
       version: toolReq.version || '1.0.0',
       tool,
-      arguments: toolReq.arguments || {},
+      arguments: args,
       principal: ctx.principal,
     });
     if (ctx.stream && ctx.publishStream) {
-      await ctx.publishStream(ctx.run_id, {
-        type: 'tool.finished',
-        tool,
-        server,
-        summary: toolResult && toolResult.ok === false ? 'error' : 'ok',
-      });
+      await ctx.publishStream(ctx.run_id, finished(toolResult));
     }
   }
 

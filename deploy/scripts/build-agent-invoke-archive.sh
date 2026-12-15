@@ -17,6 +17,7 @@ cp "$SRC/nats-deps.js" "$STAGE/" 2>/dev/null || true
 cp "$SRC/run-control.js" "$STAGE/" 2>/dev/null || true
 cp "$SRC/a2ui.js" "$STAGE/" 2>/dev/null || true
 cp "$SRC/ag-ui-emit.js" "$STAGE/" 2>/dev/null || true
+cp "$SRC/tool-frames.js" "$STAGE/"
 cp "$ROOT/services/object-store/get-object.js" "$STAGE/"
 cp "$ROOT/services/object-store/bundle-cache.js" "$STAGE/"
 cp "$ROOT/services/object-store/bundle-zip.js" "$STAGE/"

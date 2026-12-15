@@ -7,6 +7,7 @@
 
 const { z } = require('zod');
 const { createGatewayChatModel, assertFunctionLlmEgress } = require('./llm-gateway-model');
+const { toolCallFrames } = require('./tool-frames');
 
 async function tryLoadCreateAgent() {
   try {
@@ -89,8 +90,9 @@ function bindMcpToolPlain(mcpTool, principal, publish, runId, stream, spec) {
         input && input.arguments && typeof input.arguments === 'object'
           ? input.arguments
           : input || {};
+      const { started, finished } = toolCallFrames(callTool, callServer, args);
       if (stream && publish) {
-        await publish(runId, { type: 'tool.started', tool: callTool, server: callServer });
+        await publish(runId, started);
       }
       const out =
         typeof mcpTool === 'function'
@@ -104,12 +106,7 @@ function bindMcpToolPlain(mcpTool, principal, publish, runId, stream, spec) {
             })
           : { ok: false, error: 'mcp_tool_required' };
       if (stream && publish) {
-        await publish(runId, {
-          type: 'tool.finished',
-          tool: callTool,
-          server: callServer,
-          summary: out && out.ok === false ? 'error' : 'ok',
-        });
+        await publish(runId, finished(out));
       }
       return out;
     },
@@ -150,12 +147,9 @@ function bindMcpToolLc(toolFn, mcpTool, principal, publish, runId, stream, spec)
     async (input) => {
       const args =
         input && typeof input === 'object' && !Array.isArray(input) ? input : {};
+      const { started, finished } = toolCallFrames(toolName, server, args);
       if (stream && publish) {
-        await publish(runId, {
-          type: 'tool.started',
-          tool: toolName,
-          server,
-        });
+        await publish(runId, started);
       }
       const out =
         typeof mcpTool === 'function'
@@ -169,12 +163,7 @@ function bindMcpToolLc(toolFn, mcpTool, principal, publish, runId, stream, spec)
             })
           : { ok: false, error: 'mcp_tool_required' };
       if (stream && publish) {
-        await publish(runId, {
-          type: 'tool.finished',
-          tool: toolName,
-          server,
-          summary: out && out.ok === false ? 'error' : 'ok',
-        });
+        await publish(runId, finished(out));
       }
       return typeof out === 'string' ? out : JSON.stringify(out);
     },
