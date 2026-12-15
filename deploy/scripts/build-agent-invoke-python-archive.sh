@@ -7,6 +7,8 @@ OUT_DIR="$ROOT/deploy/k8s/agent-invoke-py"
 OUT="$OUT_DIR/archive.zip"
 # Match deploy/k8s/runtime-envs python-fastapi-env (Alpine musl · CPython 3.13).
 ENV_IMG="${AURA_PYTHON_ENV_IMAGE:-ghcr.io/fission/python-fastapi-env:1.35.0}"
+# Wheel arch must match cluster nodes, not the build host (arm64 Mac → aarch64 .so → ImportError on x86_64).
+TARGET_PLATFORM="${AURA_TARGET_PLATFORM:-linux/amd64}"
 mkdir -p "$OUT_DIR"
 STAGE="$(mktemp -d)"
 trap 'rm -rf "$STAGE"' EXIT
@@ -37,7 +39,7 @@ cp "$SRC/requirements.txt" "$STAGE/" 2>/dev/null || true
       || { echo "FAIL: docker required (BUILD_INSTALL_DEPS=$DEPS) to vendor musl wheels via $ENV_IMG" >&2; exit 1; }
     if [[ "$DEPS" == "full" ]]; then
       [[ -f requirements.txt ]] || { echo "FAIL: BUILD_INSTALL_DEPS=full needs requirements.txt" >&2; exit 1; }
-      docker run --rm \
+      docker run --rm --platform "$TARGET_PLATFORM" \
         -v "$STAGE:/stage" \
         --entrypoint sh \
         "$ENV_IMG" \
@@ -45,7 +47,7 @@ cp "$SRC/requirements.txt" "$STAGE/" 2>/dev/null || true
       [[ -d langchain_core || -d langchain ]] \
         || { echo "FAIL: full pip install missing langchain_core" >&2; exit 1; }
     elif [[ "$DEPS" == "nats" ]]; then
-      docker run --rm \
+      docker run --rm --platform "$TARGET_PLATFORM" \
         -v "$STAGE:/stage" \
         --entrypoint sh \
         "$ENV_IMG" \
@@ -55,6 +57,14 @@ cp "$SRC/requirements.txt" "$STAGE/" 2>/dev/null || true
       exit 1
     fi
   fi
+  # Guard: every vendored native .so must match TARGET_PLATFORM's arch.
+  case "$TARGET_PLATFORM" in
+    linux/amd64) WANT_ARCH=x86_64 ;;
+    linux/arm64) WANT_ARCH=aarch64 ;;
+    *) echo "FAIL: unsupported AURA_TARGET_PLATFORM=$TARGET_PLATFORM" >&2; exit 1 ;;
+  esac
+  BAD="$(find . -name '*-linux-musl*.so' ! -name "*-${WANT_ARCH}-linux-musl*.so" | head -5)"
+  [[ -z "$BAD" ]] || { echo "FAIL: native wheels not $WANT_ARCH:" >&2; echo "$BAD" >&2; exit 1; }
   rm -f "$OUT"
   zip -qr "$OUT" .
 )
