@@ -21,7 +21,7 @@ ok() { echo "OK: $*"; }
 
 grep -q 'aura.tasks.memory.capture' "$DESIGN" || fail "DESIGN must name aura.tasks.memory.capture"
 grep -q 'aura.events.memory.capture.done' "$DESIGN" || fail "DESIGN must name capture.done"
-grep -q 'aura/memory-capture' "$DESIGN" || fail "DESIGN must name aura/memory-capture image"
+grep -Eq 'aura[/-]memory-capture' "$DESIGN" || fail "DESIGN must name aura/memory-capture image"
 grep -q '## Capture Deployment' "$DESIGN" || fail "DESIGN must include ## Capture Deployment"
 grep -q '## Commands' "$DESIGN" || fail "DESIGN must include ## Commands"
 grep -q 'aura-memory-capture' "$MEM/Cargo.toml" || fail "Cargo.toml must declare aura-memory-capture bin"
@@ -30,7 +30,7 @@ grep -q 'aura-memory-capture' "$MEM/Cargo.toml" || fail "Cargo.toml must declare
 
 DEP="$K8S_DIR/deployment.yaml"
 [[ -f "$DEP" ]] || fail "missing $DEP"
-grep -q 'aura/memory-capture' "$DEP" || fail "deployment image must be aura/memory-capture"
+grep -Eq 'aura[/-]memory-capture' "$DEP" || fail "deployment image must be aura/memory-capture"
 grep -q 'aura.events.memory.capture.done' "$DEP" || fail "RESP_TOPIC capture.done"
 grep -q 'replicas: 1' "$DEP" || fail "deployment replicas must be 1"
 

@@ -199,11 +199,15 @@ Chat History: [`src/chat_history.rs`](src/chat_history.rs) · HTTP [`src/chat_ht
 | 단계 | 동작 |
 |------|------|
 | GUC | `withTenantTx` → `set_config('app.tenant_id', $1, true)` → `SET LOCAL hnsw.iterative_scan=relaxed_order` · `ef_search=40` · `max_scan_tuples=20000` |
-| `short_term` | HNSW 없이 `ORDER BY created_at DESC` · 선택 `session_id` · **tenant WHERE 동일 SQL** · 슬롯 예산 기본 4 |
-| BM25 | `content_tsv @@ plainto_tsquery` · `memory_type IN (episodic,long_term,semantic)` · tenant WHERE |
+| `short_term` | HNSW 없이 `ORDER BY created_at DESC` · **`session_id` 필수**(없으면 생략 — 세션 밖 short_term 금지) · query 필터 없음 · **tenant WHERE 동일 SQL** · 슬롯 예산 기본 4 |
+| BM25 | `content_tsv @@ to_tsquery('simple', 'a:* \| b:*')` · `ts_rank_cd` 정렬 · `memory_type IN (episodic,long_term,semantic)` · `valid_until IS NULL` · 범위 = **같은 `principal_id`(세션 무관) 또는 같은 `session_id`** — principal 없으면 세션만, 둘 다 없으면 생략 |
+| query 토큰 | 앱에서 생성(`recall::build_tsquery`): 영숫자 토큰 · 한글 **조사·어미 1회 제거**(`평양냉면을`→`평양냉면`) · 2자 미만·불용어 제거 · **접두 OR** 최대 8개. 사용자 문자열을 tsquery 연산자로 넘기지 않는다 |
+| 정리 | 현재 질문의 반복(`Q`/`Q: Q`/`Session notes Q`) 제외 · 정규화 내용 중복 제거 · 응답 item에 `source`(`short_term`/`bm25`)·`score` |
+| principal | capture가 `principal_id`를 모든 item에 기록(`payload.principal_id` 또는 `principal.id`). recall은 `principal_id` 또는 `principal.id`. 기록 전(principal 없음) 행은 같은 세션에서만 회상 |
 | vector | `query_embedding` 있을 때만 · 활성 `model_key` · `(embedding::halfvec(N)) <=> q` · tenant WHERE **동일 SQL**(앱 post-filter 금지) |
 | graph | **walk**(읽기) — BM25/vector 시드 → 방어적 1–2홉(visited · per_hop_limit · supernode_degree_cap · 유효 predicate · out+in) · RRF 분기 weight 0.5 ([`memory-graph-traversal.md`](../../deploy/docs/memory-graph-traversal.md) · `GRAPH_*` caps in `lib.rs`) |
 | fuse | RRF `k=60` · BM25+vector(+graph weight 0.5) → short_term 블록 앞 + hybrid 나머지 = `top_k` |
+| 구현 상태 | short_term + BM25 + fuse = **live**. vector(`query_embedding`)·graph walk = 후속 — Gateway embeddings 미구현으로 랩 임베딩 0건 |
 
 `AURA_DATABASE_HOST`는 `aura-pg-pooler`만(RO pooler OK). Agent는 이 RPC만 사용한다(§1 #9).
 
