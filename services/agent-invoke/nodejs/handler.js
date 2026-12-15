@@ -337,8 +337,8 @@ async function invokeOnce(task, deps) {
     const subCtrl = d.subscribeControl;
     controlPump = pumpControl({
       runId: task.run_id,
-      subscribe: async function* (_subject) {
-        yield* subCtrl(task.run_id);
+      subscribe: async function* (_subject, opts) {
+        yield* subCtrl(task.run_id, opts);
       },
       control: runControl,
       signal: controlAbort.signal,

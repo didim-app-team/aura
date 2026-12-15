@@ -132,12 +132,31 @@ class RunControl {
 /**
  * subscribe(subject) -> async iterable of control messages.
  */
+const ABORTED = Symbol('aborted');
+
 async function pumpControl({ runId, subscribe, control, signal }) {
   const subject = buildControlSubject(runId);
-  for await (const msg of subscribe(subject)) {
-    if (signal && signal.aborted) break;
-    const action = control.apply(msg && typeof msg === 'object' ? msg : {});
-    if (action === 'cancel') break;
+  const it = subscribe(subject, { signal })[Symbol.asyncIterator]();
+  // Abort must end the pump even when no control message ever arrives
+  // (idle NATS subscription would otherwise block turn end forever).
+  const aborted = new Promise((resolve) => {
+    if (!signal) return;
+    if (signal.aborted) resolve(ABORTED);
+    else signal.addEventListener('abort', () => resolve(ABORTED), { once: true });
+  });
+  try {
+    for (;;) {
+      if (signal && signal.aborted) break;
+      const step = await Promise.race([it.next(), aborted]);
+      if (step === ABORTED || step.done) break;
+      const msg = step.value;
+      const action = control.apply(msg && typeof msg === 'object' ? msg : {});
+      if (action === 'cancel') break;
+    }
+  } finally {
+    // Do not await: return() on a generator suspended in await queues behind next().
+    // Subscribers end their source on signal (see nats-deps subscribeControl).
+    if (typeof it.return === 'function') Promise.resolve(it.return()).catch(() => {});
   }
 }
 

@@ -18,7 +18,8 @@ MCP: [`../mcp-invoke/DESIGN.md`](../mcp-invoke/DESIGN.md).
 | 역할 | 턴 실행: resolve → recall → **`createAgent` turn** → mcp; 스트림; **control 구독**; done/error; checkpoints |
 | topic | `aura.tasks.agent.invoke` → `aura.events.agent.invoke.done` / `aura.events.agent.invoke.error` (**task-bridge**) |
 | 스트림 | `aura.stream.<run_id>` = **AG-UI + `seq`** (`ag-ui-emit` / `ag_ui_emit`; 레거시 `token`/`tool.*` 호출은 변환) |
-| 제어 | 턴 중 exact `aura.control.<run_id>` 구독 — `cancel` / `hitl.resume` / `tool_result` / `a2ui.action` |
+| 제어 | 턴 중 exact `aura.control.<run_id>` 구독 — `cancel` / `hitl.resume` / `tool_result` / `a2ui.action` · 턴 종료 시 abort로 구독 해지 (메시지 없이도 pump 종료 — 없으면 응답 미반환) |
+| MCP 호출 | 핸들러가 `principal` 주입 + `kind=mcp` resolve로 서버 `runtime`을 붙임 (rpc-bridge가 `runtime`으로 Function 선택 · 없으면 nodejs) — Node/Python 동일 |
 | 실행 계급 | **async** · scale-to-zero via task-bridge/KEDA |
 | runtime | `source_meta.runtime` 권위 · 메시지 스탬프 · Function 재검증 |
 | Functions | `aura-agent-invoke` (nodejs) · `aura-agent-invoke-py` (python) |
