@@ -73,19 +73,19 @@ Deps: ConfigMap `providers[]` (또는 단일 `provider`) · `fallbackModels` · 
 
 ## Provider catalog (ConfigMap)
 
-라우팅만 ConfigMap `aura-llm-gateway-providers` 키 `providers.json`. API 키는 Secret이고, 항목의 `apiKeyEnv`가 그 env 이름을 가리킨다. 가중치 호스팅은 하지 않는다. 파일이 없으면 프로세스 기본은 stub (CI). lab ConfigMap 기본은 `kind: ollama`, `model: gemma4:e2b-mlx`, `baseUrl: http://host.orb.internal:11434/v1`.
+라우팅만 ConfigMap `aura-llm-gateway-providers` 키 `providers.json`. API 키는 Secret이고, 항목의 `apiKeyEnv`가 그 env 이름을 가리킨다. 가중치 호스팅은 하지 않는다. 파일이 없으면 프로세스 기본은 stub (CI). lab ConfigMap 기본은 `kind: vllm`, `model: gemma-4-12b-it`, `baseUrl: http://infra-llm-gemma.infra.svc.cluster.local:8000/v1` (클러스터 내 vLLM · ns `infra`).
 
 | kind | 호출 | 기본 `baseUrl` | 기본 model |
 |------|------|----------------|------------|
 | `stub` | 프로세스 내 | — | — |
-| `ollama` | OpenAI `POST {baseUrl}/chat/completions` | ConfigMap 기본 `http://host.orb.internal:11434/v1` | `gemma4:e2b` |
+| `ollama` | OpenAI `POST {baseUrl}/chat/completions` | `http://ollama.aura.svc.cluster.local:11434/v1` | 요청 model |
 | `openai` | 동일 | `https://api.openai.com/v1` | 요청 model |
 | `vllm` | 동일 (기본 포트 **8000**) | `http://vllm.aura.svc.cluster.local:8000/v1` | 요청 model |
 | `sglang` | 동일 (기본 포트 **30000**) | `http://sglang.aura.svc.cluster.local:30000/v1` | 요청 model |
 
 `model`이 있으면 그 provider는 요청 model 대신 고정한다. 순서 = Fallback 순서.
 
-선택 키 `embeddings`: `{ name?, kind, model, baseUrl?, apiKeyEnv? }`. lab 기본은 `ollama` / `embeddinggemma-2:270m-mxfp8-text` / `http://host.orb.internal:11434/v1`.
+선택 키 `embeddings`: `{ name?, kind, model, baseUrl?, apiKeyEnv? }`. lab 기본은 `openai` / `BAAI/bge-m3` / `http://infra-embedding.infra.svc.cluster.local/v1` (TEI · 활성 임베딩 핀과 동일). **Rust Gateway는 아직 이 키를 읽지 않는다** (embeddings 엔드포인트 미구현).
 
 선택 키 `routing.tiers`: `{ simple, medium, complex }` → model id.
 

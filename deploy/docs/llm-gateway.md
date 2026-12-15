@@ -39,7 +39,7 @@
 |------|-----|
 | Service DNS | `aura-llm-gateway.aura.svc.cluster.local:8080` |
 | Deployment | `deploy/k8s/llm-gateway/` · **replicas ≥ 2** · label `app: aura-llm-gateway` |
-| Provider catalog | ConfigMap `aura-llm-gateway-providers` · kinds `stub` `ollama` `openai` `vllm` `sglang` · lab chat `gemma4:e2b-mlx` · lab `embeddings`=`embeddinggemma-2:270m-mxfp8-text` @ `host.orb.internal:11434/v1` |
+| Provider catalog | ConfigMap `aura-llm-gateway-providers` · kinds `stub` `ollama` `openai` `vllm` `sglang` · lab chat `vllm` `gemma-4-12b-it` @ `infra-llm-gemma.infra.svc:8000/v1` · lab `embeddings`=`BAAI/bge-m3` @ `infra-embedding.infra.svc/v1` (TEI; Gateway 미구현) |
 | Lab memory-embed | [`memory-embed-ollama-lab.md`](memory-embed-ollama-lab.md) (Function ConfigMap `aura-memory-embed-lab`) |
 | PG / MQT | 없음 |
 
