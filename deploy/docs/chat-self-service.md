@@ -18,6 +18,7 @@ DDL: [`../sql/control_acl.sql`](../sql/control_acl.sql) (`control_principals` ·
 | 공개범위 | **owner**만 | `PUT /v1/sources/:id/visibility` |
 | retire | **owner**만 (principal 헤더 시) | `POST /v1/sources/:id/retire` |
 | 로그아웃 | SPA | 세션 클리어 · `local`→Login · `oidc`→`oauth2_path` |
+| 세션 만료 | SPA | JWT `exp` 경과(타이머·재오픈 시 검사) 또는 인증 호출 401(`invalid_credentials` 제외) → 토스트 대신 **"세션이 만료되어 로그아웃되었습니다. 다시 로그인하시겠습니까?"** 다이얼로그 · 다시 로그인: `local`→토큰만 클리어 후 Login(현재 스레드 유지·만료 배너) · `oidc`→`oauth2_path` |
 | 비밀번호 변경 | 본인 · `mode=local`만 | `POST /auth/password` (`current_password`·`new_password`) · JWT |
 
 쓰기 소유: **`svc-control`**. Owner = `control_source_acl.owner_principal` 또는 `config.owner_principal_id`. create 시 principal 헤더 → config에 owner 기록.
@@ -37,6 +38,8 @@ DDL: [`../sql/control_acl.sql`](../sql/control_acl.sql) (`control_principals` ·
 헤더: `X-Aura-Tenant-Id` · `X-Aura-Principal-Id` · Admin Bearer.
 
 `GET /v1/sources` 목록은 config 전문 대신 `visibility` · `owner_principal_id` · `goal` 요약 필드를 노출한다.
+
+UI 위치: 공개범위 변경·retire(삭제)는 갤러리 카드가 아니라 채팅 헤더 ⋮ → **에이전트 설정**(빌더 편집 모드)에서 owner만 한다. 삭제는 확인 다이얼로그를 거친다.
 
 ---
 

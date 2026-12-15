@@ -1,8 +1,11 @@
-import { useState } from 'react';
+import { MoreHorizontal } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import cardUrl from '@/assets/icons/agent/card/default.svg';
 import symbolUrl from '@/assets/icons/agent/logo/symbol.svg';
 import searchUrl from '@/assets/icons/common/input-search.svg';
 import sidebarUrl from '@/assets/icons/common/sidebar.svg';
 import type { ChatHistoryItem } from '@/lib/chat-history';
+import { formatRelativeTime } from '@/lib/time-format';
 import { cn } from '@/lib/utils';
 
 export type AppSidebarProps = {
@@ -43,22 +46,38 @@ export function AppSidebar({
         collapsed ? 'w-20' : 'w-72',
       )}
     >
-      <div className="flex items-start justify-between gap-2 px-4 pb-2 pt-5">
+      <div
+        className={cn(
+          'relative flex flex-col items-center px-4 pt-5',
+          collapsed ? 'gap-3 pb-4' : 'pb-5',
+        )}
+      >
         <button
           type="button"
-          className="flex min-w-0 flex-col items-start gap-2 text-left"
+          className={cn(
+            'flex flex-col items-center text-center',
+            collapsed ? 'gap-0' : 'mt-3 gap-2',
+          )}
           onClick={onLogoClick}
+          aria-label="홈"
         >
-          <img src={symbolUrl} alt="" className="h-7 w-7" />
+          <img
+            src={symbolUrl}
+            alt=""
+            className={collapsed ? 'h-8 w-8' : 'h-12 w-12'}
+          />
           {!collapsed ? (
-            <span className="text-sm font-semibold tracking-tight text-white">
+            <span className="text-xl font-bold tracking-tight text-white">
               Aura
             </span>
           ) : null}
         </button>
         <button
           type="button"
-          className="mt-0.5 rounded p-1 opacity-80 hover:bg-white/10 hover:opacity-100"
+          className={cn(
+            'rounded p-1 opacity-80 hover:bg-white/10 hover:opacity-100',
+            !collapsed && 'absolute right-3 top-3',
+          )}
           aria-label={collapsed ? '사이드바 펼치기' : '사이드바 접기'}
           onClick={() => setCollapsed((c) => !c)}
         >
@@ -105,38 +124,21 @@ export function AppSidebar({
                 </p>
               </div>
             ) : (
-              <ul className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto">
+              <ul className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto">
                 {filtered.map((h) => (
-                  <li key={h.sessionId}>
-                    <button
-                      type="button"
-                      className="w-full rounded-lg px-2 py-2 text-left hover:bg-white/10"
-                      onClick={() => onSelectHistory?.(h)}
-                      onContextMenu={(e) => {
-                        e.preventDefault();
-                        const next = window.prompt('이름 바꾸기', h.title);
-                        if (next != null && next.trim()) {
-                          onRenameHistory?.(h.sessionId, next.trim());
-                        }
-                      }}
-                    >
-                      <div className="truncate text-sm text-white">
-                        {h.title || h.agentName || h.sessionId}
-                      </div>
-                      <div className="truncate text-[11px] text-white/50">
-                        {h.summary || h.agentName}
-                      </div>
-                    </button>
-                    {onHideHistory ? (
-                      <button
-                        type="button"
-                        className="px-2 text-[10px] text-white/40 hover:text-white/70"
-                        onClick={() => onHideHistory(h.sessionId)}
-                      >
-                        숨기기
-                      </button>
-                    ) : null}
-                  </li>
+                  <HistoryRow
+                    key={h.sessionId}
+                    item={h}
+                    onSelect={() => onSelectHistory?.(h)}
+                    onRename={
+                      onRenameHistory
+                        ? (title) => onRenameHistory(h.sessionId, title)
+                        : undefined
+                    }
+                    onHide={
+                      onHideHistory ? () => onHideHistory(h.sessionId) : undefined
+                    }
+                  />
                 ))}
               </ul>
             )}
@@ -144,5 +146,135 @@ export function AppSidebar({
         </>
       ) : null}
     </aside>
+  );
+}
+
+function HistoryRow({
+  item,
+  onSelect,
+  onRename,
+  onHide,
+}: {
+  item: ChatHistoryItem;
+  onSelect: () => void;
+  onRename?: (title: string) => void;
+  onHide?: () => void;
+}) {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const title = item.title || item.agentName || item.sessionId;
+  const [draft, setDraft] = useState(title);
+  const rowRef = useRef<HTMLLIElement>(null);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    function onDoc(e: MouseEvent) {
+      if (!rowRef.current?.contains(e.target as Node)) setMenuOpen(false);
+    }
+    document.addEventListener('mousedown', onDoc);
+    return () => document.removeEventListener('mousedown', onDoc);
+  }, [menuOpen]);
+
+  function commit() {
+    const next = draft.trim();
+    setEditing(false);
+    if (next && next !== title) onRename?.(next);
+  }
+
+  const hasMenu = Boolean(onRename || onHide);
+
+  return (
+    <li ref={rowRef} className="group relative">
+      {editing ? (
+        <div className="flex items-center gap-2.5 rounded-lg bg-white/10 px-2 py-2">
+          <HistoryAvatar />
+          <input
+            autoFocus
+            className="h-7 min-w-0 flex-1 rounded border border-white/20 bg-transparent px-2 text-sm text-white outline-none focus:border-white/50"
+            value={draft}
+            aria-label="채팅 이름"
+            onChange={(e) => setDraft(e.target.value)}
+            onBlur={commit}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                commit();
+              } else if (e.key === 'Escape') {
+                setDraft(title);
+                setEditing(false);
+              }
+            }}
+          />
+        </div>
+      ) : (
+        <button
+          type="button"
+          className="flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-left hover:bg-white/10"
+          onClick={onSelect}
+        >
+          <HistoryAvatar />
+          <span className="min-w-0 flex-1">
+            <span className={cn('block truncate text-sm font-medium text-white', hasMenu && 'pr-5')}>
+              {title}
+            </span>
+            <span className="mt-0.5 flex items-center justify-between gap-2 text-[11px] text-white/50">
+              <span className="truncate">{item.agentName}</span>
+              <span className="shrink-0">{formatRelativeTime(item.updatedAt)}</span>
+            </span>
+          </span>
+        </button>
+      )}
+      {hasMenu && !editing ? (
+        <button
+          type="button"
+          className={cn(
+            'absolute right-1.5 top-1.5 rounded p-1 text-white/60 hover:bg-white/15 hover:text-white',
+            menuOpen ? 'opacity-100' : 'opacity-0 focus:opacity-100 group-hover:opacity-100',
+          )}
+          aria-label="채팅 메뉴"
+          aria-expanded={menuOpen}
+          onClick={() => setMenuOpen((v) => !v)}
+        >
+          <MoreHorizontal className="size-4" />
+        </button>
+      ) : null}
+      {menuOpen ? (
+        <div className="absolute right-1 top-8 z-20 w-32 rounded-lg border border-white/10 bg-[#3A3F44] p-1 text-sm shadow-[var(--shadow-8)]">
+          {onRename ? (
+            <button
+              type="button"
+              className="w-full rounded px-2 py-1.5 text-left text-white hover:bg-white/10"
+              onClick={() => {
+                setMenuOpen(false);
+                setDraft(title);
+                setEditing(true);
+              }}
+            >
+              이름 바꾸기
+            </button>
+          ) : null}
+          {onHide ? (
+            <button
+              type="button"
+              className="w-full rounded px-2 py-1.5 text-left text-[#FCA5A5] hover:bg-white/10"
+              onClick={() => {
+                setMenuOpen(false);
+                onHide();
+              }}
+            >
+              숨기기
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+    </li>
+  );
+}
+
+function HistoryAvatar() {
+  return (
+    <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-white/10">
+      <img src={cardUrl} alt="" className="size-5" />
+    </span>
   );
 }

@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
   createCreateAgentSource,
+  isPersonalMcpTool,
   listActiveAgents,
   listActiveMcpSources,
+  mcpToolDescription,
 } from './sources';
 
 describe('listActiveAgents', () => {
@@ -151,6 +153,7 @@ describe('listActiveMcpSources', () => {
                 name: 'weather',
                 version: '1',
                 status: 'active',
+                config: { description: '날씨 조회' },
               },
               {
                 id: 'a1',
@@ -166,6 +169,41 @@ describe('listActiveMcpSources', () => {
       },
     });
     expect(mcps.map((m) => m.name)).toEqual(['weather']);
+    expect(mcps[0].description).toBe('날씨 조회');
+  });
+});
+
+describe('mcp tool card helpers', () => {
+  it('classifies personal vs public and falls back description', () => {
+    expect(
+      isPersonalMcpTool({
+        id: '1',
+        name: 'slack',
+        version: '1',
+        status: 'active',
+        kind: 'mcp',
+        visibility: 'private',
+      }),
+    ).toBe(true);
+    expect(
+      isPersonalMcpTool({
+        id: '2',
+        name: 'weather',
+        version: '1',
+        status: 'active',
+        kind: 'mcp',
+        visibility: 'tenant',
+      }),
+    ).toBe(false);
+    expect(
+      mcpToolDescription({
+        id: '3',
+        name: 'tavily',
+        version: '1',
+        status: 'active',
+        kind: 'mcp',
+      }),
+    ).toBe('tavily MCP 연동');
   });
 });
 

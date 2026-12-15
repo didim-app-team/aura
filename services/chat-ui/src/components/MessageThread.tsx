@@ -1,16 +1,20 @@
-import { Copy, ThumbsDown, ThumbsUp } from 'lucide-react';
+import { ChevronDown, Copy, ThumbsDown, ThumbsUp } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import commentsUrl from '@/assets/icons/agent/chat/comments.svg';
+import symbolUrl from '@/assets/icons/agent/logo/symbol.svg';
 import { A2uiSurfaceView } from '@/components/A2uiSurface';
 import type { AgUiContentPart } from '@/lib/ag-ui-client';
+import { formatMessageTime } from '@/lib/time-format';
 import { cn } from '@/lib/utils';
 
 export type ChatMessage = {
   id: string;
   role: 'user' | 'assistant';
   content: AgUiContentPart[];
+  /** epoch ms — assistant header timestamp (omitted for hydrated summaries). */
+  createdAt?: number;
 };
 
 function textOf(parts: AgUiContentPart[]): string {
@@ -86,7 +90,7 @@ function HitlForm({
   );
 }
 
-function ToolCard({
+function ToolChip({
   toolName,
   status,
   argsText,
@@ -97,30 +101,61 @@ function ToolCard({
   argsText?: string;
   result?: unknown;
 }) {
+  const [open, setOpen] = useState(false);
+  const hasDetail = Boolean(argsText) || result != null;
   return (
-    <div
-      className={cn(
-        'mt-2 rounded-lg border px-3 py-2 text-left text-xs',
-        status === 'running' &&
-          'border-[var(--aura-chat-warning)] bg-[#FEF9C3]/60 text-[var(--aura-chat-ink)]',
-        status === 'complete' &&
-          'border-[var(--aura-chat-success)] bg-[#DCFCE7]/60 text-[var(--aura-chat-ink)]',
-        status === 'error' &&
-          'border-[var(--aura-chat-danger)] bg-[#FEE2E2] text-[var(--aura-chat-danger)]',
-      )}
-    >
-      <div className="font-medium">
-        {toolName} · {status}
-      </div>
-      {argsText ? (
-        <pre className="mt-1 max-h-24 overflow-auto whitespace-pre-wrap text-[10px] opacity-80">
-          {argsText}
-        </pre>
-      ) : null}
-      {result != null ? (
-        <pre className="mt-1 max-h-24 overflow-auto whitespace-pre-wrap text-[10px]">
-          {typeof result === 'string' ? result : JSON.stringify(result, null, 2)}
-        </pre>
+    <div className="flex w-full flex-col items-start">
+      <button
+        type="button"
+        className={cn(
+          'inline-flex max-w-full items-center gap-1.5 rounded-full border bg-white px-3 py-1 text-xs shadow-[var(--shadow-2)]',
+          status === 'error'
+            ? 'border-[var(--aura-chat-danger)] text-[var(--aura-chat-danger)]'
+            : 'border-[var(--aura-chat-border)] text-[var(--aura-chat-ink)]',
+          hasDetail ? 'hover:bg-[#F7F7F9]' : 'cursor-default',
+        )}
+        aria-expanded={hasDetail ? open : undefined}
+        title={status === 'error' ? '도구 오류' : undefined}
+        onClick={() => hasDetail && setOpen((v) => !v)}
+      >
+        <span className="truncate">{toolName}</span>
+        {status === 'running' ? (
+          <span className="tool-dots inline-flex gap-0.5" aria-label="실행 중">
+            <span>•</span>
+            <span>•</span>
+            <span>•</span>
+          </span>
+        ) : status === 'error' ? (
+          <span>· 오류</span>
+        ) : null}
+        {hasDetail ? (
+          <ChevronDown
+            className={cn(
+              'size-3 shrink-0 text-[var(--aura-chat-tertiary)] transition-transform',
+              open && 'rotate-180',
+            )}
+          />
+        ) : null}
+      </button>
+      {open && hasDetail ? (
+        <div className="mt-1.5 w-full max-w-xl rounded-lg border border-[var(--aura-chat-border)] bg-white px-3 py-2 text-left text-xs text-[var(--aura-chat-ink)]">
+          {argsText ? (
+            <>
+              <div className="mb-0.5 text-[10px] text-[var(--aura-chat-tertiary)]">입력</div>
+              <pre className="max-h-32 overflow-auto whitespace-pre-wrap text-[11px]">
+                {argsText}
+              </pre>
+            </>
+          ) : null}
+          {result != null ? (
+            <>
+              <div className="mb-0.5 mt-2 text-[10px] text-[var(--aura-chat-tertiary)]">결과</div>
+              <pre className="max-h-40 overflow-auto whitespace-pre-wrap text-[11px]">
+                {typeof result === 'string' ? result : JSON.stringify(result, null, 2)}
+              </pre>
+            </>
+          ) : null}
+        </div>
       ) : null}
     </div>
   );
@@ -207,7 +242,7 @@ export function MessageThread({
               key={m.id}
               className="msg-enter ml-auto flex max-w-[85%] flex-col items-end"
             >
-              <div className="rounded-2xl bg-[var(--aura-chat-accent)] px-4 py-2.5 text-sm leading-relaxed text-white">
+              <div className="rounded-lg bg-[#E9EAEE] px-4 py-2.5 text-sm leading-relaxed text-[var(--aura-chat-ink)]">
                 <div className="whitespace-pre-wrap">{text}</div>
               </div>
             </article>
@@ -224,14 +259,17 @@ export function MessageThread({
         return (
           <article
             key={m.id}
-            className="msg-enter mr-auto flex max-w-[85%] flex-col items-start gap-2"
+            className="msg-enter mr-auto flex w-full max-w-[85%] flex-col items-start gap-2"
           >
-            <div className="mb-0 text-[11px] text-[var(--aura-chat-muted)]">
-              Agent
+            <div className="flex items-center gap-2 text-[11px] text-[var(--aura-chat-tertiary)]">
+              <img src={symbolUrl} alt="" className="size-5" />
+              {m.createdAt ? <time>{formatMessageTime(m.createdAt)}</time> : null}
             </div>
             {showTyping ? (
-              <div className="rounded-2xl bg-white px-4 py-2.5 text-sm text-[var(--aura-chat-muted)] shadow-[var(--shadow-2)]">
-                …
+              <div className="tool-dots inline-flex gap-1 py-1 text-sm text-[var(--aura-chat-muted)]" aria-label="응답 대기 중">
+                <span>•</span>
+                <span>•</span>
+                <span>•</span>
               </div>
             ) : null}
             {m.content.map((p, i) => {
@@ -240,8 +278,8 @@ export function MessageThread({
                 const mid = p.messageId || `${m.id}:text:${i}`;
                 return (
                   <div key={mid} className="flex w-full flex-col items-start">
-                    <div className="rounded-2xl bg-white px-4 py-2.5 text-sm leading-relaxed text-[var(--aura-chat-ink)] shadow-[var(--shadow-2)]">
-                      <div className="prose prose-sm max-w-none text-left prose-pre:bg-neutral-900 prose-pre:text-neutral-50">
+                    <div className="w-full text-sm leading-relaxed text-[var(--aura-chat-ink)]">
+                      <div className="prose max-w-none text-left">
                         {p.text ? (
                           <ReactMarkdown remarkPlugins={[remarkGfm]}>
                             {p.text}
@@ -264,7 +302,7 @@ export function MessageThread({
               }
               if (p.type === 'tool-call') {
                 return (
-                  <ToolCard
+                  <ToolChip
                     key={p.toolCallId}
                     toolName={p.toolName}
                     status={p.status}

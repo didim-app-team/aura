@@ -2,6 +2,9 @@ import { describe, expect, it, vi } from 'vitest';
 import { ApiError } from './api-error';
 import {
   changePasswordLocal,
+  isAuthExpiredError,
+  isSessionExpired,
+  msUntilSessionExpiry,
   clearSession,
   loadSession,
   loginLocal,
@@ -126,5 +129,45 @@ describe('auth-session', () => {
     expect(
       resolveApiBearer({ session: null, adminBearer: 'ops' }),
     ).toBe('ops');
+  });
+});
+
+describe('session expiry', () => {
+  const base = { token: 't', tenantId: 'tid', principalId: 'p' };
+
+  it('isSessionExpired compares exp (unix seconds) to now', () => {
+    const now = 1_700_000_000_000;
+    expect(isSessionExpired({ ...base, exp: 1_700_000_000 - 1 }, now)).toBe(true);
+    expect(isSessionExpired({ ...base, exp: 1_700_000_000 }, now)).toBe(true);
+    expect(isSessionExpired({ ...base, exp: 1_700_000_100 }, now)).toBe(false);
+  });
+
+  it('isSessionExpired treats missing/zero exp as non-expiring', () => {
+    expect(isSessionExpired({ ...base }, Date.now())).toBe(false);
+    expect(isSessionExpired({ ...base, exp: 0 }, Date.now())).toBe(false);
+    expect(isSessionExpired(null, Date.now())).toBe(false);
+  });
+
+  it('msUntilSessionExpiry returns null without exp', () => {
+    expect(msUntilSessionExpiry({ ...base }, 0)).toBeNull();
+    expect(msUntilSessionExpiry({ ...base, exp: 10 }, 4_000)).toBe(6_000);
+    expect(msUntilSessionExpiry({ ...base, exp: 10 }, 20_000)).toBe(0);
+  });
+
+  it('isAuthExpiredError detects 401 from ApiError and gateway errors', () => {
+    expect(isAuthExpiredError(new ApiError('auth', 401, 'unauthorized'))).toBe(true);
+    expect(isAuthExpiredError(new Error('invoke_failed:401:{"error":"x"}'))).toBe(true);
+    expect(isAuthExpiredError(new Error('invoke_failed:401'))).toBe(true);
+    expect(isAuthExpiredError(new Error('sse_open_failed:401'))).toBe(true);
+    expect(isAuthExpiredError(new Error('sse_failed:401'))).toBe(true);
+    expect(isAuthExpiredError(new Error('control_failed:401'))).toBe(true);
+  });
+
+  it('isAuthExpiredError ignores other failures', () => {
+    expect(isAuthExpiredError(new ApiError('forbidden', 403, 'forbidden'))).toBe(false);
+    expect(isAuthExpiredError(new ApiError('auth', 401, 'invalid_credentials'))).toBe(false);
+    expect(isAuthExpiredError(new Error('invoke_failed:4010'))).toBe(false);
+    expect(isAuthExpiredError(new Error('invoke_failed:500'))).toBe(false);
+    expect(isAuthExpiredError('nope')).toBe(false);
   });
 });

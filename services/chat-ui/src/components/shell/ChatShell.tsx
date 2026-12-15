@@ -1,10 +1,11 @@
 import type { ReactNode } from 'react';
-import { AppHeader } from '@/components/shell/AppHeader';
+import { AppHeader, type AgentMenu } from '@/components/shell/AppHeader';
 import { AppSidebar } from '@/components/shell/AppSidebar';
 import type { ChatHistoryItem } from '@/lib/chat-history';
 
 export type ChatShellProps = {
   title?: string;
+  agentMenu?: AgentMenu;
   displayName?: string;
   groups?: Array<{ id: string; name: string }>;
   onNewChat?: () => void;
@@ -24,6 +25,7 @@ export type ChatShellProps = {
 
 export function ChatShell({
   title,
+  agentMenu,
   displayName,
   groups,
   onNewChat,
@@ -54,6 +56,7 @@ export function ChatShell({
       <div className="flex min-w-0 flex-1 flex-col">
         <AppHeader
           title={title}
+          agentMenu={agentMenu}
           displayName={displayName}
           groups={groups}
           onNewChat={onNewChat}

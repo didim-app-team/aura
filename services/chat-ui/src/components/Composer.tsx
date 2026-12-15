@@ -1,5 +1,4 @@
-import { Paperclip, Send, Square } from 'lucide-react';
-import { Button } from '@/components/ui/button';
+import { ArrowUp, Paperclip, Square } from 'lucide-react';
 import { shouldSendOnEnter } from '@/lib/composer-keys';
 import { cn } from '@/lib/utils';
 
@@ -116,27 +115,31 @@ export function Composer({
             </span>
           )}
           {busy ? (
-            <Button
+            <button
               type="button"
-              variant="outline"
-              size="sm"
+              className="flex size-8 items-center justify-center rounded-full bg-[var(--aura-chat-ink)] text-white transition-colors hover:bg-black"
               onClick={onStop}
               aria-label="중지"
+              title="중지"
             >
-              <Square className="size-3.5 fill-current" />
-              중지
-            </Button>
+              <Square className="size-3 fill-current" />
+            </button>
           ) : (
-            <Button
+            <button
               type="button"
-              size="sm"
+              className={cn(
+                'flex size-8 items-center justify-center rounded-full transition-colors',
+                canSend
+                  ? 'bg-[var(--aura-chat-accent)] text-white hover:bg-[var(--aura-chat-accent-hover)] active:bg-[var(--aura-chat-accent-press)]'
+                  : 'cursor-not-allowed bg-[#E9EAEE] text-[var(--aura-chat-tertiary)]',
+              )}
               disabled={!canSend}
               onClick={onSend}
               aria-label="전송"
+              title="전송"
             >
-              <Send className="size-3.5" />
-              전송
-            </Button>
+              <ArrowUp className="size-4" strokeWidth={2.5} />
+            </button>
           )}
         </div>
       </div>

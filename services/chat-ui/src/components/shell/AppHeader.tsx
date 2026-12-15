@@ -1,10 +1,18 @@
 import { useEffect, useRef, useState } from 'react';
-import { LogOut, Plus, User } from 'lucide-react';
+import { EllipsisVertical, LogOut, Plus, Settings, Star, User } from 'lucide-react';
 import bellUrl from '@/assets/icons/header/bell.svg';
 import { Button } from '@/components/ui/button';
 
+/** Chat-view agent actions behind the ⋮ next to the title. */
+export type AgentMenu = {
+  favorite: boolean;
+  onToggleFavorite: () => void;
+  onOpenSettings: () => void;
+};
+
 export type AppHeaderProps = {
   title?: string;
+  agentMenu?: AgentMenu;
   displayName?: string;
   groups?: Array<{ id: string; name: string }>;
   onNewChat?: () => void;
@@ -16,6 +24,7 @@ export type AppHeaderProps = {
 
 export function AppHeader({
   title,
+  agentMenu,
   displayName,
   groups = [],
   onNewChat,
@@ -28,6 +37,17 @@ export function AppHeader({
   const [editing, setEditing] = useState(false);
   const [nameDraft, setNameDraft] = useState(displayName || '');
   const menuRef = useRef<HTMLDivElement>(null);
+  const [agentOpen, setAgentOpen] = useState(false);
+  const agentMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!agentOpen) return;
+    function onDoc(e: MouseEvent) {
+      if (!agentMenuRef.current?.contains(e.target as Node)) setAgentOpen(false);
+    }
+    document.addEventListener('mousedown', onDoc);
+    return () => document.removeEventListener('mousedown', onDoc);
+  }, [agentOpen]);
 
   useEffect(() => {
     setNameDraft(displayName || '');
@@ -47,19 +67,70 @@ export function AppHeader({
       className="flex shrink-0 items-center gap-3 border-b border-[var(--aura-chat-border)] bg-[var(--aura-chat-surface)] px-4"
       style={{ height: 'var(--aura-chat-header-h)' }}
     >
-      <div className="min-w-0 flex-1">
+      <div className="flex min-w-0 flex-1 items-center gap-2">
         {title ? (
           <h1 className="truncate text-base font-semibold text-[var(--aura-chat-ink)]">
             {title}
           </h1>
         ) : null}
+        {agentMenu ? (
+          <div className="relative" ref={agentMenuRef}>
+            <button
+              type="button"
+              className="rounded-md p-1 text-[var(--aura-chat-muted)] hover:bg-[#F0F0F0] hover:text-[var(--aura-chat-ink)]"
+              aria-label="에이전트 메뉴"
+              aria-expanded={agentOpen}
+              onClick={() => setAgentOpen((v) => !v)}
+            >
+              <EllipsisVertical className="size-4" />
+            </button>
+            {agentOpen ? (
+              <div className="absolute left-0 z-30 mt-1 w-44 rounded-lg border border-[var(--aura-chat-border)] bg-white p-1 shadow-[var(--shadow-4)]">
+                <button
+                  type="button"
+                  className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-sm hover:bg-[#F5F5F5]"
+                  onClick={() => {
+                    setAgentOpen(false);
+                    agentMenu.onOpenSettings();
+                  }}
+                >
+                  <Settings className="size-3.5 text-[var(--aura-chat-muted)]" />
+                  에이전트 설정
+                </button>
+                <button
+                  type="button"
+                  className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-sm hover:bg-[#F5F5F5]"
+                  onClick={() => {
+                    setAgentOpen(false);
+                    agentMenu.onToggleFavorite();
+                  }}
+                >
+                  <Star
+                    className={
+                      agentMenu.favorite
+                        ? 'size-3.5 fill-[var(--aura-chat-accent)] text-[var(--aura-chat-accent)]'
+                        : 'size-3.5 text-[var(--aura-chat-muted)]'
+                    }
+                  />
+                  {agentMenu.favorite ? '즐겨찾기 해제' : '즐겨찾기 추가'}
+                </button>
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+        {onNewChat ? (
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            className="ml-2 shrink-0 border-[var(--aura-chat-accent)] text-[var(--aura-chat-accent)] hover:bg-[#EEF1FE]"
+            onClick={onNewChat}
+          >
+            <Plus className="size-3.5" />
+            새 채팅하기
+          </Button>
+        ) : null}
       </div>
-      {onNewChat ? (
-        <Button type="button" size="sm" onClick={onNewChat}>
-          <Plus className="size-3.5" />
-          새 채팅하기
-        </Button>
-      ) : null}
       <button
         type="button"
         className="rounded-full p-2 opacity-40"

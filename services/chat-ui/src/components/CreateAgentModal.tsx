@@ -1,22 +1,33 @@
 import { useEffect, useMemo, useState } from 'react';
-import { X } from 'lucide-react';
+import { Globe, Lock, Star, Users, X } from 'lucide-react';
+import cardUrl from '@/assets/icons/agent/card/default.svg';
 import commentsUrl from '@/assets/icons/agent/chat/comments.svg';
 import { Composer } from '@/components/Composer';
+import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { MessageThread, type ChatMessage } from '@/components/MessageThread';
 import { Button } from '@/components/ui/button';
 import { createAgUiClient } from '@/lib/ag-ui-client';
 import { toastMessageForApiError } from '@/lib/api-error';
-import { createAgentFormFingerprint } from '@/lib/create-agent-form';
+import { visibilityPreview } from '@/lib/acl-filters';
+import {
+  createAgentFormFingerprint,
+  formFromAgentConfig,
+} from '@/lib/create-agent-form';
 import { newId } from '@/lib/id';
 import { formatChatError } from '@/lib/settings';
 import {
-  type AgentSource,
   activateSource,
   createCreateAgentSource,
+  getSource,
+  isPersonalMcpTool,
   listActiveMcpSources,
+  mcpToolDescription,
   publishSource,
+  type AgentSource,
 } from '@/lib/sources';
 import { cn } from '@/lib/utils';
+
+type OwnerVisibility = 'private' | 'group' | 'tenant';
 
 export type CreateAgentModalProps = {
   open: boolean;
@@ -24,7 +35,21 @@ export type CreateAgentModalProps = {
   principalId: string;
   adminBearer?: string;
   onClose: () => void;
-  onPublished: (agent: { name: string; version: string; id: string }) => void;
+  onPublished?: (agent: { name: string; version: string; id: string }) => void;
+  /**
+   * Edit mode: an existing published agent. Definition fields are read-only
+   * (a change would be a new version); only owner visibility + delete apply.
+   */
+  agent?: AgentSource;
+  favorite?: boolean;
+  onToggleFavorite?: () => void;
+  /** Owner visibility change — resolves true when saved. */
+  onSaveVisibility?: (
+    agent: AgentSource,
+    visibility: OwnerVisibility,
+  ) => Promise<boolean>;
+  /** Owner retire — resolves true when deleted. */
+  onDelete?: (agent: AgentSource) => Promise<boolean>;
 };
 
 function RequiredBadge() {
@@ -35,6 +60,82 @@ function RequiredBadge() {
   );
 }
 
+function ChangeableBadge() {
+  return (
+    <span className="ml-2 rounded bg-[#DCFCE7] px-1.5 py-0.5 text-[10px] font-medium text-[var(--aura-chat-success)]">
+      변경가능
+    </span>
+  );
+}
+
+function LockedBadge() {
+  return (
+    <span className="ml-2 rounded bg-[#FEE2E2] px-1.5 py-0.5 text-[10px] font-medium text-[var(--aura-chat-danger)]">
+      변경불가
+    </span>
+  );
+}
+
+function AgentAvatar({ size = 'md' }: { size?: 'sm' | 'md' }) {
+  return (
+    <span
+      className={cn(
+        'flex shrink-0 items-center justify-center rounded-full border border-[var(--aura-chat-border)] bg-white',
+        size === 'sm' ? 'size-8' : 'size-10',
+      )}
+      aria-hidden
+    >
+      <img src={cardUrl} alt="" className={size === 'sm' ? 'size-5' : 'size-6'} />
+    </span>
+  );
+}
+
+const VISIBILITY_OPTIONS: { value: OwnerVisibility; label: string }[] = [
+  { value: 'private', label: '나만보기' },
+  { value: 'group', label: '그룹 공개' },
+  { value: 'tenant', label: '전체(테넌트) 공개' },
+];
+
+function ToolSelectCard({
+  tool,
+  checked,
+  disabled = false,
+  onToggle,
+}: {
+  tool: AgentSource;
+  checked: boolean;
+  disabled?: boolean;
+  onToggle: () => void;
+}) {
+  return (
+    <label
+      className={cn(
+        'flex items-start gap-3 rounded-lg border bg-white px-3 py-3 transition',
+        disabled ? 'cursor-default opacity-70' : 'cursor-pointer',
+        checked
+          ? 'border-[var(--aura-chat-accent)] shadow-[var(--shadow-2)]'
+          : 'border-[var(--aura-chat-border)] hover:border-[var(--aura-chat-border-strong)]',
+      )}
+    >
+      <input
+        type="checkbox"
+        className="mt-0.5 size-4 shrink-0 accent-[var(--aura-chat-accent)]"
+        checked={checked}
+        disabled={disabled}
+        onChange={onToggle}
+      />
+      <span className="min-w-0 flex-1">
+        <span className="block text-sm font-semibold text-[var(--aura-chat-ink)]">
+          {tool.name}
+        </span>
+        <span className="mt-0.5 block text-xs leading-snug text-[var(--aura-chat-muted)]">
+          {mcpToolDescription(tool)}
+        </span>
+      </span>
+    </label>
+  );
+}
+
 export function CreateAgentModal({
   open,
   tenantId,
@@ -42,14 +143,24 @@ export function CreateAgentModal({
   adminBearer,
   onClose,
   onPublished,
+  agent: editAgent,
+  favorite = false,
+  onToggleFavorite,
+  onSaveVisibility,
+  onDelete,
 }: CreateAgentModalProps) {
+  const editing = Boolean(editAgent);
+  const isOwner = Boolean(
+    editAgent && principalId && editAgent.ownerPrincipalId === principalId,
+  );
   const [name, setName] = useState('');
   const [goal, setGoal] = useState('');
   const [instructions, setInstructions] = useState('');
   const [temperature, setTemperature] = useState(1);
-  const [visibility, setVisibility] = useState<'private' | 'group' | 'tenant'>(
-    'private',
-  );
+  const [visibility, setVisibility] = useState<OwnerVisibility>('private');
+  const [savedVisibility, setSavedVisibility] =
+    useState<OwnerVisibility>('private');
+  const [confirm, setConfirm] = useState<'deploy' | 'delete' | null>(null);
   const [tools, setTools] = useState<string[]>([]);
   const [mcpOptions, setMcpOptions] = useState<AgentSource[]>([]);
   const [sourceId, setSourceId] = useState<string | null>(null);
@@ -90,6 +201,53 @@ export function CreateAgentModal({
     !saving &&
     dirty;
 
+  // Fresh form per open; edit mode prefills from the stored config.
+  useEffect(() => {
+    if (!open) return;
+    setMessages([]);
+    setInput('');
+    setError(null);
+    setConfirm(null);
+    setSessionId(`sess-${newId()}`);
+    setSourceId(null);
+    setAgentName('');
+    setAgentVersion('');
+    setAppliedFp(null);
+    if (!editAgent) {
+      setName('');
+      setGoal('');
+      setInstructions('');
+      setTemperature(1);
+      setTools([]);
+      setVisibility('private');
+      setSavedVisibility('private');
+      return;
+    }
+    const apply = (cfg: Record<string, unknown> | undefined) => {
+      const f = formFromAgentConfig({
+        ...cfg,
+        visibility: editAgent.visibility ?? cfg?.visibility,
+      });
+      setName(editAgent.name);
+      setGoal(f.goal || editAgent.goal || '');
+      setInstructions(f.instructions);
+      setTemperature(f.temperature);
+      setTools(f.tools);
+      setVisibility(f.visibility);
+      setSavedVisibility(f.visibility);
+    };
+    apply(editAgent.config);
+    let cancelled = false;
+    void getSource({ tenantId, adminBearer, sourceId: editAgent.id }).then(
+      (full) => {
+        if (!cancelled && full?.config) apply(full.config);
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [open, editAgent?.id]);
+
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
@@ -108,14 +266,23 @@ export function CreateAgentModal({
     };
   }, [open, tenantId, adminBearer]);
 
+  const publicTools = useMemo(
+    () => mcpOptions.filter((t) => !isPersonalMcpTool(t)),
+    [mcpOptions],
+  );
+  const personalTools = useMemo(
+    () => mcpOptions.filter((t) => isPersonalMcpTool(t)),
+    [mcpOptions],
+  );
+
   useEffect(() => {
     if (!open) return;
     function onKey(e: KeyboardEvent) {
-      if (e.key === 'Escape' && !busy && !saving) onClose();
+      if (e.key === 'Escape' && !busy && !saving && !confirm) onClose();
     }
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [open, busy, saving, onClose]);
+  }, [open, busy, saving, confirm, onClose]);
 
   if (!open) return null;
 
@@ -125,6 +292,14 @@ export function CreateAgentModal({
     id: string;
     sessionId: string;
   } | null> {
+    if (editAgent) {
+      return {
+        name: editAgent.name,
+        version: editAgent.version,
+        id: editAgent.id,
+        sessionId,
+      };
+    }
     if (sourceId && agentName && agentVersion && !dirty) {
       return {
         name: agentName,
@@ -204,7 +379,7 @@ export function CreateAgentModal({
     setMessages((m) => [
       ...m,
       userMsg,
-      { id: asstId, role: 'assistant', content: [] },
+      { id: asstId, role: 'assistant', content: [], createdAt: Date.now() },
     ]);
     setBusy(true);
     const ac = new AbortController();
@@ -251,12 +426,44 @@ export function CreateAgentModal({
         setError(pub.error || 'publish_failed');
         return;
       }
-      onPublished(agent);
+      setConfirm(null);
+      onPublished?.(agent);
       onClose();
     } finally {
       setSaving(false);
     }
   }
+
+  async function onSaveEdit() {
+    if (!editAgent || !onSaveVisibility) return;
+    setSaving(true);
+    setError(null);
+    try {
+      const ok = await onSaveVisibility(editAgent, visibility);
+      if (ok) setSavedVisibility(visibility);
+      else setError('공개 범위를 변경하지 못했습니다.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function onConfirmDelete() {
+    if (!editAgent || !onDelete) return;
+    setSaving(true);
+    setError(null);
+    try {
+      const ok = await onDelete(editAgent);
+      setConfirm(null);
+      if (ok) onClose();
+      else setError('에이전트를 삭제하지 못했습니다.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const visibilityEditable = !editing || (isOwner && Boolean(onSaveVisibility));
+  const definitionLocked = editing;
+  const editDirty = editing && visibility !== savedVisibility;
 
   function toggleTool(t: string) {
     setTools((prev) =>
@@ -277,22 +484,69 @@ export function CreateAgentModal({
           'flex max-h-[90vh] w-full max-w-5xl flex-col overflow-hidden rounded-xl border border-[var(--aura-chat-border)] bg-white shadow-[var(--shadow-16)]',
         )}
         role="dialog"
-        aria-label="에이전트 만들기"
+        aria-label={editing ? `${editAgent!.name} 설정` : '에이전트 만들기'}
         aria-modal="true"
       >
         <header className="flex items-center justify-between border-b border-[var(--aura-chat-border)] px-4 py-3">
-          <h2 className="text-lg font-semibold text-[var(--aura-chat-ink)]">
-            에이전트 만들기
-          </h2>
+          <div className="flex min-w-0 items-center gap-2">
+            {editing ? <AgentAvatar size="sm" /> : null}
+            <h2 className="truncate text-lg font-semibold text-[var(--aura-chat-ink)]">
+              {editing ? editAgent!.name : '에이전트 만들기'}
+            </h2>
+            {editing && onToggleFavorite ? (
+              <button
+                type="button"
+                className="rounded p-1 hover:bg-[#F0F0F0]"
+                aria-label={favorite ? '즐겨찾기 해제' : '즐겨찾기 추가'}
+                aria-pressed={favorite}
+                onClick={onToggleFavorite}
+              >
+                <Star
+                  className={cn(
+                    'size-4',
+                    favorite
+                      ? 'fill-[var(--aura-chat-accent)] text-[var(--aura-chat-accent)]'
+                      : 'text-[var(--aura-chat-tertiary)]',
+                  )}
+                />
+              </button>
+            ) : null}
+          </div>
           <div className="flex items-center gap-2">
-            <Button
-              type="button"
-              size="sm"
-              disabled={saving || (!canApply && !sourceId)}
-              onClick={() => void onPublish()}
-            >
-              에이전트 배포
-            </Button>
+            {editing ? (
+              <>
+                {isOwner && onDelete ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={saving}
+                    onClick={() => setConfirm('delete')}
+                  >
+                    삭제
+                  </Button>
+                ) : null}
+                {visibilityEditable ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={saving || !editDirty}
+                    onClick={() => void onSaveEdit()}
+                  >
+                    변경 저장
+                  </Button>
+                ) : null}
+              </>
+            ) : (
+              <Button
+                type="button"
+                size="sm"
+                disabled={saving || (!canApply && !sourceId)}
+                onClick={() => setConfirm('deploy')}
+              >
+                에이전트 배포
+              </Button>
+            )}
             <button
               type="button"
               className="rounded-md p-1.5 text-[var(--aura-chat-muted)] hover:bg-[#F0F0F0] hover:text-[var(--aura-chat-ink)]"
@@ -312,24 +566,28 @@ export function CreateAgentModal({
             <section className="rounded-xl border border-[var(--aura-chat-border)] bg-[var(--aura-chat-bg)] p-4">
               <label className="mb-2 flex items-center text-sm font-medium text-[var(--aura-chat-ink)]">
                 에이전트 이름
-                <RequiredBadge />
+                {definitionLocked ? <LockedBadge /> : <RequiredBadge />}
               </label>
-              <input
-                className="h-10 w-full rounded-lg border border-[var(--aura-chat-border-strong)] bg-white px-3 text-sm outline-none focus:ring-2 focus:ring-[var(--aura-chat-accent)]"
-                placeholder="새 에이전트"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                disabled={Boolean(sourceId)}
-              />
+              <div className="flex items-center gap-3">
+                <AgentAvatar />
+                <input
+                  className="h-10 min-w-0 flex-1 rounded-lg border border-[var(--aura-chat-border-strong)] bg-white px-3 text-sm outline-none focus:ring-2 focus:ring-[var(--aura-chat-accent)] disabled:bg-[#EEEFF2] disabled:text-[var(--aura-chat-muted)]"
+                  placeholder="새 에이전트"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  disabled={definitionLocked || Boolean(sourceId)}
+                />
+              </div>
             </section>
             <section className="rounded-xl border border-[var(--aura-chat-border)] bg-[var(--aura-chat-bg)] p-4">
               <label className="mb-2 flex items-center text-sm font-medium text-[var(--aura-chat-ink)]">
                 목표
-                <RequiredBadge />
+                {definitionLocked ? <LockedBadge /> : <RequiredBadge />}
               </label>
               <textarea
-                className="min-h-[88px] w-full rounded-lg border border-[var(--aura-chat-border-strong)] bg-white px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-[var(--aura-chat-accent)]"
+                className="min-h-[88px] w-full rounded-lg border border-[var(--aura-chat-border-strong)] bg-white px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-[var(--aura-chat-accent)] disabled:bg-[#EEEFF2] disabled:text-[var(--aura-chat-muted)]"
                 placeholder="이 에이전트의 목표를 상세히 설명해주세요."
+                disabled={definitionLocked}
                 value={goal}
                 onChange={(e) => setGoal(e.target.value)}
               />
@@ -337,24 +595,27 @@ export function CreateAgentModal({
             <section className="rounded-xl border border-[var(--aura-chat-border)] bg-[var(--aura-chat-bg)] p-4">
               <label className="mb-2 flex items-center text-sm font-medium text-[var(--aura-chat-ink)]">
                 지시사항
-                <RequiredBadge />
+                {definitionLocked ? <LockedBadge /> : <RequiredBadge />}
               </label>
               <textarea
-                className="min-h-[120px] w-full rounded-lg border border-[var(--aura-chat-border-strong)] bg-white px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-[var(--aura-chat-accent)]"
+                className="min-h-[120px] w-full rounded-lg border border-[var(--aura-chat-border-strong)] bg-white px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-[var(--aura-chat-accent)] disabled:bg-[#EEEFF2] disabled:text-[var(--aura-chat-muted)]"
                 placeholder="에이전트가 따라야 할 지시사항을 입력하세요."
+                disabled={definitionLocked}
                 value={instructions}
                 onChange={(e) => setInstructions(e.target.value)}
               />
             </section>
             <section className="rounded-xl border border-[var(--aura-chat-border)] bg-[var(--aura-chat-bg)] p-4">
-              <p className="mb-2 text-sm font-medium text-[var(--aura-chat-ink)]">
+              <p className="mb-2 flex items-center text-sm font-medium text-[var(--aura-chat-ink)]">
                 창의성
+                {definitionLocked ? <LockedBadge /> : null}
               </p>
               <input
                 type="range"
                 min={0}
                 max={2}
                 step={0.1}
+                disabled={definitionLocked}
                 className="w-full accent-[var(--aura-chat-accent)]"
                 value={temperature}
                 onChange={(e) => setTemperature(Number(e.target.value))}
@@ -368,71 +629,154 @@ export function CreateAgentModal({
                 {temperature.toFixed(1)}
               </p>
             </section>
-            <label className="block text-xs text-[var(--aura-chat-muted)]">
-              공개 범위
-              <select
-                className="mt-1 h-9 w-full rounded-lg border border-[var(--aura-chat-border-strong)] bg-white px-2 text-sm"
-                value={visibility}
-                onChange={(e) =>
-                  setVisibility(e.target.value as typeof visibility)
-                }
-              >
-                <option value="private">나만</option>
-                <option value="group">그룹 공개</option>
-                <option value="tenant">전체(테넌트)</option>
-              </select>
-            </label>
-            <fieldset className="text-xs text-[var(--aura-chat-muted)]">
-              <legend className="mb-1">도구 (ACL로 허용된 MCP · RAG=MCP)</legend>
-              <div className="flex flex-wrap gap-2">
-                {mcpOptions.length === 0 ? (
-                  <p className="text-[11px]">
-                    표시할 MCP가 없습니다. Admin에서 MCP grant(테넌트/플랫폼
-                    global 포함)를 등록하세요.
-                  </p>
-                ) : (
-                  mcpOptions.map(({ name: t }) => (
-                    <label
-                      key={t}
-                      className="inline-flex items-center gap-1 rounded border border-[var(--aura-chat-border)] bg-white px-2 py-1"
-                    >
-                      <input
-                        type="checkbox"
-                        checked={tools.includes(t)}
-                        onChange={() => toggleTool(t)}
-                      />
-                      {t}
-                    </label>
-                  ))
-                )}
+            <section className="rounded-xl border border-[var(--aura-chat-border)] bg-[var(--aura-chat-bg)] p-4">
+              <div className="mb-3 flex items-center">
+                <h3 className="text-sm font-semibold text-[var(--aura-chat-ink)]">
+                  공유 및 권한
+                </h3>
+                {visibilityEditable ? <ChangeableBadge /> : <LockedBadge />}
               </div>
-              <p className="mt-2 text-[11px] text-[var(--aura-chat-muted)]">
+              <label
+                htmlFor="agent-visibility"
+                className="mb-1.5 block text-xs text-[var(--aura-chat-muted)]"
+              >
+                접근 권한 설정 (필수값)
+              </label>
+              <div className="relative">
+                <Lock
+                  className="pointer-events-none absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-[var(--aura-chat-muted)]"
+                  aria-hidden
+                />
+                <select
+                  id="agent-visibility"
+                  className="h-10 w-full appearance-none rounded-lg border border-[var(--aura-chat-border-strong)] bg-white pl-9 pr-8 text-sm disabled:bg-[#EEEFF2] disabled:text-[var(--aura-chat-muted)]"
+                  value={visibility}
+                  disabled={!visibilityEditable}
+                  onChange={(e) =>
+                    setVisibility(e.target.value as OwnerVisibility)
+                  }
+                >
+                  {VISIBILITY_OPTIONS.map((o) => (
+                    <option key={o.value} value={o.value}>
+                      {o.label}
+                    </option>
+                  ))}
+                </select>
+                <span
+                  className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-xs text-[var(--aura-chat-muted)]"
+                  aria-hidden
+                >
+                  ▾
+                </span>
+              </div>
+              <div className="mt-3 rounded-lg border border-[#D9E0FD] bg-[#EEF1FE] px-3 py-2">
+                <p className="text-xs font-semibold text-[var(--aura-chat-accent)]">
+                  권한 미리보기
+                </p>
+                <p className="mt-0.5 text-xs text-[var(--aura-chat-accent)]">
+                  {visibilityPreview(visibility)}
+                </p>
+              </div>
+            </section>
+            <section className="rounded-xl border border-[var(--aura-chat-border)] bg-[var(--aura-chat-bg)] p-4">
+              <div className="mb-3 flex items-center">
+                <h3 className="text-sm font-semibold text-[var(--aura-chat-ink)]">
+                  도구 선택
+                </h3>
+                {definitionLocked ? <LockedBadge /> : <ChangeableBadge />}
+              </div>
+              {mcpOptions.length === 0 ? (
+                <p className="text-xs text-[var(--aura-chat-muted)]">
+                  표시할 MCP가 없습니다. Admin에서 MCP grant(테넌트/플랫폼
+                  global 포함)를 등록하세요.
+                </p>
+              ) : (
+                <div className="flex flex-col gap-4">
+                  <div>
+                    <div className="mb-2 flex items-center gap-1.5 text-xs font-medium text-[var(--aura-chat-ink)]">
+                      <Globe
+                        className="size-3.5 shrink-0 text-[var(--aura-chat-accent)]"
+                        aria-hidden
+                      />
+                      <span>공용 도구 (관리자가 미리 설정)</span>
+                    </div>
+                    {publicTools.length === 0 ? (
+                      <p className="px-1 text-[11px] text-[var(--aura-chat-tertiary)]">
+                        공용 도구 없음
+                      </p>
+                    ) : (
+                      <div className="flex flex-col gap-2">
+                        {publicTools.map((t) => (
+                          <ToolSelectCard
+                            key={t.id}
+                            tool={t}
+                            checked={tools.includes(t.name)}
+                            disabled={definitionLocked}
+                            onToggle={() => toggleTool(t.name)}
+                          />
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                  <div>
+                    <div className="mb-2 flex items-center gap-1.5 text-xs font-medium text-[var(--aura-chat-ink)]">
+                      <Users
+                        className="size-3.5 shrink-0 text-[#7C3AED]"
+                        aria-hidden
+                      />
+                      <span>개인 도구 (개별 설정 필요)</span>
+                    </div>
+                    {personalTools.length === 0 ? (
+                      <p className="px-1 text-[11px] text-[var(--aura-chat-tertiary)]">
+                        개인 도구 없음
+                      </p>
+                    ) : (
+                      <div className="flex flex-col gap-2">
+                        {personalTools.map((t) => (
+                          <ToolSelectCard
+                            key={t.id}
+                            tool={t}
+                            checked={tools.includes(t.name)}
+                            disabled={definitionLocked}
+                            onToggle={() => toggleTool(t.name)}
+                          />
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+              <p className="mt-3 text-[11px] text-[var(--aura-chat-muted)]">
                 API 키·연결 테스트는 Admin → Secrets에서 설정합니다.
               </p>
-            </fieldset>
+            </section>
             <div className="mt-auto flex justify-between gap-2 pt-2">
               <Button type="button" variant="outline" onClick={onClose}>
                 닫기
               </Button>
-              <Button
-                type="button"
-                disabled={!canApply}
-                onClick={() => void onApply()}
-              >
-                입력정보 적용 &gt;&gt;
-              </Button>
+              {editing ? null : (
+                <Button
+                  type="button"
+                  disabled={!canApply}
+                  onClick={() => void onApply()}
+                >
+                  입력정보 적용 &gt;&gt;
+                </Button>
+              )}
             </div>
           </form>
           <div className="flex min-h-[320px] flex-col bg-[var(--aura-chat-bg)] p-4">
             <div className="mb-2">
               <p className="text-sm font-medium text-[var(--aura-chat-ink)]">
                 에이전트 테스트
-                {agentName ? ` · ${agentName}@${agentVersion}` : ''}
+                {!editing && agentName ? ` · ${agentName}@${agentVersion}` : ''}
               </p>
-              <p className="mt-1 text-xs text-[var(--aura-chat-accent)]">
-                ※ 입력 정보 변경 시 &apos;입력 정보 적용&apos; 버튼을 반드시
-                눌러야 테스트에 반영됩니다.
-              </p>
+              {editing ? null : (
+                <p className="mt-1 text-xs text-[var(--aura-chat-accent)]">
+                  ※ 입력 정보 변경 시 &apos;입력 정보 적용&apos; 버튼을 반드시
+                  눌러야 테스트에 반영됩니다.
+                </p>
+              )}
             </div>
             <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-[var(--aura-chat-border)] bg-white">
               {messages.length === 0 && !busy ? (
@@ -476,6 +820,24 @@ export function CreateAgentModal({
           </div>
         </div>
       </div>
+      <ConfirmDialog
+        open={confirm === 'deploy'}
+        title="에이전트 배포"
+        message="적용된 내용으로 에이전트를 배포하시겠습니까?"
+        busy={saving}
+        onConfirm={() => void onPublish()}
+        onCancel={() => setConfirm(null)}
+      />
+      <ConfirmDialog
+        open={confirm === 'delete'}
+        title="에이전트 삭제"
+        message={`「${editAgent?.name ?? ''}」을(를) 삭제하시겠습니까? 삭제한 에이전트는 갤러리에서 사라집니다.`}
+        confirmLabel="삭제"
+        destructive
+        busy={saving}
+        onConfirm={() => void onConfirmDelete()}
+        onCancel={() => setConfirm(null)}
+      />
     </div>
   );
 }

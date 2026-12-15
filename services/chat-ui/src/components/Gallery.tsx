@@ -1,10 +1,12 @@
-import { Plus, Star } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { Check, ChevronDown, Plus, Star } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import defaultCardUrl from '@/assets/icons/agent/card/default.svg';
 import type { AgentSource } from '@/lib/sources';
 import {
   filterAgents,
+  sortAgents,
   type GalleryFilterId,
+  type GallerySortId,
 } from '@/lib/acl-filters';
 import { Button } from '@/components/ui/button';
 import { Composer } from '@/components/Composer';
@@ -19,11 +21,6 @@ export type GalleryProps = {
   onToggleFavorite: (agentId: string) => void;
   onSelect: (agent: AgentSource) => void;
   onCreate: () => void;
-  onSetVisibility?: (
-    agent: AgentSource,
-    visibility: 'private' | 'group' | 'tenant',
-  ) => void;
-  onRetire?: (agent: AgentSource) => void;
   heroInput: string;
   onHeroInputChange: (value: string) => void;
   onHeroSend: () => void;
@@ -38,6 +35,78 @@ const FILTERS: { id: GalleryFilterId; label: string }[] = [
   { id: 'draft', label: '초안' },
 ];
 
+const SORTS: { id: GallerySortId; label: string }[] = [
+  { id: 'registered', label: '등록순' },
+  { id: 'name', label: '이름순' },
+  { id: 'favorite', label: '즐겨찾기 우선' },
+];
+
+const VISIBILITY_BADGE: Record<string, string> = {
+  private: '나만',
+  group: '그룹',
+};
+
+function SortMenu({
+  value,
+  onChange,
+}: {
+  value: GallerySortId;
+  onChange: (v: GallerySortId) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    function onDoc(e: MouseEvent) {
+      if (!ref.current?.contains(e.target as Node)) setOpen(false);
+    }
+    document.addEventListener('mousedown', onDoc);
+    return () => document.removeEventListener('mousedown', onDoc);
+  }, [open]);
+  const label = SORTS.find((x) => x.id === value)?.label ?? '등록순';
+  return (
+    <div className="relative ml-auto" ref={ref}>
+      <button
+        type="button"
+        className="inline-flex h-8 items-center gap-1.5 rounded-md bg-[#6A6F77] px-3 text-xs font-medium text-white hover:bg-[#5B6067]"
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        aria-label="정렬"
+        onClick={() => setOpen((v) => !v)}
+      >
+        {label}
+        <ChevronDown className="size-3.5" />
+      </button>
+      {open ? (
+        <ul
+          role="listbox"
+          className="absolute right-0 z-20 mt-1 w-36 rounded-lg border border-[var(--aura-chat-border)] bg-white p-1 text-sm shadow-[var(--shadow-4)]"
+        >
+          {SORTS.map((o) => (
+            <li key={o.id}>
+              <button
+                type="button"
+                role="option"
+                aria-selected={o.id === value}
+                className="flex w-full items-center justify-between rounded px-2 py-1.5 text-left hover:bg-[#F5F5F5]"
+                onClick={() => {
+                  onChange(o.id);
+                  setOpen(false);
+                }}
+              >
+                {o.label}
+                {o.id === value ? (
+                  <Check className="size-3.5 text-[var(--aura-chat-accent)]" />
+                ) : null}
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </div>
+  );
+}
+
 export function Gallery({
   agents,
   loaded,
@@ -47,13 +116,12 @@ export function Gallery({
   onToggleFavorite,
   onSelect,
   onCreate,
-  onSetVisibility,
-  onRetire,
   heroInput,
   onHeroInputChange,
   onHeroSend,
 }: GalleryProps) {
   const [filter, setFilter] = useState<GalleryFilterId>('all');
+  const [sort, setSort] = useState<GallerySortId>('registered');
 
   const mapped = useMemo(
     () =>
@@ -62,14 +130,20 @@ export function Gallery({
         visibility: a.visibility,
         ownerPrincipalId: a.ownerPrincipalId,
         goal: a.goal,
+        description: a.description,
         favorite: favorites.has(a.id),
       })),
     [agents, favorites],
   );
 
   const filtered = useMemo(
-    () => filterAgents(mapped, filter, principalId, search),
-    [mapped, filter, principalId, search],
+    () =>
+      sortAgents(
+        filterAgents(mapped, filter, principalId, search),
+        sort,
+        favorites,
+      ),
+    [mapped, filter, principalId, search, sort, favorites],
   );
 
   const heroTitle = agents[0]?.name || 'Aura';
@@ -125,9 +199,7 @@ export function Gallery({
               {f.label}
             </button>
           ))}
-          <div className="ml-auto text-xs text-[var(--aura-chat-muted)]">
-            등록순
-          </div>
+          <SortMenu value={sort} onChange={setSort} />
         </div>
 
         {!loaded ? (
@@ -153,7 +225,7 @@ export function Gallery({
           <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {filtered.map((a) => (
               <li key={a.id}>
-                <div className="relative flex h-full w-full flex-col gap-2 rounded-xl border border-[var(--aura-chat-border)] bg-white p-4 text-left shadow-[var(--shadow-2)] transition hover:border-[var(--aura-chat-accent)] hover:shadow-[var(--shadow-4)]">
+                <div className="relative flex h-full min-h-[150px] w-full flex-col gap-2 rounded-xl border border-transparent bg-white p-4 text-left shadow-[var(--shadow-4)] transition hover:border-[var(--aura-chat-accent)] hover:shadow-[var(--shadow-8)]">
                   <button
                     type="button"
                     className="absolute right-3 top-3 rounded p-0.5"
@@ -181,49 +253,32 @@ export function Gallery({
                     }}
                   >
                     <img src={defaultCardUrl} alt="" className="size-10" />
-                    <span className="pr-6 font-medium text-[var(--aura-chat-ink)]">
+                    <span className="pr-6 text-base font-semibold text-[var(--aura-chat-ink)]">
                       {a.name}
                     </span>
-                    <span className="line-clamp-2 text-xs text-[var(--aura-chat-muted)]">
-                      {a.goal || a.version}
-                      {a.ephemeral ? ' · 초안' : ''}
-                    </span>
+                    {a.description || a.goal ? (
+                      <span className="line-clamp-2 text-xs leading-relaxed text-[var(--aura-chat-muted)]">
+                        {a.description || a.goal}
+                      </span>
+                    ) : null}
                   </button>
-                  {a.ownerPrincipalId === principalId ? (
-                    <div className="mt-auto flex items-center gap-2 pt-1">
-                      <select
-                        className="h-7 flex-1 rounded border border-[var(--aura-chat-border)] bg-white px-1 text-[11px]"
-                        aria-label="공개범위"
-                        value={
-                          a.visibility === 'public' || a.visibility === 'tenant'
-                            ? 'tenant'
-                            : a.visibility || 'private'
-                        }
-                        onClick={(e) => e.stopPropagation()}
-                        onChange={(e) => {
-                          const src = agents.find((x) => x.id === a.id);
-                          if (!src) return;
-                          onSetVisibility?.(
-                            src,
-                            e.target.value as 'private' | 'group' | 'tenant',
-                          );
-                        }}
-                      >
-                        <option value="private">나만</option>
-                        <option value="group">그룹</option>
-                        <option value="tenant">전체(테넌트)</option>
-                      </select>
-                      <button
-                        type="button"
-                        className="rounded px-2 py-1 text-[11px] text-[var(--aura-chat-danger)] hover:bg-[#FEE2E2]"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          const src = agents.find((x) => x.id === a.id);
-                          if (src) onRetire?.(src);
-                        }}
-                      >
-                        폐기
-                      </button>
+                  {a.ephemeral ||
+                  (a.ownerPrincipalId === principalId &&
+                    a.visibility &&
+                    VISIBILITY_BADGE[a.visibility]) ? (
+                    <div className="mt-auto flex flex-wrap gap-1 pt-1">
+                      {a.ephemeral ? (
+                        <span className="rounded bg-[#FEF3C7] px-1.5 py-0.5 text-[10px] font-medium text-[#92400E]">
+                          초안
+                        </span>
+                      ) : null}
+                      {a.ownerPrincipalId === principalId &&
+                      a.visibility &&
+                      VISIBILITY_BADGE[a.visibility] ? (
+                        <span className="rounded bg-[#EEF1FE] px-1.5 py-0.5 text-[10px] font-medium text-[var(--aura-chat-accent)]">
+                          {VISIBILITY_BADGE[a.visibility]}
+                        </span>
+                      ) : null}
                     </div>
                   ) : null}
                 </div>

@@ -26,6 +26,7 @@ export type GalleryAgent = {
   ownerPrincipalId?: string;
   favorite?: boolean;
   goal?: string;
+  description?: string;
   catalog?: 'tenant' | 'platform';
 };
 
@@ -73,4 +74,32 @@ export function filterAgents(
       (a.goal ?? '').toLowerCase().includes(needle)
     );
   });
+}
+
+export type GallerySortId = 'registered' | 'name' | 'favorite';
+
+/** Gallery order: API order (등록순) · ko name · favorites first (stable). */
+export function sortAgents<T extends { id: string; name: string }>(
+  agents: T[],
+  sort: GallerySortId,
+  favorites: Set<string>,
+): T[] {
+  const rows = [...agents];
+  if (sort === 'name') {
+    return rows.sort((a, b) => a.name.localeCompare(b.name, 'ko'));
+  }
+  if (sort === 'favorite') {
+    return rows
+      .map((r, i) => ({ r, i, f: favorites.has(r.id) ? 0 : 1 }))
+      .sort((a, b) => a.f - b.f || a.i - b.i)
+      .map((x) => x.r);
+  }
+  return rows;
+}
+
+/** Builder "권한 미리보기" copy for an owner-settable visibility. */
+export function visibilityPreview(v: 'private' | 'group' | 'tenant'): string {
+  if (v === 'group') return '소속 그룹 구성원이 볼 수 있습니다.';
+  if (v === 'tenant') return '같은 테넌트의 모든 사용자가 볼 수 있습니다.';
+  return '나만 볼 수 있습니다.';
 }
