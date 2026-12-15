@@ -552,6 +552,8 @@ async function invokeOnce(task, deps) {
           tenant_id: tenantId,
           payload: {
             session_id: task.session_id || null,
+            // recall scopes episodic/long_term/semantic by principal across sessions
+            principal_id: (task.principal && task.principal.id) || undefined,
             turn_id: turnId,
             text: text || undefined,
             recent_turns: recent_turns.length ? recent_turns : undefined,
