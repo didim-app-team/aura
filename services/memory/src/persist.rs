@@ -164,12 +164,23 @@ pub fn persist_capture_result<C: PgClient>(
     with_tenant_tx(client, tenant_id, |c| {
         let mut out = PersistCaptureResult::default();
         let mut semantic_ids: Vec<String> = Vec::new();
+        // Recall scopes durable memory by principal across sessions (DESIGN «Recall RPC»).
+        let principal = input
+            .principal_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
 
         // 1) items first so graph can link item_id
         for raw in &input.items {
             let mut item_val = raw.clone();
             if item_val.get("id").and_then(|v| v.as_str()).unwrap_or("").is_empty() {
                 item_val["id"] = json!(Uuid::now_v7().to_string());
+            }
+            if let Some(p) = principal {
+                if item_val.get("principal_id").and_then(|v| v.as_str()).unwrap_or("").is_empty() {
+                    item_val["principal_id"] = json!(p);
+                }
             }
             let mt = item_val
                 .get("memory_type")
@@ -206,6 +217,7 @@ pub fn persist_capture_result<C: PgClient>(
                         "memory_type": "semantic",
                         "content": content,
                         "session_id": input.session_id,
+                        "principal_id": principal,
                         "metadata": meta,
                     }),
                     None,
@@ -358,6 +370,35 @@ mod tests {
             .calls
             .iter()
             .any(|(sql, _)| sql.contains("COMMIT")));
+    }
+
+    #[test]
+    fn persist_stamps_principal_on_every_item() {
+        let mut client = RecordingClient::default();
+        let input = PersistCaptureInput {
+            items: vec![
+                json!({"memory_type": "short_term", "content": "a", "session_id": "s"}),
+                json!({"memory_type": "episodic", "content": "b", "session_id": "s",
+                       "principal_id": "explicit"}),
+            ],
+            triples: vec![json!({"subject": "User", "predicate": "likes", "object": "Ramen"})],
+            session_id: Some("s".into()),
+            principal_id: Some("user-1".into()),
+            ..Default::default()
+        };
+        persist_capture_result(&mut client, "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", &input)
+            .expect("persist");
+        let principals: Vec<Value> = client
+            .calls
+            .iter()
+            .filter(|(sql, _)| sql.contains("INSERT INTO memory_items"))
+            .map(|(_, p)| p[6].clone())
+            .collect();
+        // short_term + episodic + derived semantic
+        assert_eq!(
+            principals,
+            vec![json!("user-1"), json!("explicit"), json!("user-1")]
+        );
     }
 
     #[test]

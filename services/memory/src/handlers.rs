@@ -6,7 +6,7 @@ use crate::{
     graph::apply_entity_extraction,
     object_gc_batch_key,
     promote::{promote_once, PromoteWriteError},
-    recall_request_ok, should_skip_object_gc,
+    should_skip_object_gc,
     sqlx_client::open_pg_client,
     store::{store_items, StoreItem},
     ARCHIVE_TASK, CONSOLIDATE_TASK, GRAPH_WRITE_TASK, OBJECT_GC_TASK, TTL_TASK,
@@ -239,39 +239,24 @@ pub fn handle_embed_request(raw: &[u8]) -> Result<(u16, String), String> {
 
 pub fn handle_recall_request(raw: &[u8]) -> Result<(u16, String), String> {
     let v = parse(raw)?;
-    if !recall_request_ok(&v) {
-        // also accept envelope shape tenant_id + payload.query
-        let tenant = tenant_id(&v);
-        let query = v
-            .pointer("/payload/query")
-            .and_then(|x| x.as_str())
-            .or_else(|| v.get("query").and_then(|x| x.as_str()))
-            .unwrap_or("");
-        if tenant.is_empty() || query.is_empty() {
+    let id = req_id(&v);
+    let params = match crate::recall::parse_recall_params(&v) {
+        Ok(p) => p,
+        Err(code) => {
             return Ok((
                 400,
                 json!({
                     "type": "memory.recall.error",
                     "ok": false,
-                    "error": "tenant_id_and_query_required",
+                    "error": code,
                     "subject": "aura.rpc.memory.recall"
                 })
                 .to_string(),
             ));
         }
-    }
-    let tenant = tenant_id(&v);
-    let id = req_id(&v);
-    let query = v
-        .pointer("/payload/query")
-        .and_then(|x| x.as_str())
-        .or_else(|| v.get("query").and_then(|x| x.as_str()))
-        .unwrap_or("");
-    let session_id = v
-        .pointer("/payload/session_id")
-        .and_then(|x| x.as_str())
-        .or_else(|| v.get("session_id").and_then(|x| x.as_str()));
-    match crate::recall::recall_items_or_stub(tenant, session_id, query) {
+    };
+    let tenant = params.tenant_id.as_str();
+    match crate::recall::recall_items_or_stub(&params.as_request()) {
         Ok((items, status)) => Ok((
             200,
             json!({

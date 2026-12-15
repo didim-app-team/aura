@@ -212,6 +212,10 @@ async function main() {
   assert.ok(capturePubs[0].payload && capturePubs[0].payload.text);
   assert.ok(capturePubs[0].payload.turn_id, 'capture payload must include turn_id cursor');
   assert.ok(
+    capturePubs[0].payload.principal_id,
+    'capture payload must carry principal_id (recall scopes durable memory by principal)',
+  );
+  assert.ok(
     Array.isArray(capturePubs[0].payload.recent_turns) &&
       capturePubs[0].payload.recent_turns.length >= 1,
     'capture payload must include recent_turns',

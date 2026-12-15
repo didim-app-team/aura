@@ -182,6 +182,7 @@ async def test_recall_injects_memory_and_turn_publishes_capture(fixtures):
     assert env["tenant_id"] == task["principal"]["tenant_id"]
     assert env["payload"]["session_id"] == "s-1"
     assert env["payload"]["turn_id"] == f"turn:{task['run_id']}"
+    assert env["payload"]["principal_id"] == task["principal"]["id"]
     assert env["payload"]["text"] == "hi"
     assert env["payload"]["recent_turns"] == [
         {"role": "user", "content": "hi"},

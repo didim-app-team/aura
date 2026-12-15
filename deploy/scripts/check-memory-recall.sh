@@ -28,7 +28,7 @@ grep -q 'hybrid_rrf' "$HANDLERS" || fail "recall stub must emit hybrid_rrf"
 
 DEP="$K8S_DIR/deployment.yaml"
 [[ -f "$DEP" ]] || fail "missing deployment.yaml"
-grep -q 'aura/memory-recall' "$DEP" || fail "deployment image aura/memory-recall"
+grep -Eq 'aura[/-]memory-recall' "$DEP" || fail "deployment image aura/memory-recall"
 grep -q 'replicas: 1' "$DEP" || fail "local replicas must be 1"
 [[ -f "$BRIDGE_DEP" ]] || fail "missing nats-rpc-bridge deployment"
 if grep -REq 'kind:[[:space:]]*MessageQueueTrigger' "$K8S_DIR"/*.yaml 2>/dev/null; then

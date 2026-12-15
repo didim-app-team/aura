@@ -210,6 +210,10 @@ async def _publish_capture(d: dict[str, Any], task: dict[str, Any], answer: str)
     if not (text or messages or recent_turns):
         return
     payload: dict[str, Any] = {"session_id": task.get("session_id"), "turn_id": f"turn:{task['run_id']}"}
+    principal = task.get("principal") if isinstance(task.get("principal"), dict) else {}
+    if isinstance(principal.get("id"), str) and principal["id"]:
+        # recall scopes episodic/long_term/semantic by principal across sessions
+        payload["principal_id"] = principal["id"]
     if text:
         payload["text"] = text
     if recent_turns:
