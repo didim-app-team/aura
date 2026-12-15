@@ -9,7 +9,7 @@
  * M3.5: runTurn defaults to createAgent; checkpoints via checkpoints.js (not memory_*).
  */
 
-const { createAgentRunTurn } = require('./run-turn-create-agent');
+const { createAgentRunTurn, historyMessages } = require('./run-turn-create-agent');
 const { createCheckpointStore } = require('./checkpoints');
 const { resolveAgentRunTurn } = require('./bundle-turn');
 const { RunControl, pumpControl } = require('./run-control');
@@ -396,10 +396,11 @@ async function invokeOnce(task, deps) {
       [];
     const packed = packRecallItems(recallItems);
     const memoryText = packedContextText(packed);
-    // Inject evidence on stream (lab E2E + clients) — packed short_term/episodic/… text.
+    // Inject evidence on stream (lab E2E) — non-text frame: Gateway passes it as RAW and the
+    // Chat UI does not render it (a 'token' frame would prefix the answer bubble with mem:…).
     if (stream && memoryText) {
       await publishStream(task.run_id, {
-        type: 'token',
+        type: 'memory.injected',
         text: `mem:${memoryText.slice(0, 64)}`,
       });
     }
@@ -454,6 +455,12 @@ async function invokeOnce(task, deps) {
         agentStack: [],
         packed,
         memoryText,
+        history: historyMessages(
+          (Array.isArray(task.messages) && task.messages) ||
+            (task.input && Array.isArray(task.input.messages) && task.input.messages) ||
+            [],
+          task.input && typeof task.input.text === 'string' ? task.input.text : '',
+        ),
         stream,
         publishStream,
         mcpTool: mcpToolBound,
@@ -554,6 +561,9 @@ async function invokeOnce(task, deps) {
             session_id: task.session_id || null,
             // recall scopes episodic/long_term/semantic by principal across sessions
             principal_id: (task.principal && task.principal.id) || undefined,
+            // Chat History catalog resumes this agent/version (memory_chat_sessions)
+            agent_name: task.agent || undefined,
+            agent_version: task.version || undefined,
             turn_id: turnId,
             text: text || undefined,
             recent_turns: recent_turns.length ? recent_turns : undefined,

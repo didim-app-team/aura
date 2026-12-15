@@ -8,6 +8,50 @@ from __future__ import annotations
 from typing import Any, Awaitable, Callable
 
 MAX_AGENT_DEPTH = 2
+# Conversation history sent to the LLM (DESIGN «대화 이력» · parity with nodejs).
+HISTORY_MAX_MESSAGES = 12
+HISTORY_MAX_CHARS = 6000
+HISTORY_MAX_MESSAGE_CHARS = 2000
+
+
+def _message_text(content: Any) -> str:
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "".join(
+            str(p.get("text") or "") for p in content if isinstance(p, dict) and isinstance(p.get("text"), str)
+        )
+    return ""
+
+
+def history_messages(raw: Any, current_text: str) -> list[dict[str, str]]:
+    """Prior user/assistant text turns (AG-UI messages) → bounded LLM history.
+
+    Drops a trailing user message equal to the current input (AG-UI threads include it).
+    Keeps the most recent turns within message-count and character caps.
+    """
+    if not isinstance(raw, list):
+        return []
+    msgs: list[dict[str, str]] = []
+    for m in raw:
+        if not isinstance(m, dict) or m.get("role") not in ("user", "assistant"):
+            continue
+        text = _message_text(m.get("content")).strip()
+        if text:
+            msgs.append({"role": m["role"], "content": text[:HISTORY_MAX_MESSAGE_CHARS]})
+    cur = (current_text or "").strip()
+    if msgs and msgs[-1]["role"] == "user" and msgs[-1]["content"] == cur[:HISTORY_MAX_MESSAGE_CHARS]:
+        msgs.pop()
+    msgs = msgs[-HISTORY_MAX_MESSAGES:]
+    out: list[dict[str, str]] = []
+    total = 0
+    for m in reversed(msgs):
+        total += len(m["content"])
+        if total > HISTORY_MAX_CHARS:
+            break
+        out.append(m)
+    out.reverse()
+    return out
 
 
 def agent_key(name: str, version: str) -> str:
@@ -403,7 +447,8 @@ async def run_agent_turn(ctx: dict[str, Any], opts: dict[str, Any] | None = None
             system_prompt=system_prompt,
             name=agent,
         )
-    out = await _call_agent(agent_obj, user_text)
+    history = ctx.get("history") if isinstance(ctx.get("history"), list) else []
+    out = await _call_agent(agent_obj, user_text, history)
     text = ""
     if isinstance(out, dict):
         text = str(out.get("content") or out.get("text") or "")
@@ -419,8 +464,8 @@ async def run_agent_turn(ctx: dict[str, Any], opts: dict[str, Any] | None = None
     return {"text": text, "toolResult": tool_result, "mode": "create_agent_invoke"}
 
 
-async def _call_agent(agent_obj: Any, user_text: str) -> Any:
-    payload = {"messages": [{"role": "user", "content": user_text}]}
+async def _call_agent(agent_obj: Any, user_text: str, history: list[dict[str, str]] | None = None) -> Any:
+    payload = {"messages": [*(history or []), {"role": "user", "content": user_text}]}
     # Prefer ainvoke so GatewayChatModel._agenerate runs natively in fastapi loop.
     ainvoke = getattr(agent_obj, "ainvoke", None)
     if callable(ainvoke):

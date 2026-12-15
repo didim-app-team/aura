@@ -214,6 +214,10 @@ async def _publish_capture(d: dict[str, Any], task: dict[str, Any], answer: str)
     if isinstance(principal.get("id"), str) and principal["id"]:
         # recall scopes episodic/long_term/semantic by principal across sessions
         payload["principal_id"] = principal["id"]
+    # Chat History catalog resumes this agent/version (memory_chat_sessions)
+    for key, src in (("agent_name", "agent"), ("agent_version", "version")):
+        if isinstance(task.get(src), str) and task[src]:
+            payload[key] = task[src]
     if text:
         payload["text"] = text
     if recent_turns:
@@ -369,9 +373,19 @@ async def invoke_once(task: dict[str, Any], deps: dict[str, Any] | None = None) 
                 memory_text = packed_context_text(pack_recall_items(_recall_items(recall_res)))
             except Exception:
                 memory_text = ""
-            # Inject evidence on stream (lab E2E contract: mem:<packed text>).
+            # Inject evidence on stream (lab E2E contract: mem:<packed text>) — non-text frame:
+            # Gateway passes it as RAW; a 'token' frame would show mem:… in the Chat UI bubble.
             if stream and memory_text:
-                await publish(task["run_id"], {"type": "token", "text": f"mem:{memory_text[:64]}"})
+                await publish(task["run_id"], {"type": "memory.injected", "text": f"mem:{memory_text[:64]}"})
+
+        from run_turn import history_messages
+
+        # Chat UI sends prior turns as AG-UI messages (top-level; input.messages accepted too).
+        task_inp = task.get("input") if isinstance(task.get("input"), dict) else {}
+        history = history_messages(
+            task.get("messages") if isinstance(task.get("messages"), list) else task_inp.get("messages"),
+            task_inp.get("text") if isinstance(task_inp.get("text"), str) else "",
+        )
 
         source = resolved.get("source") if isinstance(resolved, dict) else {}
         mcp_tool = d.get("mcp_tool") or d.get("mcpTool")
@@ -407,6 +421,7 @@ async def invoke_once(task: dict[str, Any], deps: dict[str, Any] | None = None) 
                     "run_control": control,
                     "memory_text": memory_text,
                     "memoryText": memory_text,
+                    "history": history,
                 }
             )
             text = (turn or {}).get("text") if isinstance(turn, dict) else ""
@@ -424,7 +439,7 @@ async def invoke_once(task: dict[str, Any], deps: dict[str, Any] | None = None) 
         run_turn = d.get("run_turn")
         if callable(run_turn):
             result = await run_turn(
-                task, {**d, "publish_stream": publish, "run_control": control, "memory_text": memory_text}
+                task, {**d, "publish_stream": publish, "run_control": control, "memory_text": memory_text, "history": history}
             )
             if isinstance(result, dict):
                 result.setdefault("type", "agent.invoke.done")
@@ -468,6 +483,7 @@ async def invoke_once(task: dict[str, Any], deps: dict[str, Any] | None = None) 
                 "depth": 1,
                 "agent_stack": [],
                 "memory_text": memory_text,
+                "history": history,
                 "llm_gateway_base_url": resolve_llm_gateway_base_url(d),
                 "llm_transport": d.get("llm_transport"),
                 "route_pin": d.get("route_pin"),

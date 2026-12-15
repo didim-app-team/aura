@@ -19,7 +19,8 @@ MCP: [`../mcp-invoke/DESIGN.md`](../mcp-invoke/DESIGN.md).
 | topic | `aura.tasks.agent.invoke` → `aura.events.agent.invoke.done` / `aura.events.agent.invoke.error` (**task-bridge**) |
 | 스트림 | `aura.stream.<run_id>` = **AG-UI + `seq`** (`ag-ui-emit` / `ag_ui_emit`; 레거시 `token`/`tool.*` 호출은 변환) |
 | 제어 | 턴 중 exact `aura.control.<run_id>` 구독 — `cancel` / `hitl.resume` / `tool_result` / `a2ui.action` · 턴 종료 시 abort로 구독 해지 (메시지 없이도 pump 종료 — 없으면 응답 미반환) |
-| 메모리 | 턴 전 `aura.rpc.memory.recall`(`session_id` · `principal` · `query`=입력 텍스트) → 슬롯 패킹 주입 · 턴 끝 `aura.tasks.memory.capture` publish(`principal_id` 포함 — recall이 사용자 단위로 세션을 넘어 회상) · capture 실패는 턴을 실패시키지 않음 — Node/Python 동일 |
+| 메모리 | 턴 전 `aura.rpc.memory.recall`(`session_id` · `principal` · `query`=입력 텍스트) → 슬롯 패킹 주입 · 턴 끝 `aura.tasks.memory.capture` publish(`principal_id`·`agent_name`·`agent_version` 포함 — 채팅 기록 재개 대상 — recall이 사용자 단위로 세션을 넘어 회상) · capture 실패는 턴을 실패시키지 않음 — Node/Python 동일 |
+| 대화 이력 | task `messages`(또는 `input.messages`)의 user/assistant 텍스트 → **최근 12개 · 합계 6000자 · 메시지당 2000자** → LLM에 `이력 + 현재 입력`. 끝의 현재 입력과 같은 user 메시지는 제외. Node 스트림은 입력 메시지 수만큼 건너뛰고 새 AI 메시지만 토큰으로 낸다 — Node/Python 동일 |
 | MCP 호출 | 핸들러가 `principal` 주입 + `kind=mcp` resolve로 서버 `runtime`을 붙임 (rpc-bridge가 `runtime`으로 Function 선택 · 없으면 nodejs) — Node/Python 동일 |
 | 실행 계급 | **async** · scale-to-zero via task-bridge/KEDA |
 | runtime | `source_meta.runtime` 권위 · 메시지 스탬프 · Function 재검증 |
