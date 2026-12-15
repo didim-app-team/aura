@@ -1,13 +1,12 @@
 -- memory_audit: monthly RANGE(created_at) + RLS
 -- Contract: ARCHITECTURE §1 #8 · §6 DDL · §6.2.2 · Pooler + set_config(..., true)
 -- Ticket: 85741c7b. Non-goals: TTL DROP cadence numbers · embeddings · svc-memory store body.
--- Idempotent for M1 smoke/dev (DROP CASCADE). Production ATTACH/TTL job is later ticket.
+-- Apply path: non-destructive ensure (IF NOT EXISTS) — deploy/scripts/apply-memory-ddl.sh.
+-- Lab wipe: memory_reset.sql + init-memory.sh. Month/active-embedding partitions: memory_partitions_ensure.sql.
 
 BEGIN;
 
-DROP TABLE IF EXISTS memory_audit CASCADE;
-
-CREATE TABLE memory_audit (
+CREATE TABLE IF NOT EXISTS memory_audit (
   id         UUID NOT NULL DEFAULT gen_random_uuid(),
   tenant_id  UUID NOT NULL,
   item_id    UUID,
@@ -17,10 +16,10 @@ CREATE TABLE memory_audit (
   PRIMARY KEY (id, created_at)
 ) PARTITION BY RANGE (created_at);
 
--- Seed months are attached by check/smoke helper (UTC month bounds).
+-- Months are attached by memory_partitions_ensure.sql (apply) or smoke helpers (UTC month bounds).
 -- Placeholder comment for static gate: FOR VALUES FROM ('YYYY-MM-01') TO ('YYYY-MM-01')
 
-CREATE INDEX idx_memory_audit_tenant_created
+CREATE INDEX IF NOT EXISTS idx_memory_audit_tenant_created
   ON memory_audit (tenant_id, created_at DESC);
 
 ALTER TABLE memory_audit ENABLE ROW LEVEL SECURITY;

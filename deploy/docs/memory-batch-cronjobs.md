@@ -31,6 +31,7 @@ Job Pod (수명=실행 시간만) → handler stub/실배선 → 종료
 | `aura-memory-archive-cron` | `/aura-memory-archive` |
 | `aura-memory-object-gc-cron` | `/aura-memory-object-gc` |
 | ~~`aura-memory-consolidate-cron`~~ | **퇴역** (유형 승격 → capture persist) |
+| `aura-memory-partitions-cron` | `psql -f memory_partitions_ensure.sql` (`postgres:16-alpine` · 00:30 UTC · 월 창 −1…+3 생성만, DROP=ttl) |
 
 ---
 

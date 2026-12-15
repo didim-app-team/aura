@@ -1,14 +1,12 @@
 -- Runtime exception table: agent_checkpoints (§1 #10 · §6.1)
 -- Write owner: agent_invoke only (Pooler + set_config('app.tenant_id', $1, true)).
 -- Ticket: 24e94cd4. Non-goals: live writer · resume API · TTL/partition GC.
--- Idempotent for M3 smoke/dev (DROP CASCADE). Production migrate path is later.
+-- Apply path: non-destructive ensure (IF NOT EXISTS) — deploy/scripts/apply-memory-ddl.sh.
 
 BEGIN;
 
-DROP TABLE IF EXISTS agent_checkpoints CASCADE;
-
 -- Append-only resumable snapshots for a single agent run (Zero Direct Write exception).
-CREATE TABLE agent_checkpoints (
+CREATE TABLE IF NOT EXISTS agent_checkpoints (
   id                    UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   tenant_id             UUID NOT NULL,
   run_id                TEXT NOT NULL,          -- Gateway UUIDv7 string (§7)
@@ -26,9 +24,9 @@ CREATE TABLE agent_checkpoints (
   CONSTRAINT uq_agent_checkpoints_tenant_run_seq UNIQUE (tenant_id, run_id, seq)
 );
 
-CREATE INDEX idx_agent_checkpoints_run
+CREATE INDEX IF NOT EXISTS idx_agent_checkpoints_run
   ON agent_checkpoints (tenant_id, run_id, seq DESC);
-CREATE INDEX idx_agent_checkpoints_session
+CREATE INDEX IF NOT EXISTS idx_agent_checkpoints_session
   ON agent_checkpoints (tenant_id, session_id, created_at DESC);
 
 ALTER TABLE agent_checkpoints ENABLE ROW LEVEL SECURITY;

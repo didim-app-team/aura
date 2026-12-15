@@ -17,9 +17,9 @@ ok() { echo "OK: $*"; }
 [[ -f "$LIB" ]] || fail "missing memory lib.rs"
 
 sql_flat="$(tr '\n' ' ' <"$SQL" | tr -s ' ')"
-printf '%s\n' "$sql_flat" | grep -Eq 'CREATE INDEX idx_memory_edges_out ON memory_edges \(tenant_id, source_node_id, relation_type\) WHERE valid_until IS NULL' \
+printf '%s\n' "$sql_flat" | grep -Eq 'CREATE INDEX (IF NOT EXISTS )?idx_memory_edges_out ON memory_edges \(tenant_id, source_node_id, relation_type\) WHERE valid_until IS NULL' \
   || fail "idx_memory_edges_out must be (tenant_id, source_node_id, relation_type) WHERE valid_until IS NULL"
-printf '%s\n' "$sql_flat" | grep -Eq 'CREATE INDEX idx_memory_edges_in ON memory_edges \(tenant_id, target_node_id, relation_type\) WHERE valid_until IS NULL' \
+printf '%s\n' "$sql_flat" | grep -Eq 'CREATE INDEX (IF NOT EXISTS )?idx_memory_edges_in ON memory_edges \(tenant_id, target_node_id, relation_type\) WHERE valid_until IS NULL' \
   || fail "idx_memory_edges_in must be (tenant_id, target_node_id, relation_type) WHERE valid_until IS NULL"
 
 grep -qE 'max_depth[^0-9]*2|\*\*2\*\*.*max_depth|max_depth.*\*\*2\*\*' "$DOC" || fail "doc must fix max_depth = 2"

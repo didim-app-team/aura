@@ -1,0 +1,81 @@
+# Daily ensure of memory monthly RANGE partitions (window: UTC month −1 … +3) + active embedding leaf.
+# Without it, inserts into memory_items short_term/episodic and memory_audit fail once the window ends.
+# SQL source of truth: deploy/sql/memory_partitions_ensure.sql → ConfigMap aura-memory-partitions-sql
+# (written by deploy/scripts/apply-memory-ddl.sh). Non-destructive; old-month DROP stays with memory-ttl.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: aura-memory-partitions-cron
+  namespace: aura
+  labels:
+    aura.runtime/class: batch-cron
+    aura.service: memory
+    app.kubernetes.io/part-of: aura
+    app.kubernetes.io/name: aura-memory-partitions-cron
+spec:
+  schedule: "30 0 * * *"
+  timeZone: "UTC"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 300
+      backoffLimit: 2
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: aura-memory-partitions-cron
+        spec:
+          restartPolicy: OnFailure
+          containers:
+            - name: ensure
+              image: postgres:16-alpine
+              imagePullPolicy: IfNotPresent
+              command:
+                - psql
+                - -v
+                - ON_ERROR_STOP=1
+                - -q
+                - -f
+                - /sql/memory_partitions_ensure.sql
+              env:
+                - name: PGHOST
+                  valueFrom:
+                    configMapKeyRef:
+                      name: aura-pg-dsn
+                      key: AURA_DATABASE_HOST
+                - name: PGPORT
+                  valueFrom:
+                    configMapKeyRef:
+                      name: aura-pg-dsn
+                      key: AURA_DATABASE_PORT
+                - name: PGDATABASE
+                  valueFrom:
+                    configMapKeyRef:
+                      name: aura-pg-dsn
+                      key: AURA_DATABASE_NAME
+                - name: PGUSER
+                  valueFrom:
+                    configMapKeyRef:
+                      name: aura-pg-dsn
+                      key: AURA_DATABASE_USER
+                - name: PGPASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: aura-pg-app
+                      key: password
+              resources:
+                requests:
+                  cpu: 10m
+                  memory: 32Mi
+                limits:
+                  memory: 128Mi
+              volumeMounts:
+                - name: sql
+                  mountPath: /sql
+                  readOnly: true
+          volumes:
+            - name: sql
+              configMap:
+                name: aura-memory-partitions-sql

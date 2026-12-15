@@ -239,6 +239,12 @@ S3: `s3_env` (`AURA_S3_*` · archive/object_gc CronJob 배선; PutObject 본구�
 
 ```bash
 cargo test -p aura-memory
+# DDL ensure (apply-product calls it; safe to re-run · refreshes month window ·
+# installs daily CronJob aura-memory-partitions-cron = deploy/k8s/memory-partitions)
+bash deploy/scripts/apply-memory-ddl.sh
+APPLY_MEMORY_DDL_STATIC=1 bash deploy/scripts/apply-memory-ddl.sh
+# lab wipe (destructive)
+bash deploy/scripts/init-memory.sh --yes
 bash deploy/scripts/check-memory-capture.sh
 bash deploy/scripts/check-memory-topic-ltm.sh
 bash deploy/scripts/check-memory-recall.sh

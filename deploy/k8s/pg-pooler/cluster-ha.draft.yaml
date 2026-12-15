@@ -22,6 +22,9 @@ spec:
     initdb:
       database: aura
       owner: aura
+      # Same as cluster.yaml: pgvector is untrusted, created at bootstrap for memory DDL.
+      postInitApplicationSQL:
+        - CREATE EXTENSION IF NOT EXISTS vector
   backup:
     retentionPolicy: "30d"
     barmanObjectStore:

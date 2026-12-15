@@ -25,7 +25,7 @@ This file provides guidance to AI coding assistants (Claude Code, Codex, Gemini,
 | `.factory/cd.yaml` | factory **tenant_cd** 호스트 적용 (`driver: host` · `deploy/scripts/apply-ghcr-pin.sh`) · GHCR `sha-<short>` 핀 | `.factory/` |
 | `scaffolds/` | 테넌트 agent/MCP **로컬 번들 샘플** + [`ALLOWED_PACKAGES.md`](scaffolds/ALLOWED_PACKAGES.md) allowlist (핀=`services/*/package.json`·`requirements.txt`) | 루트 |
 | `external_rags/` | 외부 RAG **통합 팩 카탈로그** (`<name>/{docs,install,register}/`) — 엔진 설치는 테넌트/업스트림 · 제품 `deploy/k8s` 비포함 · 계약 [`deploy/docs/external-rag-mcp.md`](deploy/docs/external-rag-mcp.md) | 루트 |
-| `deploy/sql/` | 메모리·컨트롤·런타임 PG DDL (… · **`control_meta.sql` ensure**(+`ephemeral`) · **`control_meta_reset.sql` 랩 wipe** · **`agent_checkpoints`**) | `deploy/sql/` |
+| `deploy/sql/` | 메모리·컨트롤·런타임 PG DDL (… · **`control_meta.sql` ensure**(+`ephemeral`) · **`control_meta_reset.sql` 랩 wipe** · **memory_*·`agent_checkpoints` ensure**(DROP 금지) · **`memory_partitions_ensure.sql`**(월 창 −1…+3 · 활성 임베딩 리프) · **`memory_reset.sql` 랩 wipe**) | `deploy/sql/` |
 | `deploy/k8s/control-ephemeral-gc/` | ephemeral source **CronJob** (7일 retire · ns `aura`) | `deploy/k8s/control-ephemeral-gc/` |
 | `deploy/docs/source-ephemeral.md` | `source_meta.ephemeral` · publish · GC | `deploy/docs/` |
 | `deploy/k8s/` | **제품** 매니페스트 (NATS base · PG · memory/agent/mcp/gateway …) — 프로덕션 후보 | `deploy/k8s/` |
@@ -41,10 +41,12 @@ This file provides guidance to AI coding assistants (Claude Code, Codex, Gemini,
 | `deploy/dev/k8s/sync-smoke/` | sync Warm (`newdeploy` MinScale≥2) + Core RR Deployment `aura-rpc-smoke-rr` (MQT 없음) | `deploy/dev/k8s/sync-smoke/` |
 | `deploy/k8s/pg-pooler/` | CNPG `Cluster` `aura-pg` + `Pooler` `aura-pg-pooler` (transaction) + DSN ConfigMap · HA draft `cluster-ha.draft.yaml` · PITR restore draft `cluster-pitr-restore.draft.yaml` | `deploy/k8s/pg-pooler/` |
 | `deploy/k8s/memory-capture/` | `memory_capture` **Deployment** (`aura/memory-capture` Rust · topic LTM persist · ns `aura`) | `deploy/k8s/memory-capture/` |
+| `deploy/k8s/memory-partitions/` | 월 파티션 창 **ensure CronJob** (`aura-memory-partitions-cron` · UTC 매일 · `postgres:16-alpine` psql · SQL ConfigMap=`apply-memory-ddl.sh`가 `memory_partitions_ensure.sql`로 생성 · DROP 없음) | `deploy/k8s/memory-partitions/` |
 | `deploy/k8s/memory-ttl/` · `memory-archive/` · `memory-object-gc/` | memory batch **CronJob only** (`aura/memory-batch` · consolidate 승격 **퇴역** · UTC 일 1회 · ns `aura`) | `deploy/k8s/` |
 | `deploy/docs/memory-capture-topic-ltm.md` | capture topic LTM (summarize→triple→persist) · 4유형 재정의 · consolidate 흡수 | `deploy/docs/` |
 | `deploy/scripts/smoke-memory-capture-ltm-e2e.sh` | lab live: JetStream capture → topic/items/graph PG 검증 | `deploy/scripts/` |
 | `deploy/sql/memory_topic_summaries.sql` | 세션 topic 라우팅/커서 SoR DDL+RLS | `deploy/sql/` |
+| `deploy/scripts/apply-memory-ddl.sh` | memory_*·`agent_checkpoints` DDL **ensure**(Pooler · 행 보존 · `apply-product.sh`가 호출) · 랩 wipe=`init-memory.sh --yes` | `deploy/scripts/` |
 | `deploy/k8s/memory-recall/` | `svc-memory` recall **Deployment+Service** (`aura/memory-recall` Rust · replicas=1 lab · rpc-bridge→Service HTTP) | `deploy/k8s/memory-recall/` |
 | `services/memory/` · `compliance/` | memory/compliance **Rust** → `aura/memory-{capture,recall,batch}` · `aura/compliance-erase` | `services/` |
 | `deploy/docs/memory-control-hardcode.md` | memory/control-resolve/compliance-erase Fission→Deployment·CronJob 런북 | `deploy/docs/` |
@@ -95,7 +97,7 @@ This file provides guidance to AI coding assistants (Claude Code, Codex, Gemini,
 | `deploy/docs/service-rust-phase0.md` | 플랫폼 서비스 Rust **Phase 0** 기반 게이트 (workspace·CI·distroless·envelope/mTLS 패리티) | `deploy/docs/` |
 | `deploy/docs/service-rust-strangler-lab.md` | Rust Strangler **lab canary** 체크리스트 (shadow→canary→cutover→deprecate·롤백) | `deploy/docs/` |
 | `services/gateway/` | Gateway 내부 DESIGN + `run_id`/AG-UI B+ pass-through/`aura.control`/principal (`aura-gateway` Rust) | `services/gateway/` |
-| `deploy/scripts/` | `install-runtime.sh` · `ensure-streams.sh` · `ensure-task-bridge-consumers.sh` · `apply-product.sh` · **`init-control-meta.sh`(랩 wipe)** · `check-*.sh` · `smoke-*.sh` (… · **svc-control resolve** · **admin-ui** · **`register-scaffold-bundles`** · **`smoke-gateway-agent-invoke`** · **`smoke-lab-e2e`** · **`smoke-memory-inject-e2e`** · **`smoke-gateway-after-seq`** · **`smoke-admin-register-invoke`** 포함) | `deploy/scripts/` |
+| `deploy/scripts/` | `install-runtime.sh` · `ensure-streams.sh` · `ensure-task-bridge-consumers.sh` · `apply-product.sh` · **`apply-memory-ddl.sh`(memory DDL ensure)** · **`init-control-meta.sh` · `init-memory.sh`(랩 wipe)** · `check-*.sh` · `smoke-*.sh` (… · **svc-control resolve** · **admin-ui** · **`register-scaffold-bundles`** · **`smoke-gateway-agent-invoke`** · **`smoke-lab-e2e`** · **`smoke-memory-inject-e2e`** · **`smoke-gateway-after-seq`** · **`smoke-admin-register-invoke`** 포함) | `deploy/scripts/` |
 
 규칙:
 

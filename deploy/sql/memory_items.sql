@@ -1,21 +1,23 @@
 -- memory_items: LIST(memory_type) + short_term/episodic monthly RANGE + RLS
 -- Contract: ARCHITECTURE §1 #8 · §6 DDL · Pooler + set_config(..., true)
 -- Ticket: a181ec17. Non-goals: memory_audit · embeddings · svc-memory store body.
--- Idempotent for M1 smoke/dev (DROP CASCADE). Production ATTACH/TTL job is later ticket.
+-- Apply path: non-destructive ensure (IF NOT EXISTS) — deploy/scripts/apply-memory-ddl.sh.
+-- Lab wipe: memory_reset.sql + init-memory.sh. Month/active-embedding partitions: memory_partitions_ensure.sql.
 
 BEGIN;
 
-DROP TABLE IF EXISTS memory_items CASCADE;
-DROP TYPE IF EXISTS memory_type CASCADE;
+DO $$ BEGIN
+  CREATE TYPE memory_type AS ENUM (
+    'short_term',
+    'long_term',
+    'episodic',
+    'semantic'
+  );
+EXCEPTION
+  WHEN duplicate_object THEN NULL;
+END $$;
 
-CREATE TYPE memory_type AS ENUM (
-  'short_term',
-  'long_term',
-  'episodic',
-  'semantic'
-);
-
-CREATE TABLE memory_items (
+CREATE TABLE IF NOT EXISTS memory_items (
   id              UUID NOT NULL DEFAULT gen_random_uuid(),
   tenant_id       UUID NOT NULL,
   principal_id    TEXT,
@@ -39,24 +41,24 @@ CREATE TABLE memory_items (
 ) PARTITION BY LIST (memory_type);
 
 -- LIST leaves: long_term / semantic (no monthly sub-partition in M1).
-CREATE TABLE memory_items_long_term PARTITION OF memory_items
+CREATE TABLE IF NOT EXISTS memory_items_long_term PARTITION OF memory_items
   FOR VALUES IN ('long_term');
-CREATE TABLE memory_items_semantic PARTITION OF memory_items
+CREATE TABLE IF NOT EXISTS memory_items_semantic PARTITION OF memory_items
   FOR VALUES IN ('semantic');
 
 -- short_term / episodic: RANGE(created_at) parents for monthly TTL DROP.
-CREATE TABLE memory_items_short_term PARTITION OF memory_items
+CREATE TABLE IF NOT EXISTS memory_items_short_term PARTITION OF memory_items
   FOR VALUES IN ('short_term') PARTITION BY RANGE (created_at);
-CREATE TABLE memory_items_episodic PARTITION OF memory_items
+CREATE TABLE IF NOT EXISTS memory_items_episodic PARTITION OF memory_items
   FOR VALUES IN ('episodic') PARTITION BY RANGE (created_at);
 
--- Seed months are attached by check/smoke helper (UTC month bounds).
+-- Months are attached by memory_partitions_ensure.sql (apply) or smoke helpers (UTC month bounds).
 -- Placeholder comment for static gate: FOR VALUES FROM ('YYYY-MM-01') TO ('YYYY-MM-01')
 
-CREATE INDEX idx_memory_items_scope
+CREATE INDEX IF NOT EXISTS idx_memory_items_scope
   ON memory_items (tenant_id, memory_type, session_id, created_at DESC);
-CREATE INDEX idx_memory_items_tsv ON memory_items USING GIN (content_tsv);
-CREATE INDEX idx_memory_items_metadata ON memory_items USING GIN (metadata);
+CREATE INDEX IF NOT EXISTS idx_memory_items_tsv ON memory_items USING GIN (content_tsv);
+CREATE INDEX IF NOT EXISTS idx_memory_items_metadata ON memory_items USING GIN (metadata);
 
 ALTER TABLE memory_items ENABLE ROW LEVEL SECURITY;
 ALTER TABLE memory_items FORCE ROW LEVEL SECURITY;
