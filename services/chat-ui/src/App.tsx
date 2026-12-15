@@ -61,6 +61,7 @@ import {
   listActiveAgents,
   type AgentSource,
 } from '@/lib/sources';
+import { buildInvokeMessages } from '@/lib/conversation-history';
 import { useChatSettings } from '@/stores/settings';
 
 type View = 'gallery' | 'chat';
@@ -308,6 +309,10 @@ export function App() {
       (invokeAttachments.length
         ? `(첨부 ${invokeAttachments.length}건)`
         : '');
+    // Prior turns of this thread → AG-UI messages (LLM history). An override starts a
+    // new session (gallery hero) whose thread was just reset; the closure's `messages`
+    // still holds the previous thread there, so send none.
+    const invokeMessages = buildInvokeMessages(override ? [] : messages, text);
     const userMsg: ChatMessage = {
       id: newId(),
       role: 'user',
@@ -331,6 +336,7 @@ export function App() {
           version,
           text: text || displayText,
           sessionId: sid,
+          messages: invokeMessages,
           attachments: invokeAttachments,
           forwardedProps: reasoning ? { reasoning } : undefined,
         },
