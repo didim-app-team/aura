@@ -77,6 +77,47 @@ function assertFunctionLlmEgress(url) {
 /**
  * @param {{ baseUrl: string, transport?: Function }} opts
  */
+/**
+ * Read Gateway SSE (`stream: true`): `chat.completion.chunk` content → onDelta; the final
+ * `chat.completion` (or `{error, status}`) is returned as the body.
+ * @param {AsyncIterable<Uint8Array|string>|Iterable<Uint8Array|string>} chunks
+ */
+async function consumeChatSse(chunks, onDelta) {
+  const decoder = new TextDecoder();
+  let buf = '';
+  let final = null;
+  const handle = async (raw) => {
+    const line = raw.replace(/\r$/, '');
+    if (!line.startsWith('data:')) return;
+    const data = line.slice(5).trim();
+    if (!data || data === '[DONE]') return;
+    let obj;
+    try {
+      obj = JSON.parse(data);
+    } catch {
+      return;
+    }
+    if (obj && obj.object === 'chat.completion.chunk') {
+      const piece = obj.choices && obj.choices[0] && obj.choices[0].delta && obj.choices[0].delta.content;
+      if (typeof piece === 'string' && piece) await onDelta(piece);
+    } else if (obj && typeof obj === 'object') {
+      final = obj;
+    }
+  };
+  for await (const c of chunks) {
+    buf += typeof c === 'string' ? c : decoder.decode(c, { stream: true });
+    let i;
+    while ((i = buf.indexOf('\n')) >= 0) {
+      const line = buf.slice(0, i);
+      buf = buf.slice(i + 1);
+      await handle(line);
+    }
+  }
+  buf += decoder.decode();
+  if (buf) await handle(buf);
+  return final || {};
+}
+
 function createLlmGatewayClient(opts) {
   const o = opts && typeof opts === 'object' ? opts : {};
   if (!o.baseUrl || typeof o.baseUrl !== 'string') {
@@ -90,7 +131,9 @@ function createLlmGatewayClient(opts) {
 
   return {
     /**
-     * @param {{ tenant_id: string, model: string, messages: object[], stream?: boolean, route_pin?: string|null }} req
+     * @param {{ tenant_id: string, model: string, messages: object[], stream?: boolean, route_pin?: string|null, onDelta?: (text: string) => unknown }} req
+     * `stream: true` + `onDelta`: content pieces go to onDelta as the Gateway streams them;
+     * the resolved body is the final chat.completion either way.
      */
     async chatCompletions(req) {
       const r = req && typeof req === 'object' ? req : {};
@@ -115,6 +158,7 @@ function createLlmGatewayClient(opts) {
         headers['x-aura-route-pin'] = String(r.route_pin);
       }
       const path = '/v1/chat/completions';
+      const onDelta = r.stream && typeof r.onDelta === 'function' ? r.onDelta : null;
       if (typeof transport === 'function') {
         return transport({
           method: 'POST',
@@ -122,6 +166,7 @@ function createLlmGatewayClient(opts) {
           path,
           headers,
           body,
+          ...(onDelta ? { onDelta } : {}),
         });
       }
       // Async HTTP — parity with client.py httpx.AsyncClient (never block the event loop).
@@ -130,6 +175,12 @@ function createLlmGatewayClient(opts) {
         headers,
         body: JSON.stringify(body),
       });
+      const ctype = (res.headers && res.headers.get && res.headers.get('content-type')) || '';
+      if (onDelta && res.body && ctype.includes('event-stream')) {
+        const final = await consumeChatSse(res.body, onDelta);
+        const status = typeof final.status === 'number' ? final.status : res.status;
+        return { status, body: final };
+      }
       const json = await res.json().catch(() => ({}));
       return { status: res.status, body: json };
     },
@@ -142,4 +193,5 @@ module.exports = {
   extractHost,
   assertFunctionLlmEgress,
   createLlmGatewayClient,
+  consumeChatSse,
 };

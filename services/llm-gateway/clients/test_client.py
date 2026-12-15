@@ -82,3 +82,127 @@ async def test_injectable_transport_still_async():
     )
     assert out["status"] == 201
     assert seen["path"] == "/v1/chat/completions"
+
+
+_FINAL = {
+    "object": "chat.completion",
+    "choices": [{"index": 0, "message": {"role": "assistant", "content": "서울 맑음"}, "finish_reason": "stop"}],
+}
+
+
+def _delta(t: str) -> str:
+    import json as _json
+
+    return "data: " + _json.dumps(
+        {"object": "chat.completion.chunk", "choices": [{"index": 0, "delta": {"content": t}}]},
+        ensure_ascii=False,
+    )
+
+
+def _sse_lines():
+    import json as _json
+
+    return [_delta("서울"), "", _delta(" 맑음"), "", "data: " + _json.dumps(_FINAL, ensure_ascii=False), "", "data: [DONE]"]
+
+
+@pytest.mark.asyncio
+async def test_consume_chat_sse_deltas_and_final():
+    from client import consume_chat_sse
+
+    async def lines():
+        for line in _sse_lines():
+            yield line
+
+    seen: list[str] = []
+    body = await consume_chat_sse(lines(), seen.append)
+    assert seen == ["서울", " 맑음"]
+    assert body == _FINAL
+
+
+@pytest.mark.asyncio
+async def test_stream_with_on_delta_reads_sse(monkeypatch):
+    sent: list[dict] = []
+
+    class FakeStreamResp:
+        status_code = 200
+        headers = {"content-type": "text/event-stream"}
+
+        async def aiter_lines(self):
+            for line in _sse_lines():
+                yield line
+
+    class FakeCtx:
+        async def __aenter__(self):
+            return FakeStreamResp()
+
+        async def __aexit__(self, *a):
+            return None
+
+    class FakeClient:
+        def __init__(self, *a, **k):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return None
+
+        def stream(self, method, url, *, headers=None, json=None):
+            sent.append(json)
+            return FakeCtx()
+
+    monkeypatch.setattr("httpx.AsyncClient", FakeClient)
+    client = create_llm_gateway_client(base_url="http://aura-llm-gateway.aura.svc:8080")
+    seen: list[str] = []
+
+    async def on_delta(d):
+        seen.append(d)
+
+    out = await client.chat_completions(
+        {"tenant_id": "t", "model": "m", "messages": [], "stream": True, "on_delta": on_delta}
+    )
+    assert sent[0]["stream"] is True and "on_delta" not in sent[0]
+    assert seen == ["서울", " 맑음"]
+    assert out == {"status": 200, "body": _FINAL}
+
+
+@pytest.mark.asyncio
+async def test_stream_falls_back_to_json_body(monkeypatch):
+    import json as _json
+
+    class FakeJsonResp:
+        status_code = 200
+        headers = {"content-type": "application/json"}
+
+        async def aread(self):
+            return _json.dumps(_FINAL).encode()
+
+    class FakeCtx:
+        async def __aenter__(self):
+            return FakeJsonResp()
+
+        async def __aexit__(self, *a):
+            return None
+
+    class FakeClient:
+        def __init__(self, *a, **k):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return None
+
+        def stream(self, method, url, *, headers=None, json=None):
+            return FakeCtx()
+
+    monkeypatch.setattr("httpx.AsyncClient", FakeClient)
+    client = create_llm_gateway_client(base_url="http://aura-llm-gateway.aura.svc:8080")
+    seen: list[str] = []
+    out = await client.chat_completions(
+        {"tenant_id": "t", "model": "m", "messages": [], "stream": True, "on_delta": seen.append}
+    )
+    assert seen == []
+    assert out == {"status": 200, "body": _FINAL}

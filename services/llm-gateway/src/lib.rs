@@ -5,6 +5,7 @@ mod budget;
 mod cache;
 mod providers;
 mod router;
+mod stream;
 
 pub use budget::{
     budget_book_from_providers_json, parse_budget_duration, policy_from_json, BudgetPolicy,
@@ -15,6 +16,7 @@ pub use cache::{
 };
 pub use providers::{load_providers_file, load_providers_json, OpenAiCompatProvider, ProviderCatalog};
 pub use router::*;
+pub use stream::StreamAccumulator;
 
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -23,6 +25,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 #[cfg(test)]
 mod parity_tests;
+#[cfg(test)]
+mod stream_tests;
 
 pub const DEFAULT_RATE_PER_SEC: f64 = 20.0;
 pub const DEFAULT_BURST: f64 = 40.0;
@@ -65,6 +69,23 @@ pub trait ChatProvider: Send + Sync {
     fn id(&self) -> &str;
     /// `extras` may carry `tools`, `max_tokens`, `tool_choice` from the client body.
     fn complete(&self, model: &str, messages: &[Value], extras: &Value) -> ProviderOutcome;
+    /// `stream: true`: pass content pieces to `on_delta` as they arrive, then return the whole
+    /// response. Default: one `complete` call, its content as a single delta.
+    fn complete_stream(
+        &self,
+        model: &str,
+        messages: &[Value],
+        extras: &Value,
+        on_delta: &mut dyn FnMut(&str),
+    ) -> ProviderOutcome {
+        let out = self.complete(model, messages, extras);
+        if let ProviderOutcome::Ok(r) = &out {
+            if !r.content.is_empty() {
+                on_delta(&r.content);
+            }
+        }
+        out
+    }
 }
 
 pub struct StubProvider {
@@ -338,6 +359,59 @@ pub fn chat_completions(
     cache: Option<&ResponseCache>,
     budget: Option<&TenantBudgetBook>,
 ) -> ChatResult {
+    chat_completions_inner(
+        tenant_id, body, pin, tiers, providers, billing, rate_limiter, circuit, cache, budget, None,
+    )
+}
+
+/// `stream: true`: same checks, routing, cache, budget and billing as [`chat_completions`];
+/// content pieces go to `on_delta` as the provider sends them. Fallback to the next provider
+/// only while nothing was sent: after the first delta a failure ends the call
+/// (`stream_interrupted`) so one answer never mixes two providers. A cache hit sends no delta
+/// (the caller returns the final body as plain JSON).
+#[allow(clippy::too_many_arguments)]
+pub fn chat_completions_stream(
+    tenant_id: &str,
+    body: &Value,
+    pin: Option<&str>,
+    tiers: &HashMap<String, String>,
+    providers: &[Box<dyn ChatProvider>],
+    billing: &BillingStore,
+    rate_limiter: Option<&LlmRateLimiter>,
+    circuit: Option<&CircuitBreaker>,
+    cache: Option<&ResponseCache>,
+    budget: Option<&TenantBudgetBook>,
+    on_delta: &mut dyn FnMut(&str),
+) -> ChatResult {
+    chat_completions_inner(
+        tenant_id,
+        body,
+        pin,
+        tiers,
+        providers,
+        billing,
+        rate_limiter,
+        circuit,
+        cache,
+        budget,
+        Some(on_delta),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn chat_completions_inner(
+    tenant_id: &str,
+    body: &Value,
+    pin: Option<&str>,
+    tiers: &HashMap<String, String>,
+    providers: &[Box<dyn ChatProvider>],
+    billing: &BillingStore,
+    rate_limiter: Option<&LlmRateLimiter>,
+    circuit: Option<&CircuitBreaker>,
+    cache: Option<&ResponseCache>,
+    budget: Option<&TenantBudgetBook>,
+    mut on_delta: Option<&mut dyn FnMut(&str)>,
+) -> ChatResult {
     if tenant_id.is_empty() {
         return ChatResult {
             status: 400,
@@ -433,7 +507,15 @@ pub fn chat_completions(
                 continue;
             }
         }
-        match p.complete(&model, &messages, body) {
+        let mut emitted = false;
+        let outcome = match on_delta.as_mut() {
+            Some(f) => p.complete_stream(&model, &messages, body, &mut |d: &str| {
+                emitted = true;
+                f(d)
+            }),
+            None => p.complete(&model, &messages, body),
+        };
+        match outcome {
             ProviderOutcome::Ok(resp) => {
                 if let Some(cb) = circuit {
                     cb.record_success(&pid);
@@ -521,6 +603,16 @@ pub fn chat_completions(
                     "error": code,
                     "message": message,
                 }));
+                if emitted {
+                    // Part of this provider's answer already went out: no fallback.
+                    return ChatResult {
+                        status: 502,
+                        body: json!({
+                            "error": "stream_interrupted",
+                            "aura": { "attempts": attempts, "fallback_used": i > 0 }
+                        }),
+                    };
+                }
                 last_err = Some((code, message));
             }
         }

@@ -42,22 +42,24 @@ impl OpenAiCompatProvider {
     }
 }
 
-impl ChatProvider for OpenAiCompatProvider {
-    fn id(&self) -> &str {
-        &self.id
-    }
-
-    fn complete(&self, model: &str, messages: &[Value], extras: &Value) -> ProviderOutcome {
-        let use_model = self
-            .fixed_model
+impl OpenAiCompatProvider {
+    fn use_model<'a>(&'a self, model: &'a str) -> &'a str {
+        self.fixed_model
             .as_deref()
             .filter(|s| !s.is_empty())
-            .unwrap_or(model);
+            .unwrap_or(model)
+    }
+
+    fn request_body(&self, model: &str, messages: &[Value], extras: &Value, stream: bool) -> Value {
         let mut body = json!({
-            "model": use_model,
+            "model": self.use_model(model),
             "messages": messages,
-            "stream": false,
+            "stream": stream,
         });
+        if stream {
+            // Token counts for billing arrive in the last chunk.
+            body["stream_options"] = json!({"include_usage": true});
+        }
         if let Some(tools) = extras.get("tools") {
             body["tools"] = tools.clone();
         }
@@ -70,14 +72,19 @@ impl ChatProvider for OpenAiCompatProvider {
             // Tool loops need headroom (gemma/ollama often truncate below ~256).
             body["max_tokens"] = json!(1024);
         }
+        body
+    }
+
+    /// Err = (code, message) for `ProviderOutcome::Err`.
+    fn send(&self, body: Value) -> Result<ureq::Response, (String, String)> {
         let mut req = ureq::post(&self.endpoint())
             .timeout(Duration::from_millis(self.timeout_ms.max(1_000)))
             .set("content-type", "application/json");
         if let Some(key) = self.api_key.as_deref().filter(|k| !k.is_empty()) {
             req = req.set("authorization", &format!("Bearer {key}"));
         }
-        let resp = match req.send_json(body) {
-            Ok(r) => r,
+        match req.send_json(body) {
+            Ok(r) => Ok(r),
             Err(ureq::Error::Status(code, r)) => {
                 let detail = r
                     .into_string()
@@ -85,27 +92,13 @@ impl ChatProvider for OpenAiCompatProvider {
                     .chars()
                     .take(240)
                     .collect::<String>();
-                return ProviderOutcome::Err {
-                    code: "provider_http_error".into(),
-                    message: format!("{code}:{detail}"),
-                };
+                Err(("provider_http_error".into(), format!("{code}:{detail}")))
             }
-            Err(e) => {
-                return ProviderOutcome::Err {
-                    code: "provider_transport".into(),
-                    message: e.to_string(),
-                };
-            }
-        };
-        let parsed: Value = match resp.into_json() {
-            Ok(v) => v,
-            Err(e) => {
-                return ProviderOutcome::Err {
-                    code: "provider_decode".into(),
-                    message: e.to_string(),
-                };
-            }
-        };
+            Err(e) => Err(("provider_transport".into(), e.to_string())),
+        }
+    }
+
+    fn parse_completion(&self, parsed: &Value, use_model: &str) -> ProviderResponse {
         let content = parsed
             .pointer("/choices/0/message/content")
             .and_then(|v| v.as_str())
@@ -142,7 +135,7 @@ impl ChatProvider for OpenAiCompatProvider {
             .and_then(|v| v.as_str())
             .unwrap_or("openai-compat")
             .to_string();
-        ProviderOutcome::Ok(ProviderResponse {
+        ProviderResponse {
             id,
             model: served,
             content,
@@ -151,7 +144,83 @@ impl ChatProvider for OpenAiCompatProvider {
             provider: self.id.clone(),
             tool_calls,
             finish_reason,
-        })
+        }
+    }
+}
+
+impl ChatProvider for OpenAiCompatProvider {
+    fn id(&self) -> &str {
+        &self.id
+    }
+
+    fn complete(&self, model: &str, messages: &[Value], extras: &Value) -> ProviderOutcome {
+        let use_model = self.use_model(model).to_string();
+        let resp = match self.send(self.request_body(model, messages, extras, false)) {
+            Ok(r) => r,
+            Err((code, message)) => return ProviderOutcome::Err { code, message },
+        };
+        let parsed: Value = match resp.into_json() {
+            Ok(v) => v,
+            Err(e) => {
+                return ProviderOutcome::Err {
+                    code: "provider_decode".into(),
+                    message: e.to_string(),
+                };
+            }
+        };
+        ProviderOutcome::Ok(self.parse_completion(&parsed, &use_model))
+    }
+
+    fn complete_stream(
+        &self,
+        model: &str,
+        messages: &[Value],
+        extras: &Value,
+        on_delta: &mut dyn FnMut(&str),
+    ) -> ProviderOutcome {
+        use std::io::BufRead;
+
+        let use_model = self.use_model(model).to_string();
+        let resp = match self.send(self.request_body(model, messages, extras, true)) {
+            Ok(r) => r,
+            Err((code, message)) => return ProviderOutcome::Err { code, message },
+        };
+        if !resp.content_type().contains("event-stream") {
+            // Provider ignored `stream`: one JSON body, its content as a single delta.
+            let parsed: Value = match resp.into_json() {
+                Ok(v) => v,
+                Err(e) => {
+                    return ProviderOutcome::Err {
+                        code: "provider_decode".into(),
+                        message: e.to_string(),
+                    };
+                }
+            };
+            let r = self.parse_completion(&parsed, &use_model);
+            if !r.content.is_empty() {
+                on_delta(&r.content);
+            }
+            return ProviderOutcome::Ok(r);
+        }
+        let mut acc = crate::StreamAccumulator::default();
+        for line in std::io::BufReader::new(resp.into_reader()).lines() {
+            let line = match line {
+                Ok(l) => l,
+                Err(e) => {
+                    return ProviderOutcome::Err {
+                        code: "provider_stream".into(),
+                        message: e.to_string(),
+                    };
+                }
+            };
+            if let Some(piece) = acc.push_line(&line) {
+                on_delta(&piece);
+            }
+            if acc.done {
+                break;
+            }
+        }
+        ProviderOutcome::Ok(acc.finish(&self.id, &use_model))
     }
 }
 
