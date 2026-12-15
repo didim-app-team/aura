@@ -39,6 +39,8 @@ DDL: [`../sql/control_acl.sql`](../sql/control_acl.sql) (`control_principals` ·
 
 `GET /v1/sources` 목록은 config 전문 대신 `visibility` · `owner_principal_id` · `goal` 요약 필드를 노출한다.
 
+UI 위치: 공개범위 변경·retire(삭제)는 갤러리 카드가 아니라 채팅 헤더 ⋮ → **에이전트 설정**(빌더 편집 모드)에서 owner만 한다. 삭제는 확인 다이얼로그를 거친다.
+
 ---
 
 ## Commands

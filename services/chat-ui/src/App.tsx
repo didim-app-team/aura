@@ -104,6 +104,8 @@ export function App() {
   const [activeRunId, setActiveRunId] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
+  /** Existing agent shown in the builder's edit mode (header ⋮ → 에이전트 설정). */
+  const [settingsAgent, setSettingsAgent] = useState<AgentSource | null>(null);
   const [reasoning, setReasoning] = useState('');
   const [favorites, setFavorites] = useState<Set<string>>(() => new Set());
   const [history, setHistory] = useState<ChatHistoryItem[]>([]);
@@ -120,6 +122,12 @@ export function App() {
   const busyRef = useRef(false);
   const runIdRef = useRef<string | null>(null);
   const hasAgent = Boolean(agentName && agentVersion);
+  const currentAgent = useMemo(
+    () =>
+      agents.find((a) => a.name === agentName && a.version === agentVersion) ??
+      null,
+    [agents, agentName, agentVersion],
+  );
 
   useEffect(() => {
     hydrate();
@@ -379,7 +387,7 @@ export function App() {
     setMessages((m) => [
       ...m,
       userMsg,
-      { id: asstId, role: 'assistant', content: [] },
+      { id: asstId, role: 'assistant', content: [], createdAt: Date.now() },
     ]);
     setBusy(true);
     busyRef.current = true;
@@ -517,6 +525,64 @@ export function App() {
     });
   }
 
+  function onToggleFavorite(id: string) {
+    const currentlyFavorite = favorites.has(id);
+    setFavorites((prev) => {
+      const next = new Set(prev);
+      if (currentlyFavorite) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+    void toggleFavorite({
+      tenantId,
+      principalId,
+      adminBearer,
+      sourceMetaId: id,
+      currentlyFavorite,
+    }).then((ok) => {
+      if (ok) return;
+      setFavorites((prev) => {
+        const next = new Set(prev);
+        if (currentlyFavorite) next.add(id);
+        else next.delete(id);
+        return next;
+      });
+    });
+  }
+
+  async function onSaveAgentVisibility(
+    agent: AgentSource,
+    visibility: 'private' | 'group' | 'tenant',
+  ): Promise<boolean> {
+    if (visibility === 'group' && myGroups.length === 0) {
+      window.alert('소속 그룹이 없어 그룹 공개로 설정할 수 없습니다.');
+      return false;
+    }
+    const ok = await setAgentVisibility({
+      tenantId,
+      principalId,
+      adminBearer,
+      sourceId: agent.id,
+      visibility,
+      groupId: visibility === 'group' ? myGroups[0]?.id : undefined,
+    });
+    if (ok) void refreshAgents();
+    return ok;
+  }
+
+  async function onDeleteAgent(agent: AgentSource): Promise<boolean> {
+    const ok = await retireOwnedAgent({
+      tenantId,
+      principalId,
+      adminBearer,
+      sourceId: agent.id,
+    });
+    if (!ok) return false;
+    void refreshAgents();
+    if (agent.name === agentName && agent.version === agentVersion) goGallery();
+    return true;
+  }
+
   function onNewChat() {
     if (activeRunId) {
       void client.cancel(activeRunId).catch(() => undefined);
@@ -580,6 +646,15 @@ export function App() {
     <>
       <ChatShell
         title={view === 'chat' ? agentName || 'Aura' : undefined}
+        agentMenu={
+          view === 'chat' && currentAgent
+            ? {
+                favorite: favorites.has(currentAgent.id),
+                onToggleFavorite: () => onToggleFavorite(currentAgent.id),
+                onOpenSettings: () => setSettingsAgent(currentAgent),
+              }
+            : undefined
+        }
         displayName={me?.displayName || principalId}
         groups={myGroups}
         onNewChat={view === 'chat' ? onNewChat : undefined}
@@ -681,60 +756,9 @@ export function App() {
             search={sidebarSearch}
             principalId={principalId}
             favorites={favorites}
-            onToggleFavorite={(id) => {
-              const currentlyFavorite = favorites.has(id);
-              setFavorites((prev) => {
-                const next = new Set(prev);
-                if (currentlyFavorite) next.delete(id);
-                else next.add(id);
-                return next;
-              });
-              void toggleFavorite({
-                tenantId,
-                principalId,
-                adminBearer,
-                sourceMetaId: id,
-                currentlyFavorite,
-              }).then((ok) => {
-                if (ok) return;
-                setFavorites((prev) => {
-                  const next = new Set(prev);
-                  if (currentlyFavorite) next.add(id);
-                  else next.delete(id);
-                  return next;
-                });
-              });
-            }}
+            onToggleFavorite={onToggleFavorite}
             onSelect={(a) => void selectAgent(a)}
             onCreate={() => setCreateOpen(true)}
-            onSetVisibility={(agent, visibility) => {
-              if (visibility === 'group' && myGroups.length === 0) {
-                window.alert('소속 그룹이 없어 그룹 공개로 설정할 수 없습니다.');
-                return;
-              }
-              void setAgentVisibility({
-                tenantId,
-                principalId,
-                adminBearer,
-                sourceId: agent.id,
-                visibility,
-                groupId:
-                  visibility === 'group' ? myGroups[0]?.id : undefined,
-              }).then((ok) => {
-                if (ok) void refreshAgents();
-              });
-            }}
-            onRetire={(agent) => {
-              if (!window.confirm(`「${agent.name}」을(를) 폐기할까요?`)) return;
-              void retireOwnedAgent({
-                tenantId,
-                principalId,
-                adminBearer,
-                sourceId: agent.id,
-              }).then((ok) => {
-                if (ok) void refreshAgents();
-              });
-            }}
             heroInput={heroInput}
             onHeroInputChange={setHeroInput}
             onHeroSend={onHeroSend}
@@ -857,6 +881,20 @@ export function App() {
             }),
           );
         }}
+      />
+      <CreateAgentModal
+        open={settingsAgent != null}
+        tenantId={tenantId}
+        principalId={principalId}
+        adminBearer={adminBearer}
+        agent={settingsAgent ?? undefined}
+        favorite={settingsAgent ? favorites.has(settingsAgent.id) : false}
+        onToggleFavorite={
+          settingsAgent ? () => onToggleFavorite(settingsAgent.id) : undefined
+        }
+        onSaveVisibility={onSaveAgentVisibility}
+        onDelete={onDeleteAgent}
+        onClose={() => setSettingsAgent(null)}
       />
       {labMode ? (
         <SettingsDrawer

@@ -60,22 +60,25 @@ AG-UI / A2UI / HITL·툴 카드 **스키마 변경 없음**.
 | `src/lib/sources.ts` | list/create/activate/publish(+visibility) · list는 실패 시 throw |
 | `src/lib/chat-history.ts` | memory sessions list/rename/hide/hydrate · list 실패 throw |
 | `src/lib/favorites.ts` | `control_favorites` list/star/unstar/toggle |
-| `src/lib/acl-filters.ts` | 갤러리 필터(visibility/owner/draft) · P1 RTL [`chat-rtl-p1.md`](../../deploy/docs/chat-rtl-p1.md) |
+| `src/lib/acl-filters.ts` | 갤러리 필터(visibility/owner/draft) · 정렬(등록순·이름순·즐겨찾기 우선) · 권한 미리보기 문구 · P1 RTL [`chat-rtl-p1.md`](../../deploy/docs/chat-rtl-p1.md) |
 | `src/lib/attachments.ts` | MIME/한도 ·presign 업로드 · invoke metas |
 | `src/lib/feedback.ts` | 👍👎 list/upsert/clear/toggle |
 | `src/components/DragOverlay.tsx` | 드래그 앤 드롭 첨부 |
 | `src/lib/settings.ts` | zod · localStorage · `isChatLabMode` (DEV/`VITE_AURA_CHAT_LAB`) |
 | `src/lib/auth-session.ts` | `/auth/mode` · Login · JWT `aura.chat.session` · `POST /auth/password` |
-| `src/lib/create-agent-form.ts` | dirty fingerprint → 새 ephemeral version |
+| `src/lib/create-agent-form.ts` | dirty fingerprint → 새 ephemeral version · `formFromAgentConfig`(편집 모드 prefill: `system_prompt`=goal+`\n\n`+지시사항) |
+| `src/lib/time-format.ts` | 사이드바 "N분 전" · 메시지 헤더 시각 |
+| `src/lib/remember-login.ts` | 로그인 "아이디 저장"(tenant+username만 · 비밀번호 저장 금지) |
 | `src/stores/settings.ts` | zustand |
 | `src/components/LoginForm.tsx` | local AuthN 로그인 (`mode=local`) |
 | `src/components/ChangePasswordForm.tsx` | 본인 비밀번호 변경 |
-| `src/components/shell/*` | ChatShell · AppSidebar · AppHeader |
-| `src/components/Gallery.tsx` | 히어로·필터칩·카드·즐겨찾기 |
-| `src/components/CreateAgentModal.tsx` | 스플릿 빌더+테스트 · MCP 선택 · 창의성 |
-| `src/components/MessageThread.tsx` | `messageId` 버블 · HITL · 툴 · A2UI · 👍👎 |
+| `src/components/shell/*` | ChatShell · AppSidebar(가운데 로고 · 기록 아바타+상대시간 · hover ⋯ 이름 바꾸기/숨기기) · AppHeader(채팅: 제목 ⋮[에이전트 설정·즐겨찾기] + 테두리형 새 채팅) |
+| `src/components/Gallery.tsx` | 히어로·필터칩·정렬 메뉴·카드(설명·초안/공개범위 배지)·즐겨찾기 — 공개범위 변경·삭제는 카드에 두지 않음 |
+| `src/components/CreateAgentModal.tsx` | 스플릿 빌더+테스트 · MCP 선택 · 창의성 · 공유 및 권한 카드 · 배포 확인 · **편집 모드**(`agent` prop: 정의 필드 변경불가 · owner 공개범위 저장·삭제 · ☆) |
+| `src/components/ConfirmDialog.tsx` | 배포·삭제 확인 다이얼로그 |
+| `src/components/MessageThread.tsx` | 어시스턴트=말풍선 없음(로고+시각) · 유저=연회색 버블 · 툴=알약 칩(클릭 시 입력/결과) · HITL · A2UI · 👍👎 |
 | `src/components/StatePanel.tsx` | `STATE_SNAPSHOT` wholesale JSON 패널 |
-| `src/components/Composer.tsx` | 입력 · 첨부 · 전송/Stop |
+| `src/components/Composer.tsx` | 입력 · 첨부 · 원형 전송(↑)/중지(■) |
 | `src/components/ErrorToast.tsx` | 우상단 오류(+복사) |
 | `src/App.tsx` | Gallery \| Chat 셸 |
 
