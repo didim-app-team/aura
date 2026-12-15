@@ -22,6 +22,7 @@ MCP: [`../mcp-invoke/DESIGN.md`](../mcp-invoke/DESIGN.md).
 | 메모리 | 턴 전 `aura.rpc.memory.recall`(`session_id` · `principal` · `query`=입력 텍스트) → 슬롯 패킹 주입 · 턴 끝 `aura.tasks.memory.capture` publish(`principal_id`·`agent_name`·`agent_version` 포함 — 채팅 기록 재개 대상 — recall이 사용자 단위로 세션을 넘어 회상) · capture 실패는 턴을 실패시키지 않음 — Node/Python 동일 |
 | 대화 이력 | task `messages`(또는 `input.messages`)의 user/assistant 텍스트 → **최근 12개 · 합계 6000자 · 메시지당 2000자** → LLM에 `이력 + 현재 입력`. 끝의 현재 입력과 같은 user 메시지는 제외. Node 스트림은 입력 메시지 수만큼 건너뛰고 새 AI 메시지만 토큰으로 낸다 — Node/Python 동일 |
 | 도구 프레임 | MCP 호출마다 `tool.started`(`tool_call_id`·`args`)와 `tool.finished`(같은 `tool_call_id`·`result`=MCP 출력 JSON **최대 4000자**·실패 시 `error`) → AG-UI `TOOL_CALL_START`/`ARGS`/`END`/`RESULT`가 같은 `toolCallId`로 짝지어진다. id 없는 프레임은 열린 호출에 붙인다 — Node(`tool-frames.js`)/Python(`run_turn.tool_call_frames`) 동일 |
+| 토큰 스트리밍 | `stream`이면 LangGraph `streamMode: ['messages','values']` — 모델 토큰마다 `token` 프레임(AI 청크만 · 도구 출력·중첩 그래프 제외), 최종 답은 마지막 `values`. 채팅 모델(`GatewayChatModel`)은 `_streamResponseChunks`(js)/`_astream`(py)에서 LLM Gateway `stream: true` SSE 조각을 청크로 낸다. Gateway가 JSON으로 답하면 답 전체를 한 번 낸다 — Node/Python 동일 |
 | MCP 호출 | 핸들러가 `principal` 주입 + `kind=mcp` resolve로 서버 `runtime`을 붙임 (rpc-bridge가 `runtime`으로 Function 선택 · 없으면 nodejs) — Node/Python 동일 |
 | 실행 계급 | **async** · scale-to-zero via task-bridge/KEDA |
 | runtime | `source_meta.runtime` 권위 · 메시지 스탬프 · Function 재검증 |

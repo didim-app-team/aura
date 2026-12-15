@@ -13,6 +13,7 @@ const {
 } = require('@langchain/core/language_models/chat_models');
 const {
   AIMessage,
+  AIMessageChunk,
   HumanMessage,
   SystemMessage,
   ToolMessage,
@@ -20,6 +21,7 @@ const {
 const {
   convertToOpenAITool,
 } = require('@langchain/core/utils/function_calling');
+const { ChatGenerationChunk } = require('@langchain/core/outputs');
 
 function loadGatewayClient() {
   const candidates = [
@@ -175,7 +177,7 @@ class GatewayChatModel extends BaseChatModel {
     return this._routePin;
   }
 
-  async _generate(messages, _options) {
+  _buildRequest(messages) {
     const openaiMsgs = toOpenAiMessages(messages);
     const req = {
       tenant_id: this.tenantId,
@@ -189,8 +191,10 @@ class GatewayChatModel extends BaseChatModel {
     if (this.modelName === AUTO_MODEL && this._routePin) {
       req.route_pin = this._routePin;
     }
-    const res = await this._client.chatCompletions(req);
-    const body = res && res.body;
+    return req;
+  }
+
+  _rememberRoute(body) {
     if (
       this.modelName === AUTO_MODEL &&
       body &&
@@ -200,6 +204,12 @@ class GatewayChatModel extends BaseChatModel {
     ) {
       this._routePin = String(body.aura.route.tier);
     }
+  }
+
+  async _generate(messages, _options) {
+    const res = await this._client.chatCompletions(this._buildRequest(messages));
+    const body = res && res.body;
+    this._rememberRoute(body);
     const choice = body && body.choices && body.choices[0];
     const msg = choice && choice.message ? choice.message : {};
     const content = typeof msg.content === 'string' ? msg.content : '';
@@ -212,6 +222,90 @@ class GatewayChatModel extends BaseChatModel {
       generations: [{ text: content, message: ai }],
       llmOutput: { raw: res },
     };
+  }
+
+  /**
+   * Token streaming (LangGraph `messages` mode / model.stream): Gateway SSE deltas → one
+   * AIMessageChunk each. Tool calls and content the Gateway did not stream (cache hit ·
+   * tool-only reply) come from the final body.
+   */
+  async *_streamResponseChunks(messages, _options, runManager) {
+    const queue = [];
+    let wake = null;
+    let finished = false;
+    let res;
+    let failure;
+    const signal = () => {
+      if (wake) {
+        const w = wake;
+        wake = null;
+        w();
+      }
+    };
+    this._client
+      .chatCompletions({
+        ...this._buildRequest(messages),
+        stream: true,
+        onDelta: (piece) => {
+          queue.push(piece);
+          signal();
+        },
+      })
+      .then(
+        (r) => {
+          res = r;
+        },
+        (e) => {
+          failure = e;
+        },
+      )
+      .finally(() => {
+        finished = true;
+        signal();
+      });
+
+    let streamed = '';
+    const emit = async (text, extra) => {
+      const chunk = new ChatGenerationChunk({
+        text,
+        message: new AIMessageChunk({ content: text, ...(extra || {}) }),
+      });
+      if (text) await runManager?.handleLLMNewToken(text, undefined, undefined, undefined, undefined, { chunk });
+      return chunk;
+    };
+    for (;;) {
+      if (queue.length) {
+        const piece = queue.shift();
+        streamed += piece;
+        yield await emit(piece);
+        continue;
+      }
+      if (finished) break;
+      await new Promise((r) => {
+        wake = r;
+      });
+    }
+    if (failure) throw failure;
+
+    const body = res && res.body;
+    this._rememberRoute(body);
+    const choice = body && body.choices && body.choices[0];
+    const msg = choice && choice.message ? choice.message : {};
+    const content = typeof msg.content === 'string' ? msg.content : '';
+    if (!streamed && content) yield await emit(content);
+    const toolCalls = parseToolCalls(msg.tool_calls);
+    if (toolCalls.length) {
+      yield await emit('', {
+        tool_call_chunks: toolCalls.map((tc, index) => ({
+          id: tc.id,
+          name: tc.name,
+          args: JSON.stringify(tc.args || {}),
+          index,
+          type: 'tool_call_chunk',
+        })),
+      });
+    }
+    if (!streamed && !content && !toolCalls.length) yield await emit('');
   }
 }
 
