@@ -116,6 +116,10 @@ kubectl apply -k "$ROOT/deploy/k8s/rustfs"
 echo "== control-admin + admin-ui (Pooler DDL + SPA) =="
 bash "$ROOT/deploy/scripts/apply-admin-ui.sh"
 
+# Idempotent: apply-admin-ui also applies this, keep product path explicit.
+echo "== control-admin secrets RBAC =="
+kubectl apply -f "$ROOT/deploy/k8s/mcp-secrets/rbac-control-admin-secrets.yaml"
+
 echo "== aura-auth (local AuthN edge) =="
 bash "$ROOT/deploy/scripts/apply-local-auth.sh"
 

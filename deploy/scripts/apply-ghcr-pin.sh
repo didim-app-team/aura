@@ -23,6 +23,9 @@ done
 [[ -n "$RAW_TAG" ]] || { echo "usage: $0 <git-sha|sha-short> [--no-rollout]" >&2; exit 1; }
 TAG="$(normalize_image_tag "$RAW_TAG")"
 
+echo "== control-admin secrets RBAC =="
+kubectl apply -f "$ROOT/deploy/k8s/mcp-secrets/rbac-control-admin-secrets.yaml"
+
 echo "== ensure pull secret name referenced: ${GHCR_PULL_SECRET} (ns ${AURA_NS}) =="
 if ! kubectl -n "$AURA_NS" get secret "$GHCR_PULL_SECRET" >/dev/null 2>&1; then
   if [[ -n "${GHCR_READ_TOKEN:-}" ]]; then

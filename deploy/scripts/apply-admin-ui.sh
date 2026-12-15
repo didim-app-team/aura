@@ -67,6 +67,11 @@ echo "== apply kustomize =="
 kubectl apply -k "$ROOT/deploy/k8s/control-admin"
 kubectl apply -k "$ROOT/deploy/k8s/admin-ui"
 
+# control-admin SA needs list/get/create/update on default Secrets.
+# Apply RBAC only — mcp-secrets kustomize would rewrite placeholder Secret values.
+echo "== control-admin secrets RBAC =="
+kubectl apply -f "$ROOT/deploy/k8s/mcp-secrets/rbac-control-admin-secrets.yaml"
+
 # Lab: bake just built :local (kustomize pins ghcr sha-* which may be unpullable offline).
 # :local tag is unchanged across rebuilds → must restart or pods keep stale layers.
 echo "== pin local images =="
