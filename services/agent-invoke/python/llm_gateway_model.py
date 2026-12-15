@@ -137,6 +137,7 @@ class GatewayChatModel(BaseChatModel):
     tenant_id: str
     model_name: str = "aura-default"
     max_tokens: int = 1024
+    temperature: float | None = None
     bound_tools: list[Any] = Field(default_factory=list)
     _aura_gateway: bool = True
     _route_pin: str | None = PrivateAttr(default=None)
@@ -153,6 +154,7 @@ class GatewayChatModel(BaseChatModel):
         route_pin: str | None = None,
         bound_tools: list[Any] | None = None,
         max_tokens: int = 1024,
+        temperature: float | None = None,
         **kwargs: Any,
     ):
         if not base_url or not isinstance(base_url, str):
@@ -165,6 +167,7 @@ class GatewayChatModel(BaseChatModel):
             tenant_id=tenant_id,
             model_name=model or "aura-default",
             max_tokens=max_tokens,
+            temperature=temperature,
             bound_tools=list(bound_tools or []),
             **kwargs,
         )
@@ -189,6 +192,7 @@ class GatewayChatModel(BaseChatModel):
             route_pin=self._route_pin,
             bound_tools=list(tools or []),
             max_tokens=self.max_tokens,
+            temperature=self.temperature,
         )
 
     def _plain_messages(self, rows: list[Mapping[str, Any]]) -> list[BaseMessage]:
@@ -222,6 +226,8 @@ class GatewayChatModel(BaseChatModel):
             "messages": openai_msgs,
             "max_tokens": self.max_tokens,
         }
+        if self.temperature is not None:
+            req["temperature"] = self.temperature
         if self.bound_tools:
             try:
                 from langchain_core.utils.function_calling import convert_to_openai_tool
@@ -345,6 +351,7 @@ def create_gateway_chat_model(
     transport: Callable[[dict[str, Any]], Any] | None = None,
     route_pin: str | None = None,
     max_tokens: int = 1024,
+    temperature: float | None = None,
 ) -> GatewayChatModel:
     return GatewayChatModel(
         base_url=base_url,
@@ -353,4 +360,5 @@ def create_gateway_chat_model(
         transport=transport,
         route_pin=route_pin,
         max_tokens=max_tokens,
+        temperature=temperature,
     )

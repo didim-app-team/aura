@@ -124,6 +124,8 @@ class LlmGatewayClient:
             body["tool_choice"] = r["tool_choice"]
         if r.get("max_tokens") is not None:
             body["max_tokens"] = r["max_tokens"]
+        if r.get("temperature") is not None:
+            body["temperature"] = r["temperature"]
         headers = {
             "content-type": "application/json",
             "x-aura-tenant-id": tenant_id,
