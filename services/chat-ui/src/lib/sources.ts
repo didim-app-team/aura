@@ -13,6 +13,8 @@ export type AgentSource = {
   visibility?: Visibility;
   ownerPrincipalId?: string;
   goal?: string;
+  /** Short blurb for CreateAgent tool cards (config.description · goal). */
+  description?: string;
   catalog?: 'tenant' | 'platform';
 };
 
@@ -34,6 +36,11 @@ function mapAgentRow(r: Record<string, unknown>): AgentSource {
       : typeof r.goal === 'string'
         ? r.goal
         : undefined;
+  const descriptionRaw =
+    (typeof config.description === 'string' && config.description) ||
+    (typeof r.description === 'string' && r.description) ||
+    goal ||
+    undefined;
   const catalog =
     r.catalog === 'platform' || r.catalog === 'tenant'
       ? r.catalog
@@ -50,8 +57,21 @@ function mapAgentRow(r: Record<string, unknown>): AgentSource {
     ownerPrincipalId:
       typeof owner === 'string' && owner ? owner : undefined,
     goal,
+    description: descriptionRaw || undefined,
     catalog,
   };
+}
+
+/** Personal MCP = private/group grant; else admin/tenant/platform shared. */
+export function isPersonalMcpTool(src: AgentSource): boolean {
+  const vis = src.visibility;
+  return vis === 'private' || vis === 'group';
+}
+
+export function mcpToolDescription(src: AgentSource): string {
+  const text = (src.description || src.goal || '').trim();
+  if (text) return text;
+  return `${src.name} MCP 연동`;
 }
 
 export type ListAgentsOpts = {

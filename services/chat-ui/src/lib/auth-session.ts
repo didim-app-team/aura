@@ -177,3 +177,35 @@ export function logoutPathForMode(mode: AuthModeInfo): string {
   if (mode.mode === 'local') return '/chat/';
   return '/auth/';
 }
+
+/** `exp` is unix seconds (aura-auth). Missing/0 → never expires client-side. */
+export function isSessionExpired(
+  session: ChatSession | null,
+  nowMs: number = Date.now(),
+): boolean {
+  if (!session?.exp) return false;
+  return session.exp * 1000 <= nowMs;
+}
+
+/** ms until `exp` (clamped ≥0) for a logout timer; null when no `exp`. */
+export function msUntilSessionExpiry(
+  session: ChatSession | null,
+  nowMs: number = Date.now(),
+): number | null {
+  if (!session?.exp) return null;
+  return Math.max(0, session.exp * 1000 - nowMs);
+}
+
+const GATEWAY_401 = /^(invoke_failed|sse_open_failed|sse_failed|control_failed):401(?::|$)/;
+
+/**
+ * 401 on an authenticated call = token expired/revoked (not a login failure).
+ * Covers control-admin `ApiError` and gateway `*_failed:401` errors.
+ */
+export function isAuthExpiredError(err: unknown): boolean {
+  if (err instanceof ApiError) {
+    return err.status === 401 && err.message !== 'invalid_credentials';
+  }
+  if (err instanceof Error) return GATEWAY_401.test(err.message);
+  return false;
+}

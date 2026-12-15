@@ -8,6 +8,7 @@ import { ErrorToast } from '@/components/ErrorToast';
 import { Gallery } from '@/components/Gallery';
 import { LoginForm } from '@/components/LoginForm';
 import { MessageThread, type ChatMessage } from '@/components/MessageThread';
+import { SessionExpiredDialog } from '@/components/SessionExpiredDialog';
 import { SettingsDrawer } from '@/components/SettingsDrawer';
 import { StatePanel } from '@/components/StatePanel';
 import { ChatShell } from '@/components/shell/ChatShell';
@@ -16,8 +17,12 @@ import { toastMessageForApiError } from '@/lib/api-error';
 import {
   type AuthModeInfo,
   type ChatSession,
+  clearSession,
   fetchAuthMode,
+  isAuthExpiredError,
+  isSessionExpired,
   loadSession,
+  msUntilSessionExpiry,
   logoutPathForMode,
   resolveApiBearer,
 } from '@/lib/auth-session';
@@ -66,6 +71,9 @@ import { useChatSettings } from '@/stores/settings';
 
 type View = 'gallery' | 'chat';
 
+const SESSION_EXPIRED_NOTICE =
+  '세션이 만료되어 로그아웃되었습니다. 다시 로그인해 주세요.';
+
 export function App() {
   const settingsTenantId = useChatSettings((s) => s.tenantId);
   const settingsPrincipalId = useChatSettings((s) => s.principalId);
@@ -74,6 +82,10 @@ export function App() {
 
   const [session, setSession] = useState<ChatSession | null>(null);
   const [authMode, setAuthMode] = useState<AuthModeInfo | null>(null);
+  /** Session still held but `exp` passed / API said 401 → ask to re-login. */
+  const [sessionExpired, setSessionExpired] = useState(false);
+  /** Login screen banner after an expiry (cleared on successful login). */
+  const [loginNotice, setLoginNotice] = useState<string | null>(null);
   const [passwordOpen, setPasswordOpen] = useState(false);
   const [view, setView] = useState<View>('gallery');
   const [agents, setAgents] = useState<AgentSource[]>([]);
@@ -112,7 +124,15 @@ export function App() {
   useEffect(() => {
     hydrate();
     ensureDefaultFrontendTools();
-    setSession(loadSession());
+    const stored = loadSession();
+    if (stored && isSessionExpired(stored)) {
+      // Reopened after `exp`: drop the stale token instead of firing 401s.
+      clearSession();
+      setSession(null);
+      setLoginNotice(SESSION_EXPIRED_NOTICE);
+    } else {
+      setSession(stored);
+    }
     void fetchAuthMode().then(setAuthMode);
   }, [hydrate]);
 
@@ -129,8 +149,45 @@ export function App() {
       adminBearer: settingsBearer,
     }) ?? '';
 
+  // Proactive: open the dialog the moment the JWT `exp` passes.
+  useEffect(() => {
+    if (labMode || !session) return;
+    const ms = msUntilSessionExpiry(session);
+    if (ms === null) return;
+    // setTimeout caps at ~24.8 days; longer tokens rely on the 401 path.
+    if (ms > 2_147_000_000) return;
+    const t = window.setTimeout(() => setSessionExpired(true), ms);
+    return () => window.clearTimeout(t);
+  }, [labMode, session]);
+
+  /** 401 with a held session = expired/revoked token → dialog, not a toast. */
+  function handleSessionExpiry(err: unknown): boolean {
+    if (labMode || !session || !isAuthExpiredError(err)) return false;
+    setSessionExpired(true);
+    return true;
+  }
+
   function reportApiError(err: unknown) {
+    if (handleSessionExpiry(err)) return;
     setError(toastMessageForApiError(err));
+  }
+
+  function reportChatError(err: unknown) {
+    if (handleSessionExpiry(err)) return;
+    setError(formatChatError(err));
+  }
+
+  function relogin() {
+    setSessionExpired(false);
+    setError(null);
+    if (authMode?.mode === 'oidc') {
+      logoutChat({ authPath: logoutPathForMode(authMode) });
+      return;
+    }
+    // local: keep the current thread; LoginForm replaces the shell in place.
+    clearSession();
+    setSession(null);
+    setLoginNotice(SESSION_EXPIRED_NOTICE);
   }
 
   const showLocalLogin =
@@ -367,7 +424,7 @@ export function App() {
       }
     } catch (err) {
       if ((err as Error)?.name !== 'AbortError') {
-        setError(formatChatError(err));
+        reportChatError(err);
       }
     } finally {
       setBusy(false);
@@ -445,7 +502,7 @@ export function App() {
   function onA2uiAction(surfaceId: string, payload: unknown) {
     if (!activeRunId) return;
     void client.a2uiAction(activeRunId, surfaceId, payload).catch((err) => {
-      setError(formatChatError(err));
+      reportChatError(err);
     });
   }
 
@@ -456,7 +513,7 @@ export function App() {
   ) {
     if (!activeRunId) return;
     void client.hitlResume(activeRunId, interruptId, payload).catch((err) => {
-      setError(formatChatError(err));
+      reportChatError(err);
     });
   }
 
@@ -510,7 +567,11 @@ export function App() {
     return (
       <LoginForm
         defaultTenantId={settingsTenantId || undefined}
-        onSuccess={(s) => setSession(s)}
+        notice={loginNotice ?? undefined}
+        onSuccess={(s) => {
+          setLoginNotice(null);
+          setSession(s);
+        }}
       />
     );
   }
@@ -769,6 +830,13 @@ export function App() {
 
       {error ? (
         <ErrorToast message={error} onClose={() => setError(null)} />
+      ) : null}
+
+      {sessionExpired ? (
+        <SessionExpiredDialog
+          onRelogin={relogin}
+          onClose={() => setSessionExpired(false)}
+        />
       ) : null}
 
       <CreateAgentModal

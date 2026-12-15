@@ -8,10 +8,16 @@ import { loginLocal, saveSession, type ChatSession } from '@/lib/auth-session';
 
 export type LoginFormProps = {
   defaultTenantId?: string;
+  /** Info banner above the form (e.g. session expired). */
+  notice?: string;
   onSuccess: (session: ChatSession) => void;
 };
 
-export function LoginForm({ defaultTenantId = '', onSuccess }: LoginFormProps) {
+export function LoginForm({
+  defaultTenantId = '',
+  notice,
+  onSuccess,
+}: LoginFormProps) {
   const [tenantId, setTenantId] = useState(defaultTenantId);
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -53,6 +59,14 @@ export function LoginForm({ defaultTenantId = '', onSuccess }: LoginFormProps) {
             local AuthN · 계정은 관리자가 발급합니다.
           </p>
         </div>
+        {notice ? (
+          <p
+            className="rounded-md border border-[var(--aura-chat-border)] bg-[#F7F7F7] px-3 py-2 text-sm text-[var(--aura-chat-ink)]"
+            role="status"
+          >
+            {notice}
+          </p>
+        ) : null}
         <div className="grid gap-2">
           <Label htmlFor="login-tenant">Tenant</Label>
           <Input

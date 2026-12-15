@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { X } from 'lucide-react';
+import { Globe, Users, X } from 'lucide-react';
 import commentsUrl from '@/assets/icons/agent/chat/comments.svg';
 import { Composer } from '@/components/Composer';
 import { MessageThread, type ChatMessage } from '@/components/MessageThread';
@@ -10,11 +10,13 @@ import { createAgentFormFingerprint } from '@/lib/create-agent-form';
 import { newId } from '@/lib/id';
 import { formatChatError } from '@/lib/settings';
 import {
-  type AgentSource,
   activateSource,
   createCreateAgentSource,
+  isPersonalMcpTool,
   listActiveMcpSources,
+  mcpToolDescription,
   publishSource,
+  type AgentSource,
 } from '@/lib/sources';
 import { cn } from '@/lib/utils';
 
@@ -32,6 +34,50 @@ function RequiredBadge() {
     <span className="ml-2 rounded bg-[#FEE2E2] px-1.5 py-0.5 text-[10px] font-medium text-[var(--aura-chat-danger)]">
       필수항목
     </span>
+  );
+}
+
+function ChangeableBadge() {
+  return (
+    <span className="ml-2 rounded bg-[#DCFCE7] px-1.5 py-0.5 text-[10px] font-medium text-[var(--aura-chat-success)]">
+      변경가능
+    </span>
+  );
+}
+
+function ToolSelectCard({
+  tool,
+  checked,
+  onToggle,
+}: {
+  tool: AgentSource;
+  checked: boolean;
+  onToggle: () => void;
+}) {
+  return (
+    <label
+      className={cn(
+        'flex cursor-pointer items-start gap-3 rounded-lg border bg-white px-3 py-3 transition',
+        checked
+          ? 'border-[var(--aura-chat-accent)] shadow-[var(--shadow-2)]'
+          : 'border-[var(--aura-chat-border)] hover:border-[var(--aura-chat-border-strong)]',
+      )}
+    >
+      <input
+        type="checkbox"
+        className="mt-0.5 size-4 shrink-0 accent-[var(--aura-chat-accent)]"
+        checked={checked}
+        onChange={onToggle}
+      />
+      <span className="min-w-0 flex-1">
+        <span className="block text-sm font-semibold text-[var(--aura-chat-ink)]">
+          {tool.name}
+        </span>
+        <span className="mt-0.5 block text-xs leading-snug text-[var(--aura-chat-muted)]">
+          {mcpToolDescription(tool)}
+        </span>
+      </span>
+    </label>
   );
 }
 
@@ -107,6 +153,15 @@ export function CreateAgentModal({
       cancelled = true;
     };
   }, [open, tenantId, adminBearer]);
+
+  const publicTools = useMemo(
+    () => mcpOptions.filter((t) => !isPersonalMcpTool(t)),
+    [mcpOptions],
+  );
+  const personalTools = useMemo(
+    () => mcpOptions.filter((t) => isPersonalMcpTool(t)),
+    [mcpOptions],
+  );
 
   useEffect(() => {
     if (!open) return;
@@ -382,34 +437,76 @@ export function CreateAgentModal({
                 <option value="tenant">전체(테넌트)</option>
               </select>
             </label>
-            <fieldset className="text-xs text-[var(--aura-chat-muted)]">
-              <legend className="mb-1">도구 (ACL로 허용된 MCP · RAG=MCP)</legend>
-              <div className="flex flex-wrap gap-2">
-                {mcpOptions.length === 0 ? (
-                  <p className="text-[11px]">
-                    표시할 MCP가 없습니다. Admin에서 MCP grant(테넌트/플랫폼
-                    global 포함)를 등록하세요.
-                  </p>
-                ) : (
-                  mcpOptions.map(({ name: t }) => (
-                    <label
-                      key={t}
-                      className="inline-flex items-center gap-1 rounded border border-[var(--aura-chat-border)] bg-white px-2 py-1"
-                    >
-                      <input
-                        type="checkbox"
-                        checked={tools.includes(t)}
-                        onChange={() => toggleTool(t)}
-                      />
-                      {t}
-                    </label>
-                  ))
-                )}
+            <section className="rounded-xl border border-[var(--aura-chat-border)] bg-[var(--aura-chat-bg)] p-4">
+              <div className="mb-3 flex items-center">
+                <h3 className="text-sm font-semibold text-[var(--aura-chat-ink)]">
+                  도구 선택
+                </h3>
+                <ChangeableBadge />
               </div>
-              <p className="mt-2 text-[11px] text-[var(--aura-chat-muted)]">
+              {mcpOptions.length === 0 ? (
+                <p className="text-xs text-[var(--aura-chat-muted)]">
+                  표시할 MCP가 없습니다. Admin에서 MCP grant(테넌트/플랫폼
+                  global 포함)를 등록하세요.
+                </p>
+              ) : (
+                <div className="flex flex-col gap-4">
+                  <div>
+                    <div className="mb-2 flex items-center gap-1.5 text-xs font-medium text-[var(--aura-chat-ink)]">
+                      <Globe
+                        className="size-3.5 shrink-0 text-[var(--aura-chat-accent)]"
+                        aria-hidden
+                      />
+                      <span>공용 도구 (관리자가 미리 설정)</span>
+                    </div>
+                    {publicTools.length === 0 ? (
+                      <p className="px-1 text-[11px] text-[var(--aura-chat-tertiary)]">
+                        공용 도구 없음
+                      </p>
+                    ) : (
+                      <div className="flex flex-col gap-2">
+                        {publicTools.map((t) => (
+                          <ToolSelectCard
+                            key={t.id}
+                            tool={t}
+                            checked={tools.includes(t.name)}
+                            onToggle={() => toggleTool(t.name)}
+                          />
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                  <div>
+                    <div className="mb-2 flex items-center gap-1.5 text-xs font-medium text-[var(--aura-chat-ink)]">
+                      <Users
+                        className="size-3.5 shrink-0 text-[#7C3AED]"
+                        aria-hidden
+                      />
+                      <span>개인 도구 (개별 설정 필요)</span>
+                    </div>
+                    {personalTools.length === 0 ? (
+                      <p className="px-1 text-[11px] text-[var(--aura-chat-tertiary)]">
+                        개인 도구 없음
+                      </p>
+                    ) : (
+                      <div className="flex flex-col gap-2">
+                        {personalTools.map((t) => (
+                          <ToolSelectCard
+                            key={t.id}
+                            tool={t}
+                            checked={tools.includes(t.name)}
+                            onToggle={() => toggleTool(t.name)}
+                          />
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+              <p className="mt-3 text-[11px] text-[var(--aura-chat-muted)]">
                 API 키·연결 테스트는 Admin → Secrets에서 설정합니다.
               </p>
-            </fieldset>
+            </section>
             <div className="mt-auto flex justify-between gap-2 pt-2">
               <Button type="button" variant="outline" onClick={onClose}>
                 닫기
