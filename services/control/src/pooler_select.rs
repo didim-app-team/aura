@@ -1,14 +1,14 @@
 //! Pooler SELECT for `aura.rpc.control.resolve` (Node `pooler-lookup.js` parity).
 //! Unit wire: [`RecordingClient`]. Live DSN: [`crate::sqlx_pooler`].
 
-use crate::{build_resolve_response, validate_resolve_request};
+use crate::{build_resolve_response_with_bindings, validate_resolve_request};
 use aura_tenant_tx::SET_TENANT_GUC_SQL;
 use serde_json::{json, Value};
 
 /// source_meta active row — matches `pooler-lookup.js` column list.
 /// Space before each `\` — Rust line-cont skips next-line indent (else `created_atFROM`).
 pub const SELECT_SOURCE_META_SQL: &str = "SELECT id, tenant_id, kind, name, version, entrypoint, function, bundle_uri, \
-                checksum, sig_uri, config, runtime, status, created_at \
+                checksum, sig_uri, config, runtime, status, inputs, secret_refs, created_at \
            FROM source_meta \
           WHERE tenant_id = $1::uuid \
             AND kind = $2 AND name = $3 AND version = $4 \
@@ -22,6 +22,64 @@ pub const SELECT_USER_META_SQL: &str = "SELECT id, tenant_id, source_meta_id, pr
             AND source_meta_id = $2::uuid \
             AND principal_id = $3 \
           LIMIT 1";
+
+/// Caller's input bindings for one source name (deploy/docs/bundle-inputs-user-secrets.md §4.1).
+/// LEFT JOIN keeps the owner check in SQL: a secret row only joins for the same principal.
+pub const SELECT_INPUT_BINDINGS_SQL: &str = "SELECT b.input_name, b.value, s.k8s_name \
+           FROM control_input_bindings b \
+           LEFT JOIN control_user_secrets s \
+             ON s.id = b.user_secret_id AND s.tenant_id = b.tenant_id AND s.principal_id = b.principal_id \
+          WHERE b.tenant_id = $1::uuid \
+            AND b.principal_id = $2 \
+            AND b.kind = $3 \
+            AND b.source_name = $4";
+
+/// Namespace holding personal secrets (`aus-*`).
+pub fn user_secrets_namespace() -> String {
+    std::env::var("AURA_USER_SECRETS_NAMESPACE")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "aura-mcp-secrets".to_string())
+}
+
+/// Rows → `{ input: {secret_ref} | {value} }` for `user_editable` inputs only.
+/// `inputs` not an array (legacy source) → `null`.
+pub fn bindings_from_rows(inputs: &Value, rows: &[Value], namespace: &str) -> Value {
+    let Some(items) = inputs.as_array() else {
+        return Value::Null;
+    };
+    let mut out = serde_json::Map::new();
+    for row in rows {
+        let Some(name) = row.get("input_name").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        let Some(item) = items
+            .iter()
+            .find(|it| it.get("name").and_then(|v| v.as_str()) == Some(name))
+        else {
+            continue;
+        };
+        if item.get("user_editable").and_then(|v| v.as_bool()) != Some(true) {
+            continue;
+        }
+        let secret = item.get("secret").and_then(|v| v.as_bool()) == Some(true);
+        if secret {
+            if let Some(k8s) = row.get("k8s_name").and_then(|v| v.as_str()) {
+                out.insert(
+                    name.to_string(),
+                    json!({ "secret_ref": format!("k8s:secret/{namespace}/{k8s}#value") }),
+                );
+            }
+        } else if let Some(v) = row.get("value").filter(|v| !v.is_null()) {
+            out.insert(name.to_string(), json!({ "value": v }));
+        }
+    }
+    Value::Object(out)
+}
+
+fn source_has_inputs(source: &Value) -> bool {
+    source.get("inputs").map(|v| v.is_array()).unwrap_or(false)
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PoolerSelectError {
@@ -53,6 +111,7 @@ pub struct RecordingClient {
     pub calls: Vec<(String, Vec<Value>)>,
     pub source_row: Option<Value>,
     pub user_row: Option<Value>,
+    pub binding_rows: Vec<Value>,
 }
 
 impl RecordingClient {
@@ -61,6 +120,7 @@ impl RecordingClient {
             calls: Vec::new(),
             source_row: source,
             user_row: user,
+            binding_rows: Vec::new(),
         }
     }
 }
@@ -76,6 +136,9 @@ impl PgClient for RecordingClient {
         }
         if sql.contains("FROM source_meta") {
             return Ok(self.source_row.clone().into_iter().collect());
+        }
+        if sql.contains("FROM control_input_bindings") {
+            return Ok(self.binding_rows.clone());
         }
         if sql.contains("FROM user_meta") {
             return Ok(self.user_row.clone().into_iter().collect());
@@ -99,8 +162,38 @@ fn map_source(row: &Value) -> Value {
         "config": row.get("config").cloned().unwrap_or_else(|| json!({})),
         "runtime": row.get("runtime").cloned().unwrap_or_else(|| json!("nodejs")),
         "status": row.get("status").cloned().unwrap_or(Value::Null),
+        "inputs": row.get("inputs").cloned().unwrap_or(Value::Null),
+        "secret_refs": row.get("secret_refs").cloned().unwrap_or(Value::Null),
         "created_at": row.get("created_at").cloned().unwrap_or(Value::Null),
     })
+}
+
+/// Caller-tenant bindings (re-binds GUC: platform fallback may have switched it).
+fn load_bindings(
+    client: &mut dyn PgClient,
+    tenant_id: &str,
+    principal_id: Option<&str>,
+    kind: &str,
+    source: &Value,
+) -> Value {
+    if !source_has_inputs(source) {
+        return Value::Null;
+    }
+    let inputs = source.get("inputs").cloned().unwrap_or(Value::Null);
+    let Some(pid) = principal_id.filter(|p| !p.is_empty()) else {
+        return bindings_from_rows(&inputs, &[], &user_secrets_namespace());
+    };
+    let name = source.get("name").and_then(|v| v.as_str()).unwrap_or("");
+    if client.query(SET_TENANT_GUC_SQL, &[json!(tenant_id)]).is_err() {
+        return bindings_from_rows(&inputs, &[], &user_secrets_namespace());
+    }
+    let rows = client
+        .query(
+            SELECT_INPUT_BINDINGS_SQL,
+            &[json!(tenant_id), json!(pid), json!(kind), json!(name)],
+        )
+        .unwrap_or_default();
+    bindings_from_rows(&inputs, &rows, &user_secrets_namespace())
 }
 
 fn map_user(row: &Value) -> Value {
@@ -227,7 +320,8 @@ pub fn resolve_with_pg_client(
     }
 
     if !enforce_from_env() {
-        return Ok(build_resolve_response(&source, user.as_ref()));
+        let bindings = load_bindings(client, tenant_id, principal_id, kind, &source);
+        return Ok(build_resolve_response_with_bindings(&source, user.as_ref(), &bindings));
     }
 
     let pid = principal_id.unwrap_or("");
@@ -248,7 +342,10 @@ pub fn resolve_with_pg_client(
         granted_mcp_names(pid, &groups, &mcp_rows)
     };
     match gate_source_access(true, kind, principal_id, &source, &acl_rows, &groups, &granted) {
-        Ok(gated) => Ok(build_resolve_response(&gated, user.as_ref())),
+        Ok(gated) => {
+            let bindings = load_bindings(client, tenant_id, principal_id, kind, &gated);
+            Ok(build_resolve_response_with_bindings(&gated, user.as_ref(), &bindings))
+        }
         Err(deny) => Ok(json!({
             "type": "control.resolve.error",
             "error": deny.as_error(),
@@ -345,6 +442,76 @@ mod tests {
                 json!("user-1")
             ]
         );
+    }
+
+    #[test]
+    fn bindings_shared_cases() {
+        let fixture: Value =
+            serde_json::from_str(include_str!("../testdata/resolve-bindings.cases.json")).unwrap();
+        let ns = fixture["namespace"].as_str().unwrap();
+        for c in fixture["cases"].as_array().unwrap() {
+            let rows: Vec<Value> = c["rows"].as_array().unwrap().clone();
+            assert_eq!(
+                bindings_from_rows(&c["inputs"], &rows, ns),
+                c["expect"],
+                "{}",
+                c["name"]
+            );
+        }
+    }
+
+    #[test]
+    fn resolve_returns_inputs_and_caller_bindings() {
+        let tenant = "11111111-1111-1111-1111-111111111111";
+        let mut src = fixture_source();
+        src["kind"] = json!("mcp");
+        src["name"] = json!("notion");
+        src["inputs"] = json!([
+            {"name": "token", "type": "string", "secret": true, "user_editable": true}
+        ]);
+        src["secret_refs"] = json!({"token": "k8s:secret/aura-mcp-secrets/notion-admin#token"});
+        let req = json!({
+            "tenant_id": tenant, "kind": "mcp", "name": "notion", "version": "1.0.0",
+            "principal": {"id": "user-1", "tenant_id": tenant}
+        });
+        let mut client = RecordingClient::with_rows(Some(src), None);
+        client.binding_rows = vec![json!({"input_name": "token", "value": null, "k8s_name": "aus-a"})];
+        let done = resolve_with_pg_client(&req, &mut client).unwrap();
+        assert_eq!(done["type"], "control.resolve.done");
+        assert_eq!(done["inputs"][0]["name"], "token");
+        assert_eq!(done["secret_refs"]["token"], "k8s:secret/aura-mcp-secrets/notion-admin#token");
+        assert_eq!(
+            done["bindings"]["token"]["secret_ref"],
+            "k8s:secret/aura-mcp-secrets/aus-a#value"
+        );
+        let bind_call = client
+            .calls
+            .iter()
+            .find(|(sql, _)| sql.contains("FROM control_input_bindings"))
+            .expect("bindings query");
+        assert_eq!(
+            bind_call.1,
+            vec![json!(tenant), json!("user-1"), json!("mcp"), json!("notion")]
+        );
+        assert!(done.get("secrets").is_none());
+    }
+
+    #[test]
+    fn legacy_source_skips_bindings_query() {
+        let tenant = "11111111-1111-1111-1111-111111111111";
+        let req = json!({
+            "tenant_id": tenant, "kind": "agent", "name": "demo", "version": "1.0.0",
+            "principal": {"id": "user-1", "tenant_id": tenant}
+        });
+        let mut client = RecordingClient::with_rows(Some(fixture_source()), None);
+        let done = resolve_with_pg_client(&req, &mut client).unwrap();
+        assert!(done["inputs"].is_null());
+        assert!(done["secret_refs"].is_null());
+        assert!(done["bindings"].is_null());
+        assert!(!client
+            .calls
+            .iter()
+            .any(|(sql, _)| sql.contains("control_input_bindings")));
     }
 
     #[test]

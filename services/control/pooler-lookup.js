@@ -6,6 +6,16 @@
  */
 
 const { withTenantTx } = require('./tenant-tx');
+const { bindingsFromRows } = require('./resolve');
+
+const SELECT_INPUT_BINDINGS_SQL = `SELECT b.input_name, b.value, s.k8s_name
+           FROM control_input_bindings b
+           LEFT JOIN control_user_secrets s
+             ON s.id = b.user_secret_id AND s.tenant_id = b.tenant_id AND s.principal_id = b.principal_id
+          WHERE b.tenant_id = $1::uuid
+            AND b.principal_id = $2
+            AND b.kind = $3
+            AND b.source_name = $4`;
 
 /**
  * @param {{ query: Function }} client
@@ -21,7 +31,7 @@ function createPoolerLookup(client) {
     return withTenantTx(client, tenantId, async (c) => {
       const srcRes = await c.query(
         `SELECT id, tenant_id, kind, name, version, entrypoint, function, bundle_uri,
-                checksum, sig_uri, config, runtime, status, created_at
+                checksum, sig_uri, config, runtime, status, inputs, secret_refs, created_at
            FROM source_meta
           WHERE tenant_id = $1::uuid
             AND kind = $2 AND name = $3 AND version = $4
@@ -31,12 +41,23 @@ function createPoolerLookup(client) {
       );
       const source = srcRes.rows && srcRes.rows[0] ? mapSource(srcRes.rows[0]) : null;
       if (!source) {
-        return { source: null, user: null };
+        return { source: null, user: null, bindings: null };
       }
 
       const principalId = req.principal && req.principal.id;
       if (!principalId) {
-        return { source, user: null };
+        return { source, user: null, bindings: bindingsFromRows(source.inputs, []) };
+      }
+
+      let bindings = null;
+      if (Array.isArray(source.inputs)) {
+        const bRes = await c.query(SELECT_INPUT_BINDINGS_SQL, [
+          tenantId,
+          principalId,
+          req.kind,
+          source.name,
+        ]);
+        bindings = bindingsFromRows(source.inputs, bRes.rows || []);
       }
 
       const userRes = await c.query(
@@ -49,7 +70,7 @@ function createPoolerLookup(client) {
         [tenantId, source.id, principalId]
       );
       const user = userRes.rows && userRes.rows[0] ? mapUser(userRes.rows[0]) : null;
-      return { source, user };
+      return { source, user, bindings };
     });
   };
 }
@@ -69,6 +90,8 @@ function mapSource(row) {
     config: row.config || {},
     runtime: row.runtime || 'nodejs',
     status: row.status,
+    inputs: Array.isArray(row.inputs) ? row.inputs : null,
+    secret_refs: row.secret_refs && typeof row.secret_refs === 'object' ? row.secret_refs : null,
     created_at:
       row.created_at instanceof Date
         ? row.created_at.toISOString()
@@ -92,6 +115,7 @@ function mapUser(row) {
 }
 
 module.exports = {
+  SELECT_INPUT_BINDINGS_SQL,
   createPoolerLookup,
   mapSource,
   mapUser,
