@@ -1,0 +1,6 @@
+{
+  "search_depth": "basic",
+  "max_results": 10,
+  "extract_depth": "basic",
+  "max_content_chars": 3000
+}

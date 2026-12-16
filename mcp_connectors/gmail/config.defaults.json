@@ -1,0 +1,5 @@
+{
+  "allow_send": false,
+  "max_body_chars": 8000,
+  "time_zone": "Asia/Seoul"
+}

@@ -1,0 +1,33 @@
+{
+  "comment": "Aura MCP bundle (zip) on the shared mcp-invoke Function. Upload via Admin → Bundles; inputs from config.schema.json. Values below are placeholders.",
+  "mcp_source": {
+    "kind": "mcp",
+    "name": "gdrive",
+    "version": "1",
+    "runtime": "nodejs",
+    "entrypoint": "main:factory",
+    "zip_contents": ["main.js", "lib/", "config.schema.json", "config.defaults.json"],
+    "config": {
+      "client_id": "<org-oauth-client>.apps.googleusercontent.com",
+      "time_zone": "Asia/Seoul",
+      "max_read_chars": 50000,
+      "max_binary_bytes": 32768
+    },
+    "secret_refs": {
+      "client_secret": "k8s:secret/aura-mcp-secrets/google-oauth#client_secret"
+    }
+  },
+  "user_binding": {
+    "refresh_token": "Chat 프로필 → 시크릿 관리에 등록한 개인 시크릿 (scope https://www.googleapis.com/auth/drive)"
+  },
+  "agent_tools_fragment": [
+    { "server": "gdrive", "version": "1", "name": "gdrive_list_files" },
+    { "server": "gdrive", "version": "1", "name": "gdrive_search_files" },
+    { "server": "gdrive", "version": "1", "name": "gdrive_read_file" },
+    { "server": "gdrive", "version": "1", "name": "gdrive_get_file_info" },
+    { "server": "gdrive", "version": "1", "name": "gdrive_get_user_info" },
+    { "server": "gdrive", "version": "1", "name": "gdrive_create_file" },
+    { "server": "gdrive", "version": "1", "name": "gdrive_get_current_time" }
+  ],
+  "egress_hosts": ["oauth2.googleapis.com", "www.googleapis.com"]
+}

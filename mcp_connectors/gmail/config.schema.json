@@ -1,0 +1,57 @@
+[
+  {
+    "name": "client_id",
+    "label": "Google OAuth Client ID",
+    "description": "Google Cloud Console → API 및 서비스 → 사용자 인증 정보의 OAuth 클라이언트 ID (Gmail API 사용 설정 필요). 관리자가 조직 공통 값으로 등록한다. 개인 refresh token은 이 클라이언트로 발급받아야 한다.",
+    "help_url": "https://console.cloud.google.com/apis/credentials",
+    "type": "string",
+    "required": true,
+    "user_editable": true,
+    "validate": { "pattern": "\\.apps\\.googleusercontent\\.com$" }
+  },
+  {
+    "name": "client_secret",
+    "label": "Google OAuth Client Secret",
+    "description": "같은 OAuth 클라이언트의 Secret. 관리자 공통 시크릿.",
+    "help_url": "https://console.cloud.google.com/apis/credentials",
+    "type": "string",
+    "secret": true,
+    "required": true,
+    "user_editable": true
+  },
+  {
+    "name": "refresh_token",
+    "label": "Gmail Refresh Token",
+    "description": "본인 구글 계정의 refresh token. 최소 scope: https://www.googleapis.com/auth/gmail.readonly (목록·검색·본문·계정) + https://www.googleapis.com/auth/gmail.compose (초안·전송). 위 OAuth 클라이언트로 발급. 프로필 → 시크릿 관리에 등록 후 연결.",
+    "help_url": "https://developers.google.com/oauthplayground/",
+    "type": "string",
+    "secret": true,
+    "required": true,
+    "user_editable": true,
+    "validate": { "pattern": "^1//" }
+  },
+  {
+    "name": "allow_send",
+    "label": "직접 전송 허용",
+    "description": "켜면 gmail_send_email이 메일을 즉시 보낸다. 끄면(기본) send_disabled를 돌려주고 초안(gmail_create_draft)만 쓸 수 있다.",
+    "type": "boolean",
+    "user_editable": false
+  },
+  {
+    "name": "max_body_chars",
+    "label": "본문 최대 글자 수",
+    "description": "gmail_get_email_details가 돌려줄 본문 최대 글자 수. 넘으면 잘리고 body_truncated=true.",
+    "type": "number",
+    "placeholder": "8000",
+    "user_editable": false,
+    "validate": { "min": 500, "max": 200000 }
+  },
+  {
+    "name": "time_zone",
+    "label": "기본 시간대",
+    "description": "수신 시각(received_local)·현재 시각에 쓰는 IANA 시간대",
+    "type": "string",
+    "placeholder": "Asia/Seoul",
+    "user_editable": true
+  }
+]

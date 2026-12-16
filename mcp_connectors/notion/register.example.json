@@ -1,0 +1,122 @@
+{
+  "comment": "Aura MCP bundle (zip) on the shared mcp-invoke Function. Upload via Admin → Bundles; inputs from config.schema.json. Values below are placeholders.",
+  "mcp_source": {
+    "kind": "mcp",
+    "name": "notion",
+    "version": "1",
+    "runtime": "nodejs",
+    "entrypoint": "main:factory",
+    "zip_contents": [
+      "main.js",
+      "lib/",
+      "config.schema.json",
+      "config.defaults.json"
+    ],
+    "config": {
+      "notion_version": "2022-06-28"
+    }
+  },
+  "user_binding": {
+    "notion_api_key": "Chat 프로필 → 시크릿 관리에 등록한 개인 Notion 통합 토큰 (ntn_…)"
+  },
+  "agent_tools_fragment": [
+    {
+      "server": "notion",
+      "version": "1",
+      "name": "API-get-user"
+    },
+    {
+      "server": "notion",
+      "version": "1",
+      "name": "API-get-users"
+    },
+    {
+      "server": "notion",
+      "version": "1",
+      "name": "API-get-self"
+    },
+    {
+      "server": "notion",
+      "version": "1",
+      "name": "API-post-database-query"
+    },
+    {
+      "server": "notion",
+      "version": "1",
+      "name": "API-post-search"
+    },
+    {
+      "server": "notion",
+      "version": "1",
+      "name": "API-get-block-children"
+    },
+    {
+      "server": "notion",
+      "version": "1",
+      "name": "API-patch-block-children"
+    },
+    {
+      "server": "notion",
+      "version": "1",
+      "name": "API-retrieve-a-block"
+    },
+    {
+      "server": "notion",
+      "version": "1",
+      "name": "API-update-a-block"
+    },
+    {
+      "server": "notion",
+      "version": "1",
+      "name": "API-delete-a-block"
+    },
+    {
+      "server": "notion",
+      "version": "1",
+      "name": "API-retrieve-a-page"
+    },
+    {
+      "server": "notion",
+      "version": "1",
+      "name": "API-patch-page"
+    },
+    {
+      "server": "notion",
+      "version": "1",
+      "name": "API-post-page"
+    },
+    {
+      "server": "notion",
+      "version": "1",
+      "name": "API-create-a-database"
+    },
+    {
+      "server": "notion",
+      "version": "1",
+      "name": "API-update-a-database"
+    },
+    {
+      "server": "notion",
+      "version": "1",
+      "name": "API-retrieve-a-database"
+    },
+    {
+      "server": "notion",
+      "version": "1",
+      "name": "API-retrieve-a-page-property"
+    },
+    {
+      "server": "notion",
+      "version": "1",
+      "name": "API-retrieve-a-comment"
+    },
+    {
+      "server": "notion",
+      "version": "1",
+      "name": "API-create-a-comment"
+    }
+  ],
+  "egress_hosts": [
+    "api.notion.com"
+  ]
+}

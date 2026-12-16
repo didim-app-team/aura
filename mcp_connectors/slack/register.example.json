@@ -1,0 +1,70 @@
+{
+  "comment": "Aura MCP bundle (zip) on the shared mcp-invoke Function. Upload via Admin → Bundles; inputs from config.schema.json. Values below are placeholders.",
+  "mcp_source": {
+    "kind": "mcp",
+    "name": "slack",
+    "version": "1",
+    "runtime": "nodejs",
+    "entrypoint": "main:factory",
+    "zip_contents": [
+      "main.js",
+      "lib/",
+      "config.schema.json",
+      "config.defaults.json"
+    ],
+    "config": {
+      "slack_channel_ids": "C01AAA111,C02BBB222"
+    },
+    "secret_refs": {
+      "slack_bot_token": "k8s:secret/aura-mcp-secrets/slack-bot#slack_bot_token"
+    }
+  },
+  "user_binding": {
+    "slack_bot_token": "(선택) Chat 프로필 → 시크릿 관리에 등록한 개인 xoxb-/xoxp- 토큰 — 관리자 공통 토큰을 덮어씀"
+  },
+  "agent_tools_fragment": [
+    {
+      "server": "slack",
+      "version": "1",
+      "name": "slack_list_channels"
+    },
+    {
+      "server": "slack",
+      "version": "1",
+      "name": "slack_post_message"
+    },
+    {
+      "server": "slack",
+      "version": "1",
+      "name": "slack_reply_to_thread"
+    },
+    {
+      "server": "slack",
+      "version": "1",
+      "name": "slack_add_reaction"
+    },
+    {
+      "server": "slack",
+      "version": "1",
+      "name": "slack_get_channel_history"
+    },
+    {
+      "server": "slack",
+      "version": "1",
+      "name": "slack_get_thread_replies"
+    },
+    {
+      "server": "slack",
+      "version": "1",
+      "name": "slack_get_users"
+    },
+    {
+      "server": "slack",
+      "version": "1",
+      "name": "slack_get_user_profile"
+    }
+  ],
+  "egress_hosts": [
+    "slack.com"
+  ]
+}

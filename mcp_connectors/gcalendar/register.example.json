@@ -1,0 +1,30 @@
+{
+  "comment": "Aura MCP bundle (zip) on the shared mcp-invoke Function. Upload via Admin → Bundles; inputs from config.schema.json. Values below are placeholders.",
+  "mcp_source": {
+    "kind": "mcp",
+    "name": "gcalendar",
+    "version": "1",
+    "runtime": "nodejs",
+    "entrypoint": "main:factory",
+    "zip_contents": ["main.js", "lib/", "config.schema.json", "config.defaults.json"],
+    "config": {
+      "client_id": "<org-oauth-client>.apps.googleusercontent.com",
+      "calendar_id": "primary",
+      "time_zone": "Asia/Seoul"
+    },
+    "secret_refs": {
+      "client_secret": "k8s:secret/aura-mcp-secrets/google-oauth#client_secret"
+    }
+  },
+  "user_binding": {
+    "refresh_token": "Chat 프로필 → 시크릿 관리에 등록한 개인 시크릿 (scope calendar)"
+  },
+  "agent_tools_fragment": [
+    { "server": "gcalendar", "version": "1", "name": "calendar_list_events" },
+    { "server": "gcalendar", "version": "1", "name": "calendar_create_event" },
+    { "server": "gcalendar", "version": "1", "name": "calendar_update_event" },
+    { "server": "gcalendar", "version": "1", "name": "calendar_get_user_info" },
+    { "server": "gcalendar", "version": "1", "name": "calendar_get_current_time" }
+  ],
+  "egress_hosts": ["oauth2.googleapis.com", "www.googleapis.com"]
+}
