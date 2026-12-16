@@ -82,6 +82,11 @@ function isChatUserPath(method, path) {
   const p = path || '/';
   if (p === '/v1/me' && (m === 'GET' || m === 'PATCH')) return true;
   if (p === '/v1/me/groups' && m === 'GET') return true;
+  // Bundle inputs: personal secrets + bindings (bundle-inputs-user-secrets.md §5.1).
+  if (p === '/v1/me/secrets' && (m === 'GET' || m === 'POST')) return true;
+  if (/^\/v1\/me\/secrets\/[^/]+$/.test(p) && (m === 'PUT' || m === 'DELETE')) return true;
+  if (p === '/v1/me/inputs/check' && m === 'GET') return true;
+  if (/^\/v1\/me\/inputs\/(agent|mcp)\/[^/]+$/.test(p) && (m === 'GET' || m === 'PUT')) return true;
   if (p === '/v1/chat/sessions' || p.startsWith('/v1/chat/sessions/')) return true;
   if (p === '/v1/favorites' || p.startsWith('/v1/favorites/')) return true;
   if (p === '/v1/feedback' || p.startsWith('/v1/feedback/')) return true;

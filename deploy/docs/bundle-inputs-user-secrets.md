@@ -142,7 +142,7 @@ k8s:secret/<ns>/<name>#<key>     # 신규 · 키 하나
 
 ### 3.3 읽기 경로
 
-- 개인 시크릿은 사용자가 만들 때마다 생기므로 Fission `spec.secrets` 마운트(이름 사전 나열)로 받을 수 없다. **mcp-invoke(Node·Python · async·RPC 4종)가 SA `aura-mcp-invoke`로 `aura-mcp-secrets` ns secrets `get`만** 받아 K8s API로 읽는다(`list`·`watch` 없음).
+- 개인 시크릿은 사용자가 만들 때마다 생기므로 Fission `spec.secrets` 마운트(이름 사전 나열)로 받을 수 없다. **mcp-invoke(Node·Python · async·RPC 4종)가 `aura-mcp-secrets` ns secrets `get`만** 받아 K8s API로 읽는다(`list`·`watch` 없음).
 - 실제 주체: Fission poolmgr 파드는 SA **`fission-fetcher`**(ns `default`)로 돈다 → Role `get`은 그 SA에 묶는다([`deploy/k8s/mcp-input-secrets/`](../k8s/mcp-input-secrets/)).
 - **알려진 위험:** 서명된 테넌트 번들 코드는 mcp-invoke와 같은 프로세스에서 돌므로 같은 읽기 권한을 갖는다(다른 사용자의 `aus-*`를 이름만 알면 GET 가능 · 이름은 해시라 추측은 어렵다). 지금의 마운트 Secret도 같은 모델이다. 후속: 호출자 ref만 내주는 브로커 또는 요청 단위 토큰.
 - 프로세스 캐시: ref별 TTL ≤ 60s(`select-inputs` reader). `aura.events.control.secrets.rotated` 무효화는 후속(현재 어디에도 배선 없음) — 1차는 TTL로 교체를 반영한다.
@@ -205,7 +205,7 @@ factory(cfg, secrets)
 |--------|------|------|
 | `GET` | `/v1/me/secrets` | `{ items: [{ id, name, description, updated_at, used_by: [{ source_name, input_name }] }] }` · 값 없음 |
 | `POST` | `/v1/me/secrets` | `{ name, description?, value }` → K8s Secret 생성 + 메타 행 · audit `secret.personal.create` |
-| `PUT` | `/v1/me/secrets/{id}` | `{ name?, description?, value? }` · `value` 있으면 rotate + rotated 이벤트 |
+| `PUT` | `/v1/me/secrets/{id}` | `{ name?, description?, value? }` · `value` 있으면 rotate(반영은 mcp-invoke 캐시 TTL ≤ 60s) |
 | `DELETE` | `/v1/me/secrets/{id}?force=` | 바인딩에 쓰이면 `409 secret_in_use { used_by }` · `force=true`면 바인딩 함께 삭제 |
 | `GET` | `/v1/me/inputs/{kind}/{name}` | 그 MCP의 `user_editable` 항목별 `{ item, admin_value_set, binding: { user_secret_id \| value } \| null }` (관리자 시크릿 값 없음 · 있음/없음만) |
 | `PUT` | `/v1/me/inputs/{kind}/{name}` | `{ bindings: { "<input>": { user_secret_id } \| { value } \| null } }` · null=해제 · 검사 아래 |
@@ -222,8 +222,9 @@ factory(cfg, secrets)
 |--------|------|------|
 | `POST` | `/v1/sources` | body에 `inputs?` · `secret_refs?` · 스키마 검사 · `secret_refs` 키 ⊆ secret 항목 · 일반 항목 관리자 값은 `config[name]` |
 | `POST` | `/v1/sources/{id}/activate` | `required && !user_editable && 관리자 값 없음` → `422 inputs_admin_value_missing { inputs }` |
-| `PUT` | `/v1/secrets/{name}` | `scope: "shared"` → ns `aura-mcp-secrets` · 응답 ref는 `k8s:secret/aura-mcp-secrets/<name>` |
-| `GET` | `/v1/secrets` | 공통(shared)만 나열 · 개인 시크릿은 Admin 목록·값 모두 비노출 |
+| `PUT` | `/v1/secrets/{name}` | body `scope: "shared"` → ns `aura-mcp-secrets` · 라벨 `scope=shared`·`tenant` · 응답 ref는 `k8s:secret/aura-mcp-secrets/<name>` · 같은 이름이 다른 테넌트/개인이면 `403 secret_forbidden` · `scope` 없으면 기존(ns default) |
+| `GET` | `/v1/secrets?scope=shared` | 내 테넌트 공통(shared)만 나열 · 개인 시크릿은 Admin 목록·값 모두 비노출 · `scope` 없으면 기존 목록 |
+| `PUT` | `/v1/sources/{id}/overlays/{principal}` | `inputs`가 있는 번들에 `secrets_ref` → `400 overlay_secrets_ref_inputs` (§9) |
 
 RBAC: control-admin SA → `aura-mcp-secrets` secrets get/create/update/patch/delete · mcp-invoke SA → get.
 
@@ -274,7 +275,7 @@ RBAC: control-admin SA → `aura-mcp-secrets` secrets get/create/update/patch/de
 | 이벤트 | `control_audit.action` | `resource_id` |
 |--------|------------------------|---------------|
 | 공통 시크릿 upsert | `secret.upsert` (기존) | Secret 이름 |
-| 개인 시크릿 생성/교체/삭제 | `secret.personal.create` · `.rotate` · `.delete` | `control_user_secrets.id` |
+| 개인 시크릿 생성/교체/이름 변경/삭제 | `secret.personal.create` · `.rotate` · `.update` · `.delete` | `control_user_secrets.id` |
 | 바인딩 변경 | `input.binding.upsert` · `.delete` | `<kind>/<name>/<input>` |
 
 - 값·ref는 audit·OTel attribute에 넣지 않는다.
@@ -306,6 +307,8 @@ RBAC: control-admin SA → `aura-mcp-secrets` secrets get/create/update/patch/de
 | `input_value_invalid` | 400 | type/`validate` 위반 |
 | `secret_forbidden` | 403 | 남의 시크릿 바인딩 |
 | `secret_in_use` | 409 | 사용 중인 개인 시크릿 삭제 (`used_by`) |
+| `secret_ref_missing` · `secret_ref_key_missing` | 400 | `/v1/sources` · `secret_refs`가 없는 공통 Secret/키를 가리킴 |
+| `overlay_secrets_ref_inputs` | 400 | 입력 항목 번들에 오버레이 `secrets_ref` |
 
 ---
 

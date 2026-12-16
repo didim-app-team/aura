@@ -51,6 +51,12 @@ async function main() {
 
   assert.strictEqual(isChatUserPath('GET', '/v1/sources'), true);
   assert.strictEqual(isChatUserPath('GET', '/v1/me'), true);
+  assert.strictEqual(isChatUserPath('POST', '/v1/me/secrets'), true);
+  assert.strictEqual(isChatUserPath('DELETE', '/v1/me/secrets/abc'), true);
+  assert.strictEqual(isChatUserPath('PUT', '/v1/me/inputs/mcp/notion'), true);
+  assert.strictEqual(isChatUserPath('GET', '/v1/me/inputs/check'), true);
+  assert.strictEqual(isChatUserPath('PUT', '/v1/me/inputs/tenant/x'), false);
+  assert.strictEqual(isChatUserPath('PUT', '/v1/secrets/x'), false);
   assert.strictEqual(isChatUserPath('GET', '/v1/principals'), false);
   assert.strictEqual(isChatUserPath('GET', '/v1/tenants'), false);
   assert.strictEqual(isChatUserPath('GET', '/v1/sources/abc/acl'), false);

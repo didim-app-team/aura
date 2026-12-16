@@ -14,7 +14,10 @@ const {
 
 const { Pool } = require('pg');
 const { createAdminServer } = require('./admin-server');
-const { createSecretsStoreFromEnv } = require('./secrets-store');
+const {
+  createSecretsStoreFromEnv,
+  createInputSecretsStoreFromEnv,
+} = require('./secrets-store');
 const { createQuotaRpc } = require('./quota-rpc');
 const { verifyHmacPrincipal } = require('./principal-hmac');
 
@@ -125,6 +128,7 @@ async function main() {
     objectStore: buildObjectStore(),
     authenticate: buildAuthenticate(),
     secretsStore: createSecretsStoreFromEnv(),
+    inputSecretsStore: createInputSecretsStoreFromEnv(),
     quotaRpc,
   });
   server.listen(port, () => {

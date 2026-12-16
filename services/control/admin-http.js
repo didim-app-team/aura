@@ -45,6 +45,12 @@ const {
   deleteSourceAclRow,
 } = require('./acl-admin');
 const { isChatUserPath } = require('./principal-hmac');
+const {
+  validateInputs,
+  validateAdminValues,
+  adminValueMissing,
+} = require('./inputs-schema');
+const inputsAdmin = require('./inputs-admin');
 
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -69,6 +75,8 @@ const CONTENT_IMMUTABLE = new Set([
  * @param {{ peek: Function, reset: Function }} [opts.quotaLimiter] Phase 2 local/injectable (live = NATS RR→Gateway)
  * @param {(req: {op:string, tenant_id:string}) => Promise<object>} [opts.quotaRpc]
  * @param {{ list: Function, upsert: Function }} [opts.secretsStore] K8s Secret names/keys (write-only values)
+ * @param {{ list: Function, upsert: Function, meta: Function, remove: Function, namespace: string }} [opts.inputSecretsStore]
+ *   ns aura-mcp-secrets — admin shared + personal input secrets (bundle-inputs-user-secrets.md §3.1)
  * @param {(req: object) => Promise<{status:number,body:object}>} [opts.chatHistoryProxy]
  */
 function createAdminHandlers(opts = {}) {
@@ -101,6 +109,10 @@ function createAdminHandlers(opts = {}) {
     typeof opts.secretsStore.list === 'function' &&
     typeof opts.secretsStore.upsert === 'function'
       ? opts.secretsStore
+      : null;
+  const inputSecretsStore =
+    opts.inputSecretsStore && typeof opts.inputSecretsStore.meta === 'function'
+      ? opts.inputSecretsStore
       : null;
   const chatProxy =
     typeof opts.chatHistoryProxy === 'function'
@@ -191,6 +203,42 @@ function createAdminHandlers(opts = {}) {
       return listMyGroups(client, tenantId, selfPrincipal);
     }
 
+    // Bundle inputs — personal secrets + bindings (bundle-inputs-user-secrets.md §5.1).
+    if (path === '/v1/me/secrets') {
+      if (method === 'GET') return inputsAdmin.listMySecrets(client, tenantId, selfPrincipal);
+      if (method === 'POST') {
+        return inputsAdmin.createMySecret(client, inputSecretsStore, tenantId, selfPrincipal, req.body || {});
+      }
+    }
+    const mySecret = path.match(/^\/v1\/me\/secrets\/([^/]+)$/);
+    if (mySecret) {
+      const sid = decodeURIComponent(mySecret[1]);
+      if (method === 'PUT') {
+        return inputsAdmin.updateMySecret(client, inputSecretsStore, tenantId, selfPrincipal, sid, req.body || {});
+      }
+      if (method === 'DELETE') {
+        const q = req.query || {};
+        const force = q.force === 'true' || q.force === '1' || q.force === true;
+        return inputsAdmin.deleteMySecret(client, inputSecretsStore, tenantId, selfPrincipal, sid, force);
+      }
+    }
+    if (method === 'GET' && path === '/v1/me/inputs/check') {
+      const q = req.query || {};
+      return inputsAdmin.checkMyInputs(client, tenantId, selfPrincipal, q.agent || '', q.version || null);
+    }
+    const myInputs = path.match(/^\/v1\/me\/inputs\/([^/]+)\/([^/]+)$/);
+    if (myInputs) {
+      const kind = decodeURIComponent(myInputs[1]);
+      const name = decodeURIComponent(myInputs[2]);
+      if (method === 'GET') {
+        const q = req.query || {};
+        return inputsAdmin.getMyInputs(client, tenantId, selfPrincipal, kind, name, q.version || null);
+      }
+      if (method === 'PUT') {
+        return inputsAdmin.putMyInputs(client, tenantId, selfPrincipal, kind, name, req.body || {});
+      }
+    }
+
     if (method === 'GET' && path === '/v1/principals') {
       return listPrincipals(client, tenantId);
     }
@@ -278,7 +326,7 @@ function createAdminHandlers(opts = {}) {
       );
     }
     if (method === 'POST' && path === '/v1/sources') {
-      return createSource(client, tenantId, actor, req.body || {}, selfPrincipal);
+      return createSource(client, tenantId, actor, req.body || {}, selfPrincipal, inputSecretsStore);
     }
     if (method === 'GET' && path === '/v1/sources') {
       return listSources(client, tenantId, req.query || {}, selfPrincipal);
@@ -376,9 +424,21 @@ function createAdminHandlers(opts = {}) {
     }
 
     if (method === 'GET' && path === '/v1/secrets') {
+      const q = req.query || {};
+      if (q.scope === 'shared') return inputsAdmin.listSharedSecrets(inputSecretsStore, tenantId);
       return listSecrets(secretsStore);
     }
     const secretPut = path.match(/^\/v1\/secrets\/([^/]+)$/);
+    if (method === 'PUT' && secretPut && (req.body || {}).scope === 'shared') {
+      return upsertSharedSecret(
+        inputSecretsStore,
+        client,
+        tenantId,
+        actor,
+        decodeURIComponent(secretPut[1]),
+        req.body || {}
+      );
+    }
     if (method === 'PUT' && secretPut) {
       return upsertSecret(
         secretsStore,
@@ -677,9 +737,29 @@ function assertCustomFunction(kind, functionName) {
   return 'kind_invalid';
 }
 
-async function createSource(client, tenantId, actor, body, principalId = null) {
+async function createSource(client, tenantId, actor, body, principalId = null, inputSecretsStore = null) {
   if (!['agent', 'mcp'].includes(body.kind)) {
     return { status: 400, body: { error: 'kind_invalid' } };
+  }
+  // Bundle input items (bundle-inputs-user-secrets.md §1 · §5.2).
+  let inputs = null;
+  let secretRefs = null;
+  if (body.inputs != null || body.secret_refs != null) {
+    try {
+      inputs = validateInputs(body.inputs == null ? [] : body.inputs);
+      secretRefs =
+        body.secret_refs && Object.keys(body.secret_refs).length ? body.secret_refs : null;
+      validateAdminValues(inputs, body.config || {}, secretRefs);
+    } catch (err) {
+      return {
+        status: err.status || 400,
+        body: { error: err.code || 'inputs_schema_invalid', detail: err.detail || err.message },
+      };
+    }
+    if (secretRefs && inputSecretsStore) {
+      const refErr = await inputsAdmin.verifySharedRefs(inputSecretsStore, tenantId, secretRefs);
+      if (refErr) return refErr;
+    }
   }
   const runtime = body.runtime || 'nodejs';
   if (!['nodejs', 'python', 'custom'].includes(runtime)) {
@@ -757,9 +837,9 @@ async function createSource(client, tenantId, actor, body, principalId = null) {
       const ephemeral = body.ephemeral === true;
       const ins = await c.query(
         `INSERT INTO source_meta
-           (id, tenant_id, kind, name, version, entrypoint, function, bundle_uri, checksum, sig_uri, config, runtime, status, ephemeral)
-         VALUES ($1,$2::uuid,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb,$12,'pending',$13)
-         RETURNING id, tenant_id, kind, name, version, entrypoint, function, bundle_uri, checksum, sig_uri, config, runtime, status, ephemeral, created_at`,
+           (id, tenant_id, kind, name, version, entrypoint, function, bundle_uri, checksum, sig_uri, config, runtime, status, ephemeral, inputs, secret_refs)
+         VALUES ($1,$2::uuid,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb,$12,'pending',$13,$14::jsonb,$15::jsonb)
+         RETURNING id, tenant_id, kind, name, version, entrypoint, function, bundle_uri, checksum, sig_uri, config, runtime, status, ephemeral, inputs, secret_refs, created_at`,
         [
           id,
           tenantId,
@@ -774,6 +854,8 @@ async function createSource(client, tenantId, actor, body, principalId = null) {
           JSON.stringify(config),
           runtime,
           ephemeral,
+          inputs == null ? null : JSON.stringify(inputs),
+          secretRefs == null ? null : JSON.stringify(secretRefs),
         ]
       );
       await insertAudit(c, {
@@ -888,7 +970,7 @@ async function getSource(client, tenantId, sourceId) {
   const row = await withTenantTx(client, tenantId, async (c) => {
     const res = await c.query(
       `SELECT id, tenant_id, kind, name, version, entrypoint, function, bundle_uri,
-              checksum, config, runtime, status, ephemeral, created_at
+              checksum, config, runtime, status, ephemeral, inputs, secret_refs, created_at
          FROM source_meta
         WHERE tenant_id = $1::uuid AND id = $2::uuid LIMIT 1`,
       [tenantId, sourceId]
@@ -896,13 +978,17 @@ async function getSource(client, tenantId, sourceId) {
     return res.rows && res.rows[0];
   });
   if (!row) return { status: 404, body: { error: 'source_not_found' } };
-  if (row.config && typeof row.config === 'string') {
-    try {
-      row.config = JSON.parse(row.config);
-    } catch {
-      row.config = {};
+  for (const k of ['config', 'inputs', 'secret_refs']) {
+    if (row[k] && typeof row[k] === 'string') {
+      try {
+        row[k] = JSON.parse(row[k]);
+      } catch {
+        row[k] = k === 'config' ? {} : null;
+      }
     }
   }
+  if (row.inputs === undefined) row.inputs = null;
+  if (row.secret_refs === undefined) row.secret_refs = null;
   return { status: 200, body: { source: row } };
 }
 
@@ -985,7 +1071,8 @@ async function downloadSourceBundle(client, objectStore, tenantId, actor, source
 async function activateSource(client, objectStore, tenantId, actor, sourceId) {
   return withTenantTx(client, tenantId, async (c) => {
     const cur = await c.query(
-      `SELECT id, status, bundle_uri, checksum, runtime, entrypoint, function, kind, name, version
+      `SELECT id, status, bundle_uri, checksum, runtime, entrypoint, function, kind, name, version,
+              config, inputs, secret_refs
          FROM source_meta
         WHERE tenant_id = $1::uuid AND id = $2::uuid LIMIT 1`,
       [tenantId, sourceId]
@@ -994,6 +1081,14 @@ async function activateSource(client, objectStore, tenantId, actor, sourceId) {
     if (!row) return { status: 404, body: { error: 'source_not_found' } };
     if (row.status !== 'pending') {
       return { status: 409, body: { error: 'status_not_pending' } };
+    }
+    const missingAdmin = adminValueMissing(
+      jsonField(row.inputs, null),
+      jsonField(row.config, {}),
+      jsonField(row.secret_refs, null)
+    );
+    if (missingAdmin.length) {
+      return { status: 422, body: { error: 'inputs_admin_value_missing', inputs: missingAdmin } };
     }
 
     if (row.runtime === 'custom') {
@@ -1185,12 +1280,18 @@ async function upsertOverlay(client, tenantId, actor, sourceId, principalId, bod
 
   const row = await withTenantTx(client, tenantId, async (c) => {
     const src = await c.query(
-      `SELECT id FROM source_meta WHERE tenant_id = $1::uuid AND id = $2::uuid LIMIT 1`,
+      `SELECT id, inputs FROM source_meta WHERE tenant_id = $1::uuid AND id = $2::uuid LIMIT 1`,
       [tenantId, sourceId]
     );
     if (!src.rows || !src.rows[0]) {
       const err = new Error('source_not_found');
       err.code = 'SOURCE_NOT_FOUND';
+      throw err;
+    }
+    // Bundles with input items take secrets from bindings / secret_refs, not overlays (§9).
+    if (secrets_ref && Array.isArray(jsonField(src.rows[0].inputs, null))) {
+      const err = new Error('overlay_secrets_ref_inputs');
+      err.code = 'OVERLAY_SECRETS_REF_INPUTS';
       throw err;
     }
     const upsert = await c.query(
@@ -1215,6 +1316,9 @@ async function upsertOverlay(client, tenantId, actor, sourceId, principalId, bod
   }).catch((err) => {
     if (err.code === 'SOURCE_NOT_FOUND') {
       return { __http: { status: 404, body: { error: 'source_not_found' } } };
+    }
+    if (err && err.code === 'OVERLAY_SECRETS_REF_INPUTS') {
+      return { __http: { status: 400, body: { error: 'overlay_secrets_ref_inputs' } } };
     }
     throw err;
   });
@@ -1249,6 +1353,51 @@ async function deleteOverlay(client, tenantId, actor, sourceId, principalId, bod
   });
 }
 
+
+function jsonField(v, fallback) {
+  if (v == null) return fallback;
+  if (typeof v === 'string') {
+    try {
+      return JSON.parse(v);
+    } catch {
+      return fallback;
+    }
+  }
+  return v;
+}
+
+/** Admin shared input secret in ns aura-mcp-secrets (labels scope=shared + tenant). */
+async function upsertSharedSecret(store, client, tenantId, actor, name, body) {
+  if (!store) return { status: 501, body: { error: 'secrets_store_unavailable' } };
+  try {
+    const denied = await inputsAdmin.assertSharedWritable(store, tenantId, name);
+    if (denied) return denied;
+    const item = await store.upsert({
+      name,
+      data: body.data || {},
+      merge: body.merge !== false,
+      labels: inputsAdmin.sharedLabels(tenantId),
+    });
+    await withTenantTx(client, tenantId, async (c) => {
+      await insertAudit(c, {
+        tenantId,
+        actor,
+        action: 'secret.upsert',
+        resource_type: 'k8s_secret',
+        resource_id: `${store.namespace}/${item.name}`,
+        reason: body.reason || null,
+      });
+    });
+    return { status: 200, body: { secret: item } };
+  } catch (err) {
+    const code = err && err.code;
+    if (code === 'INVALID_SECRET_NAME') return { status: 400, body: { error: 'invalid_secret_name' } };
+    if (code === 'INVALID_SECRET_KEY') return { status: 400, body: { error: 'invalid_secret_key' } };
+    if (code === 'DATA_REQUIRED') return { status: 400, body: { error: 'data_required' } };
+    if (code === 'VALUE_REQUIRED') return { status: 400, body: { error: 'value_required' } };
+    return { status: 502, body: { error: 'secrets_upsert_failed', detail: String(err.message || err) } };
+  }
+}
 
 async function listSecrets(secretsStore) {
   if (!secretsStore) {
