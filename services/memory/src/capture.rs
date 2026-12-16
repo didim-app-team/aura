@@ -156,8 +156,9 @@ pub fn route_and_summarize_titled(
                 format!("{summary}\n{trimmed}")
             };
             // Compaction: keep last ~2k chars
-            let compacted = if merged.len() > 2000 {
-                merged[merged.len() - 2000..].to_string()
+            let n = merged.chars().count();
+            let compacted = if n > 2000 {
+                merged.chars().skip(n - 2000).collect()
             } else {
                 merged
             };
@@ -252,8 +253,9 @@ pub fn extract_triples(summary: &str, topic_id: &str, session_id: &str) -> Vec<V
 /// Build items for persist from a topic summary row.
 pub fn items_from_topic(topic: &TopicSummaryRow) -> Vec<Value> {
     let snap = format!("{}: {}", topic.topic_title, topic.summary_text);
-    let snap_trim = if snap.len() > 280 {
-        format!("{}…", &snap[..277])
+    // Char-based (not byte) cut: summaries are Korean and LLM-written.
+    let snap_trim = if snap.chars().count() > 280 {
+        format!("{}…", snap.chars().take(277).collect::<String>())
     } else {
         snap
     };
@@ -888,6 +890,26 @@ mod tests {
         let err = plan_capture_turn_used("tn", &turn(), "s", Some("turn-1"), &existing, None, Some(&f)).unwrap_err();
         assert_eq!(err, CaptureError::TurnAlreadyProcessed);
         assert_eq!(f.calls.get(), 0);
+    }
+
+
+    #[test]
+    fn long_korean_summary_is_cut_on_char_boundaries() {
+        let topic = TopicSummaryRow {
+            topic_id: "t".into(),
+            session_id: "s".into(),
+            topic_title: "날씨".into(),
+            summary_text: "상".repeat(400),
+            turn_count: 1,
+            last_processed_turn_id: None,
+            episodic_item_id: None,
+        };
+        let items = items_from_topic(&topic);
+        let short = items[0]["content"].as_str().or_else(|| items[0]["text"].as_str()).unwrap_or("");
+        assert!(short.is_empty() || short.chars().count() <= 278);
+        let existing = vec![json!({"topic_id": "t", "topic_title": "날씨", "summary_text": "가".repeat(2100)})];
+        let row = route_and_summarize(&existing, "날씨 계속 알려줘", "s", Some("x")).unwrap();
+        assert!(row.summary_text.chars().count() <= 2000);
     }
 
 }
