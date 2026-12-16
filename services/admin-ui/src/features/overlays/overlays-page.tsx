@@ -298,7 +298,14 @@ export function OverlaysPage() {
                 onChange={(e) => setPrincipalId(e.target.value)}
               />
             </div>
-            <SecretsRefField value={secretsRef} onChange={setSecretsRef} />
+            {Array.isArray(sourceDetail.data?.inputs) ? (
+              <p id="ov-secrets-inputs" className="rounded-md border border-neutral-200 bg-neutral-50 px-3 py-2 text-xs text-neutral-600">
+                This bundle declares input items — secrets come from the admin value or the user&apos;s
+                own binding, not from overlays (secrets_ref hidden).
+              </p>
+            ) : (
+              <SecretsRefField value={secretsRef} onChange={setSecretsRef} />
+            )}
             <ConfigEntriesEditor
               id="ov-config"
               label="Config overrides"

@@ -41,6 +41,8 @@ export const createSourceSchema = z.object({
   runtime: z.enum(['nodejs', 'python']).default('nodejs'),
   sig_uri: z.string().optional(),
   config: configObjectSchema.default({}),
+  inputs: z.array(z.unknown()).optional(),
+  secret_refs: z.record(z.string()).optional(),
 });
 
 /** Platform LangChain createAgent — no Garage zip; server fills markers. */
@@ -62,6 +64,8 @@ export const createPlatformStreamableHttpSchema = z.object({
   entrypoint: z.literal('aura:streamableHttp'),
   runtime: z.enum(['nodejs', 'python']).default('nodejs'),
   sig_uri: z.string().optional(),
+  inputs: z.array(z.unknown()).optional(),
+  secret_refs: z.record(z.string()).optional(),
   config: configObjectSchema.default({}).superRefine((val, ctx) => {
     if (typeof val.mcp_endpoint !== 'string' || !val.mcp_endpoint.trim()) {
       ctx.addIssue({

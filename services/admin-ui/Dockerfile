@@ -6,6 +6,8 @@ COPY services/admin-ui/package.json services/admin-ui/package-lock.json ./
 RUN npm ci --no-audit --no-fund
 COPY services/admin-ui/ ./
 COPY scaffolds /tmp/scaffolds-sot
+# Shared inputs schema cases (src/lib/bundle-inputs.test.ts · tsc includes tests) — same relative path as in the repo.
+COPY services/control/testdata/inputs-schema.cases.json /control/testdata/inputs-schema.cases.json
 ENV AURA_SCAFFOLDS_SOT=/tmp/scaffolds-sot
 RUN node scripts/sync-scaffolds.cjs --from /tmp/scaffolds-sot
 RUN npm run build \

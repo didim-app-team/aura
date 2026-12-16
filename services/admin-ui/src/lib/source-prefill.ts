@@ -9,6 +9,8 @@ export type SourceDetail = {
   entrypoint?: string | null;
   function?: string | null;
   config?: Record<string, unknown> | null;
+  inputs?: import('./bundle-inputs').InputItem[] | null;
+  secret_refs?: Record<string, string> | null;
   status?: string;
 };
 
