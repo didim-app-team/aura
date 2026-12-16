@@ -436,8 +436,8 @@ mod tests {
             principal_id: Some("user-1".into()),
             turn_id: Some("turn:r1".into()),
             messages: vec![
-                ChatTurnMessage { role: "user".into(), content: "서울 날씨".into() },
-                ChatTurnMessage { role: "assistant".into(), content: "맑아요".into() },
+                ChatTurnMessage { role: "user".into(), content: "서울 날씨".into(), parts: vec![] },
+                ChatTurnMessage { role: "assistant".into(), content: "맑아요".into(), parts: vec![] },
             ],
             ..Default::default()
         };
@@ -469,7 +469,7 @@ mod tests {
         let input = PersistCaptureInput {
             session_id: Some("s".into()),
             turn_id: Some("turn:r1".into()),
-            messages: vec![ChatTurnMessage { role: "user".into(), content: "q".into() }],
+            messages: vec![ChatTurnMessage { role: "user".into(), content: "q".into(), parts: vec![] }],
             ..Default::default()
         };
         persist_capture_result(&mut client, "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", &input)

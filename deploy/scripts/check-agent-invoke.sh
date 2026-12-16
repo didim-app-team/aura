@@ -69,6 +69,7 @@ node "$INVOKE_DIR/handler.selftest.js" || fail "handler.selftest.js failed"
 node "$INVOKE_DIR/run-turn-create-agent.selftest.js" || fail "run-turn-create-agent.selftest.js failed"
 node "$INVOKE_DIR/checkpoints.selftest.js" || fail "checkpoints.selftest.js failed"
 node "$INVOKE_DIR/tool-frames.selftest.js" || fail "tool-frames.selftest.js failed"
+node "$INVOKE_DIR/transcript-parts.selftest.js" || fail "transcript-parts.selftest.js failed"
 
 MQT="$K8S_DIR/mqt.yaml"
 FN="$K8S_DIR/function.yaml"

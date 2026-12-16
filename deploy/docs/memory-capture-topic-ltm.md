@@ -5,7 +5,7 @@
 관련: [`memory-capture-inline-pipeline.md`](memory-capture-inline-pipeline.md) (선행 inline store/embed) · [`agent-inject-contract.md`](agent-inject-contract.md) · [`memory-graph-write.md`](memory-graph-write.md) · [`memory-graph-traversal.md`](memory-graph-traversal.md).
 
 **이 문서 범위:** multi-topic 세션용 **동적 주제 라우팅 → 요약 → 트리플 → persist(items+graph)** 로 capture를 재정의하고, 유형 승격 consolidate CronJob을 **흡수·퇴역**한다.  
-**Non-goals:** 별도 Graph DB · Agent 동기 summarizer · 온디맨드 graph drill-down tool · `memory_type` ENUM 이름 변경 · NATS store/embed/graph_write subject 부활.
+**Non-goals:** 별도 Graph DB · Agent 동기 summarizer · 정기 재요약 CronJob · 온디맨드 graph drill-down tool · `memory_type` ENUM 이름 변경 · NATS store/embed/graph_write subject 부활.
 
 ---
 
@@ -29,6 +29,26 @@ agent_invoke (턴 종료)
 | Triple | schema-less SPO; 엔티티 이름 정규화 프롬프트 |
 | Persist | **단일** `with_tenant_tx` — SQL은 persist/store/graph 모듈만 (capture.rs 인라인 SQL 금지) |
 | Embed | `short_term` 스킵 · 활성 `BAAI/bge-m3:1` |
+
+---
+
+## 요약 입력 · Summarizer (LLM Gateway)
+
+**입력 = 턴 전사(질문+답변).** payload `recent_turns`를 `질문: …` / `답변: …` 줄로 만든다. assistant `parts`가 있으면 텍스트로 바꿀 수 있는 것만 덧붙인다 — 도구 `[도구] <name>`, A2UI `[화면] <surfaceId> 컴포넌트 N개`(본문·데이터는 넣지 않음). `recent_turns`가 없을 때만 `text`·`messages`로 폴백. **`text`(질문만)를 우선하지 않는다.**
+
+| 호출 | 요청 | 응답(JSON) |
+|------|------|-----------|
+| Summarize (route + incremental) | 기존 topic 후보(`topic_id`·제목·요약 — 12개 이하면 전부, 넘으면 앞 8개(`TOPIC_CANDIDATE_TOP_N`) · 임베딩 Top-N은 topic 임베딩 도입 후) + 턴 전사 | `{topic_id: <후보 id \| null>, title, summary}` — 후보에 없는 id는 신규로 취급 · summary는 이전 요약+이번 턴을 **800자 이내로 재압축** |
+| Triple extract | 갱신된 summary | `{triples:[{subject,subject_type,predicate,object,object_type}]}` 최대 8 · 엔티티 이름 정규화 |
+
+- 전송: `POST $AURA_LLM_GATEWAY_URL/v1/chat/completions` · `x-aura-tenant-id`=테넌트(쿼터·budget·billing 귀속) · model=`AURA_MEMORY_SUMMARY_MODEL`(기본 `aura-auto`) + `x-aura-route-pin: simple` · `temperature 0` · 호출당 타임아웃 20s.
+- **TX 밖**에서 먼저 호출하고 결과만 `persist_capture_result` 단일 TX로 쓴다.
+- 이미 처리한 `turn_id`면 LLM을 부르지 않고 noop(재전달 비용 0).
+- **폴백(장애):** `AURA_LLM_GATEWAY_URL` 미설정 · HTTP 오류 · 타임아웃 · JSON 파싱 실패 → 결정적 라우팅/요약(lab/offline 규칙)으로 대신해 persist는 막지 않는다. 폴백도 입력은 턴 전사 · 제목은 **질문**에서 만든다. Triple 실패만 나면 규칙 추출로 대신한다. 결과 envelope `summarizer: "llm" | "fallback"`.
+
+## 요청 시 재요약 (세션 제목·요약)
+
+`POST /v1/chat/sessions/:id/resummarize`(소유자) — `memory_chat_messages` 원문 전체를 Summarizer에 한 번 넣어 `memory_chat_sessions.title/summary`를 다시 쓴다(모델·프롬프트 교체 · 틀어진 요약 정리). **정기 CronJob 아님**(consolidate 퇴역 취지). LLM 불가면 503 — 결정적 폴백으로 덮어쓰지 않는다. topic LTM(topic·items·graph) 재구축은 후속.
 
 ---
 
@@ -84,6 +104,6 @@ cargo test -p aura-memory --lib
 
 ## 관련 경로
 
-- `services/memory/src/{capture,persist,topic_summaries,store,graph,embed}.rs`
+- `services/memory/src/{capture,summarizer,persist,topic_summaries,store,graph,embed}.rs`
 - `deploy/sql/memory_topic_summaries.sql`
 - `deploy/k8s/memory-capture/` · batch CronJobs (consolidate 제외)

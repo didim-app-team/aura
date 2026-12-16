@@ -44,6 +44,8 @@ import {
   listChatHistory,
   mergeChatHistory,
   renameChatHistory,
+  restoredContent,
+  resummarizeChatHistory,
   touchChatHistory,
   type ChatHistoryItem,
 } from '@/lib/chat-history';
@@ -738,7 +740,8 @@ export function App() {
                 h.messages.map((m) => ({
                   id: newId(),
                   role: m.role,
-                  content: [{ type: 'text', text: m.text }],
+                  content: restoredContent(m.text, m.parts),
+                  restored: true,
                   ...(m.role === 'assistant' && m.createdAt != null
                     ? { createdAt: m.createdAt }
                     : {}),
@@ -780,6 +783,30 @@ export function App() {
                 rows.map((r) =>
                   r.sessionId === sessionId ? { ...r, title } : r,
                 ),
+              );
+            }
+          });
+        }}
+        onResummarizeHistory={(sessionId) => {
+          void resummarizeChatHistory({
+            tenantId,
+            principalId,
+            adminBearer,
+            sessionId,
+          }).then((out) => {
+            if (out.ok) {
+              setHistory((rows) =>
+                rows.map((r) =>
+                  r.sessionId === sessionId
+                    ? { ...r, title: out.title, summary: out.summary }
+                    : r,
+                ),
+              );
+            } else {
+              setError(
+                out.error === 'no_transcript'
+                  ? '이 대화는 원문이 저장되기 전 대화라 제목을 다시 만들 수 없습니다.'
+                  : '제목을 다시 만들지 못했습니다. 잠시 후 다시 시도하세요.',
               );
             }
           });

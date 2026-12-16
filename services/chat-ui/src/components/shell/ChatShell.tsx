@@ -20,6 +20,7 @@ export type ChatShellProps = {
   onSelectHistory?: (item: ChatHistoryItem) => void;
   onRenameHistory?: (sessionId: string, title: string) => void;
   onHideHistory?: (sessionId: string) => void;
+  onResummarizeHistory?: (sessionId: string) => void;
   children: ReactNode;
 };
 
@@ -40,6 +41,7 @@ export function ChatShell({
   onSelectHistory,
   onRenameHistory,
   onHideHistory,
+  onResummarizeHistory,
   children,
 }: ChatShellProps) {
   return (
@@ -52,6 +54,7 @@ export function ChatShell({
         onSelectHistory={onSelectHistory}
         onRenameHistory={onRenameHistory}
         onHideHistory={onHideHistory}
+        onResummarizeHistory={onResummarizeHistory}
       />
       <div className="flex min-w-0 flex-1 flex-col">
         <AppHeader

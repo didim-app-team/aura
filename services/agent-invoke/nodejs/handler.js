@@ -12,6 +12,7 @@
 const { createAgentRunTurn, historyMessages } = require('./run-turn-create-agent');
 const { toolCallFrames } = require('./tool-frames');
 const { createCheckpointStore } = require('./checkpoints');
+const { createTranscriptCollector } = require('./transcript-parts');
 const { resolveAgentRunTurn } = require('./bundle-turn');
 const { RunControl, pumpControl } = require('./run-control');
 
@@ -238,7 +239,13 @@ async function invokeOnce(task, deps) {
   }
 
   const stream = task.stream !== false;
-  const rawPublishStream = d.publishStream || noopPublish;
+  const basePublishStream = d.publishStream || noopPublish;
+  // Chat History parts: tap the AG-UI events this handler publishes (outside any bundle).
+  const transcript = createTranscriptCollector();
+  const rawPublishStream = async (runId, event) => {
+    transcript.consume(event);
+    return basePublishStream(runId, event);
+  };
   const streamSeen = { token: 0, toolStarted: 0 };
   const { createAgUiPublisher } = require('./ag-ui-emit');
   const agUi = createAgUiPublisher(rawPublishStream, {
@@ -542,8 +549,14 @@ async function invokeOnce(task, deps) {
       if (text) {
         recent_turns.push({ role: 'user', content: text });
       }
-      if (turnOut && typeof turnOut.text === 'string' && turnOut.text) {
-        recent_turns.push({ role: 'assistant', content: turnOut.text });
+      const parts = transcript.snapshot();
+      const answer = (turnOut && typeof turnOut.text === 'string' && turnOut.text) || '';
+      if (answer || parts.length) {
+        recent_turns.push({
+          role: 'assistant',
+          content: answer,
+          ...(parts.length ? { parts } : {}),
+        });
       }
       if (text || (messages && messages.length) || recent_turns.length) {
         const turnId = `turn:${task.run_id}`;

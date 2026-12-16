@@ -3,6 +3,8 @@ import {
   type ChatHistoryItem,
   hydrateChatHistory,
   mergeChatHistory,
+  resummarizeChatHistory,
+  restoredContent,
   touchChatHistory,
 } from './chat-history';
 
@@ -111,17 +113,18 @@ describe('hydrateChatHistory', () => {
             recent_turns: ['x'],
             messages: [
               { role: 'user', content: '서울 날씨', created_at: '2026-12-15T23:48:00Z' },
-              { role: 'assistant', content: '맑아요', created_at: '2026-12-15T23:48:05Z' },
+              { role: 'assistant', content: '맑아요', parts: [{ type: 'text', text: '맑아요' }], created_at: '2026-12-15T23:48:05Z' },
               { role: 'tool', content: '{}' },
               { role: 'assistant' },
+              { role: 'assistant', content: '', parts: [] },
             ],
           }),
           { status: 200 },
         ),
     });
     expect(h?.messages).toEqual([
-      { role: 'user', text: '서울 날씨', createdAt: Date.parse('2026-12-15T23:48:00Z') },
-      { role: 'assistant', text: '맑아요', createdAt: Date.parse('2026-12-15T23:48:05Z') },
+      { role: 'user', text: '서울 날씨', parts: [], createdAt: Date.parse('2026-12-15T23:48:00Z') },
+      { role: 'assistant', text: '맑아요', parts: [{ type: 'text', text: '맑아요' }], createdAt: Date.parse('2026-12-15T23:48:05Z') },
     ]);
   });
 
@@ -136,5 +139,88 @@ describe('hydrateChatHistory', () => {
         }),
     });
     expect(h?.messages).toEqual([]);
+  });
+});
+
+describe('restoredContent', () => {
+  const a2ui = [
+    {
+      createSurface: {
+        surfaceId: 's1',
+        components: [
+          { id: 'c1', component: 'Text', text: '서울 3도' },
+          { id: 'x', component: 'Chart' },
+        ],
+      },
+    },
+  ];
+
+  it('rebuilds text, tool and A2UI parts in stored order like the live stream', () => {
+    const out = restoredContent('fallback', [
+      { type: 'text', text: '서울 날씨입니다.' },
+      {
+        type: 'tool-call',
+        toolCallId: 'c1',
+        toolName: 'weather',
+        argsText: '{"city":"서울"}',
+        result: { temp: 3 },
+        status: 'complete',
+      },
+      { type: 'a2ui', messages: a2ui },
+      { type: 'text', text: '표를 확인하세요.' },
+    ]);
+    expect(out.map((p) => p.type)).toEqual(['text', 'tool-call', 'a2ui', 'text']);
+    expect(out[1]).toMatchObject({ toolName: 'weather', result: { temp: 3 }, status: 'complete' });
+    const a = out[2];
+    if (a.type !== 'a2ui') throw new Error('a2ui');
+    expect(a.surfaces).toHaveLength(1);
+    expect(a.surfaces[0].components.map((c) => c.id)).toEqual(['c1']);
+    // catalog-outside components are rejected exactly like live rendering
+    expect(a.surfaces[0].rejected).toEqual(['Chart']);
+  });
+
+  it('falls back to the text content when there are no parts', () => {
+    expect(restoredContent('맑아요', [])).toEqual([{ type: 'text', text: '맑아요' }]);
+  });
+
+  it('skips omitted or malformed parts', () => {
+    const out = restoredContent('답', [
+      { type: 'a2ui', messages: [], omitted: true },
+      { type: 'tool-call', toolName: 'w', omitted: true },
+      { type: 'nope' },
+      'junk',
+    ]);
+    // everything skipped → the plain text
+    expect(out).toEqual([{ type: 'text', text: '답' }]);
+  });
+});
+
+describe('resummarizeChatHistory', () => {
+  it('POSTs to the owner route and returns the new title/summary', async () => {
+    let url = '';
+    let method = '';
+    const out = await resummarizeChatHistory({
+      tenantId: 't',
+      principalId: 'u',
+      sessionId: 's 1',
+      fetchImpl: async (input, init) => {
+        url = String(input);
+        method = String(init?.method);
+        return new Response(JSON.stringify({ session_id: 's 1', title: '서울 날씨', summary: '맑음 안내' }), { status: 200 });
+      },
+    });
+    expect(url).toBe('/v1/chat/sessions/s%201/resummarize');
+    expect(method).toBe('POST');
+    expect(out).toEqual({ ok: true, title: '서울 날씨', summary: '맑음 안내' });
+  });
+
+  it('reports the server error code', async () => {
+    const out = await resummarizeChatHistory({
+      tenantId: 't',
+      principalId: 'u',
+      sessionId: 's',
+      fetchImpl: async () => new Response(JSON.stringify({ error: 'summarizer_unavailable' }), { status: 503 }),
+    });
+    expect(out).toEqual({ ok: false, error: 'summarizer_unavailable' });
   });
 });

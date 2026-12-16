@@ -220,6 +220,14 @@ async function main() {
       capturePubs[0].payload.recent_turns.length >= 1,
     'capture payload must include recent_turns',
   );
+  {
+    const asst = capturePubs[0].payload.recent_turns.find((t) => t.role === 'assistant');
+    assert.ok(asst, 'recent_turns must carry the assistant reply');
+    assert.ok(
+      Array.isArray(asst.parts) && asst.parts.some((p) => p.type === 'text' && p.text),
+      'assistant turn must carry transcript parts collected from the AG-UI stream',
+    );
+  }
   assert.ok(
     capturePubs[0].payload.session_id != null ||
       capturePubs[0].payload.session_id === null,

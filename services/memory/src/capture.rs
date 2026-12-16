@@ -6,6 +6,9 @@ use crate::chat_history::{chat_messages_from_turns, ChatTurnMessage};
 use crate::persist::{persist_capture_result, PersistCaptureInput, PersistError};
 use crate::sqlx_client::open_pg_client;
 use crate::store::PgClient;
+use crate::summarizer::{
+    transcript_from_payload, LlmGatewaySummarizer, LlmSummary, Summarizer, TurnTranscript,
+};
 use crate::topic_summaries::{
     should_skip_turn, TopicSummaryRow, LIST_TOPICS_BY_SESSION_SQL,
 };
@@ -86,14 +89,30 @@ pub fn plan_store(memory_type: &str) -> Value {
     crate::store::plan_store_status(memory_type)
 }
 
-/// Deterministic topic route+summarize (lab / offline). Live LLM Gateway = follow-up wire.
+/// Deterministic topic route+summarize (lab / offline · LLM fallback).
 pub fn route_and_summarize(
     existing: &[Value],
     recent_text: &str,
     session_id: &str,
     turn_id: Option<&str>,
 ) -> Result<TopicSummaryRow, CaptureError> {
+    route_and_summarize_titled(existing, recent_text, None, session_id, turn_id)
+}
+
+/// Same as [`route_and_summarize`]; a new topic's title comes from `title_hint` (the question)
+/// when given, so a question+answer summary still gets a question-shaped title.
+pub fn route_and_summarize_titled(
+    existing: &[Value],
+    recent_text: &str,
+    title_hint: Option<&str>,
+    session_id: &str,
+    turn_id: Option<&str>,
+) -> Result<TopicSummaryRow, CaptureError> {
     let trimmed = recent_text.trim();
+    let title_src = title_hint
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .unwrap_or(trimmed);
     if trimmed.is_empty() {
         return Err(CaptureError::TextRequired);
     }
@@ -146,7 +165,7 @@ pub fn route_and_summarize(
                 topic_id: topic_id.to_string(),
                 session_id: session_id.to_string(),
                 topic_title: if title.is_empty() {
-                    title_from_text(trimmed)
+                    title_from_text(title_src)
                 } else {
                     title.to_string()
                 },
@@ -164,7 +183,7 @@ pub fn route_and_summarize(
     Ok(TopicSummaryRow {
         topic_id: Uuid::now_v7().to_string(),
         session_id: session_id.to_string(),
-        topic_title: title_from_text(trimmed),
+        topic_title: title_from_text(title_src),
         summary_text: trimmed.to_string(),
         turn_count: 1,
         last_processed_turn_id: turn_id.map(|s| s.to_string()),
@@ -346,23 +365,163 @@ pub fn plan_capture_ltm(
     existing_summaries: &[Value],
     triples_override: Option<Vec<Value>>,
 ) -> Result<CapturePlan, CaptureError> {
+    let t = TurnTranscript {
+        question: text.to_string(),
+        ..Default::default()
+    };
+    plan_capture_turn(tenant_id, &t, session_id, turn_id, existing_summaries, triples_override, None)
+}
+
+/// Which summarizer produced the plan (capture done envelope `summarizer`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SummarizerUsed {
+    Llm,
+    Fallback,
+}
+
+impl SummarizerUsed {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Llm => "llm",
+            Self::Fallback => "fallback",
+        }
+    }
+}
+
+/// LLM route result → topic row (known candidate continues; otherwise a new topic).
+fn topic_from_llm(
+    s: LlmSummary,
+    candidates: &[Value],
+    session_id: &str,
+    turn_id: Option<&str>,
+) -> TopicSummaryRow {
+    let hit = s.topic_id.as_deref().and_then(|id| {
+        candidates
+            .iter()
+            .find(|c| c.get("topic_id").and_then(|v| v.as_str()) == Some(id))
+    });
+    match hit {
+        Some(c) => TopicSummaryRow {
+            topic_id: s.topic_id.clone().unwrap_or_default(),
+            session_id: session_id.to_string(),
+            topic_title: s.title,
+            summary_text: s.summary,
+            turn_count: c.get("turn_count").and_then(|v| v.as_i64()).unwrap_or(0) + 1,
+            last_processed_turn_id: turn_id.map(str::to_string),
+            episodic_item_id: c
+                .get("episodic_item_id")
+                .and_then(|v| v.as_str())
+                .map(str::to_string),
+        },
+        None => TopicSummaryRow {
+            topic_id: Uuid::now_v7().to_string(),
+            session_id: session_id.to_string(),
+            topic_title: s.title,
+            summary_text: s.summary,
+            turn_count: 1,
+            last_processed_turn_id: turn_id.map(str::to_string),
+            episodic_item_id: None,
+        },
+    }
+}
+
+/// Turn transcript → topic + items + triples. LLM when `summarizer` is given and answers;
+/// otherwise (or on any error) the deterministic route over the same transcript.
+pub fn plan_capture_turn(
+    tenant_id: &str,
+    transcript: &TurnTranscript,
+    session_id: &str,
+    turn_id: Option<&str>,
+    existing_summaries: &[Value],
+    triples_override: Option<Vec<Value>>,
+    summarizer: Option<&dyn Summarizer>,
+) -> Result<CapturePlan, CaptureError> {
+    plan_capture_turn_used(
+        tenant_id,
+        transcript,
+        session_id,
+        turn_id,
+        existing_summaries,
+        triples_override,
+        summarizer,
+    )
+    .map(|(p, _)| p)
+}
+
+pub fn plan_capture_turn_used(
+    tenant_id: &str,
+    transcript: &TurnTranscript,
+    session_id: &str,
+    turn_id: Option<&str>,
+    existing_summaries: &[Value],
+    triples_override: Option<Vec<Value>>,
+    summarizer: Option<&dyn Summarizer>,
+) -> Result<(CapturePlan, SummarizerUsed), CaptureError> {
     if tenant_id.trim().is_empty() {
         return Err(CaptureError::TenantIdRequired);
     }
-    if text.trim().is_empty() {
+    if transcript.is_empty() {
         return Err(CaptureError::TextRequired);
     }
     let candidates = select_topic_candidates(existing_summaries);
-    let topic = route_and_summarize(&candidates, text, session_id, turn_id)?;
-    let triples = triples_override.unwrap_or_else(|| {
-        extract_triples(&topic.summary_text, &topic.topic_id, session_id)
+    // Redelivered turn: no LLM spend.
+    if candidates.iter().any(|c| {
+        should_skip_turn(c.get("last_processed_turn_id").and_then(|v| v.as_str()), turn_id)
+    }) {
+        return Err(CaptureError::TurnAlreadyProcessed);
+    }
+
+    let llm = summarizer.and_then(|s| {
+        s.summarize(tenant_id, &candidates, &transcript.prompt_text())
+            .map_err(|e| eprintln!("memory-capture summarizer fallback: {e}"))
+            .ok()
     });
+    let (topic, used) = match llm {
+        Some(out) => (topic_from_llm(out, &candidates, session_id, turn_id), SummarizerUsed::Llm),
+        None => (
+            route_and_summarize_titled(
+                &candidates,
+                &transcript.plain_text(),
+                Some(transcript.question.as_str()),
+                session_id,
+                turn_id,
+            )?,
+            SummarizerUsed::Fallback,
+        ),
+    };
+
+    let triples = match triples_override {
+        Some(t) => t,
+        None => {
+            let from_llm = match (used, summarizer) {
+                (SummarizerUsed::Llm, Some(s)) => s
+                    .triples(tenant_id, &topic.summary_text)
+                    .map_err(|e| eprintln!("memory-capture triple fallback: {e}"))
+                    .ok()
+                    .filter(|t| !t.is_empty()),
+                _ => None,
+            };
+            match from_llm {
+                Some(ts) => ts
+                    .into_iter()
+                    .map(|mut t| {
+                        t["metadata"] = json!({"topic_id": topic.topic_id, "session_id": session_id});
+                        t
+                    })
+                    .collect(),
+                None => extract_triples(&topic.summary_text, &topic.topic_id, session_id),
+            }
+        }
+    };
     let items = items_from_topic(&topic);
-    Ok(CapturePlan {
-        topic,
-        items,
-        triples,
-    })
+    Ok((
+        CapturePlan {
+            topic,
+            items,
+            triples,
+        },
+        used,
+    ))
 }
 
 #[derive(Debug, Clone, Default)]
@@ -403,13 +562,43 @@ pub fn handle_capture_ltm_with_meta(
     triples_override: Option<Vec<Value>>,
     chat: CaptureChatMeta,
 ) -> Result<Envelope, CaptureError> {
-    let plan = plan_capture_ltm(
+    let t = TurnTranscript {
+        question: text.to_string(),
+        ..Default::default()
+    };
+    handle_capture_turn(
         tenant_id,
-        text,
+        &t,
         session_id,
         turn_id,
         existing_summaries,
         triples_override,
+        chat,
+        None,
+    )
+    .map(|(env, _)| env)
+}
+
+/// Live capture: plan (LLM or fallback) → persist in one tenant TX → done envelope.
+#[allow(clippy::too_many_arguments)]
+pub fn handle_capture_turn(
+    tenant_id: &str,
+    transcript: &TurnTranscript,
+    session_id: &str,
+    turn_id: Option<&str>,
+    existing_summaries: &[Value],
+    triples_override: Option<Vec<Value>>,
+    chat: CaptureChatMeta,
+    summarizer: Option<&dyn Summarizer>,
+) -> Result<(Envelope, SummarizerUsed), CaptureError> {
+    let (plan, used) = plan_capture_turn_used(
+        tenant_id,
+        transcript,
+        session_id,
+        turn_id,
+        existing_summaries,
+        triples_override,
+        summarizer,
     )?;
     let embedded: Vec<Value> = plan
         .items
@@ -457,6 +646,7 @@ pub fn handle_capture_ltm_with_meta(
         persisted.graph,
         embedded,
     )
+    .map(|env| (env, used))
 }
 
 fn load_existing_topics<C: PgClient>(
@@ -498,40 +688,8 @@ pub fn handle_capture_request(raw: &[u8]) -> Result<(u16, String), CaptureError>
         .and_then(|x| x.as_str())
         .or_else(|| v.get("id").and_then(|x| x.as_str()));
 
-    let body_owned = payload
-        .get("text")
-        .and_then(|x| x.as_str())
-        .map(|s| s.to_string())
-        .or_else(|| {
-            payload
-                .get("recent_turns")
-                .and_then(|m| m.as_array())
-                .map(|arr| {
-                    arr.iter()
-                        .filter_map(|t| {
-                            t.get("content")
-                                .or_else(|| t.get("text"))
-                                .and_then(|c| c.as_str())
-                        })
-                        .collect::<Vec<_>>()
-                        .join("\n")
-                })
-                .filter(|s| !s.is_empty())
-        })
-        .or_else(|| {
-            payload
-                .get("messages")
-                .and_then(|m| m.as_array())
-                .map(|arr| {
-                    arr.iter()
-                        .filter_map(|m| m.get("content").and_then(|c| c.as_str()))
-                        .collect::<Vec<_>>()
-                        .join("\n")
-                })
-                .filter(|s| !s.is_empty())
-        })
-        .unwrap_or_default();
-    let body_text = body_owned.as_str();
+    // Summary input = question + answer (recent_turns), never question-only when the answer is there.
+    let transcript = transcript_from_payload(&payload);
 
     let mut existing = payload
         .get("existing_summaries")
@@ -570,9 +728,10 @@ pub fn handle_capture_request(raw: &[u8]) -> Result<(u16, String), CaptureError>
         .map(|arr| chat_messages_from_turns(arr))
         .unwrap_or_default();
 
-    let env = match handle_capture_ltm_with_meta(
+    let summarizer = LlmGatewaySummarizer::from_env();
+    let (env, used) = match handle_capture_turn(
         &tenant_id,
-        body_text,
+        &transcript,
         session_id,
         turn_id,
         &existing,
@@ -583,6 +742,7 @@ pub fn handle_capture_request(raw: &[u8]) -> Result<(u16, String), CaptureError>
             agent_version,
             messages,
         },
+        summarizer.as_ref().map(|s| s as &dyn Summarizer),
     ) {
         Ok(e) => e,
         Err(CaptureError::TurnAlreadyProcessed) => {
@@ -596,6 +756,7 @@ pub fn handle_capture_request(raw: &[u8]) -> Result<(u16, String), CaptureError>
         Err(e) => return Err(e),
     };
     let mut out = serde_json::to_value(&env).map_err(|_| CaptureError::TextRequired)?;
+    out["payload"]["summarizer"] = json!(used.as_str());
     if let Some(id) = v.get("id") {
         out["id"] = id.clone();
     }
@@ -644,4 +805,89 @@ mod tests {
         let err = route_and_summarize(&existing, "Tokyo again", "s1", Some("turn-1")).unwrap_err();
         assert_eq!(err, CaptureError::TurnAlreadyProcessed);
     }
+
+    use crate::summarizer::{SummarizerError, TurnTranscript as Tt};
+    use std::cell::Cell;
+
+    struct FakeSummarizer {
+        reply: Result<LlmSummary, SummarizerError>,
+        triples: Result<Vec<Value>, SummarizerError>,
+        calls: Cell<usize>,
+        seen: std::cell::RefCell<String>,
+    }
+
+    impl Summarizer for FakeSummarizer {
+        fn summarize(&self, _t: &str, _c: &[Value], transcript: &str) -> Result<LlmSummary, SummarizerError> {
+            self.calls.set(self.calls.get() + 1);
+            *self.seen.borrow_mut() = transcript.to_string();
+            self.reply.clone()
+        }
+        fn triples(&self, _t: &str, _s: &str) -> Result<Vec<Value>, SummarizerError> {
+            self.triples.clone()
+        }
+    }
+
+    fn turn() -> Tt {
+        Tt {
+            question: "오늘 서울 날씨".into(),
+            answer: "맑고 최고 3도입니다.".into(),
+            notes: vec![],
+        }
+    }
+
+    #[test]
+    fn llm_summary_continues_known_topic_and_uses_llm_triples() {
+        let existing = vec![json!({
+            "topic_id": "t1", "topic_title": "날씨", "summary_text": "이전",
+            "turn_count": 2, "episodic_item_id": "e1", "last_processed_turn_id": "turn-0"
+        })];
+        let f = FakeSummarizer {
+            reply: Ok(LlmSummary { topic_id: Some("t1".into()), title: "서울 날씨".into(), summary: "맑음 3도 안내".into() }),
+            triples: Ok(vec![json!({"subject": "서울", "predicate": "날씨", "object": "맑음"})]),
+            calls: Cell::new(0),
+            seen: Default::default(),
+        };
+        let (plan, used) =
+            plan_capture_turn_used("tn", &turn(), "s", Some("turn-1"), &existing, None, Some(&f)).unwrap();
+        assert_eq!(used, SummarizerUsed::Llm);
+        assert!(f.seen.borrow().contains("에이전트: 맑고 최고 3도입니다."), "answer goes to the LLM");
+        assert_eq!(plan.topic.topic_id, "t1");
+        assert_eq!(plan.topic.turn_count, 3);
+        assert_eq!(plan.topic.episodic_item_id.as_deref(), Some("e1"));
+        assert_eq!(plan.topic.summary_text, "맑음 3도 안내");
+        assert_eq!(plan.triples[0]["subject"], json!("서울"));
+        assert_eq!(plan.triples[0]["metadata"]["topic_id"], json!("t1"));
+    }
+
+    #[test]
+    fn llm_failure_falls_back_with_question_title_and_answer_in_summary() {
+        let f = FakeSummarizer {
+            reply: Err(SummarizerError::BadResponse),
+            triples: Ok(vec![]),
+            calls: Cell::new(0),
+            seen: Default::default(),
+        };
+        let (plan, used) = plan_capture_turn_used("tn", &turn(), "s", Some("turn-1"), &[], None, Some(&f)).unwrap();
+        assert_eq!(used, SummarizerUsed::Fallback);
+        assert_eq!(plan.topic.topic_title, "오늘 서울 날씨");
+        assert_eq!(plan.topic.summary_text, "오늘 서울 날씨\n맑고 최고 3도입니다.");
+        assert!(!plan.triples.is_empty(), "rule-based triples still produced");
+    }
+
+    #[test]
+    fn no_summarizer_is_fallback_and_redelivery_skips_llm() {
+        let (_, used) = plan_capture_turn_used("tn", &turn(), "s", Some("turn-1"), &[], None, None).unwrap();
+        assert_eq!(used, SummarizerUsed::Fallback);
+        let f = FakeSummarizer {
+            reply: Err(SummarizerError::BadResponse),
+            triples: Ok(vec![]),
+            calls: Cell::new(0),
+            seen: Default::default(),
+        };
+        let existing = vec![json!({"topic_id": "t1", "last_processed_turn_id": "turn-1"})];
+        let err = plan_capture_turn_used("tn", &turn(), "s", Some("turn-1"), &existing, None, Some(&f)).unwrap_err();
+        assert_eq!(err, CaptureError::TurnAlreadyProcessed);
+        assert_eq!(f.calls.get(), 0);
+    }
+
 }

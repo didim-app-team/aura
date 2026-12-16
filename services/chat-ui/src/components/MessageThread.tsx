@@ -15,6 +15,8 @@ export type ChatMessage = {
   content: AgUiContentPart[];
   /** epoch ms — assistant header timestamp (omitted for hydrated summaries). */
   createdAt?: number;
+  /** Reopened from Chat History — its run is over, so A2UI is view-only. */
+  restored?: boolean;
 };
 
 function textOf(parts: AgUiContentPart[]): string {
@@ -317,7 +319,10 @@ export function MessageThread({
                     key={`${m.id}-a2ui-${i}-${s.surfaceId}`}
                     className="mt-1 w-full rounded-xl border border-[var(--aura-chat-border)] bg-white p-3 shadow-[var(--shadow-2)]"
                   >
-                    <A2uiSurfaceView surface={s} onAction={onA2uiAction} />
+                    <A2uiSurfaceView
+                      surface={s}
+                      onAction={m.restored ? undefined : onA2uiAction}
+                    />
                   </div>
                 ));
               }

@@ -28,7 +28,10 @@ function renderNode(
       <button
         key={c.id}
         type="button"
-        className="mt-1 rounded-md border border-neutral-300 bg-white px-3 py-1.5 text-sm text-neutral-900 hover:bg-neutral-50"
+        className="mt-1 rounded-md border border-neutral-300 bg-white px-3 py-1.5 text-sm text-neutral-900 hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-white"
+        // No handler = view-only (reopened session whose run is over).
+        disabled={!onAction}
+        title={onAction ? undefined : '지난 대화의 화면은 보기 전용입니다'}
         onClick={() => onAction?.(surfaceId, action)}
       >
         {label}

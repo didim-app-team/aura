@@ -65,11 +65,20 @@ def assert_runtime_stamp(task: dict[str, Any], resolved_runtime: str | None) -> 
 
 def _wrap_publish(raw_publish, task: dict[str, Any] | None = None):
     from ag_ui_emit import AgUiPublisher
+    from transcript_parts import TranscriptCollector
 
-    seen = {"token": 0, "tool_started": 0}
+    # Chat History parts: tap the AG-UI events this handler publishes (outside any bundle).
+    transcript = TranscriptCollector()
+    base = raw_publish if callable(raw_publish) else _noop_publish
+
+    async def tapped(run_id, event):
+        transcript.consume(event)
+        return await base(run_id, event)
+
+    seen: dict[str, Any] = {"token": 0, "tool_started": 0, "transcript": transcript}
     tmeta = task or {}
     ag = AgUiPublisher(
-        raw_publish if callable(raw_publish) else _noop_publish,
+        tapped,
         run_id=tmeta.get("run_id"),
         session_id=tmeta.get("session_id"),
         agent=tmeta.get("agent"),
@@ -189,7 +198,9 @@ def _recall_items(res: Any) -> list[Any]:
     return []
 
 
-async def _publish_capture(d: dict[str, Any], task: dict[str, Any], answer: str) -> None:
+async def _publish_capture(
+    d: dict[str, Any], task: dict[str, Any], answer: str, parts: list[dict[str, Any]] | None = None
+) -> None:
     """Turn end → aura.tasks.memory.capture (parity with Node). Never fails the turn."""
     pub = d.get("publish_capture") or d.get("publishCapture")
     if not callable(pub):
@@ -200,8 +211,11 @@ async def _publish_capture(d: dict[str, Any], task: dict[str, Any], answer: str)
     recent_turns = []
     if text:
         recent_turns.append({"role": "user", "content": text})
-    if isinstance(answer, str) and answer:
-        recent_turns.append({"role": "assistant", "content": answer})
+    if (isinstance(answer, str) and answer) or parts:
+        asst: dict[str, Any] = {"role": "assistant", "content": answer or ""}
+        if parts:
+            asst["parts"] = parts
+        recent_turns.append(asst)
     if not (text or messages or recent_turns):
         return
     payload: dict[str, Any] = {"session_id": task.get("session_id"), "turn_id": f"turn:{task['run_id']}"}
@@ -428,7 +442,7 @@ async def invoke_once(task: dict[str, Any], deps: dict[str, Any] | None = None) 
                 task=task,
                 turn=turn if isinstance(turn, dict) else None,
             )
-            await _publish_capture(d, task, text or "")
+            await _publish_capture(d, task, text or "", seen["transcript"].snapshot())
             return _done_body(task, text or "")
 
         run_turn = d.get("run_turn")
@@ -452,7 +466,7 @@ async def invoke_once(task: dict[str, Any], deps: dict[str, Any] | None = None) 
                     task=task,
                     turn={"text": text, "toolResult": result.get("toolResult")},
                 )
-                await _publish_capture(d, task, text)
+                await _publish_capture(d, task, text, seen["transcript"].snapshot())
                 return result
 
         from run_turn import run_agent_turn
@@ -495,7 +509,7 @@ async def invoke_once(task: dict[str, Any], deps: dict[str, Any] | None = None) 
             task=task,
             turn=turn if isinstance(turn, dict) else None,
         )
-        await _publish_capture(d, task, text or "")
+        await _publish_capture(d, task, text or "", seen["transcript"].snapshot())
         return _done_body(task, text or "")
     finally:
         await _stop_control()
