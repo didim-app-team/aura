@@ -323,4 +323,6 @@ RBAC: control-admin SA → `aura-mcp-secrets` secrets get/create/update/patch/de
 7. Chat UI 프로필 시크릿 관리 · 빌더 MCP 항목 · 채팅 전 점검 · 도구 카드 오류 문구.
 8. 랩 E2E: 관리자 값만 → 사용자 바인딩 우선 → 바인딩 해제 후 관리자 값 → 공유 에이전트 B는 B 바인딩/`inputs_required` → 시크릿 삭제 409/force.
 
+랩 E2E: `bash deploy/scripts/smoke-bundle-inputs-e2e.sh` — 활성화 거부 → 관리자 값 → 내 바인딩 우선 → 다른 사용자=관리자 값 → 남의 시크릿 403 → 삭제 409/force 후 관리자 값 → `inputs_required` → 채팅 전 점검(테스트 MCP는 값 대신 지문만 반환).
+
 검증(오프라인): `bash deploy/scripts/check-bundle-inputs.sh` — 문서·DDL·매니페스트·아카이브·스캐폴드 스키마 + control/resolver/mcp-invoke/Admin UI/Chat UI 단위 테스트.
