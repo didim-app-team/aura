@@ -75,6 +75,7 @@ This file provides guidance to AI coding assistants (Claude Code, Codex, Gemini,
 | `deploy/sql/control_chat_feedback.sql` | Chat feedback DDL (FORCE RLS) | `deploy/sql/` |
 | `deploy/sql/control_acl.sql` | ACL/membership DDL (FORCE RLS) | `deploy/sql/` |
 | `deploy/sql/control_local_auth.sql` | 로컬 AuthN `local_auth_credentials` (bcrypt hash · RLS) | `deploy/sql/` |
+| `deploy/sql/control_user_secrets.sql` | 번들 입력값 — 개인 시크릿 메타 `control_user_secrets` + 바인딩 `control_input_bindings` (값은 K8s만 · FORCE RLS) | `deploy/sql/` |
 | `deploy/sql/memory_chat_sessions.sql` | Chat History 카탈로그 DDL | `deploy/sql/` |
 | `crates/aura-principal` | 공유 `verify_principal` → Principal | `crates/` |
 | `services/auth/` | `aura-auth` 엣지 (local bcrypt · oidc claims exchange · HMAC mint · `Dockerfile`) | `services/auth/` |
@@ -91,13 +92,14 @@ This file provides guidance to AI coding assistants (Claude Code, Codex, Gemini,
 | `services/mcp-invoke/` | `mcp_invoke` DESIGN + `nodejs/` · `python/` (async+RPC 공유 tool path · PG 금지) | `services/mcp-invoke/` |
 | `services/secrets-resolver/` | `secrets_ref` → map (`k8s:secret/<name>` · Fission mount) · mcp-invoke factory 직전 | `services/secrets-resolver/` |
 | `deploy/k8s/mcp-secrets/` | 랩 `aura-naver-search` Secret placeholder + SA/RBAC (`resourceNames`) | `deploy/k8s/mcp-secrets/` |
+| `deploy/k8s/mcp-input-secrets/` | 번들 입력 시크릿 ns **`aura-mcp-secrets`**(공통+개인) + RBAC (mcp-invoke=`fission-fetcher` get만 · control-admin CRUD) | `deploy/k8s/mcp-input-secrets/` |
 | `services/object-store/` | 번들 `GetObject` + Pod LRU (`get-object` · `bundle-cache`) · activate는 캐시 없음 | `services/object-store/` |
 | `deploy/k8s/rustfs/` | **RustFS 단독** · 버킷 `aura-content` · Secret `aura-object-store-creds` (Barman `aura-pg` 제외 · CI 라이브 비의존) | `deploy/k8s/rustfs/` |
 | `deploy/docs/object-store-rustfs-migration.md` | Garage 제거 · RustFS 단독 이관 요건 (서비스 Rust 전환과 별개) | `deploy/docs/` |
 | `deploy/docs/service-rust-phase0.md` | 플랫폼 서비스 Rust **Phase 0** 기반 게이트 (workspace·CI·distroless·envelope/mTLS 패리티) | `deploy/docs/` |
 | `deploy/docs/service-rust-strangler-lab.md` | Rust Strangler **lab canary** 체크리스트 (shadow→canary→cutover→deprecate·롤백) | `deploy/docs/` |
 | `services/gateway/` | Gateway 내부 DESIGN + `run_id`/AG-UI B+ pass-through/`aura.control`/principal (`aura-gateway` Rust) | `services/gateway/` |
-| `deploy/scripts/` | `install-runtime.sh` · `ensure-streams.sh` · `ensure-task-bridge-consumers.sh` · `apply-product.sh` · **`apply-memory-ddl.sh`(memory DDL ensure)** · **`init-control-meta.sh` · `init-memory.sh`(랩 wipe)** · `check-*.sh` · `smoke-*.sh` (… · **svc-control resolve** · **admin-ui** · **`register-scaffold-bundles`** · **`smoke-gateway-agent-invoke`** · **`smoke-lab-e2e`** · **`smoke-memory-inject-e2e`** · **`smoke-gateway-after-seq`** · **`smoke-admin-register-invoke`** 포함) | `deploy/scripts/` |
+| `deploy/scripts/` | `install-runtime.sh` · `ensure-streams.sh` · `ensure-task-bridge-consumers.sh` · `apply-product.sh` · **`apply-memory-ddl.sh`(memory DDL ensure)** · **`init-control-meta.sh` · `init-memory.sh`(랩 wipe)** · `check-*.sh` · `smoke-*.sh` (… · **svc-control resolve** · **admin-ui** · **`register-scaffold-bundles`** · **`smoke-gateway-agent-invoke`** · **`smoke-lab-e2e`** · **`smoke-memory-inject-e2e`** · **`smoke-gateway-after-seq`** · **`smoke-admin-register-invoke`** · **`check-bundle-inputs`** 포함) | `deploy/scripts/` |
 
 규칙:
 

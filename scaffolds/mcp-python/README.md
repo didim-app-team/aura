@@ -24,6 +24,7 @@ python3 -m venv .venv
 |--|--|
 | factory | `(cfg, secrets) → { listTools, runTool }` — `secrets` 미사용(자리만) |
 | cfg | `forecast_days` 기본 1 · `timezone` 기본 `auto` · 테스트만 `fetch_impl`(Admin에 넣지 말 것) |
+| 입력 항목 | zip 루트 **`config.schema.json`** — 일반 항목 예시(`forecast_days` number · `timezone` · 사용자 입력 허용) · Admin 업로드 시 항목 편집기 시드 · [`bundle-inputs-user-secrets.md`](../../deploy/docs/bundle-inputs-user-secrets.md) |
 | entrypoint | `main:factory` |
 | HTTP | stdlib `urllib` — **`httpx` 미사용**(공유 Function 핀 확대 보류) |
 

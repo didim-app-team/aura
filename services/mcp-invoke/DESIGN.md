@@ -61,6 +61,7 @@ bash deploy/scripts/check-python-env-parity.sh
 bash deploy/scripts/build-mcp-invoke-archive.sh
 bash deploy/scripts/build-mcp-invoke-python-archive.sh
 kubectl apply -k deploy/k8s/mcp-input-secrets   # ns aura-mcp-secrets + fission-fetcher GET
+bash deploy/scripts/check-bundle-inputs.sh       # inputs 선택 · 바인딩 · UI 게이트
 node services/mcp-invoke/nodejs/handler.selftest.js
 node services/mcp-invoke/nodejs/streamable-http.selftest.js
 # aura-mcp-invoke-orch (rs/) removed — SoR = Node/Python Function

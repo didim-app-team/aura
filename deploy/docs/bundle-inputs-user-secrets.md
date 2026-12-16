@@ -317,8 +317,10 @@ RBAC: control-admin SA → `aura-mcp-secrets` secrets get/create/update/patch/de
 1. DDL ensure(`source_meta.inputs`·`secret_refs` · `control_user_secrets` · `control_input_bindings` · RLS) + `inputs` 스키마 검사 모듈(Node·Rust 공유 픽스처).
 2. resolve(Rust/JS) `inputs`·`secret_refs`·`bindings` + parity.
 3. `secrets-resolver`(Node/Python): `k8s:secret/<ns>/<name>[#key]` · K8s API 읽기 · TTL 캐시 · 값 선택 함수(§4.2).
-4. `mcp-invoke` 4종 적용 · Function YAML/RBAC(`aura-mcp-invoke` get) · ns `aura-mcp-secrets` 매니페스트.
-5. control-admin: `/v1/me/secrets` · `/v1/me/inputs` · check · `/v1/sources` 확장 · activate 검사 · audit · rotated 이벤트.
+4. `mcp-invoke` 4종 적용 · RBAC(`fission-fetcher` get) · ns `aura-mcp-secrets` 매니페스트([`deploy/k8s/mcp-input-secrets/`](../k8s/mcp-input-secrets/)).
+5. control-admin: `/v1/me/secrets` · `/v1/me/inputs` · check · `/v1/sources` 확장 · activate 검사 · audit (rotated 이벤트=후속 · TTL로 반영).
 6. Admin UI 입력 항목 편집기 + `config.schema.json` 미리 채우기 · 스캐폴드 예시.
 7. Chat UI 프로필 시크릿 관리 · 빌더 MCP 항목 · 채팅 전 점검 · 도구 카드 오류 문구.
 8. 랩 E2E: 관리자 값만 → 사용자 바인딩 우선 → 바인딩 해제 후 관리자 값 → 공유 에이전트 B는 B 바인딩/`inputs_required` → 시크릿 삭제 409/force.
+
+검증(오프라인): `bash deploy/scripts/check-bundle-inputs.sh` — 문서·DDL·매니페스트·아카이브·스캐폴드 스키마 + control/resolver/mcp-invoke/Admin UI/Chat UI 단위 테스트.

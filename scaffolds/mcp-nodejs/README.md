@@ -25,6 +25,7 @@ npm test
 | secrets (로컬/테스트) | `{ client_id, client_secret }` |
 | secrets (live 로컬) | env `NAVER_CLIENT_ID` / `NAVER_CLIENT_SECRET` (ref 문자열만 올 때) |
 | cfg | `service` 기본 `webkr` · `display` · 테스트만 `fetchImpl`(Admin에 넣지 말 것) |
+| 입력 항목 | zip 루트 **`config.schema.json`** — `client_id`·`client_secret`(secret · 사용자 입력 허용) · `service` · `display`. Admin 업로드 시 항목 편집기를 미리 채운다(정본=Admin에 저장한 값) · [`bundle-inputs-user-secrets.md`](../../deploy/docs/bundle-inputs-user-secrets.md) |
 | entrypoint | `main:factory` |
 
 ## 도구
@@ -36,7 +37,7 @@ npm test
 
 | 주제 | 규칙 |
 |------|------|
-| **시크릿** | Admin / Overlay에는 **`secrets_ref`만**. Client Id/Secret을 cfg·번들·로그에 넣지 말 것. 값 없으면 `secrets_unresolved`. |
+| **시크릿** | 입력 항목 번들: 관리자 공통 값=공통 Secret 키(`secret_refs`) · 사용자=프로필 시크릿 바인딩. 입력 항목 없이 등록하면 레거시 **`secrets_ref`**(Overlay). Client Id/Secret을 cfg·번들·로그에 넣지 말 것. 값 없으면 `inputs_required`/`secrets_unresolved`. |
 | **Egress** | 샌드박스 deny-default. 클러스터 실호출 전 테넌트 MCP allowlist(+프록시/`toFQDNs`)에 **`openapi.naver.com`** 등록. |
 | **격리** | 커스텀/미서명 → RuntimeClass **`gvisor`**. 서명되어도 Egress 완화 없음. |
 | **번들** | 소스 zip만 · `node_modules` 금지 · 공유 Function deps만 (`nats`). |
