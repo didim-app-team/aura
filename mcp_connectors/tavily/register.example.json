@@ -1,0 +1,30 @@
+{
+  "comment": "Aura MCP bundle (zip) on the shared mcp-invoke Function. Upload via Admin → Bundles; inputs from config.schema.json. Values below are placeholders.",
+  "mcp_source": {
+    "kind": "mcp",
+    "name": "tavily",
+    "version": "1",
+    "runtime": "nodejs",
+    "entrypoint": "main:factory",
+    "zip_contents": ["main.js", "lib/", "config.schema.json", "config.defaults.json"],
+    "config": {
+      "search_depth": "basic",
+      "max_results": 10,
+      "extract_depth": "basic",
+      "max_content_chars": 3000
+    },
+    "secret_refs": {
+      "tavily_api_key": "k8s:secret/aura-mcp-secrets/tavily#tavily_api_key"
+    }
+  },
+  "user_binding": {
+    "tavily_api_key": "선택 — Chat 프로필 → 시크릿 관리에 등록한 개인 Tavily 키(tvly-…)로 조직 공통 키를 덮어씀"
+  },
+  "agent_tools_fragment": [
+    { "server": "tavily", "version": "1", "name": "tavily-search" },
+    { "server": "tavily", "version": "1", "name": "tavily-extract" },
+    { "server": "tavily", "version": "1", "name": "tavily-crawl" },
+    { "server": "tavily", "version": "1", "name": "tavily-map" }
+  ],
+  "egress_hosts": ["api.tavily.com"]
+}

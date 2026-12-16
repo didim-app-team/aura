@@ -1,0 +1,41 @@
+[
+  {
+    "name": "tavily_api_key",
+    "label": "Tavily API Key",
+    "description": "app.tavily.com → API Keys에서 발급한 키(tvly-로 시작). 관리자가 조직 공통 키를 등록할 수 있고, 사용자는 프로필 → 시크릿 관리에 본인 키를 등록해 덮어쓸 수 있다.",
+    "help_url": "https://app.tavily.com/home",
+    "type": "string",
+    "secret": true,
+    "required": true,
+    "user_editable": true,
+    "validate": { "pattern": "^tvly-" }
+  },
+  {
+    "name": "search_depth",
+    "label": "기본 검색 깊이",
+    "description": "tavily-search에서 search_depth를 주지 않았을 때 쓰는 값. advanced는 느리고 크레딧을 더 쓴다.",
+    "type": "select",
+    "options": ["basic", "advanced"]
+  },
+  {
+    "name": "max_results",
+    "label": "기본 결과 수",
+    "description": "tavily-search에서 max_results를 주지 않았을 때 쓰는 값 (1~20)",
+    "type": "number",
+    "validate": { "min": 1, "max": 20 }
+  },
+  {
+    "name": "extract_depth",
+    "label": "기본 추출 깊이",
+    "description": "tavily-extract · tavily-crawl에서 extract_depth를 주지 않았을 때 쓰는 값",
+    "type": "select",
+    "options": ["basic", "advanced"]
+  },
+  {
+    "name": "max_content_chars",
+    "label": "본문 최대 길이(문자)",
+    "description": "결과의 raw_content를 이 길이에서 자른다(crawl은 페이지당 최대 1000). 모델 컨텍스트 보호용.",
+    "type": "number",
+    "validate": { "min": 200, "max": 100000 }
+  }
+]

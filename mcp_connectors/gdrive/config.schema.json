@@ -1,0 +1,57 @@
+[
+  {
+    "name": "client_id",
+    "label": "Google OAuth Client ID",
+    "description": "Google Cloud Console → API 및 서비스 → 사용자 인증 정보의 OAuth 클라이언트 ID. 관리자가 조직 공통 값으로 등록한다. 개인 refresh token은 이 클라이언트로 발급받아야 한다. 프로젝트에 Google Drive API를 사용 설정해야 한다.",
+    "help_url": "https://console.cloud.google.com/apis/credentials",
+    "type": "string",
+    "required": true,
+    "user_editable": true,
+    "validate": { "pattern": "\\.apps\\.googleusercontent\\.com$" }
+  },
+  {
+    "name": "client_secret",
+    "label": "Google OAuth Client Secret",
+    "description": "같은 OAuth 클라이언트의 Secret. 관리자 공통 시크릿.",
+    "help_url": "https://console.cloud.google.com/apis/credentials",
+    "type": "string",
+    "secret": true,
+    "required": true,
+    "user_editable": true
+  },
+  {
+    "name": "refresh_token",
+    "label": "Google Drive Refresh Token",
+    "description": "본인 구글 계정의 refresh token (scope: https://www.googleapis.com/auth/drive — 임의 파일 읽기 + 임의 폴더에 파일 생성이라 drive.readonly·drive.file로는 부족). 위 OAuth 클라이언트로 발급. 프로필 → 시크릿 관리에 등록 후 연결.",
+    "help_url": "https://developers.google.com/oauthplayground/",
+    "type": "string",
+    "secret": true,
+    "required": true,
+    "user_editable": true,
+    "validate": { "pattern": "^1//" }
+  },
+  {
+    "name": "time_zone",
+    "label": "기본 시간대",
+    "description": "gdrive_get_current_time 기본 IANA 시간대",
+    "type": "string",
+    "placeholder": "Asia/Seoul",
+    "user_editable": true
+  },
+  {
+    "name": "max_read_chars",
+    "label": "읽기 최대 글자 수",
+    "description": "gdrive_read_file 텍스트 결과 상한 (넘으면 truncated=true로 자름). 텍스트 파일은 이 값×4 바이트만 Range로 받는다.",
+    "type": "number",
+    "placeholder": "50000",
+    "validate": { "min": 1000, "max": 1000000 }
+  },
+  {
+    "name": "max_binary_bytes",
+    "label": "바이너리 인라인 최대 바이트",
+    "description": "gdrive_read_file이 base64로 돌려줄 바이너리 파일 크기 상한. 넘으면 내용 없이 메타데이터만(reason=binary_too_large). 0이면 바이너리를 내려받지 않는다.",
+    "type": "number",
+    "placeholder": "32768",
+    "validate": { "min": 0, "max": 5000000 }
+  }
+]

@@ -211,11 +211,13 @@ async function invokeToolOnce(req, deps) {
     };
   }
 
+  const args = req.arguments && typeof req.arguments === 'object' ? req.arguments : {};
   const result = await factory.runTool({
     server: req.server,
     version: req.version,
     tool: req.tool,
-    arguments: req.arguments && typeof req.arguments === 'object' ? req.arguments : {},
+    arguments: args,
+    input: args, // scaffold factories read input (parity with python handler)
     principal: req.principal,
     cfg,
     secrets_ref: (resolved && resolved.secrets_ref) || null,

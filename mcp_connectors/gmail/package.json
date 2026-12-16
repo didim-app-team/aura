@@ -1,0 +1,14 @@
+{
+  "name": "aura-mcp-gmail",
+  "private": true,
+  "type": "commonjs",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node main.selftest.js"
+  },
+  "aura": {
+    "note": "No runtime deps — global fetch + Node builtins only (shared Function allowlist: nats). Upload main.js + lib/ as a zip; never node_modules."
+  }
+}

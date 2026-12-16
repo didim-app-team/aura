@@ -1,0 +1,22 @@
+[
+  {
+    "name": "notion_api_key",
+    "label": "Notion 통합 토큰",
+    "description": "Notion → 설정 → 연결 → 통합 개발(https://www.notion.so/my-integrations)에서 만든 내부 통합의 시크릿(ntn_… 또는 secret_…). 사용할 페이지·데이터베이스를 그 통합에 공유(… → 연결 추가)해야 보인다. 프로필 → 시크릿 관리에 등록 후 연결.",
+    "help_url": "https://www.notion.so/my-integrations",
+    "type": "string",
+    "secret": true,
+    "required": true,
+    "user_editable": true,
+    "validate": { "pattern": "^(secret_|ntn_)" }
+  },
+  {
+    "name": "notion_version",
+    "label": "Notion-Version 헤더",
+    "description": "Notion API 버전. 도구 스키마는 2022-06-28 기준이라 바꾸면 응답 형태가 달라질 수 있다.",
+    "type": "string",
+    "placeholder": "2022-06-28",
+    "user_editable": false,
+    "validate": { "pattern": "^\\d{4}-\\d{2}-\\d{2}$" }
+  }
+]
