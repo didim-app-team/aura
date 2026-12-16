@@ -6,6 +6,7 @@ const {
   parseSecretRef,
   createK8sSecretReader,
   selectInputs,
+  defaultTokenDir,
 } = require('./select-inputs');
 
 function fakeReader(store) {
@@ -97,6 +98,14 @@ function fakeReader(store) {
   reader.invalidate();
   await reader.read('aura-mcp-secrets', 'aus-a');
   assert.strictEqual(calls, 4);
+
+  // Reader token: explicit dir → mounted reader-SA token Secret → pod SA dir.
+  assert.strictEqual(defaultTokenDir({ AURA_INPUT_SECRETS_TOKEN_DIR: '/x' }, () => false), '/x');
+  assert.strictEqual(
+    defaultTokenDir({}, (p) => p === '/secrets/default/aura-mcp-input-reader-token/token'),
+    '/secrets/default/aura-mcp-input-reader-token'
+  );
+  assert.strictEqual(defaultTokenDir({}, () => false), '/var/run/secrets/kubernetes.io/serviceaccount');
 
   console.log('select-inputs selftest OK');
 })().catch((err) => {

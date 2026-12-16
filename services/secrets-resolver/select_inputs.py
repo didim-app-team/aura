@@ -44,6 +44,19 @@ def parse_secret_ref(ref: Any) -> dict[str, Any] | None:
     return {"namespace": namespace, "name": m.group(3), "key": m.group(5), "mount": mount}
 
 
+READER_TOKEN_SECRET = "aura-mcp-input-reader-token"
+SA_DIR = "/var/run/secrets/kubernetes.io/serviceaccount"
+
+
+def default_token_dir(env: dict | None = None, exists: Callable[[str], bool] = os.path.exists) -> str:
+    """AURA_INPUT_SECRETS_TOKEN_DIR → <mount root>/default/aura-mcp-input-reader-token → SA dir (§3.3)."""
+    e = os.environ if env is None else env
+    if e.get("AURA_INPUT_SECRETS_TOKEN_DIR"):
+        return e["AURA_INPUT_SECRETS_TOKEN_DIR"]
+    mounted = f"{e.get('AURA_SECRETS_MOUNT_ROOT') or '/secrets'}/default/{READER_TOKEN_SECRET}"
+    return mounted if exists(f"{mounted}/token") else SA_DIR
+
+
 class K8sSecretReader:
     """In-cluster Secret GET with TTL ≤ 60s."""
 
@@ -52,8 +65,8 @@ class K8sSecretReader:
         *,
         host: str | None = None,
         token: str | None = None,
-        token_path: str = "/var/run/secrets/kubernetes.io/serviceaccount/token",
-        ca_path: str = "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt",
+        token_path: str | None = None,
+        ca_path: str | None = None,
         ttl_s: float = 60.0,
         now: Callable[[], float] | None = None,
         request: Callable[[str, dict[str, str]], tuple[int, str]] | None = None,
@@ -61,8 +74,9 @@ class K8sSecretReader:
         port = os.environ.get("KUBERNETES_SERVICE_PORT_HTTPS") or os.environ.get("KUBERNETES_SERVICE_PORT") or "443"
         self.host = host or os.environ.get("AURA_K8S_API") or f"https://{os.environ.get('KUBERNETES_SERVICE_HOST')}:{port}"
         self.token = token
-        self.token_path = token_path
-        self.ca_path = ca_path
+        token_dir = None if (token_path and ca_path) else default_token_dir()
+        self.token_path = token_path or f"{token_dir}/token"
+        self.ca_path = ca_path or f"{token_dir}/ca.crt"
         self.ttl_s = min(ttl_s, 60.0)
         self.now = now or time.monotonic
         self.request = request or self._default_request

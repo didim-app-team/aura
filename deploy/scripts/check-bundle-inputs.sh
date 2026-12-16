@@ -33,7 +33,11 @@ ok "DDL"
 # Manifests: namespace + RBAC (mcp-invoke get only).
 K8S="$ROOT/deploy/k8s/mcp-input-secrets"
 grep -q 'name: aura-mcp-secrets' "$K8S/namespace.yaml" || fail "namespace aura-mcp-secrets"
-grep -q 'fission-fetcher' "$K8S/rbac-mcp-invoke-read.yaml" || fail "mcp-invoke read RBAC must bind fission-fetcher"
+grep -q 'name: aura-mcp-input-reader$' "$K8S/rbac-mcp-invoke-read.yaml" || fail "reader SA aura-mcp-input-reader"
+grep -q 'kubernetes.io/service-account-token' "$K8S/rbac-mcp-invoke-read.yaml" || fail "reader token Secret"
+for f in mcp-invoke mcp-invoke-rpc mcp-invoke-py mcp-invoke-rpc-py; do
+  grep -q 'aura-mcp-input-reader-token' "$ROOT/deploy/k8s/$f/function.yaml" || fail "$f Function must mount the reader token"
+done
 if grep -Eq 'verbs:.*(list|watch|create|update|delete)' "$K8S/rbac-mcp-invoke-read.yaml"; then
   fail "mcp-invoke RBAC must be get-only"
 fi

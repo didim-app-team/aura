@@ -81,12 +81,27 @@ function defaultRequest(caPath) {
   };
 }
 
+const READER_TOKEN_SECRET = 'aura-mcp-input-reader-token';
+const SA_DIR = '/var/run/secrets/kubernetes.io/serviceaccount';
+
+/**
+ * Token dir for the input-secret reader. Fission runtime containers get no SA token, so the
+ * Functions mount the dedicated reader SA's token Secret (`spec.secrets`) — §3.3.
+ * Order: AURA_INPUT_SECRETS_TOKEN_DIR → <mountRoot>/default/aura-mcp-input-reader-token → SA dir.
+ */
+function defaultTokenDir(env = process.env, exists = (p) => require('fs').existsSync(p)) {
+  if (env.AURA_INPUT_SECRETS_TOKEN_DIR) return env.AURA_INPUT_SECRETS_TOKEN_DIR;
+  const mounted = `${env.AURA_SECRETS_MOUNT_ROOT || '/secrets'}/default/${READER_TOKEN_SECRET}`;
+  return exists(`${mounted}/token`) ? mounted : SA_DIR;
+}
+
 /**
  * In-cluster Secret reader (GET only) with a short TTL cache (§9.2 · ≤ 60s).
  */
 function createK8sSecretReader(opts = {}) {
-  const tokenPath = opts.tokenPath || '/var/run/secrets/kubernetes.io/serviceaccount/token';
-  const caPath = opts.caPath || '/var/run/secrets/kubernetes.io/serviceaccount/ca.crt';
+  const dir = opts.tokenPath && opts.caPath ? null : defaultTokenDir();
+  const tokenPath = opts.tokenPath || `${dir}/token`;
+  const caPath = opts.caPath || `${dir}/ca.crt`;
   const host =
     opts.host ||
     process.env.AURA_K8S_API ||
@@ -231,6 +246,7 @@ async function selectInputs(args, deps = {}) {
 }
 
 module.exports = {
+  defaultTokenDir,
   parseSecretRef,
   createK8sSecretReader,
   selectInputs,

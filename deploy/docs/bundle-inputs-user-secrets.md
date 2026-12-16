@@ -143,8 +143,8 @@ k8s:secret/<ns>/<name>#<key>     # 신규 · 키 하나
 ### 3.3 읽기 경로
 
 - 개인 시크릿은 사용자가 만들 때마다 생기므로 Fission `spec.secrets` 마운트(이름 사전 나열)로 받을 수 없다. **mcp-invoke(Node·Python · async·RPC 4종)가 `aura-mcp-secrets` ns secrets `get`만** 받아 K8s API로 읽는다(`list`·`watch` 없음).
-- 실제 주체: Fission poolmgr 파드는 SA **`fission-fetcher`**(ns `default`)로 돈다 → Role `get`은 그 SA에 묶는다([`deploy/k8s/mcp-input-secrets/`](../k8s/mcp-input-secrets/)).
-- **알려진 위험:** 서명된 테넌트 번들 코드는 mcp-invoke와 같은 프로세스에서 돌므로 같은 읽기 권한을 갖는다(다른 사용자의 `aus-*`를 이름만 알면 GET 가능 · 이름은 해시라 추측은 어렵다). 지금의 마운트 Secret도 같은 모델이다. 후속: 호출자 ref만 내주는 브로커 또는 요청 단위 토큰.
+- 실제 주체: Fission 런타임 컨테이너에는 SA 토큰이 마운트되지 않는다(fetcher 사이드카만 받음). 그래서 전용 SA **`aura-mcp-input-reader`**(ns `default` · `aura-mcp-secrets` secrets `get`만)의 토큰 Secret `aura-mcp-input-reader-token`을 mcp-invoke Function 4종의 `spec.secrets`로 마운트하고, 리더는 `/secrets/default/aura-mcp-input-reader-token/{token,ca.crt}`를 쓴다(`AURA_INPUT_SECRETS_TOKEN_DIR`로 바꿀 수 있음 · 없으면 파드 SA 경로). `fission-fetcher`에는 권한을 주지 않는다 — [`deploy/k8s/mcp-input-secrets/`](../k8s/mcp-input-secrets/).
+- **알려진 위험:** 서명된 테넌트 번들 코드는 mcp-invoke와 같은 프로세스에서 돌므로 마운트된 리더 토큰을 읽을 수 있다 — 같은 읽기 권한을 갖는다(다른 사용자의 `aus-*`를 이름만 알면 GET 가능 · 이름은 해시라 추측은 어렵다). 지금의 마운트 Secret도 같은 모델이다. 후속: 호출자 ref만 내주는 브로커 또는 요청 단위 토큰.
 - 프로세스 캐시: ref별 TTL ≤ 60s(`select-inputs` reader). `aura.events.control.secrets.rotated` 무효화는 후속(현재 어디에도 배선 없음) — 1차는 TTL로 교체를 반영한다.
 - 값은 메모리에서만 다루고 로그·스팬·스트림 프레임·DLQ에 남기지 않는다(`maskSecrets`).
 - ref가 하나도 없으면 K8s API·캐시를 건너뛴다 — 시크릿 없는 랩에서 ns/RBAC이 없어도 실패하지 않는다.
@@ -317,12 +317,12 @@ RBAC: control-admin SA → `aura-mcp-secrets` secrets get/create/update/patch/de
 1. DDL ensure(`source_meta.inputs`·`secret_refs` · `control_user_secrets` · `control_input_bindings` · RLS) + `inputs` 스키마 검사 모듈(Node·Rust 공유 픽스처).
 2. resolve(Rust/JS) `inputs`·`secret_refs`·`bindings` + parity.
 3. `secrets-resolver`(Node/Python): `k8s:secret/<ns>/<name>[#key]` · K8s API 읽기 · TTL 캐시 · 값 선택 함수(§4.2).
-4. `mcp-invoke` 4종 적용 · RBAC(`fission-fetcher` get) · ns `aura-mcp-secrets` 매니페스트([`deploy/k8s/mcp-input-secrets/`](../k8s/mcp-input-secrets/)).
+4. `mcp-invoke` 4종 적용 · RBAC(전용 리더 SA `aura-mcp-input-reader` get + 토큰 Secret 마운트) · ns `aura-mcp-secrets` 매니페스트([`deploy/k8s/mcp-input-secrets/`](../k8s/mcp-input-secrets/)).
 5. control-admin: `/v1/me/secrets` · `/v1/me/inputs` · check · `/v1/sources` 확장 · activate 검사 · audit (rotated 이벤트=후속 · TTL로 반영).
 6. Admin UI 입력 항목 편집기 + `config.schema.json` 미리 채우기 · 스캐폴드 예시.
 7. Chat UI 프로필 시크릿 관리 · 빌더 MCP 항목 · 채팅 전 점검 · 도구 카드 오류 문구.
 8. 랩 E2E: 관리자 값만 → 사용자 바인딩 우선 → 바인딩 해제 후 관리자 값 → 공유 에이전트 B는 B 바인딩/`inputs_required` → 시크릿 삭제 409/force.
 
-랩 E2E: `bash deploy/scripts/smoke-bundle-inputs-e2e.sh` — 활성화 거부 → 관리자 값 → 내 바인딩 우선 → 다른 사용자=관리자 값 → 남의 시크릿 403 → 삭제 409/force 후 관리자 값 → `inputs_required` → 채팅 전 점검(테스트 MCP는 값 대신 지문만 반환).
+랩 E2E: `bash deploy/scripts/smoke-bundle-inputs-e2e.sh` (2026-12-16 랩 PASS · control-admin/resolve는 카나리로 검증) — 활성화 거부 → 관리자 값 → 내 바인딩 우선 → 다른 사용자=관리자 값 → 남의 시크릿 403 → 삭제 409/force 후 관리자 값 → `inputs_required` → 채팅 전 점검(테스트 MCP는 값 대신 지문만 반환).
 
 검증(오프라인): `bash deploy/scripts/check-bundle-inputs.sh` — 문서·DDL·매니페스트·아카이브·스캐폴드 스키마 + control/resolver/mcp-invoke/Admin UI/Chat UI 단위 테스트.

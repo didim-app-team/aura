@@ -90,7 +90,9 @@ async function call(server, principal) {
       principal: { id: principal, tenant_id: T },
     }),
   });
-  const body = await res.json().catch(() => ({}));
+  const raw = await res.json().catch(() => ({}));
+  // RPC Function answers mcp.invoke.done|error with fields at top level or under payload.
+  const body = { ...raw, ...(raw.payload || {}) };
   const r = body.result || {};
   return { status: res.status, body, token_fp: r.token_fp, region: r.region };
 }

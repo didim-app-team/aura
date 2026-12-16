@@ -29,6 +29,9 @@ spec:
       namespace: default
     - name: aura-naver-search
       namespace: default
+    # Bundle input secrets reader token (bundle-inputs-user-secrets.md §3.3).
+    - name: aura-mcp-input-reader-token
+      namespace: default
   configmaps:
     - name: aura-s3
       namespace: default

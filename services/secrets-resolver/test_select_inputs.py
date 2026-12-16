@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from select_inputs import InputsError, K8sSecretReader, parse_secret_ref, select_inputs
+from select_inputs import InputsError, K8sSecretReader, default_token_dir, parse_secret_ref, select_inputs
 
 FIXTURE = json.loads((Path(__file__).parent / "testdata" / "select-inputs.cases.json").read_text())
 
@@ -80,3 +80,10 @@ def test_reader_cache_and_404():
     r.invalidate()
     asyncio.run(r.read("aura-mcp-secrets", "aus-a"))
     assert len(calls) == 4
+
+
+def test_default_token_dir():
+    assert default_token_dir({"AURA_INPUT_SECRETS_TOKEN_DIR": "/x"}, lambda p: False) == "/x"
+    mounted = "/secrets/default/aura-mcp-input-reader-token"
+    assert default_token_dir({}, lambda p: p == mounted + "/token") == mounted
+    assert default_token_dir({}, lambda p: False) == "/var/run/secrets/kubernetes.io/serviceaccount"

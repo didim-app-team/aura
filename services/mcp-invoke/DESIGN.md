@@ -60,7 +60,7 @@ bash deploy/scripts/check-secrets-k8s-ref.sh
 bash deploy/scripts/check-python-env-parity.sh
 bash deploy/scripts/build-mcp-invoke-archive.sh
 bash deploy/scripts/build-mcp-invoke-python-archive.sh
-kubectl apply -k deploy/k8s/mcp-input-secrets   # ns aura-mcp-secrets + fission-fetcher GET
+kubectl apply -k deploy/k8s/mcp-input-secrets   # ns aura-mcp-secrets + 리더 SA(GET) 토큰 Secret
 bash deploy/scripts/check-bundle-inputs.sh       # inputs 선택 · 바인딩 · UI 게이트
 node services/mcp-invoke/nodejs/handler.selftest.js
 node services/mcp-invoke/nodejs/streamable-http.selftest.js
