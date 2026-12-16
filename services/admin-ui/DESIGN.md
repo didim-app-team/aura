@@ -21,7 +21,7 @@ API: [`../control/DESIGN.md`](../control/DESIGN.md) 관리 HTTP · 이미지 `au
 | 시크릿 | combobox=`GET /v1/secrets` · Create/Rotate write-only=`PUT /v1/secrets/{name}` · 값 재조회 없음 |
 | 이미지 | `aura/admin-ui:local` · ops `dist/` + chat-ui `/chat/` + `nginx.conf` 베이크 · dist ConfigMap 금지 |
 | Scaffold | SoT=`scaffolds/` · zip 루트 **`config.defaults.json`**(factory Config 시드) · Bundles selector: `aura:createAgent`=플랫폼 cfg 시드·무업로드 · `aura:streamableHttp`(mcp)=`mcp_endpoint` 시드·무업로드 · `main:factory`=Upload→defaults.json · Config value=pretty JSON textarea |
-| Input items (mcp) | Bundles **Input items** 편집기 (`components/inputs-editor.tsx` · `lib/bundle-inputs.ts`): 이름·라벨·설명·type·Secret·Required·**Allow user value**·검사 규칙·관리자 값 · 일반 값=`config` · 시크릿=공통 Secret 키(`/v1/secrets?scope=shared` · New shared secret=write-only) → `secret_refs` · zip `config.schema.json` 시드 · 잠긴 필수 항목 미기입 경고 · Zod=`services/control/testdata/inputs-schema.cases.json` 공유 · 입력 항목 번들 Overlay는 `secrets_ref` 숨김 — [`bundle-inputs-user-secrets.md`](../../deploy/docs/bundle-inputs-user-secrets.md) §6.1 |
+| Config 표 (입력 항목) | Bundles **Config** 표 하나 (`components/config-fields-editor.tsx` · `lib/config-fields.ts` · 스키마=`lib/bundle-inputs.ts`): 행=키·값 · **Details**=라벨·설명·type·Required·Secret·**Allow user value**·검사 규칙 · 설명/체크 없는 행=일반 `config` · 있는 행=`inputs` 항목(값=관리자 값) · 모든 kind·런타임 · Secret·Allow user value는 mcp×nodejs/python만(그 외 비활성) · 시크릿=공통 Secret 키(`/v1/secrets?scope=shared` · New shared secret=write-only) → `secret_refs` · zip `config.schema.json` 시드 · 잠긴 필수 미기입 경고 · Zod·허용표=`services/control/testdata/inputs-schema.cases.json` 공유 · 입력 항목 번들 Overlay는 `secrets_ref` 숨김 — [`bundle-inputs-user-secrets.md`](../../deploy/docs/bundle-inputs-user-secrets.md) §1.2 · §6.1 |
 
 ## 표시 규칙
 

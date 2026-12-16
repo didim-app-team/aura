@@ -112,19 +112,6 @@ export function inputValueError(item: InputItem, value: unknown): string | null 
   }
 }
 
-/** Editor row: the item plus its admin value (plain → config, secret → secret_refs). */
-export type InputRow = {
-  item: InputItem;
-  /** Plain item admin value as typed text ('' = none). */
-  adminText: string;
-  /** Secret item admin value: `k8s:secret/<ns>/<name>#<key>` ('' = none). */
-  secretRef: string;
-};
-
-export function newInputRow(): InputRow {
-  return { item: { name: '', type: 'string' }, adminText: '', secretRef: '' };
-}
-
 /** Typed admin value from editor text, or undefined when empty. */
 export function adminValueFromText(item: InputItem, text: string): unknown {
   const t = text.trim();
@@ -146,81 +133,6 @@ export function sharedSecretRef(name: string, key: string): string {
 export function parseSharedSecretRef(ref: string): { name: string; key: string } | null {
   const m = /^k8s:secret\/aura-mcp-secrets\/([a-z0-9]([-a-z0-9]*[a-z0-9])?)#([-._a-zA-Z0-9]+)$/.exec(ref.trim());
   return m ? { name: m[1], key: m[3] } : null;
-}
-
-export type InputsPayload = {
-  inputs: InputItem[];
-  config: Record<string, unknown>;
-  secret_refs: Record<string, string>;
-};
-
-/**
- * Editor rows + base Config → POST /v1/sources fields.
- * Plain admin values are merged into config (overriding a same-named Config entry);
- * secret items never land in config.
- */
-export function buildInputsPayload(
-  rows: InputRow[],
-  baseConfig: Record<string, unknown>
-): { ok: true; value: InputsPayload } | { ok: false; error: string } {
-  const items = rows.map((r) => stripEmpty(r.item));
-  const parsed = inputsSchema.safeParse(items);
-  if (!parsed.success) {
-    const issue = parsed.error.issues[0];
-    return { ok: false, error: `inputs: ${issue.path.join('.')} ${issue.message}`.trim() };
-  }
-  const config = { ...baseConfig };
-  const secret_refs: Record<string, string> = {};
-  for (const r of rows) {
-    const item = stripEmpty(r.item);
-    if (item.secret) {
-      delete config[item.name];
-      if (r.secretRef.trim()) {
-        if (!parseSharedSecretRef(r.secretRef)) {
-          return { ok: false, error: `${item.name}: choose a shared secret key` };
-        }
-        secret_refs[item.name] = r.secretRef.trim();
-      }
-      continue;
-    }
-    const v = adminValueFromText(item, r.adminText);
-    if (v === undefined) continue;
-    const err = inputValueError(item, v);
-    if (err) return { ok: false, error: `${item.name}: ${err}` };
-    config[item.name] = v;
-  }
-  return { ok: true, value: { inputs: items, config, secret_refs } };
-}
-
-/** Locked required items without admin value → activate will refuse. */
-export function adminValueGaps(rows: InputRow[]): string[] {
-  return rows
-    .filter((r) => r.item.required && !r.item.user_editable)
-    .filter((r) => (r.item.secret ? !r.secretRef.trim() : r.adminText.trim() === ''))
-    .map((r) => r.item.name);
-}
-
-/** Rows from saved source / config.schema.json (+ config for plain admin values). */
-export function rowsFromInputs(
-  inputs: InputItem[] | null | undefined,
-  config: Record<string, unknown> = {},
-  secretRefs: Record<string, string> | null = null
-): InputRow[] {
-  return (inputs || []).map((item) => ({
-    item,
-    adminText: item.secret ? '' : textFromAdminValue(config[item.name]),
-    secretRef: item.secret ? (secretRefs && secretRefs[item.name]) || '' : '',
-  }));
-}
-
-function stripEmpty(item: InputItem): InputItem {
-  const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(item)) {
-    if (v === undefined || v === '' || v === false) continue;
-    if (k === 'validate' && v && typeof v === 'object' && Object.keys(v).length === 0) continue;
-    out[k] = v;
-  }
-  return out as InputItem;
 }
 
 /** `config.schema.json` text → items (seed only; null when invalid). */
@@ -253,19 +165,4 @@ export async function readConfigSchemaFromBundle(file: File): Promise<InputItem[
     })();
   if (!entry) return null;
   return parseConfigSchemaJson(await entry.async('string'));
-}
-
-/**
- * Seed rows + split config: plain input values move from Config entries into the row's
- * admin value so they show once (prefill from source / zip defaults).
- */
-export function seedInputs(
-  inputs: InputItem[] | null | undefined,
-  config: Record<string, unknown>,
-  secretRefs: Record<string, string> | null = null
-): { rows: InputRow[]; config: Record<string, unknown> } {
-  const rows = rowsFromInputs(inputs, config, secretRefs);
-  const rest = { ...config };
-  for (const r of rows) delete rest[r.item.name];
-  return { rows, config: rest };
 }

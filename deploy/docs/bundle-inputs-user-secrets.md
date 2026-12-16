@@ -1,11 +1,11 @@
-# 번들 입력 항목 · 개인 시크릿 · 바인딩 (설계 · 구현 전)
+# 번들 입력 항목 · 개인 시크릿 · 바인딩
 
 계약: [ARCHITECTURE.md](../../ARCHITECTURE.md) §1 #11 · #12 · §6.1 · §9.2.  
 선행: [`secrets-k8s-ref.md`](secrets-k8s-ref.md) (K8s Secret SoR · etcd at-rest · Admin write-only) · [`svc-control-resolve.md`](svc-control-resolve.md) (resolve wire) · [`tenant-bundle-scaffold.md`](tenant-bundle-scaffold.md) (`config.defaults.json`).  
 ACL: [`chat-identity-acl.md`](chat-identity-acl.md) · Chat: [`chat-ui.md`](chat-ui.md) · [`chat-self-service.md`](chat-self-service.md).
 
-**이 문서 범위:** MCP 번들이 필요로 하는 **입력 항목 선언**(`source_meta.inputs`) · 관리자 값(공통 값·공통 시크릿) · 사용자 프로필 **시크릿 관리** · 사용자 **바인딩**(내 값/내 시크릿을 MCP 항목에 연결) · 실행 시 값 선택 규칙 · 오버레이(`user_meta`) 축소.  
-**Non-goals (1차):** agent 번들 입력 항목(같은 스키마를 후속 적용) · OAuth 연결 · `mcp_endpoint` 헤더 주입 · `any_of`/그룹/조건부 항목 · 에이전트별 바인딩 덮어쓰기 · global MCP에 테넌트별 공통 키 · 새 값 스토어(OpenBao 등) · 시크릿 값 재조회.
+**이 문서 범위:** 번들(agent·MCP · 모든 런타임)이 필요로 하는 **입력 항목 선언**(`source_meta.inputs`) · 관리자 값(공통 값·공통 시크릿) · 사용자 프로필 **시크릿 관리** · 사용자 **바인딩**(내 값/내 시크릿을 MCP 항목에 연결) · 실행 시 값 선택 규칙 · 오버레이(`user_meta`) 축소.  
+**Non-goals (1차):** agent·custom 번들의 시크릿 항목·사용자 값(§1.2 — 실행기 값 선택 후속) · OAuth 연결 · `mcp_endpoint` 헤더 주입 · `any_of`/그룹/조건부 항목 · 에이전트별 바인딩 덮어쓰기 · global MCP에 테넌트별 공통 키 · 새 값 스토어(OpenBao 등) · 시크릿 값 재조회.
 
 ---
 
@@ -65,6 +65,19 @@ ACL: [`chat-identity-acl.md`](chat-identity-acl.md) · Chat: [`chat-ui.md`](chat
 | 없음 | `false` | `required`면 **활성화 거부**(`inputs_admin_value_missing`) · 아니면 빈 값 |
 
 "누가 채우나"를 따로 두지 않는다 — 관리자 값 유무와 `user_editable`로 결정된다.
+
+### 1.2 kind · 런타임별 허용 범위
+
+항목 **정의**(`label` · `description` · `type` · `required` · `validate` · 관리자 값)는 모든 kind·런타임에서 쓴다 — 등록 검사와 activate 차단은 control-admin이 하므로 실행기와 무관하다. 관리자 값은 그대로 `cfg`로 전달된다.  
+**`secret` · `user_editable`** 은 실행 시점에 값을 골라 주는 실행기가 있어야 의미가 있다. 지금은 플랫폼 `mcp-invoke`만 고른다(§4.2).
+
+| kind × runtime | 항목 정의 | `secret` · `user_editable` |
+|----------------|-----------|----------------------------|
+| mcp × nodejs·python (streamableHttp 포함) | ✔ | ✔ |
+| mcp × custom | ✔ | ✘ |
+| agent × nodejs·python·custom | ✔ | ✘ |
+
+✘ 조합에 `secret` / `user_editable` 항목이나 `secret_refs`가 오면 `/v1/sources`는 `400 inputs_capability_unsupported { inputs }`. 표는 `services/control/testdata/inputs-schema.cases.json` `capabilities`(서버·Admin UI 공용). 후속: `agent-invoke` 값 선택 · custom Function 값 전달 계약.
 
 ### 1.2 저장 위치 (불변 행 + rotate)
 
@@ -232,11 +245,14 @@ RBAC: control-admin SA → `aura-mcp-secrets` secrets get/create/update/patch/de
 
 ## 6. UI
 
-### 6.1 Admin — 번들 등록 (kind=mcp)
+### 6.1 Admin — 번들 등록 (모든 kind · 런타임)
 
-- **입력 항목 편집기**(Config 편집기 옆): 행마다 이름 · 라벨 · 설명 · type · 시크릿 · 필수 · **사용자 입력 허용** · 검사 규칙 · **관리자 값**.
+- **Config 표 하나**: 행마다 키 · 값이 기본이고, **Details**를 펼치면 라벨 · 설명 · type · 필수 · 시크릿 · **사용자 입력 허용** · 검사 규칙.
+  - 설명·type·체크가 하나도 없는 행 = 일반 `config`. 하나라도 있으면 입력 항목(`inputs`)이 되고 값은 관리자 값이다.
   - 일반 항목의 관리자 값 → `config`. 시크릿 항목의 관리자 값 → 공통 Secret 선택(combobox) 또는 즉석 Create(write-only) → `secret_refs`.
-- zip 업로드 시 `config.schema.json`으로 항목을, `config.defaults.json`으로 일반 값을 미리 채운다.
+  - type `auto`(기본)는 값에서 추론(number/boolean/string). JSON 값(객체·배열)은 항목으로 만들 수 없다.
+  - 시크릿 · 사용자 입력 허용 체크는 §1.2 ✘ 조합에서 비활성 + 이유 표시.
+- zip 업로드 시 `config.schema.json`으로 항목을, `config.defaults.json`으로 값을 미리 채운다.
 - 활성화 전 검사 결과(관리자 값이 필요한 항목)를 폼에 표시한다.
 
 ### 6.2 Chat — 프로필 "시크릿 관리"
@@ -302,6 +318,7 @@ RBAC: control-admin SA → `aura-mcp-secrets` secrets get/create/update/patch/de
 | `secrets_ref_unsupported` | 422 | 허용 ns 밖 · 형식 오류 |
 | `inputs_admin_value_missing` | 422 | activate · 잠긴 필수 항목에 관리자 값 없음 |
 | `inputs_schema_invalid` | 400 | `/v1/sources` · `inputs` 스키마 위반 |
+| `inputs_capability_unsupported` | 400 | `/v1/sources` · §1.2 ✘ 조합에 `secret`/`user_editable`/`secret_refs` (`inputs: [...]`) |
 | `input_not_editable` | 403 | `/v1/me/inputs` · `user_editable=false` |
 | `input_unknown` | 400 | `/v1/me/inputs` · 선언 밖 항목 |
 | `input_value_invalid` | 400 | type/`validate` 위반 |

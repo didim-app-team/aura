@@ -375,7 +375,7 @@ CREATE TABLE source_meta (
   sig_uri TEXT,
   config JSONB NOT NULL DEFAULT '{}',
   runtime TEXT NOT NULL DEFAULT 'nodejs',  -- 'nodejs' | 'python' | 'custom' (func-env; not in cfg)
-  inputs JSONB,                -- 입력 항목 선언 [{name,type,secret,required,user_editable,…}] · 값 없음 (설계 · 구현 전)
+  inputs JSONB,                -- 입력 항목 선언 [{name,type,secret,required,user_editable,…}] · 값 없음
   secret_refs JSONB,           -- { <input>: k8s:secret/<ns>/<name>#<key> } 관리자 시크릿 참조만 (설계 · 구현 전)
   status TEXT NOT NULL,        -- 'pending' | 'active' | 'retired'
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),

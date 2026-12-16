@@ -228,7 +228,40 @@ function adminValueMissing(inputs, config, secretRefs) {
     .map((it) => it.name);
 }
 
+/**
+ * What the executor of (kind, runtime) can do with input items (bundle-inputs-user-secrets.md §1.1).
+ * Item definitions (label · type · required · admin value) work for every kind/runtime —
+ * control-admin checks them at register/activate. Secret items and user values need the
+ * executor to pick values at run time; only platform mcp-invoke does that today.
+ */
+function inputCapabilities(kind, runtime) {
+  const picks = kind === 'mcp' && (runtime || 'nodejs') !== 'custom';
+  return { secret: picks, user_editable: picks };
+}
+
+/** Throws inputs_capability_unsupported naming the offending items. */
+function assertInputCapabilities(inputs, secretRefs, kind, runtime) {
+  const caps = inputCapabilities(kind, runtime);
+  const bad = [];
+  for (const it of inputs || []) {
+    if ((it.secret && !caps.secret) || (it.user_editable && !caps.user_editable)) bad.push(it.name);
+  }
+  if (!caps.secret && secretRefs && Object.keys(secretRefs).length) {
+    for (const n of Object.keys(secretRefs)) if (!bad.includes(n)) bad.push(n);
+  }
+  if (bad.length) {
+    throw fail(
+      'inputs_capability_unsupported',
+      `secret / user_editable items need kind=mcp with runtime nodejs|python (${kind}/${runtime || 'nodejs'})`,
+      400,
+      { inputs: bad }
+    );
+  }
+}
+
 module.exports = {
+  inputCapabilities,
+  assertInputCapabilities,
   validateInputs,
   validateInputValue,
   validateAdminValues,
