@@ -2,6 +2,7 @@
 //! PG writes go through persist/store/graph modules; no SQL in this file.
 //! Contract: deploy/docs/memory-capture-topic-ltm.md
 
+use crate::chat_history::{chat_messages_from_turns, ChatTurnMessage};
 use crate::persist::{persist_capture_result, PersistCaptureInput, PersistError};
 use crate::sqlx_client::open_pg_client;
 use crate::store::PgClient;
@@ -369,6 +370,8 @@ pub struct CaptureChatMeta {
     pub principal_id: Option<String>,
     pub agent_name: Option<String>,
     pub agent_version: Option<String>,
+    /// Verbatim `recent_turns` text → memory_chat_messages.
+    pub messages: Vec<ChatTurnMessage>,
 }
 
 /// Plan + optional live persist (Pooler when `AURA_DATABASE_PASSWORD` set).
@@ -432,6 +435,8 @@ pub fn handle_capture_ltm_with_meta(
             principal_id: chat.principal_id,
             agent_name: chat.agent_name,
             agent_version: chat.agent_version,
+            turn_id: turn_id.map(|t| t.to_string()),
+            messages: chat.messages,
         },
     )?;
 
@@ -559,6 +564,12 @@ pub fn handle_capture_request(raw: &[u8]) -> Result<(u16, String), CaptureError>
         .and_then(|v| v.as_str())
         .map(|s| s.to_string());
 
+    let messages = payload
+        .get("recent_turns")
+        .and_then(|v| v.as_array())
+        .map(|arr| chat_messages_from_turns(arr))
+        .unwrap_or_default();
+
     let env = match handle_capture_ltm_with_meta(
         &tenant_id,
         body_text,
@@ -570,6 +581,7 @@ pub fn handle_capture_request(raw: &[u8]) -> Result<(u16, String), CaptureError>
             principal_id,
             agent_name,
             agent_version,
+            messages,
         },
     ) {
         Ok(e) => e,

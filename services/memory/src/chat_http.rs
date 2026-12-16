@@ -2,8 +2,8 @@
 //! Served by `aura-memory-recall`; control-admin may proxy.
 
 use crate::chat_history::{
-    get_chat_session_pg, hide_chat_session_pg, hydrate, list_chat_sessions_pg, recent_turns_pg,
-    rename_chat_session_pg, ChatSessionRow,
+    get_chat_session_pg, hide_chat_session_pg, hydrate, list_chat_messages_pg,
+    list_chat_sessions_pg, recent_turns_pg, rename_chat_session_pg, ChatSessionRow,
 };
 use crate::pg_dsn::{database_url, pooler_dsn_from_env};
 use crate::sqlx_client::SqlxClient;
@@ -163,10 +163,16 @@ async fn hydrate_session(
     Path(session_id): Path<String>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let (tenant, principal) = tenant_principal(&headers)?;
-    let (row, turns) = with_pool(&state, &tenant, |c| {
+    let (row, turns, messages) = with_pool(&state, &tenant, |c| {
         let row = get_chat_session_pg(c, &session_id, &principal)?;
+        if row.is_none() {
+            // hidden / not owner → no transcript either
+            return Ok((None, vec![], vec![]));
+        }
         let turns = recent_turns_pg(c, &session_id).unwrap_or_default();
-        Ok((row, turns))
+        // last: a failure here must not hide the summary fallback
+        let messages = list_chat_messages_pg(c, &session_id, &principal).unwrap_or_default();
+        Ok((row, turns, messages))
     })?;
     let Some(row) = row else {
         return Err((
@@ -203,10 +209,12 @@ async fn hydrate_session(
             .to_string(),
         hidden: false,
     };
-    let payload = hydrate(&session, turns);
+    let mut payload = hydrate(&session, turns);
+    payload.messages = messages;
     Ok(Json(json!({
         "session_id": payload.session_id,
         "summary": payload.summary,
         "recent_turns": payload.recent_turns,
+        "messages": payload.messages,
     })))
 }

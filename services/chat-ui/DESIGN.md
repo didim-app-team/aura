@@ -58,7 +58,7 @@ AG-UI / A2UI / HITL·툴 카드 **스키마 변경 없음**.
 | `src/lib/api-error.ts` | HTTP `ApiError` · `userMessageForApiError`(Login·토스트 공통 카피) |
 | `src/components/FormErrorAlert.tsx` | 인라인 폼 오류(ErrorToast와 동일 보이스) |
 | `src/lib/sources.ts` | list/create/activate/publish(+visibility) · list는 실패 시 throw |
-| `src/lib/chat-history.ts` | memory sessions list/rename/hide/hydrate · list 실패 throw |
+| `src/lib/chat-history.ts` | memory sessions list/rename/hide/hydrate · list 실패 throw · `touchChatHistory`(전송 즉시 pending 행)·`mergeChatHistory`(재조회 병합) |
 | `src/lib/favorites.ts` | `control_favorites` list/star/unstar/toggle |
 | `src/lib/acl-filters.ts` | 갤러리 필터(visibility/owner/draft) · 정렬(등록순·이름순·즐겨찾기 우선) · 권한 미리보기 문구 · P1 RTL [`chat-rtl-p1.md`](../../deploy/docs/chat-rtl-p1.md) |
 | `src/lib/attachments.ts` | MIME/한도 ·presign 업로드 · invoke metas |

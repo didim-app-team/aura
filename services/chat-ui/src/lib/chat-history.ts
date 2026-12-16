@@ -8,13 +8,89 @@ export type ChatHistoryItem = {
   agentName: string;
   agentVersion: string;
   updatedAt?: string;
+  /** Shown locally before memory-capture stores the session row. */
+  pending?: boolean;
+};
+
+const TITLE_MAX = 80;
+/** Pending rows older than this are dropped (capture likely failed). */
+const PENDING_TTL_MS = 10 * 60 * 1000;
+
+/** Put the session being chatted in at the top right away (new → pending row). */
+export function touchChatHistory(
+  rows: ChatHistoryItem[],
+  t: {
+    sessionId: string;
+    title: string;
+    agentName: string;
+    agentVersion: string;
+    nowIso: string;
+  },
+): ChatHistoryItem[] {
+  const existing = rows.find((r) => r.sessionId === t.sessionId);
+  const rest = rows.filter((r) => r.sessionId !== t.sessionId);
+  if (existing) return [{ ...existing, updatedAt: t.nowIso }, ...rest];
+  return [
+    {
+      sessionId: t.sessionId,
+      title: t.title.trim().slice(0, TITLE_MAX),
+      summary: '',
+      agentName: t.agentName,
+      agentVersion: t.agentVersion,
+      updatedAt: t.nowIso,
+      pending: true,
+    },
+    ...rest,
+  ];
+}
+
+/** Server list wins; recent pending rows it does not have yet stay on top. */
+export function mergeChatHistory(
+  server: ChatHistoryItem[],
+  local: ChatHistoryItem[],
+  nowMs: number,
+): ChatHistoryItem[] {
+  const ids = new Set(server.map((r) => r.sessionId));
+  const pending = local.filter(
+    (r) =>
+      r.pending &&
+      !ids.has(r.sessionId) &&
+      nowMs - Date.parse(r.updatedAt ?? '') < PENDING_TTL_MS,
+  );
+  const ts = (r: ChatHistoryItem) => Date.parse(r.updatedAt ?? '') || 0;
+  return [...pending, ...server].sort((a, b) => ts(b) - ts(a));
+}
+
+export type HydratedMessage = {
+  role: 'user' | 'assistant';
+  text: string;
+  /** epoch ms (undefined when the server sent no timestamp) */
+  createdAt?: number;
 };
 
 export type HydrateResult = {
   sessionId: string;
   summary: string;
   recentTurns: string[];
+  /** Verbatim transcript, oldest first; empty for sessions stored before it existed. */
+  messages: HydratedMessage[];
 };
+
+function parseHydratedMessages(raw: unknown): HydratedMessage[] {
+  if (!Array.isArray(raw)) return [];
+  const out: HydratedMessage[] = [];
+  for (const r of raw as Array<Record<string, unknown>>) {
+    if (!r || (r.role !== 'user' && r.role !== 'assistant')) continue;
+    if (typeof r.content !== 'string' || !r.content) continue;
+    const ms = typeof r.created_at === 'string' ? Date.parse(r.created_at) : NaN;
+    out.push({
+      role: r.role,
+      text: r.content,
+      ...(Number.isFinite(ms) ? { createdAt: ms } : {}),
+    });
+  }
+  return out;
+}
 
 type Opts = {
   tenantId: string;
@@ -120,6 +196,7 @@ export async function hydrateChatHistory(
       recentTurns: Array.isArray(body.recent_turns)
         ? body.recent_turns.map(String)
         : [],
+      messages: parseHydratedMessages(body.messages),
     };
   } catch {
     return null;

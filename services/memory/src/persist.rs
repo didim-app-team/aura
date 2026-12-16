@@ -1,7 +1,9 @@
 //! Unified capture persist — topic + memory_items + nodes/edges in one tenant TX.
 //! Contract: deploy/docs/memory-capture-topic-ltm.md · ARCHITECTURE §1 #5/#9
 
-use crate::chat_history::{upsert_chat_session_pg, UpsertChatSessionPg};
+use crate::chat_history::{
+    insert_chat_messages_pg, upsert_chat_session_pg, ChatTurnMessage, UpsertChatSessionPg,
+};
 use crate::graph::{write_graph_in_tx, EdgeSpec, EntitySpec, GraphError, GraphExtraction};
 use crate::store::{upsert_item_in_tx, with_tenant_tx, PgClient, StoreError, StoreItem};
 use crate::topic_summaries::{upsert_topic_summary, TopicSummaryRow};
@@ -54,6 +56,9 @@ pub struct PersistCaptureInput {
     pub principal_id: Option<String>,
     pub agent_name: Option<String>,
     pub agent_version: Option<String>,
+    /// Verbatim chat text (memory_chat_messages) — keyed by `turn_id` for idempotency.
+    pub turn_id: Option<String>,
+    pub messages: Vec<ChatTurnMessage>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -289,6 +294,27 @@ pub fn persist_capture_result<C: PgClient>(
             }
         }
 
+        // 5) verbatim chat text (owner-scoped; needs session + principal)
+        let session = input
+            .session_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .or_else(|| input.topic.as_ref().map(|t| t.session_id.as_str()));
+        if let (Some(sid), Some(p)) = (session, principal) {
+            if !input.messages.is_empty() {
+                let generated;
+                let turn = match input.turn_id.as_deref().filter(|t| !t.trim().is_empty()) {
+                    Some(t) => t,
+                    None => {
+                        generated = format!("turn:{}", Uuid::now_v7());
+                        generated.as_str()
+                    }
+                };
+                insert_chat_messages_pg(c, tenant_id, sid, p, turn, &input.messages)?;
+            }
+        }
+
         Ok(out)
     })
     .map_err(PersistError::from)
@@ -341,6 +367,7 @@ mod tests {
             principal_id: Some("user-1".into()),
             agent_name: Some("demo".into()),
             agent_version: Some("1.0.0".into()),
+            ..Default::default()
         };
         let out = persist_capture_result(&mut client, "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", &input)
             .expect("persist");
@@ -399,6 +426,58 @@ mod tests {
             principals,
             vec![json!("user-1"), json!("explicit"), json!("user-1")]
         );
+    }
+
+    #[test]
+    fn persist_stores_turn_messages_for_owner() {
+        let mut client = RecordingClient::default();
+        let input = PersistCaptureInput {
+            session_id: Some("s".into()),
+            principal_id: Some("user-1".into()),
+            turn_id: Some("turn:r1".into()),
+            messages: vec![
+                ChatTurnMessage { role: "user".into(), content: "서울 날씨".into() },
+                ChatTurnMessage { role: "assistant".into(), content: "맑아요".into() },
+            ],
+            ..Default::default()
+        };
+        persist_capture_result(&mut client, "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", &input)
+            .expect("persist");
+        let rows: Vec<&Vec<Value>> = client
+            .calls
+            .iter()
+            .filter(|(sql, _)| sql.contains("INSERT INTO memory_chat_messages"))
+            .map(|(_, p)| p)
+            .collect();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0][1], json!("s"));
+        assert_eq!(rows[0][2], json!("user-1"));
+        assert_eq!(rows[1][6], json!("맑아요"));
+        // inside the tenant TX
+        let commit = client.calls.iter().rposition(|(s, _)| s.contains("COMMIT")).unwrap();
+        let last_msg = client
+            .calls
+            .iter()
+            .rposition(|(s, _)| s.contains("INSERT INTO memory_chat_messages"))
+            .unwrap();
+        assert!(last_msg < commit);
+    }
+
+    #[test]
+    fn persist_skips_messages_without_principal() {
+        let mut client = RecordingClient::default();
+        let input = PersistCaptureInput {
+            session_id: Some("s".into()),
+            turn_id: Some("turn:r1".into()),
+            messages: vec![ChatTurnMessage { role: "user".into(), content: "q".into() }],
+            ..Default::default()
+        };
+        persist_capture_result(&mut client, "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", &input)
+            .expect("persist");
+        assert!(!client
+            .calls
+            .iter()
+            .any(|(sql, _)| sql.contains("memory_chat_messages")));
     }
 
     #[test]
