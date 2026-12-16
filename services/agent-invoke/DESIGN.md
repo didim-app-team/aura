@@ -30,6 +30,7 @@ MCP: [`../mcp-invoke/DESIGN.md`](../mcp-invoke/DESIGN.md).
 | 패키징 | archive · `nodejs/` + `python/` |
 | NATS deps | Node=`nats-deps.js` · Python=`nats_deps.py` — resolve/recall/mcp/`publish_stream` (Fission entry에서 connect) |
 | Archive deps | Node/Python 기본 `BUILD_INSTALL_DEPS=full` · Node는 `npm` 없으면 **FAIL** · Python은 docker(musl) 없으면 **FAIL** · apply는 **storagesvc URL** (`apply-product.sh`) |
+| Chat History 조각 | 핸들러가 자신이 발행하는 AG-UI 이벤트를 탭해 text·tool-call·a2ui 조각으로 축약(`transcript-parts.js` / `transcript_parts.py`) → capture `recent_turns[assistant].parts`. 번들은 관여 안 함 — 계약 [`chat-history-memory.md`](../../deploy/docs/chat-history-memory.md) |
 | 스트림 dedupe | turn이 이미 `token`/`tool.started`를 내면 handler가 동일 프레임을 재발행하지 않음 (chat-ui concat 방지) |
 | PG | `memory_*` **금지**. 예외=`agent_checkpoints`만 Pooler + `set_config(..., true)` |
 | LLM | `assertFunctionLlmEgress` + LLM Gateway client only (§9.4) |
@@ -82,6 +83,7 @@ node services/agent-invoke/nodejs/handler.selftest.js
 node services/agent-invoke/nodejs/run-control.selftest.js
 node services/agent-invoke/nodejs/run-turn-create-agent.selftest.js
 node services/agent-invoke/nodejs/checkpoints.selftest.js
+node services/agent-invoke/nodejs/transcript-parts.selftest.js
 (cd services/agent-invoke/python && ../../.venv/bin/pytest test_run_control.py -q)
 # aura-agent-invoke-orch (rs/) removed — SoR = Node/Python Function
 ```

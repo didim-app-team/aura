@@ -20,6 +20,7 @@ pub mod recall;
 pub mod s3_env;
 pub mod sqlx_client;
 pub mod store;
+pub mod summarizer;
 pub mod topic_summaries;
 
 #[cfg(test)]

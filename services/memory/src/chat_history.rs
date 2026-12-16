@@ -10,7 +10,7 @@ INSERT INTO memory_chat_sessions (\
 ) VALUES (\
   $1::uuid, $2, $3, $4, $5, $6, $7, now(), NULL\
 ) ON CONFLICT (tenant_id, session_id) DO UPDATE SET \
-  title = CASE WHEN EXCLUDED.title <> '' THEN EXCLUDED.title ELSE memory_chat_sessions.title END, \
+  title = CASE WHEN memory_chat_sessions.title <> '' THEN memory_chat_sessions.title ELSE EXCLUDED.title END, \
   summary = EXCLUDED.summary, \
   agent_name = EXCLUDED.agent_name, \
   agent_version = EXCLUDED.agent_version, \
@@ -42,6 +42,12 @@ FROM memory_chat_sessions \
 WHERE session_id = $1 AND principal_id = $2 AND hidden_at IS NULL \
 LIMIT 1";
 
+/// Owner-only title/summary rewrite from the whole transcript (resummarize).
+pub const RESUMMARIZE_CHAT_SESSION_SQL: &str = "\
+UPDATE memory_chat_sessions SET title = $3, summary = $4 \
+WHERE session_id = $1 AND principal_id = $2 AND hidden_at IS NULL \
+RETURNING session_id, title, summary, principal_id, agent_name, agent_version, updated_at";
+
 /// Recent topic heads as hydrate “turns” (not AG-UI verbatim).
 pub const LIST_RECENT_TURNS_SQL: &str = "\
 SELECT topic_title, summary_text FROM memory_topic_summaries \
@@ -52,15 +58,15 @@ LIMIT 20";
 /// Verbatim user/assistant text per turn — idempotent on JetStream redelivery.
 pub const INSERT_CHAT_MESSAGE_SQL: &str = "\
 INSERT INTO memory_chat_messages (\
-  tenant_id, session_id, principal_id, turn_id, idx, role, content\
+  tenant_id, session_id, principal_id, turn_id, idx, role, content, parts\
 ) VALUES (\
-  $1::uuid, $2, $3, $4, $5::integer, $6, $7\
+  $1::uuid, $2, $3, $4, $5::integer, $6, $7, $8::jsonb\
 ) ON CONFLICT (tenant_id, session_id, turn_id, idx) DO NOTHING";
 
 /// Latest N messages in chronological order (owner check via principal_id).
 pub const LIST_CHAT_MESSAGES_SQL: &str = "\
-SELECT role, content, turn_id, created_at FROM (\
-  SELECT role, content, turn_id, idx, created_at FROM memory_chat_messages \
+SELECT role, content, parts, turn_id, created_at FROM (\
+  SELECT role, content, parts, turn_id, idx, created_at FROM memory_chat_messages \
   WHERE session_id = $1 AND principal_id = $2 \
   ORDER BY created_at DESC, idx DESC \
   LIMIT 500\
@@ -74,9 +80,13 @@ pub const CHAT_MESSAGE_MAX_CHARS: usize = 64 * 1024;
 pub struct ChatTurnMessage {
     pub role: String,
     pub content: String,
+    /// Reduced turn parts (text · tool-call · a2ui) — `[]` when absent.
+    #[serde(default)]
+    pub parts: Vec<Value>,
 }
 
-/// `recent_turns` → user/assistant messages (other roles and empty text dropped, long text cut).
+/// `recent_turns` → user/assistant messages (other roles and empty ones dropped, long text cut).
+/// A message with no text but with parts (e.g. A2UI-only answer) is kept.
 pub fn chat_messages_from_turns(turns: &[Value]) -> Vec<ChatTurnMessage> {
     turns
         .iter()
@@ -88,13 +98,20 @@ pub fn chat_messages_from_turns(turns: &[Value]) -> Vec<ChatTurnMessage> {
             let content = t
                 .get("content")
                 .or_else(|| t.get("text"))
-                .and_then(|v| v.as_str())?;
-            if content.trim().is_empty() {
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let parts: Vec<Value> = t
+                .get("parts")
+                .and_then(|v| v.as_array())
+                .map(|a| a.iter().filter(|p| p.is_object()).cloned().collect())
+                .unwrap_or_default();
+            if content.trim().is_empty() && parts.is_empty() {
                 return None;
             }
             Some(ChatTurnMessage {
                 role: role.to_string(),
                 content: content.chars().take(CHAT_MESSAGE_MAX_CHARS).collect(),
+                parts,
             })
         })
         .collect()
@@ -120,6 +137,7 @@ pub fn insert_chat_messages_pg<C: PgClient>(
                 json!(i as i64),
                 json!(m.role),
                 json!(m.content),
+                Value::String(serde_json::to_string(&m.parts).unwrap_or_else(|_| "[]".into())),
             ],
         )?;
     }
@@ -385,7 +403,7 @@ mod tests {
             json!({"content": "no role"}),
         ]);
         assert_eq!(out.len(), 2);
-        assert_eq!(out[0], ChatTurnMessage { role: "user".into(), content: "서울 날씨".into() });
+        assert_eq!(out[0], ChatTurnMessage { role: "user".into(), content: "서울 날씨".into(), parts: vec![] });
         assert_eq!(out[1].role, "assistant");
         assert_eq!(out[1].content.chars().count(), CHAT_MESSAGE_MAX_CHARS);
     }
@@ -400,8 +418,8 @@ mod tests {
             "u",
             "turn:r1",
             &[
-                ChatTurnMessage { role: "user".into(), content: "q".into() },
-                ChatTurnMessage { role: "assistant".into(), content: "a".into() },
+                ChatTurnMessage { role: "user".into(), content: "q".into(), parts: vec![] },
+                ChatTurnMessage { role: "assistant".into(), content: "a".into(), parts: vec![json!({"type": "a2ui", "messages": [{"surfaceUpdate": {}}]})] },
             ],
         )
         .unwrap();
@@ -411,6 +429,21 @@ mod tests {
         assert_eq!(client.calls[0].1[4], json!(0));
         assert_eq!(client.calls[1].1[4], json!(1));
         assert_eq!(client.calls[1].1[5], json!("assistant"));
+        // parts are bound as JSON text for $8::jsonb
+        let parts: Value = serde_json::from_str(client.calls[1].1[7].as_str().unwrap()).unwrap();
+        assert_eq!(parts[0]["type"], json!("a2ui"));
+        assert_eq!(client.calls[0].1[7], json!("[]"));
+    }
+
+    #[test]
+    fn parts_only_answer_is_kept_and_non_object_parts_dropped() {
+        let out = chat_messages_from_turns(&[json!({
+            "role": "assistant",
+            "content": "",
+            "parts": [{"type": "a2ui", "messages": []}, "junk", 3]
+        })]);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].parts, vec![json!({"type": "a2ui", "messages": []})]);
     }
 
     #[test]
@@ -420,8 +453,79 @@ mod tests {
     }
 
     #[test]
+    fn upsert_keeps_existing_title_so_renames_survive_later_turns() {
+        assert!(UPSERT_CHAT_SESSION_SQL.contains(
+            "title = CASE WHEN memory_chat_sessions.title <> '' THEN memory_chat_sessions.title ELSE EXCLUDED.title END"
+        ));
+    }
+
+    #[test]
     fn sql_mentions_table() {
         assert!(UPSERT_CHAT_SESSION_SQL.contains("memory_chat_sessions"));
         assert!(LIST_CHAT_SESSIONS_SQL.contains("hidden_at IS NULL"));
+    }
+}
+
+/// Whole-session title/summary from `memory_chat_messages` rows (oldest first).
+pub fn resummary_from_messages(
+    summarizer: &dyn crate::summarizer::Summarizer,
+    tenant_id: &str,
+    rows: &[Value],
+) -> Result<Option<(String, String)>, crate::summarizer::SummarizerError> {
+    let transcript = crate::summarizer::transcript_from_messages(rows);
+    if transcript.trim().is_empty() {
+        return Ok(None);
+    }
+    let out = summarizer.summarize(tenant_id, &[], &transcript)?;
+    Ok(Some((out.title, out.summary)))
+}
+
+pub fn resummarize_chat_session_pg<C: PgClient>(
+    client: &mut C,
+    session_id: &str,
+    principal_id: &str,
+    title: &str,
+    summary: &str,
+) -> Result<Option<Value>, StoreError> {
+    let rows = client.query(
+        RESUMMARIZE_CHAT_SESSION_SQL,
+        &[json!(session_id), json!(principal_id), json!(title), json!(summary)],
+    )?;
+    Ok(rows.into_iter().next())
+}
+
+#[cfg(test)]
+mod resummary_tests {
+    use super::*;
+    use crate::summarizer::{LlmSummary, Summarizer, SummarizerError};
+
+    struct Echo;
+    impl Summarizer for Echo {
+        fn summarize(&self, _t: &str, c: &[Value], transcript: &str) -> Result<LlmSummary, SummarizerError> {
+            assert!(c.is_empty(), "whole-session summary has no topic candidates");
+            Ok(LlmSummary { topic_id: None, title: "제목".into(), summary: transcript.to_string() })
+        }
+        fn triples(&self, _t: &str, _s: &str) -> Result<Vec<Value>, SummarizerError> {
+            Ok(vec![])
+        }
+    }
+
+    #[test]
+    fn resummary_reads_whole_transcript() {
+        let rows = vec![
+            json!({"role": "user", "content": "서울 날씨"}),
+            json!({"role": "assistant", "content": "맑음"}),
+        ];
+        let (title, summary) = resummary_from_messages(&Echo, "t", &rows).unwrap().unwrap();
+        assert_eq!(title, "제목");
+        assert_eq!(summary, "사용자: 서울 날씨\n에이전트: 맑음");
+        assert!(resummary_from_messages(&Echo, "t", &[]).unwrap().is_none());
+    }
+
+    #[test]
+    fn resummarize_sql_is_owner_scoped_and_keeps_updated_at() {
+        assert!(RESUMMARIZE_CHAT_SESSION_SQL.contains("principal_id = $2"));
+        assert!(RESUMMARIZE_CHAT_SESSION_SQL.contains("hidden_at IS NULL"));
+        assert!(!RESUMMARIZE_CHAT_SESSION_SQL.contains("updated_at ="));
     }
 }

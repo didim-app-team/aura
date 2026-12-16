@@ -3,14 +3,15 @@
 
 use crate::chat_history::{
     get_chat_session_pg, hide_chat_session_pg, hydrate, list_chat_messages_pg,
-    list_chat_sessions_pg, recent_turns_pg, rename_chat_session_pg, ChatSessionRow,
+    list_chat_sessions_pg, recent_turns_pg, rename_chat_session_pg, resummarize_chat_session_pg,
+    resummary_from_messages, ChatSessionRow,
 };
 use crate::pg_dsn::{database_url, pooler_dsn_from_env};
 use crate::sqlx_client::SqlxClient;
 use crate::store::with_tenant_tx;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
-use axum::routing::{get, patch};
+use axum::routing::{get, patch, post};
 use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -28,6 +29,10 @@ pub fn chat_routes(state: ChatHttpState) -> Router {
         .route(
             "/v1/chat/sessions/{session_id}",
             patch(rename_session).delete(hide_session),
+        )
+        .route(
+            "/v1/chat/sessions/{session_id}/resummarize",
+            post(resummarize_session),
         )
         .route(
             "/v1/chat/sessions/{session_id}/hydrate",
@@ -217,4 +222,55 @@ async fn hydrate_session(
         "recent_turns": payload.recent_turns,
         "messages": payload.messages,
     })))
+}
+
+/// Owner-only: rebuild the session title/summary from its whole transcript (LLM Gateway).
+async fn resummarize_session(
+    State(state): State<ChatHttpState>,
+    headers: HeaderMap,
+    Path(session_id): Path<String>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let (tenant, principal) = tenant_principal(&headers)?;
+    let unavailable = || {
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({ "error": "summarizer_unavailable" })),
+        )
+    };
+    let summarizer = crate::summarizer::LlmGatewaySummarizer::from_env().ok_or_else(unavailable)?;
+    let (row, messages) = with_pool(&state, &tenant, |c| {
+        let row = get_chat_session_pg(c, &session_id, &principal)?;
+        if row.is_none() {
+            return Ok((None, vec![]));
+        }
+        let messages = list_chat_messages_pg(c, &session_id, &principal)?;
+        Ok((row, messages))
+    })?;
+    if row.is_none() {
+        return Err((
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": "session_not_found" })),
+        ));
+    }
+    let Some((title, summary)) = resummary_from_messages(&summarizer, &tenant, &messages)
+        .map_err(|e| {
+            eprintln!("memory-recall resummarize: {e}");
+            unavailable()
+        })?
+    else {
+        return Err((
+            StatusCode::CONFLICT,
+            Json(json!({ "error": "no_transcript" })),
+        ));
+    };
+    let updated = with_pool(&state, &tenant, |c| {
+        resummarize_chat_session_pg(c, &session_id, &principal, &title, &summary)
+    })?;
+    match updated {
+        Some(row) => Ok(Json(row)),
+        None => Err((
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": "session_not_found" })),
+        )),
+    }
 }

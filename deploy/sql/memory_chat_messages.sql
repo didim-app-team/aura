@@ -1,5 +1,5 @@
 -- memory_chat_messages — Chat History verbatim user/assistant text (ARCHITECTURE §1 #13 · chat-history-memory.md)
--- Write owner = svc-memory only (capture TX). Not an AG-UI event log (no tool/STATE/A2UI frames).
+-- Write owner = svc-memory only (capture TX). Not an AG-UI event log: text + reduced turn parts only.
 
 BEGIN;
 
@@ -18,6 +18,9 @@ CREATE TABLE IF NOT EXISTS memory_chat_messages (
   CONSTRAINT chk_memory_chat_messages_session CHECK (char_length(btrim(session_id)) >= 1),
   CONSTRAINT chk_memory_chat_messages_idx CHECK (idx >= 0)
 );
+
+-- Turn parts (text · tool-call · a2ui) for faithful restore — chat-history-memory.md «조각».
+ALTER TABLE memory_chat_messages ADD COLUMN IF NOT EXISTS parts JSONB NOT NULL DEFAULT '[]'::jsonb;
 
 CREATE INDEX IF NOT EXISTS idx_memory_chat_messages_session_created
   ON memory_chat_messages (tenant_id, session_id, created_at, idx);

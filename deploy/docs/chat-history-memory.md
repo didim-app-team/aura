@@ -6,8 +6,8 @@ DDL: [`../sql/memory_chat_sessions.sql`](../sql/memory_chat_sessions.sql) · [`.
 Topic LTM: [`memory-capture-topic-ltm.md`](memory-capture-topic-ltm.md).  
 Checkpoints: [`agent-checkpoints.md`](agent-checkpoints.md).
 
-**이 문서 범위:** 사이드바 **목록·이름·요약** SoR = memory `memory_chat_sessions`. **대화 원문(user/assistant 텍스트)** SoR = memory `memory_chat_messages`. UI 대화 복구 = hydrate `messages`(원문) — 원문 없는 이전 세션만 요약+최근 턴 폴백.  
-**Non-goals:** AG-UI **이벤트** verbatim 로그(도구 호출·STATE·A2UI 프레임) · 첨부 원본 복제 · checkpoints를 History SoR로 사용 · 스케줄.
+**이 문서 범위:** 사이드바 **목록·이름·요약** SoR = memory `memory_chat_sessions`. **대화 원문** SoR = memory `memory_chat_messages` — 텍스트 + 턴 **조각(`parts`: text · tool-call · a2ui)**. UI 대화 복구 = hydrate `messages`를 라이브와 같은 렌더러로 그림(A2UI는 **보기 전용**) — 원문 없는 이전 세션만 요약+최근 턴 폴백. 세션 제목·요약 **재생성**(요청 시).  
+**Non-goals:** AG-UI **이벤트** verbatim 로그(토큰 delta · `STATE_SNAPSHOT` · seq) · HITL 대기 카드 복원 · 다시 연 세션에서 A2UI action 재실행 · 첨부 원본 복제 · checkpoints를 History SoR로 사용 · 스케줄.
 
 ---
 
@@ -17,8 +17,9 @@ Checkpoints: [`agent-checkpoints.md`](agent-checkpoints.md).
 |--------|-----|------|
 | 목록 / rename / soft-delete / summary | `memory_chat_sessions` (`svc-memory` 쓰기) | Chat API list/rename/hide |
 | 이어가기 컨텍스트 | 동일 `session_id` → recall inject | 요약 기반 |
-| 대화 원문 | `memory_chat_messages` (`svc-memory` 쓰기 · capture TX) | user/assistant **텍스트만** · 턴당 `turn_id`+`idx` 멱등 |
-| UI hydrate | `messages`(원문) · 폴백 summary + recent topic heads | 도구 카드·A2UI는 복원 안 함 |
+| 대화 원문 | `memory_chat_messages` (`svc-memory` 쓰기 · capture TX) | `content`(텍스트) + `parts`(조각) · 턴당 `turn_id`+`idx` 멱등 |
+| 조각 수집 | `agent_invoke` 핸들러(Node·Python) — 번들 **밖** AG-UI 발행 경로 | 하네스·커스텀 번들 무관 |
+| UI hydrate | `messages`(원문+조각) · 폴백 summary + recent topic heads | 도구 카드·A2UI 복원 · A2UI 보기 전용 |
 | HITL / 그래프 중단 재개 | `agent_checkpoints` (`agent_invoke`) | LangChain/`createAgent` 경로; 다른 runtime은 이후 각자 |
 
 카피: 원문이 없어 요약으로 복구한 세션만 **“요약 기반 이어가기”** 명시.
@@ -30,9 +31,21 @@ Checkpoints: [`agent-checkpoints.md`](agent-checkpoints.md).
 `memory_chat_sessions`: `tenant_id`, `session_id`, `principal_id`, `agent_name`, `agent_version`, `title`, `summary`, `updated_at`, `hidden_at` (soft-delete).  
 FORCE RLS + `set_config('app.tenant_id', $1, true)`.
 
-**capture/턴 종료:** topic LTM persist 직후 동일 TX에서 title=`topic_title` · summary=`summary_text` upsert (`principal_id`/`agent_*`는 capture payload).
+**capture/턴 종료:** topic LTM persist 직후 동일 TX에서 upsert — summary=`summary_text`(매 턴 갱신) · title=`topic_title`은 **세션 첫 행에서만** 쓰고 이후 턴은 기존 제목을 유지한다(rename·resummarize가 다음 턴에 덮이지 않게). `principal_id`/`agent_*`는 capture payload.
 
-`memory_chat_messages`: `tenant_id`, `session_id`, `principal_id`, `turn_id`, `idx`, `role`(`user|assistant`), `content`, `created_at`. UNIQUE(`tenant_id`,`session_id`,`turn_id`,`idx`) · FORCE RLS. 같은 capture TX에서 payload `recent_turns`(agent-invoke Node/Python 공통: user 입력 + assistant 최종 텍스트)를 `ON CONFLICT DO NOTHING`으로 적재 — JetStream 재전달에도 중복 없음. `content`는 64 KiB(문자)에서 자른다.  
+`memory_chat_messages`: `tenant_id`, `session_id`, `principal_id`, `turn_id`, `idx`, `role`(`user|assistant`), `content`, `parts`(JSONB · 기본 `[]`), `created_at`. UNIQUE(`tenant_id`,`session_id`,`turn_id`,`idx`) · FORCE RLS. 같은 capture TX에서 payload `recent_turns`(agent-invoke Node/Python 공통: user 입력 + assistant 최종 텍스트)를 `ON CONFLICT DO NOTHING`으로 적재 — JetStream 재전달에도 중복 없음. `content`는 64 KiB(문자)에서 자른다.  
+
+**조각(`parts`) — assistant 메시지.** `agent_invoke`가 턴 동안 자신이 발행하는 AG-UI 이벤트를 축약해 `recent_turns[assistant].parts`로 보낸다(번들은 관여 안 함):
+
+| 조각 | 형태 | 원천 이벤트 |
+|------|------|-------------|
+| text | `{type:"text", text}` | `TEXT_MESSAGE_*` (messageId별 연결) |
+| tool-call | `{type:"tool-call", toolCallId, toolName, argsText, result, status:"complete"\|"error"}` | `TOOL_CALL_START/ARGS/END/RESULT` |
+| a2ui | `{type:"a2ui", messages:[…]}` — **A2UI 메시지 원본 순서 그대로** | `CUSTOM name=a2ui` (`value`) |
+
+A2UI는 렌더 결과가 아니라 원본 메시지를 저장하고 UI가 라이브와 같은 `applyA2uiMessages`(Chat 카탈로그)로 다시 그린다 → 같은 화면. 카탈로그에서 빠진 컴포넌트는 라이브와 같이 거부 표시. `hitl.request`·`STATE_SNAPSHOT`·`RAW`는 저장하지 않는다.  
+**크기:** `argsText`·`result`는 각 8 KiB(문자)에서 자르고 `truncated:true`. 직렬화한 `parts`가 256 KiB를 넘으면 a2ui·tool 본문을 빼고 `{…, omitted:true}`만 남긴다(텍스트는 `content`에 유지). 큰 조각의 `content_ref`(Object Store) = 후속.  
+**다시 연 세션의 A2UI:** 원 run이 끝나 action을 받을 곳이 없으므로 **보기 전용**(버튼 비활성).
 **수명:** 세션 행과 같다 — hide=`hidden_at`이면 hydrate가 원문도 돌려주지 않는다(행은 보존). TTL·`compliance.erase` 대상은 세션·원문을 **함께** 다룬다(현재 둘 다 TTL 없음 · erase는 crypto-shred 계획 단계 = M5 잔여).
 
 **UI 즉시 반영:** capture는 run 종료 몇 초 뒤 비동기로 끝난다. Chat UI는 전송 즉시 사이드바에 `pending` 행(제목=첫 메시지)을 넣고, run 종료 3s·10s 뒤 list를 다시 받아 서버 행으로 바꾼다. 서버에 끝내 없는 `pending` 행은 10분 뒤 버린다.
@@ -46,7 +59,8 @@ FORCE RLS + `set_config('app.tenant_id', $1, true)`.
 | list | `GET /v1/chat/sessions` | principal 소유 · `hidden_at IS NULL` · `updated_at` desc |
 | rename | `PATCH /v1/chat/sessions/:id` | `{ title }` |
 | hide | `DELETE /v1/chat/sessions/:id` | `hidden_at=now()` |
-| hydrate | `GET /v1/chat/sessions/:id/hydrate` | `messages`[{`role`,`content`,`turn_id`,`created_at`}] 시간순(최근 500) + summary + recent topic turns |
+| hydrate | `GET /v1/chat/sessions/:id/hydrate` | `messages`[{`role`,`content`,`parts`,`turn_id`,`created_at`}] 시간순(최근 500) + summary + recent topic turns |
+| resummarize | `POST /v1/chat/sessions/:id/resummarize` | 소유자만 · `memory_chat_messages` 원문 전체로 세션 **제목·요약**을 다시 만든다(LLM Gateway · 실패 시 503 `summarizer_unavailable` · 원문 없음 409 `no_transcript` · `updated_at` 유지). 요약은 다음 턴 capture가 topic 요약으로 다시 갱신한다. topic LTM(`memory_topic_summaries`·items·graph) 재구축 = 후속 |
 
 헤더: `X-Aura-Tenant-Id` · `X-Aura-Principal-Id` · (프록시) Admin Bearer.
 

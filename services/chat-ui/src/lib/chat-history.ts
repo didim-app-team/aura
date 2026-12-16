@@ -1,5 +1,12 @@
 /** Client for memory chat_history catalog (chat-history-memory.md). */
 import { apiErrorFromHttp, apiErrorFromNetwork } from './api-error';
+import type { AgUiContentPart } from './ag-ui-client';
+import {
+  applyA2uiMessages,
+  DEFAULT_A2UI_CATALOG,
+  extractA2uiMessages,
+  type A2uiCatalog,
+} from './a2ui-renderer';
 
 export type ChatHistoryItem = {
   sessionId: string;
@@ -64,6 +71,8 @@ export function mergeChatHistory(
 export type HydratedMessage = {
   role: 'user' | 'assistant';
   text: string;
+  /** Stored turn parts (text · tool-call · a2ui); `[]` for text-only rows. */
+  parts: unknown[];
   /** epoch ms (undefined when the server sent no timestamp) */
   createdAt?: number;
 };
@@ -81,11 +90,14 @@ function parseHydratedMessages(raw: unknown): HydratedMessage[] {
   const out: HydratedMessage[] = [];
   for (const r of raw as Array<Record<string, unknown>>) {
     if (!r || (r.role !== 'user' && r.role !== 'assistant')) continue;
-    if (typeof r.content !== 'string' || !r.content) continue;
+    const text = typeof r.content === 'string' ? r.content : '';
+    const parts = Array.isArray(r.parts) ? (r.parts as unknown[]) : [];
+    if (!text && parts.length === 0) continue;
     const ms = typeof r.created_at === 'string' ? Date.parse(r.created_at) : NaN;
     out.push({
       role: r.role,
-      text: r.content,
+      text,
+      parts,
       ...(Number.isFinite(ms) ? { createdAt: ms } : {}),
     });
   }
@@ -161,6 +173,24 @@ export async function renameChatHistory(
   }
 }
 
+/** Owner-only: rebuild title/summary from the stored transcript (server LLM). */
+export async function resummarizeChatHistory(
+  opts: Opts & { sessionId: string },
+): Promise<{ ok: true; title: string; summary: string } | { ok: false; error: string }> {
+  const fetchImpl = opts.fetchImpl ?? fetch;
+  try {
+    const res = await fetchImpl(
+      `${root(opts.base)}/chat/sessions/${encodeURIComponent(opts.sessionId)}/resummarize`,
+      { method: 'POST', headers: headers(opts) },
+    );
+    const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+    if (!res.ok) return { ok: false, error: String(body.error ?? `http_${res.status}`) };
+    return { ok: true, title: String(body.title ?? ''), summary: String(body.summary ?? '') };
+  } catch {
+    return { ok: false, error: 'network' };
+  }
+}
+
 export async function hideChatHistory(
   opts: Opts & { sessionId: string },
 ): Promise<boolean> {
@@ -201,4 +231,39 @@ export async function hydrateChatHistory(
   } catch {
     return null;
   }
+}
+
+/**
+ * Stored parts → the content parts the live stream would have produced, so a reopened
+ * session renders the same bubbles (A2UI replayed through the same catalog filter).
+ * Omitted (oversized) parts are skipped; no parts → the plain text.
+ */
+export function restoredContent(
+  text: string,
+  parts: unknown[],
+  catalog: A2uiCatalog = DEFAULT_A2UI_CATALOG,
+): AgUiContentPart[] {
+  const out: AgUiContentPart[] = [];
+  for (const raw of parts) {
+    if (!raw || typeof raw !== 'object') continue;
+    const p = raw as Record<string, unknown>;
+    if (p.omitted) continue;
+    if (p.type === 'text' && typeof p.text === 'string' && p.text) {
+      out.push({ type: 'text', text: p.text });
+    } else if (p.type === 'tool-call') {
+      out.push({
+        type: 'tool-call',
+        toolCallId: String(p.toolCallId ?? ''),
+        toolName: String(p.toolName ?? 'tool'),
+        status: p.status === 'error' ? 'error' : 'complete',
+        ...(typeof p.argsText === 'string' && p.argsText ? { argsText: p.argsText } : {}),
+        ...(p.result !== undefined ? { result: p.result } : {}),
+      });
+    } else if (p.type === 'a2ui' && Array.isArray(p.messages)) {
+      const surfaces = applyA2uiMessages(extractA2uiMessages(p.messages), catalog);
+      if (surfaces.size > 0) out.push({ type: 'a2ui', surfaces: [...surfaces.values()] });
+    }
+  }
+  if (out.length === 0 && text) return [{ type: 'text', text }];
+  return out;
 }

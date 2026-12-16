@@ -58,7 +58,7 @@ AG-UI / A2UI / HITL·툴 카드 **스키마 변경 없음**.
 | `src/lib/api-error.ts` | HTTP `ApiError` · `userMessageForApiError`(Login·토스트 공통 카피) |
 | `src/components/FormErrorAlert.tsx` | 인라인 폼 오류(ErrorToast와 동일 보이스) |
 | `src/lib/sources.ts` | list/create/activate/publish(+visibility) · list는 실패 시 throw |
-| `src/lib/chat-history.ts` | memory sessions list/rename/hide/hydrate · list 실패 throw · `touchChatHistory`(전송 즉시 pending 행)·`mergeChatHistory`(재조회 병합) |
+| `src/lib/chat-history.ts` | memory sessions list/rename/hide/hydrate · list 실패 throw · `touchChatHistory`(전송 즉시 pending 행)·`mergeChatHistory`(재조회 병합)·`restoredContent`(저장 조각→라이브와 같은 content · A2UI는 같은 카탈로그로 재생)·`resummarizeChatHistory` |
 | `src/lib/favorites.ts` | `control_favorites` list/star/unstar/toggle |
 | `src/lib/acl-filters.ts` | 갤러리 필터(visibility/owner/draft) · 정렬(등록순·이름순·즐겨찾기 우선) · 권한 미리보기 문구 · P1 RTL [`chat-rtl-p1.md`](../../deploy/docs/chat-rtl-p1.md) |
 | `src/lib/attachments.ts` | MIME/한도 ·presign 업로드 · invoke metas |
@@ -76,7 +76,7 @@ AG-UI / A2UI / HITL·툴 카드 **스키마 변경 없음**.
 | `src/components/Gallery.tsx` | 히어로·필터칩·정렬 메뉴·카드(설명·초안/공개범위 배지)·즐겨찾기 — 공개범위 변경·삭제는 카드에 두지 않음 |
 | `src/components/CreateAgentModal.tsx` | 스플릿 빌더+테스트 · MCP 선택 · 창의성 · 공유 및 권한 카드 · 배포 확인 · **편집 모드**(`agent` prop: 정의 필드 변경불가 · owner 공개범위 저장·삭제 · ☆) |
 | `src/components/ConfirmDialog.tsx` | 배포·삭제 확인 다이얼로그 |
-| `src/components/MessageThread.tsx` | 어시스턴트=말풍선 없음(로고+시각) · 유저=연회색 버블 · 툴=알약 칩(클릭 시 입력/결과) · HITL · A2UI · 👍👎 |
+| `src/components/MessageThread.tsx` | 어시스턴트=말풍선 없음(로고+시각) · 유저=연회색 버블 · 툴=알약 칩(클릭 시 입력/결과) · HITL · A2UI(`restored` 메시지는 보기 전용 · 버튼 비활성) · 👍👎 |
 | `src/components/StatePanel.tsx` | `STATE_SNAPSHOT` wholesale JSON 패널 |
 | `src/components/Composer.tsx` | 입력 · 첨부 · 원형 전송(↑)/중지(■) |
 | `src/components/ErrorToast.tsx` | 우상단 오류(+복사) |

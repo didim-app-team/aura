@@ -16,6 +16,8 @@ export type AppSidebarProps = {
   onSelectHistory?: (item: ChatHistoryItem) => void;
   onRenameHistory?: (sessionId: string, title: string) => void;
   onHideHistory?: (sessionId: string) => void;
+  /** Rebuild the title/summary from the stored transcript (server LLM). */
+  onResummarizeHistory?: (sessionId: string) => void;
 };
 
 export function AppSidebar({
@@ -26,6 +28,7 @@ export function AppSidebar({
   onSelectHistory,
   onRenameHistory,
   onHideHistory,
+  onResummarizeHistory,
 }: AppSidebarProps) {
   const [collapsed, setCollapsed] = useState(false);
 
@@ -138,6 +141,11 @@ export function AppSidebar({
                     onHide={
                       onHideHistory ? () => onHideHistory(h.sessionId) : undefined
                     }
+                    onResummarize={
+                      onResummarizeHistory && !h.pending
+                        ? () => onResummarizeHistory(h.sessionId)
+                        : undefined
+                    }
                   />
                 ))}
               </ul>
@@ -154,11 +162,13 @@ function HistoryRow({
   onSelect,
   onRename,
   onHide,
+  onResummarize,
 }: {
   item: ChatHistoryItem;
   onSelect: () => void;
   onRename?: (title: string) => void;
   onHide?: () => void;
+  onResummarize?: () => void;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -181,7 +191,7 @@ function HistoryRow({
     if (next && next !== title) onRename?.(next);
   }
 
-  const hasMenu = Boolean(onRename || onHide);
+  const hasMenu = Boolean(onRename || onHide || onResummarize);
 
   return (
     <li ref={rowRef} className="group relative">
@@ -239,7 +249,7 @@ function HistoryRow({
         </button>
       ) : null}
       {menuOpen ? (
-        <div className="absolute right-1 top-8 z-20 w-32 rounded-lg border border-white/10 bg-[#3A3F44] p-1 text-sm shadow-[var(--shadow-8)]">
+        <div className="absolute right-1 top-8 z-20 w-36 rounded-lg border border-white/10 bg-[#3A3F44] p-1 text-sm shadow-[var(--shadow-8)]">
           {onRename ? (
             <button
               type="button"
@@ -251,6 +261,18 @@ function HistoryRow({
               }}
             >
               이름 바꾸기
+            </button>
+          ) : null}
+          {onResummarize ? (
+            <button
+              type="button"
+              className="w-full rounded px-2 py-1.5 text-left text-white hover:bg-white/10"
+              onClick={() => {
+                setMenuOpen(false);
+                onResummarize();
+              }}
+            >
+              제목 다시 만들기
             </button>
           ) : null}
           {onHide ? (
