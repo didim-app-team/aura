@@ -91,6 +91,8 @@ async function main() {
     runTool: async (ctx) => {
       assert.strictEqual(ctx.tool, 'echo');
       assert.deepStrictEqual(ctx.arguments, { x: 1 });
+      // Scaffold factories read ctx.input — same alias as the Python handler.
+      assert.deepStrictEqual(ctx.input, { x: 1 });
       assert.ok(ctx.cfg && ctx.cfg.mode === 'stub');
       assert.strictEqual(ctx.secrets_ref, 'secret://demo');
       return { echo: ctx.arguments, ok: true };
