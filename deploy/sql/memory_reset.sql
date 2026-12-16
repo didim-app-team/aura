@@ -8,6 +8,7 @@ DROP TABLE IF EXISTS memory_embeddings CASCADE;
 DROP TABLE IF EXISTS memory_edges CASCADE;
 DROP TABLE IF EXISTS memory_nodes CASCADE;
 DROP TABLE IF EXISTS memory_topic_summaries CASCADE;
+DROP TABLE IF EXISTS memory_chat_messages CASCADE;
 DROP TABLE IF EXISTS memory_chat_sessions CASCADE;
 DROP TABLE IF EXISTS memory_audit CASCADE;
 DROP TABLE IF EXISTS memory_items CASCADE;

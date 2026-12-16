@@ -49,6 +49,94 @@ WHERE session_id = $1 \
 ORDER BY updated_at DESC \
 LIMIT 20";
 
+/// Verbatim user/assistant text per turn — idempotent on JetStream redelivery.
+pub const INSERT_CHAT_MESSAGE_SQL: &str = "\
+INSERT INTO memory_chat_messages (\
+  tenant_id, session_id, principal_id, turn_id, idx, role, content\
+) VALUES (\
+  $1::uuid, $2, $3, $4, $5::integer, $6, $7\
+) ON CONFLICT (tenant_id, session_id, turn_id, idx) DO NOTHING";
+
+/// Latest N messages in chronological order (owner check via principal_id).
+pub const LIST_CHAT_MESSAGES_SQL: &str = "\
+SELECT role, content, turn_id, created_at FROM (\
+  SELECT role, content, turn_id, idx, created_at FROM memory_chat_messages \
+  WHERE session_id = $1 AND principal_id = $2 \
+  ORDER BY created_at DESC, idx DESC \
+  LIMIT 500\
+) m ORDER BY created_at ASC, idx ASC";
+
+/// Max stored characters per message (chat-history-memory.md).
+pub const CHAT_MESSAGE_MAX_CHARS: usize = 64 * 1024;
+
+/// One verbatim chat message from capture `recent_turns`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatTurnMessage {
+    pub role: String,
+    pub content: String,
+}
+
+/// `recent_turns` → user/assistant messages (other roles and empty text dropped, long text cut).
+pub fn chat_messages_from_turns(turns: &[Value]) -> Vec<ChatTurnMessage> {
+    turns
+        .iter()
+        .filter_map(|t| {
+            let role = t.get("role").and_then(|v| v.as_str())?;
+            if role != "user" && role != "assistant" {
+                return None;
+            }
+            let content = t
+                .get("content")
+                .or_else(|| t.get("text"))
+                .and_then(|v| v.as_str())?;
+            if content.trim().is_empty() {
+                return None;
+            }
+            Some(ChatTurnMessage {
+                role: role.to_string(),
+                content: content.chars().take(CHAT_MESSAGE_MAX_CHARS).collect(),
+            })
+        })
+        .collect()
+}
+
+/// Insert one turn's messages (idx = position in the turn).
+pub fn insert_chat_messages_pg<C: PgClient>(
+    client: &mut C,
+    tenant_id: &str,
+    session_id: &str,
+    principal_id: &str,
+    turn_id: &str,
+    messages: &[ChatTurnMessage],
+) -> Result<(), StoreError> {
+    for (i, m) in messages.iter().enumerate() {
+        client.query(
+            INSERT_CHAT_MESSAGE_SQL,
+            &[
+                json!(tenant_id),
+                json!(session_id),
+                json!(principal_id),
+                json!(turn_id),
+                json!(i as i64),
+                json!(m.role),
+                json!(m.content),
+            ],
+        )?;
+    }
+    Ok(())
+}
+
+pub fn list_chat_messages_pg<C: PgClient>(
+    client: &mut C,
+    session_id: &str,
+    principal_id: &str,
+) -> Result<Vec<Value>, StoreError> {
+    client.query(
+        LIST_CHAT_MESSAGES_SQL,
+        &[json!(session_id), json!(principal_id)],
+    )
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChatSessionRow {
     pub session_id: String,
@@ -125,6 +213,9 @@ pub struct HydratePayload {
     pub session_id: String,
     pub summary: String,
     pub recent_turns: Vec<String>,
+    /// Verbatim `{role, content, turn_id, created_at}` rows, oldest first.
+    #[serde(default)]
+    pub messages: Vec<Value>,
 }
 
 pub fn hydrate(row: &ChatSessionRow, recent_turns: Vec<String>) -> HydratePayload {
@@ -132,6 +223,7 @@ pub fn hydrate(row: &ChatSessionRow, recent_turns: Vec<String>) -> HydratePayloa
         session_id: row.session_id.clone(),
         summary: row.summary.clone(),
         recent_turns,
+        messages: vec![],
     }
 }
 
@@ -280,6 +372,51 @@ mod tests {
         let h = hydrate(&row, vec!["user: hi".into()]);
         assert_eq!(h.summary, "about cats");
         assert_eq!(h.recent_turns.len(), 1);
+    }
+
+    #[test]
+    fn messages_from_turns_keeps_user_and_assistant_text() {
+        let long = "x".repeat(CHAT_MESSAGE_MAX_CHARS + 10);
+        let out = chat_messages_from_turns(&[
+            json!({"role": "user", "content": "서울 날씨"}),
+            json!({"role": "tool", "content": "{}"}),
+            json!({"role": "assistant", "content": "  "}),
+            json!({"role": "assistant", "text": long}),
+            json!({"content": "no role"}),
+        ]);
+        assert_eq!(out.len(), 2);
+        assert_eq!(out[0], ChatTurnMessage { role: "user".into(), content: "서울 날씨".into() });
+        assert_eq!(out[1].role, "assistant");
+        assert_eq!(out[1].content.chars().count(), CHAT_MESSAGE_MAX_CHARS);
+    }
+
+    #[test]
+    fn insert_messages_one_row_per_message_with_turn_index() {
+        let mut client = crate::store::RecordingClient::default();
+        insert_chat_messages_pg(
+            &mut client,
+            "t",
+            "s",
+            "u",
+            "turn:r1",
+            &[
+                ChatTurnMessage { role: "user".into(), content: "q".into() },
+                ChatTurnMessage { role: "assistant".into(), content: "a".into() },
+            ],
+        )
+        .unwrap();
+        assert_eq!(client.calls.len(), 2);
+        assert!(client.calls[0].0.contains("ON CONFLICT"));
+        assert_eq!(client.calls[0].1[3], json!("turn:r1"));
+        assert_eq!(client.calls[0].1[4], json!(0));
+        assert_eq!(client.calls[1].1[4], json!(1));
+        assert_eq!(client.calls[1].1[5], json!("assistant"));
+    }
+
+    #[test]
+    fn list_messages_scoped_to_owner_oldest_first() {
+        assert!(LIST_CHAT_MESSAGES_SQL.contains("principal_id = $2"));
+        assert!(LIST_CHAT_MESSAGES_SQL.trim_end().ends_with("ORDER BY created_at ASC, idx ASC"));
     }
 
     #[test]

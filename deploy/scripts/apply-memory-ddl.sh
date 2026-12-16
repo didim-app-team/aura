@@ -19,6 +19,7 @@ ENSURE_FILES=(
   memory_embeddings.sql
   memory_topic_summaries.sql
   memory_chat_sessions.sql
+  memory_chat_messages.sql
   memory_partitions_ensure.sql
   agent_checkpoints.sql
 )

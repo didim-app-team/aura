@@ -42,7 +42,9 @@ import {
   hideChatHistory,
   hydrateChatHistory,
   listChatHistory,
+  mergeChatHistory,
   renameChatHistory,
+  touchChatHistory,
   type ChatHistoryItem,
 } from '@/lib/chat-history';
 import { listFavorites, toggleFavorite } from '@/lib/favorites';
@@ -121,6 +123,7 @@ export function App() {
   const handledToolsRef = useRef(new Set<string>());
   const busyRef = useRef(false);
   const runIdRef = useRef<string | null>(null);
+  const historyTimersRef = useRef<number[]>([]);
   const hasAgent = Boolean(agentName && agentVersion);
   const currentAgent = useMemo(
     () =>
@@ -354,6 +357,27 @@ export function App() {
     );
   }
 
+  useEffect(
+    () => () => {
+      for (const t of historyTimersRef.current) window.clearTimeout(t);
+    },
+    [],
+  );
+
+  /** memory-capture stores the session row a few seconds after the run ends. */
+  function scheduleHistoryRefresh() {
+    for (const t of historyTimersRef.current) window.clearTimeout(t);
+    historyTimersRef.current = [3000, 10000].map((ms) =>
+      window.setTimeout(() => {
+        listChatHistory({ tenantId, principalId, adminBearer })
+          .then((rows) =>
+            setHistory((local) => mergeChatHistory(rows, local, Date.now())),
+          )
+          .catch(() => {});
+      }, ms),
+    );
+  }
+
   async function onSendWithText(
     textRaw: string,
     override?: { agent: string; version: string; sessionId: string },
@@ -389,6 +413,15 @@ export function App() {
       userMsg,
       { id: asstId, role: 'assistant', content: [], createdAt: Date.now() },
     ]);
+    setHistory((rows) =>
+      touchChatHistory(rows, {
+        sessionId: sid,
+        title: displayText,
+        agentName: agent,
+        agentVersion: version,
+        nowIso: new Date().toISOString(),
+      }),
+    );
     setBusy(true);
     busyRef.current = true;
     const ac = new AbortController();
@@ -438,6 +471,7 @@ export function App() {
       setBusy(false);
       busyRef.current = false;
       setAbort(null);
+      scheduleHistoryRefresh();
     }
   }
 
@@ -699,6 +733,20 @@ export function App() {
               adminBearer,
               sessionId: item.sessionId,
             });
+            if (h && h.messages.length > 0) {
+              setMessages(
+                h.messages.map((m) => ({
+                  id: newId(),
+                  role: m.role,
+                  content: [{ type: 'text', text: m.text }],
+                  ...(m.role === 'assistant' && m.createdAt != null
+                    ? { createdAt: m.createdAt }
+                    : {}),
+                })),
+              );
+              return;
+            }
+            // Sessions stored before verbatim messages existed: summary fallback.
             const turns = h?.recentTurns ?? [];
             const summary = h?.summary || item.summary;
             setMessages(
