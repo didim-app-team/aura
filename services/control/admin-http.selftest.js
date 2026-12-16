@@ -1337,6 +1337,28 @@ async function bundleInputsCases() {
   assert.strictEqual(foreign.status, 403);
   assert.strictEqual(foreign.body.error, 'secret_forbidden');
 
+  // Item definitions work for every kind/runtime; secret / user_editable only for mcp nodejs|python.
+  const agentSecret = await dispatch({
+    ...auth, method: 'POST', path: '/v1/sources',
+    body: { ...base, kind: 'agent', name: 'helper', version: '0', inputs },
+  });
+  assert.strictEqual(agentSecret.status, 400);
+  assert.strictEqual(agentSecret.body.error, 'inputs_capability_unsupported');
+  assert.deepStrictEqual(agentSecret.body.inputs, ['admin_token', 'notion_token']);
+  const agentPlainInputs = [
+    { name: 'tone', type: 'select', options: ['formal', 'casual'], label: 'Tone', required: true },
+    { name: 'max_items', type: 'number', description: 'Max list size' },
+  ];
+  const agentPlain = await dispatch({
+    ...auth, method: 'POST', path: '/v1/sources',
+    body: { ...base, kind: 'agent', name: 'helper', version: '1', inputs: agentPlainInputs },
+  });
+  assert.strictEqual(agentPlain.status, 201);
+  assert.deepStrictEqual(agentPlain.body.source.inputs, agentPlainInputs);
+  const agentBlocked = await dispatch({ ...auth, method: 'POST', path: `/v1/sources/${agentPlain.body.source.id}/activate` });
+  assert.strictEqual(agentBlocked.status, 422);
+  assert.deepStrictEqual(agentBlocked.body.inputs, ['tone']);
+
   // Registered without admin values → activate blocked for locked required items only.
   const created = await dispatch({
     ...auth, method: 'POST', path: '/v1/sources',

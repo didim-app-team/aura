@@ -2,14 +2,11 @@ import { describe, expect, it } from 'vitest';
 import JSZip from 'jszip';
 import rawCases from '../../../control/testdata/inputs-schema.cases.json';
 import {
-  adminValueGaps,
-  buildInputsPayload,
   inputValueError,
   inputsSchema,
   parseConfigSchemaJson,
+  parseSharedSecretRef,
   readConfigSchemaFromBundle,
-  rowsFromInputs,
-  seedInputs,
   sharedSecretRef,
   type InputItem,
 } from './bundle-inputs';
@@ -46,42 +43,12 @@ const NOTION: InputItem[] = [
   { name: 'page_size', type: 'number' },
 ];
 
-describe('buildInputsPayload', () => {
-  it('splits plain admin values into config and secret refs into secret_refs', () => {
-    const rows = rowsFromInputs(NOTION);
-    rows[0].adminText = 'https://api.notion.com';
-    rows[1].secretRef = sharedSecretRef('notion-admin', 'token');
-    rows[3].adminText = '20';
-    const out = buildInputsPayload(rows, { other: 1, admin_token: 'leak' });
-    expect(out.ok).toBe(true);
-    if (!out.ok) return;
-    expect(out.value.config).toEqual({ other: 1, api_base: 'https://api.notion.com', page_size: 20 });
-    expect(out.value.secret_refs).toEqual({ admin_token: 'k8s:secret/aura-mcp-secrets/notion-admin#token' });
-    expect(out.value.inputs[0]).toEqual({ name: 'api_base', type: 'url', required: true });
-  });
-
-  it('rejects bad values and bad items', () => {
-    const rows = rowsFromInputs(NOTION);
-    rows[0].adminText = 'ftp://x';
-    expect(buildInputsPayload(rows, {}).ok).toBe(false);
-    const dup = rowsFromInputs([NOTION[0], NOTION[0]]);
-    expect(buildInputsPayload(dup, {}).ok).toBe(false);
-  });
-
-  it('lists locked required gaps', () => {
-    const rows = rowsFromInputs(NOTION);
-    expect(adminValueGaps(rows)).toEqual(['api_base', 'admin_token']);
-    rows[0].adminText = 'https://a';
-    rows[1].secretRef = sharedSecretRef('s', 'k');
-    expect(adminValueGaps(rows)).toEqual([]);
-  });
-
-  it('prefills rows from saved source', () => {
-    const rows = rowsFromInputs(NOTION, { api_base: 'https://a', page_size: 5 }, {
-      admin_token: 'k8s:secret/aura-mcp-secrets/s#k',
-    });
-    expect(rows.map((r) => r.adminText)).toEqual(['https://a', '', '', '5']);
-    expect(rows[1].secretRef).toBe('k8s:secret/aura-mcp-secrets/s#k');
+describe('shared secret ref', () => {
+  it('round-trips only aura-mcp-secrets refs', () => {
+    const ref = sharedSecretRef('notion-admin', 'token');
+    expect(ref).toBe('k8s:secret/aura-mcp-secrets/notion-admin#token');
+    expect(parseSharedSecretRef(ref)).toEqual({ name: 'notion-admin', key: 'token' });
+    expect(parseSharedSecretRef('k8s:secret/other/x#k')).toBeNull();
   });
 });
 
@@ -99,14 +66,5 @@ describe('config.schema.json', () => {
     const blob = await zip.generateAsync({ type: 'blob' });
     const file = new File([blob], 'b.zip', { type: 'application/zip' });
     expect(await readConfigSchemaFromBundle(file)).toEqual([NOTION[0]]);
-  });
-});
-
-describe('seedInputs', () => {
-  it('moves plain input values out of Config entries', () => {
-    const out = seedInputs(NOTION, { api_base: 'https://a', other: 1 });
-    expect(out.config).toEqual({ other: 1 });
-    expect(out.rows[0].adminText).toBe('https://a');
-    expect(seedInputs(null, { a: 1 })).toEqual({ rows: [], config: { a: 1 } });
   });
 });

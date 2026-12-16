@@ -54,6 +54,7 @@ export const createPlatformCreateAgentSchema = z.object({
   runtime: z.enum(['nodejs', 'python']).default('nodejs'),
   sig_uri: z.string().optional(),
   config: configObjectSchema.default({}),
+  inputs: z.array(z.unknown()).optional(),
 });
 
 /** Platform external MCP Streamable HTTP — no Garage zip; server fills markers. */
@@ -87,6 +88,7 @@ export const createCustomSourceSchema = z
     runtime: z.literal('custom'),
     sig_uri: z.string().optional(),
     config: configObjectSchema.default({}),
+    inputs: z.array(z.unknown()).optional(),
   })
   .superRefine((val, ctx) => {
     const fn = val.function;

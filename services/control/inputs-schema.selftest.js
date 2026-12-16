@@ -3,6 +3,8 @@
 const assert = require('assert');
 const cases = require('./testdata/inputs-schema.cases.json');
 const {
+  inputCapabilities,
+  assertInputCapabilities,
   validateInputs,
   validateInputValue,
   validateAdminValues,
@@ -72,5 +74,24 @@ assert.deepStrictEqual(
   ['k']
 );
 assert.deepStrictEqual(adminValueMissing(null, {}, null), []);
+
+for (const c of cases.capabilities) {
+  assert.deepStrictEqual(
+    inputCapabilities(c.kind, c.runtime),
+    { secret: c.secret, user_editable: c.user_editable },
+    `${c.kind}/${c.runtime}`
+  );
+}
+assert.doesNotThrow(() =>
+  assertInputCapabilities([{ name: 'a', type: 'string', required: true }], null, 'agent', 'custom')
+);
+assert.throws(
+  () => assertInputCapabilities([{ name: 'a', type: 'string', user_editable: true }], null, 'mcp', 'custom'),
+  (e) => e.code === 'inputs_capability_unsupported' && e.inputs[0] === 'a'
+);
+assert.throws(
+  () => assertInputCapabilities([], { k: 'k8s:secret/aura-mcp-secrets/x#k' }, 'agent', 'nodejs'),
+  (e) => e.code === 'inputs_capability_unsupported' && e.inputs[0] === 'k'
+);
 
 console.log('inputs-schema selftest OK');

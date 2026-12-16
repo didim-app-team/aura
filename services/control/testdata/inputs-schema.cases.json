@@ -42,5 +42,13 @@
     { "item": { "name": "a", "type": "boolean" }, "value": false, "ok": true },
     { "item": { "name": "a", "type": "select", "options": ["us", "eu"] }, "value": "kr", "ok": false },
     { "item": { "name": "a", "type": "select", "options": ["us", "eu"] }, "value": "eu", "ok": true }
+  ],
+  "capabilities": [
+    { "kind": "mcp", "runtime": "nodejs", "secret": true, "user_editable": true },
+    { "kind": "mcp", "runtime": "python", "secret": true, "user_editable": true },
+    { "kind": "mcp", "runtime": "custom", "secret": false, "user_editable": false },
+    { "kind": "agent", "runtime": "nodejs", "secret": false, "user_editable": false },
+    { "kind": "agent", "runtime": "python", "secret": false, "user_editable": false },
+    { "kind": "agent", "runtime": "custom", "secret": false, "user_editable": false }
   ]
 }

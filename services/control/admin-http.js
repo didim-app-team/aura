@@ -46,6 +46,7 @@ const {
 } = require('./acl-admin');
 const { isChatUserPath } = require('./principal-hmac');
 const {
+  assertInputCapabilities,
   validateInputs,
   validateAdminValues,
   adminValueMissing,
@@ -741,7 +742,12 @@ async function createSource(client, tenantId, actor, body, principalId = null, i
   if (!['agent', 'mcp'].includes(body.kind)) {
     return { status: 400, body: { error: 'kind_invalid' } };
   }
-  // Bundle input items (bundle-inputs-user-secrets.md §1 · §5.2).
+  const runtime = body.runtime || 'nodejs';
+  if (!['nodejs', 'python', 'custom'].includes(runtime)) {
+    return { status: 400, body: { error: 'runtime_invalid' } };
+  }
+  // Bundle input items (bundle-inputs-user-secrets.md §1 · §5.2) — every kind/runtime;
+  // secret / user_editable only where the executor picks values (§1.1).
   let inputs = null;
   let secretRefs = null;
   if (body.inputs != null || body.secret_refs != null) {
@@ -749,21 +755,17 @@ async function createSource(client, tenantId, actor, body, principalId = null, i
       inputs = validateInputs(body.inputs == null ? [] : body.inputs);
       secretRefs =
         body.secret_refs && Object.keys(body.secret_refs).length ? body.secret_refs : null;
+      assertInputCapabilities(inputs, secretRefs, body.kind, runtime);
       validateAdminValues(inputs, body.config || {}, secretRefs);
     } catch (err) {
-      return {
-        status: err.status || 400,
-        body: { error: err.code || 'inputs_schema_invalid', detail: err.detail || err.message },
-      };
+      const errBody = { error: err.code || 'inputs_schema_invalid', detail: err.detail || err.message };
+      if (Array.isArray(err.inputs)) errBody.inputs = err.inputs;
+      return { status: err.status || 400, body: errBody };
     }
     if (secretRefs && inputSecretsStore) {
       const refErr = await inputsAdmin.verifySharedRefs(inputSecretsStore, tenantId, secretRefs);
       if (refErr) return refErr;
     }
-  }
-  const runtime = body.runtime || 'nodejs';
-  if (!['nodejs', 'python', 'custom'].includes(runtime)) {
-    return { status: 400, body: { error: 'runtime_invalid' } };
   }
 
   const createAgent = runtime !== 'custom' && isPlatformCreateAgent(body.entrypoint);

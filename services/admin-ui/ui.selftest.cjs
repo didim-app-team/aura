@@ -122,7 +122,7 @@ assert.ok(/size=\"xl\"|size=\{\"xl\"\}|size=\{'xl'\}/.test(overlays), 'overlay d
 assert.ok(/DRAWER_SIZE_CLASS|size = 'md'|max-w-2xl/.test(
   fs.readFileSync(path.join(root, 'src/components/drawer.tsx'), 'utf8')
 ), 'drawer supports size variants');
-assert.ok(/ConfigEntriesEditor/.test(bundles), 'bundles uses config entries editor');
+assert.ok(/ConfigFieldsEditor/.test(bundles), 'bundles uses the unified config fields editor');
 assert.ok(!/configText/.test(bundles), 'bundles no raw configText');
 assert.ok(/btn-activate-now|Activate now/.test(bundles), 'bundles Activate now CTA');
 assert.ok(/Go to Sources/.test(bundles), 'bundles Go to Sources CTA');

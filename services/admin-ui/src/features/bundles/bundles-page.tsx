@@ -3,8 +3,7 @@ import { useForm } from 'react-hook-form';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { ConfirmDialog } from '@/components/confirm-dialog';
-import { ConfigEntriesEditor } from '@/components/config-entries-editor';
-import { InputsEditor } from '@/components/inputs-editor';
+import { ConfigFieldsEditor } from '@/components/config-fields-editor';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -12,23 +11,21 @@ import { Label } from '@/components/ui/label';
 import { useAdminApi } from '@/hooks/use-admin-api';
 import { putBundle, sha256Checksum } from '@/lib/bundle-upload';
 import { readConfigDefaultsFromBundle } from '@/lib/bundle-config-defaults';
+import { readConfigSchemaFromBundle } from '@/lib/bundle-inputs';
 import {
-  buildInputsPayload,
-  readConfigSchemaFromBundle,
-  seedInputs,
-  type InputRow,
-} from '@/lib/bundle-inputs';
+  buildConfigPayload,
+  fieldsFromConfig,
+  fieldsFromSource,
+  inputCapabilities,
+  type ConfigField,
+} from '@/lib/config-fields';
 import {
   DEFAULT_CREATE_AGENT_CONFIG,
   DEFAULT_STREAMABLE_HTTP_CONFIG,
   shouldSeedCreateAgentConfig,
   shouldSeedStreamableHttpConfig,
 } from '@/lib/config-defaults';
-import {
-  configFromEntries,
-  entriesFromConfig,
-  type ConfigEntry,
-} from '@/lib/config-entries';
+import type { ConfigEntry } from '@/lib/config-entries';
 import { shortId } from '@/lib/display';
 import { formatApiError } from '@/lib/errors';
 import {
@@ -81,10 +78,10 @@ export function BundlesPage() {
   const [prefillBanner, setPrefillBanner] = useState<string | null>(null);
   const [copyOverlays, setCopyOverlays] = useState(true);
   const [overlayCopyError, setOverlayCopyError] = useState<string | null>(null);
-  const [entries, setEntries] = useState<ConfigEntry[]>(() =>
-    entriesFromConfig(DEFAULT_CREATE_AGENT_CONFIG)
+  // One Config table: plain key/values + described fields (input items) — config-fields.ts.
+  const [entries, setEntries] = useState<ConfigField[]>(() =>
+    fieldsFromConfig(DEFAULT_CREATE_AGENT_CONFIG)
   );
-  const [inputRows, setInputRows] = useState<InputRow[]>([]);
   const appliedFrom = useRef<string | null>(null);
   const form = useForm<FormValues>({
     defaultValues: {
@@ -111,7 +108,7 @@ export function BundlesPage() {
   const isStreamableHttp =
     !isCustom && kind === 'mcp' && epMode === ENTRYPOINT_STREAMABLE_HTTP;
   const needsBundleFile = !isCustom && !isCreateAgent && !isStreamableHttp;
-  const supportsInputs = !isCustom && kind === 'mcp';
+  const fieldCaps = inputCapabilities(kind, runtime);
 
   const fromSource = useQuery({
     queryKey: ['source', tenantId, fromId],
@@ -144,9 +141,9 @@ export function BundlesPage() {
     appliedFrom.current = fromId;
     const { form: next, config, banner } = prefillFromSource(fromSource.data);
     form.reset(next);
-    const seeded = seedInputs(fromSource.data.inputs, config, fromSource.data.secret_refs || null);
-    setInputRows(seeded.rows);
-    setEntries(entriesFromConfig(seeded.config));
+    setEntries(
+      fieldsFromSource(config, fromSource.data.inputs, fromSource.data.secret_refs || null)
+    );
     setFile(null);
     setCreatedId(null);
     setStatus(null);
@@ -170,19 +167,16 @@ export function BundlesPage() {
       // main:factory / Custom: developer defaults from zip — not platform markers.
       if (ep !== ENTRYPOINT_CREATE_AGENT && ep !== ENTRYPOINT_STREAMABLE_HTTP) {
         const defaults = await readConfigDefaultsFromBundle(next);
-        const schema =
-          form.getValues('kind') === 'mcp' ? await readConfigSchemaFromBundle(next) : null;
+        const schema = await readConfigSchemaFromBundle(next);
         if (schema) {
-          const seeded = seedInputs(schema, defaults || {});
-          setInputRows(seeded.rows);
-          setEntries(entriesFromConfig(seeded.config));
+          setEntries(fieldsFromSource(defaults || {}, schema, null));
           setStatus(
-            `checksum ready · ${next.name} · ${schema.length} input items from config.schema.json`
+            `checksum ready · ${next.name} · ${schema.length} described fields from config.schema.json`
           );
           return;
         }
         if (defaults) {
-          setEntries(entriesFromConfig(defaults));
+          setEntries(fieldsFromConfig(defaults));
           setStatus(`checksum ready · ${next.name} · Config from config.defaults.json`);
           return;
         }
@@ -228,7 +222,7 @@ export function BundlesPage() {
         entries: currentEntries,
       })
     ) {
-      setEntries(entriesFromConfig(DEFAULT_CREATE_AGENT_CONFIG));
+      setEntries(fieldsFromConfig(DEFAULT_CREATE_AGENT_CONFIG));
     }
   }
 
@@ -244,13 +238,12 @@ export function BundlesPage() {
         entries: currentEntries,
       })
     ) {
-      setEntries(entriesFromConfig(DEFAULT_STREAMABLE_HTTP_CONFIG));
+      setEntries(fieldsFromConfig(DEFAULT_STREAMABLE_HTTP_CONFIG));
     }
   }
 
   function onKindChange(next: FormValues['kind']) {
     form.setValue('kind', next);
-    if (next !== 'mcp') setInputRows([]);
     setCreatedId(null);
     setStatus(null);
     const ep = normalizeEntrypointForKind(form.getValues('entrypoint'), next);
@@ -262,7 +255,7 @@ export function BundlesPage() {
       maybeSeedStreamableHttpConfig(next, ep, [{ key: '', value: '' }]);
     } else if (next === 'mcp' || ep === ENTRYPOINT_MAIN_FACTORY) {
       // Factory cfg SoT = zip config.defaults.json — clear platform seeds.
-      setEntries(entriesFromConfig({}));
+      setEntries(fieldsFromConfig({}));
     } else {
       maybeSeedCreateAgentConfig(next, ep, [{ key: '', value: '' }]);
     }
@@ -294,7 +287,7 @@ export function BundlesPage() {
       ) {
         form.setValue('entrypoint', '');
       }
-      setEntries(entriesFromConfig({}));
+      setEntries(fieldsFromConfig({}));
       return;
     }
     form.setValue('entrypoint', preset);
@@ -318,7 +311,7 @@ export function BundlesPage() {
     }
     if (preset === ENTRYPOINT_MAIN_FACTORY) {
       // Wait for Bundle upload → config.defaults.json (not platform cfg).
-      setEntries(entriesFromConfig({}));
+      setEntries(fieldsFromConfig({}));
     }
   }
 
@@ -340,20 +333,14 @@ export function BundlesPage() {
 
   const register = useMutation({
     mutationFn: async (raw: FormValues) => {
-      let config = configFromEntries(entries);
-      // Input items (mcp): plain admin values → config, secret → secret_refs.
-      let inputsFields: { inputs?: unknown[]; secret_refs?: Record<string, string> } = {};
-      if (raw.kind === 'mcp' && raw.runtime !== 'custom' && inputRows.length > 0) {
-        const built = buildInputsPayload(inputRows, config);
-        if (!built.ok) throw new Error(built.error);
-        config = built.value.config;
-        inputsFields = {
-          inputs: built.value.inputs,
-          ...(Object.keys(built.value.secret_refs).length
-            ? { secret_refs: built.value.secret_refs }
-            : {}),
-        };
-      }
+      // Described fields → inputs (every kind); secret → secret_refs (mcp nodejs|python only).
+      const built = buildConfigPayload(entries, inputCapabilities(raw.kind, raw.runtime));
+      if (!built.ok) throw new Error(built.error);
+      const config = built.value.config;
+      const inputsFields: { inputs?: unknown[]; secret_refs?: Record<string, string> } = {
+        ...(built.value.inputs ? { inputs: built.value.inputs } : {}),
+        ...(built.value.secret_refs ? { secret_refs: built.value.secret_refs } : {}),
+      };
       setOverlayCopyError(null);
 
       let createdBody: { source?: { id?: string; checksum?: string; bundle_uri?: string } };
@@ -367,6 +354,7 @@ export function BundlesPage() {
           function: raw.function,
           runtime: 'custom',
           config,
+          ...inputsFields,
         });
         const created = await api.post<{ source?: { id?: string; checksum?: string; bundle_uri?: string } }>(
           '/v1/sources',
@@ -390,6 +378,7 @@ export function BundlesPage() {
           entrypoint: ENTRYPOINT_CREATE_AGENT,
           runtime: raw.runtime === 'python' ? 'python' : 'nodejs',
           config,
+          ...inputsFields,
         });
         const created = await api.post<{
           source?: { id?: string; checksum?: string; bundle_uri?: string };
@@ -741,8 +730,7 @@ export function BundlesPage() {
             </div>
           </div>
         ) : null}
-        <ConfigEntriesEditor id="src-config" entries={entries} onChange={setEntries} />
-        {supportsInputs ? <InputsEditor rows={inputRows} onChange={setInputRows} /> : null}
+        <ConfigFieldsEditor id="src-config" fields={entries} onChange={setEntries} caps={fieldCaps} />
         <div className="flex flex-wrap gap-2">
           <Button
             id="btn-presign"
