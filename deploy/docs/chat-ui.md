@@ -87,6 +87,7 @@ Settings=`aura.chat.settings` localStorage — **lab only** (`import.meta.env.DE
 **local Prod:** Login(Tenant **name** 또는 UUID · username/password) → `aura.chat.session`(`token`·`tenant_id` UUID·`principal_id`) · API=`Authorization: Bearer <JWT>`.  
 **oidc:** local Login/비밀번호 UI 비노출 · 미인증 시 `oauth2_path` · 로그아웃=`oauth2_path`.  
 계정 생성·비밀번호 초기화는 Admin ACL([`admin-acl-crud.md`](admin-acl-crud.md)) — Chat 비포함.
+**MCP 입력값:** 헤더 메뉴 **시크릿 관리**(`MySecretsPanel` · `/v1/me/secrets` · 값 write-only) · 빌더에서 고른 MCP 아래 **내 값** 패널(`McpInputsPanel` · `/v1/me/inputs/mcp/{name}` · 내 바인딩=같은 MCP를 쓰는 내 에이전트 전체) · 채팅 전 점검(`/v1/me/inputs/check` · 빠진 필수 항목 배너) · 도구 카드 `inputs_required`/`secrets_personal_unresolved` 안내 — [`bundle-inputs-user-secrets.md`](bundle-inputs-user-secrets.md) §6.2–6.4.
 
 ---
 

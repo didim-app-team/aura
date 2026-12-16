@@ -7,6 +7,7 @@ import symbolUrl from '@/assets/icons/agent/logo/symbol.svg';
 import { A2uiSurfaceView } from '@/components/A2uiSurface';
 import type { AgUiContentPart } from '@/lib/ag-ui-client';
 import { formatMessageTime } from '@/lib/time-format';
+import { inputErrorFromResult } from '@/lib/my-inputs';
 import { cn } from '@/lib/utils';
 
 export type ChatMessage = {
@@ -105,6 +106,7 @@ function ToolChip({
 }) {
   const [open, setOpen] = useState(false);
   const hasDetail = Boolean(argsText) || result != null;
+  const inputHint = inputErrorFromResult(result);
   return (
     <div className="flex w-full flex-col items-start">
       <button
@@ -139,6 +141,11 @@ function ToolChip({
           />
         ) : null}
       </button>
+      {inputHint ? (
+        <p className="mt-1 text-[11px] text-[var(--aura-chat-danger)]">
+          {inputHint} — 상단 메뉴 → 시크릿 관리 또는 에이전트 설정에서 연결하세요.
+        </p>
+      ) : null}
       {open && hasDetail ? (
         <div className="mt-1.5 w-full max-w-xl rounded-lg border border-[var(--aura-chat-border)] bg-white px-3 py-2 text-left text-xs text-[var(--aura-chat-ink)]">
           {argsText ? (

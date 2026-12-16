@@ -5,6 +5,7 @@ import commentsUrl from '@/assets/icons/agent/chat/comments.svg';
 import { Composer } from '@/components/Composer';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { MessageThread, type ChatMessage } from '@/components/MessageThread';
+import { McpInputsPanel } from '@/components/McpInputsPanel';
 import { Button } from '@/components/ui/button';
 import { createAgUiClient } from '@/lib/ag-ui-client';
 import { toastMessageForApiError } from '@/lib/api-error';
@@ -707,13 +708,23 @@ export function CreateAgentModal({
                     ) : (
                       <div className="flex flex-col gap-2">
                         {publicTools.map((t) => (
-                          <ToolSelectCard
-                            key={t.id}
-                            tool={t}
-                            checked={tools.includes(t.name)}
-                            disabled={definitionLocked}
-                            onToggle={() => toggleTool(t.name)}
-                          />
+                          <div key={t.id}>
+                            <ToolSelectCard
+                              tool={t}
+                              checked={tools.includes(t.name)}
+                              disabled={definitionLocked}
+                              onToggle={() => toggleTool(t.name)}
+                            />
+                            {tools.includes(t.name) ? (
+                              <McpInputsPanel
+                                tenantId={tenantId}
+                                principalId={principalId}
+                                adminBearer={adminBearer}
+                                server={t.name}
+                                version={t.version}
+                              />
+                            ) : null}
+                          </div>
                         ))}
                       </div>
                     )}
@@ -733,13 +744,23 @@ export function CreateAgentModal({
                     ) : (
                       <div className="flex flex-col gap-2">
                         {personalTools.map((t) => (
-                          <ToolSelectCard
-                            key={t.id}
-                            tool={t}
-                            checked={tools.includes(t.name)}
-                            disabled={definitionLocked}
-                            onToggle={() => toggleTool(t.name)}
-                          />
+                          <div key={t.id}>
+                            <ToolSelectCard
+                              tool={t}
+                              checked={tools.includes(t.name)}
+                              disabled={definitionLocked}
+                              onToggle={() => toggleTool(t.name)}
+                            />
+                            {tools.includes(t.name) ? (
+                              <McpInputsPanel
+                                tenantId={tenantId}
+                                principalId={principalId}
+                                adminBearer={adminBearer}
+                                server={t.name}
+                                version={t.version}
+                              />
+                            ) : null}
+                          </div>
                         ))}
                       </div>
                     )}
@@ -747,7 +768,8 @@ export function CreateAgentModal({
                 </div>
               )}
               <p className="mt-3 text-[11px] text-[var(--aura-chat-muted)]">
-                API 키·연결 테스트는 Admin → Secrets에서 설정합니다.
+                도구가 요구하는 API 키는 내 시크릿에서 골라 연결해요(프로필 → 시크릿 관리).
+                필수 값이 비어 있어도 배포는 되지만, 실행 시 도구가 오류를 돌려줘요.
               </p>
             </section>
             <div className="mt-auto flex justify-between gap-2 pt-2">

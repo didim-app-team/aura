@@ -18,6 +18,7 @@ export type AppHeaderProps = {
   onNewChat?: () => void;
   onOpenSettings?: () => void;
   onChangePassword?: () => void;
+  onManageSecrets?: () => void;
   onLogout?: () => void;
   onRenameDisplayName?: (name: string) => void;
 };
@@ -30,6 +31,7 @@ export function AppHeader({
   onNewChat,
   onOpenSettings,
   onChangePassword,
+  onManageSecrets,
   onLogout,
   onRenameDisplayName,
 }: AppHeaderProps) {
@@ -211,6 +213,18 @@ export function AppHeader({
                 }}
               >
                 설정
+              </button>
+            ) : null}
+            {onManageSecrets ? (
+              <button
+                type="button"
+                className="mt-1 w-full rounded px-2 py-1.5 text-left text-sm hover:bg-[#F5F5F5]"
+                onClick={() => {
+                  setOpen(false);
+                  onManageSecrets();
+                }}
+              >
+                시크릿 관리
               </button>
             ) : null}
             {onChangePassword ? (
