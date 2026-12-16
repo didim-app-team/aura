@@ -1,0 +1,33 @@
+# mcp_invoke reads input secrets via the K8s API (GET only, no list/watch).
+# Fission poolmgr pods run as SA fission-fetcher (ns default) — the subject here.
+# Known risk: tenant bundle code runs in the same process and shares this read right
+# (same as today's mounted Secrets). See bundle-inputs-user-secrets.md §3.3.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: aura-mcp-invoke-input-secrets
+  namespace: aura-mcp-secrets
+  labels:
+    app.kubernetes.io/part-of: aura
+    app.kubernetes.io/name: aura-mcp-invoke
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: aura-mcp-invoke-input-secrets
+  namespace: aura-mcp-secrets
+  labels:
+    app.kubernetes.io/part-of: aura
+    app.kubernetes.io/name: aura-mcp-invoke
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: aura-mcp-invoke-input-secrets
+subjects:
+  - kind: ServiceAccount
+    name: fission-fetcher
+    namespace: default

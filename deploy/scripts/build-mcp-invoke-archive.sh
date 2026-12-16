@@ -14,6 +14,9 @@ cp "$SRC/bundle-factory.js" "$STAGE/"
 cp "$ROOT/services/object-store/get-object.js" "$STAGE/"
 cp "$ROOT/services/object-store/bundle-cache.js" "$STAGE/"
 cp "$ROOT/services/object-store/bundle-zip.js" "$STAGE/"
+# Secret materialize + bundle input selection (bundle-inputs-user-secrets.md §4.2).
+cp "$ROOT/services/secrets-resolver/resolve-secrets.js" "$STAGE/"
+cp "$ROOT/services/secrets-resolver/select-inputs.js" "$STAGE/"
 cp "$SRC/package.json" "$STAGE/"
 # Fission entry: default export is handler (RPC path via x-aura-rpc / body).
 cat >"$STAGE/index.js" <<'JS'

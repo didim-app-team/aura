@@ -18,6 +18,8 @@ cp "$SRC/nats_deps.py" "$STAGE/"
 cp "$ROOT/services/object-store/get_object.py" "$STAGE/"
 cp "$ROOT/services/object-store/bundle_cache.py" "$STAGE/"
 cp "$ROOT/services/object-store/bundle_zip.py" "$STAGE/"
+cp "$ROOT/services/secrets-resolver/resolve_secrets.py" "$STAGE/"
+cp "$ROOT/services/secrets-resolver/select_inputs.py" "$STAGE/"
 cp "$SRC/requirements.txt" "$STAGE/" 2>/dev/null || true
 (
   cd "$STAGE"

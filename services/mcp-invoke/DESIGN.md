@@ -43,7 +43,7 @@ resolve 한 번에 `source`(`entrypoint`·`bundle_uri`·`checksum`·`sig_uri`)�
 | 순서 | 조건 | 결과 |
 |------|------|------|
 | 1 | `cfg.mcp_endpoint` 또는 `transport=streamable_http` | JSON-RPC `tools/list`·`tools/call`. 제3자 서버 |
-| 2 | `entrypoint`가 `module.path:attr` | `sig_uri` 없음 → `bundle_untrusted`. checksum 불일치 → `bundle_checksum_mismatch`. 맞으면 `secrets_ref` materialize([`../secrets-resolver/`](../secrets-resolver/) · `k8s:secret/<name>`) 후 `factory(cfg, secrets)`의 `listTools`/`runTool` |
+| 2 | `entrypoint`가 `module.path:attr` | `sig_uri` 없음 → `bundle_untrusted`. checksum 불일치 → `bundle_checksum_mismatch`. 맞으면 secrets 준비 후 `factory(cfg, secrets)`의 `listTools`/`runTool`. **resolve에 `inputs`가 있으면** `select-inputs`(호출자 바인딩 → 관리자 값 · `inputs_required`/`secrets_personal_unresolved` 오류에 `inputs` 목록) — [`bundle-inputs-user-secrets.md`](../../deploy/docs/bundle-inputs-user-secrets.md) §4.2. 없으면(레거시) `secrets_ref` materialize([`../secrets-resolver/`](../secrets-resolver/) · `k8s:secret/<name>`) |
 | 3 | 테스트가 `listTools`/`runTool`을 주입 | 그 함수 |
 | 4 | 그 외 | `mcp_backend_missing` |
 
@@ -60,6 +60,7 @@ bash deploy/scripts/check-secrets-k8s-ref.sh
 bash deploy/scripts/check-python-env-parity.sh
 bash deploy/scripts/build-mcp-invoke-archive.sh
 bash deploy/scripts/build-mcp-invoke-python-archive.sh
+kubectl apply -k deploy/k8s/mcp-input-secrets   # ns aura-mcp-secrets + fission-fetcher GET
 node services/mcp-invoke/nodejs/handler.selftest.js
 node services/mcp-invoke/nodejs/streamable-http.selftest.js
 # aura-mcp-invoke-orch (rs/) removed — SoR = Node/Python Function

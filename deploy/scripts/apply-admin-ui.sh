@@ -82,6 +82,8 @@ kubectl apply -k "$ROOT/deploy/k8s/admin-ui"
 # Apply RBAC only — mcp-secrets kustomize would rewrite placeholder Secret values.
 echo "== control-admin secrets RBAC =="
 kubectl apply -f "$ROOT/deploy/k8s/mcp-secrets/rbac-control-admin-secrets.yaml"
+# Bundle input secrets ns + RBAC (no Secret values in this kustomize).
+kubectl apply -k "$ROOT/deploy/k8s/mcp-input-secrets"
 
 # Lab: bake just built :local (kustomize pins ghcr sha-* which may be unpullable offline).
 # :local tag is unchanged across rebuilds → must restart or pods keep stale layers.

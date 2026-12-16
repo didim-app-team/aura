@@ -367,6 +367,78 @@ async function main() {
   assert.strictEqual(callB.result.cfg_flag, 'b');
   assert.strictEqual(objectFetches, 1);
 
+  // Bundle inputs (bundle-inputs-user-secrets.md §4.2): caller binding → admin value.
+  const inputsResolved = {
+    type: 'control.resolve.done',
+    cfg: { flag: 'admin' },
+    secrets_ref: 'k8s:secret/legacy-should-be-ignored',
+    source: bundleSource,
+    inputs: [
+      { name: 'flag', type: 'string', required: true, user_editable: true },
+      { name: 'token', type: 'string', secret: true, required: true, user_editable: true },
+    ],
+    secret_refs: { token: 'k8s:secret/aura-mcp-secrets/admin#token' },
+    bindings: { token: { secret_ref: 'k8s:secret/aura-mcp-secrets/aus-me#value' } },
+  };
+  const store = {
+    'aura-mcp-secrets/admin': { token: 'admin-token' },
+    'aura-mcp-secrets/aus-me': { value: 'my-token' },
+  };
+  const inputsReader = {
+    async read(ns, name) {
+      const hit = store[`${ns}/${name}`];
+      if (!hit) {
+        const e = new Error('secrets_unresolved');
+        e.code = 'secrets_unresolved';
+        throw e;
+      }
+      return hit;
+    },
+  };
+  const inputsCall = await invokeToolOnce(base, {
+    resolve: async () => inputsResolved,
+    loadBundle: async () => bundleBytes,
+    inputsReader,
+    resolveSecrets: () => {
+      throw new Error('legacy secrets_ref must not be read when inputs exist');
+    },
+  });
+  assert.deepStrictEqual(inputsCall.result.secrets_ref, { token: 'my-token' });
+  assert.strictEqual(inputsCall.result.cfg_flag, 'admin');
+
+  await assert.rejects(
+    () =>
+      invokeToolOnce(base, {
+        resolve: async () => ({ ...inputsResolved, cfg: {}, secret_refs: {}, bindings: {} }),
+        loadBundle: async () => bundleBytes,
+        inputsReader,
+      }),
+    (err) =>
+      err.message === 'inputs_required' &&
+      err.status === 422 &&
+      JSON.stringify(err.inputs) === JSON.stringify(['flag', 'token']),
+  );
+
+  const rpcErr = await handleRpc(base, {
+    resolve: async () => ({
+      ...inputsResolved,
+      bindings: { token: { secret_ref: 'k8s:secret/aura-mcp-secrets/aus-gone#value' } },
+    }),
+    loadBundle: async () => bundleBytes,
+    inputsReader,
+  });
+  const inputsRpcBody = JSON.parse(rpcErr.body);
+  assert.strictEqual(rpcErr.status, 422);
+  assert.strictEqual(inputsRpcBody.error, "secrets_personal_unresolved");
+  assert.deepStrictEqual(inputsRpcBody.inputs, ["token"]);
+
+  const taskErr = await handleTask(base, {
+    resolve: async () => ({ ...inputsResolved, cfg: {}, secret_refs: {}, bindings: {} }),
+    loadBundle: async () => bundleBytes,
+    inputsReader,
+  });
+  assert.deepStrictEqual(JSON.parse(taskErr.body).inputs, ['flag', 'token']);
+
   console.log('mcp-invoke handler.selftest: PASS');
 }
 

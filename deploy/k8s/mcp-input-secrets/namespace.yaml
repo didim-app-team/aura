@@ -1,0 +1,8 @@
+# Bundle input secrets (deploy/docs/bundle-inputs-user-secrets.md §3):
+# admin shared values (scope=shared) + personal profile secrets (scope=personal, aus-*).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: aura-mcp-secrets
+  labels:
+    app.kubernetes.io/part-of: aura
