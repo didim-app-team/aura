@@ -3,7 +3,8 @@
 계약: [ARCHITECTURE.md](../../ARCHITECTURE.md) §1 #11 · §9.2.  
 Resolve wire: [`svc-control-resolve.md`](svc-control-resolve.md).  
 제품 매니페스트: [`../k8s/mcp-secrets/`](../k8s/mcp-secrets/).  
-구현: [`../../services/secrets-resolver/`](../../services/secrets-resolver/).
+구현: [`../../services/secrets-resolver/`](../../services/secrets-resolver/).  
+후속(설계): 번들 입력 항목 · 프로필 개인 시크릿 · 바인딩 · ns `aura-mcp-secrets` · `k8s:secret/<ns>/<name>[#key]` — [`bundle-inputs-user-secrets.md`](bundle-inputs-user-secrets.md).
 
 **이 문서 범위:** 랩 1차 SoR=`K8s Secret` · ref 형식 · Fission mount · mcp-invoke materialize · RBAC · **etcd encryption at rest** · Admin combobox + write-only upsert.  
 **Non-goals:** OpenBao를 **시크릿 값 SoR**로 도입 · control-admin/resolve **앱 계층 암복호화** · resolve NATS에 평문 secrets · Admin Secret **값 재조회** · Git에 실키 커밋.  
