@@ -7,7 +7,27 @@ from typing import Any
 
 from fastapi import Request, Response
 
-from factory import open_factory
+from factory import _ensure_secrets_resolver_path, open_factory
+
+# Sentinel: no inputs on the source → factory reads legacy secrets_ref itself.
+_LEGACY = object()
+
+
+async def _select_resolved_inputs(resolved: dict | None, cfg: dict, d: dict) -> tuple[dict, Any]:
+    """inputs → caller binding / admin value (bundle-inputs-user-secrets.md §4.2). Legacy → unchanged."""
+    if not isinstance(resolved, dict) or not isinstance(resolved.get("inputs"), list):
+        return cfg, _LEGACY
+    _ensure_secrets_resolver_path()
+    from select_inputs import select_inputs  # type: ignore
+
+    out = await select_inputs(
+        resolved["inputs"],
+        cfg,
+        resolved.get("secret_refs"),
+        resolved.get("bindings"),
+        {"reader": d.get("inputs_reader"), "mount_root": d.get("secrets_mount_root")},
+    )
+    return out["cfg"], out["secrets"]
 
 
 def validate_mcp_request(req: dict[str, Any]) -> dict[str, Any]:
@@ -80,6 +100,17 @@ async def invoke_tool_once(req: dict[str, Any], deps: dict[str, Any] | None = No
     if not rt.get("ok"):
         return {"type": "mcp.invoke.error", "ok": False, "error": rt["error"]}
 
+    try:
+        cfg, selected_secrets = await _select_resolved_inputs(resolved, cfg, d)
+    except Exception as err:  # InputsError (code + inputs)
+        code = getattr(err, "code", None)
+        if code is None:
+            raise
+        out = {"type": "mcp.invoke.error", "ok": False, "error": code}
+        if getattr(err, "inputs", None):
+            out["inputs"] = err.inputs
+        return out
+
     source = resolved.get("source") if isinstance(resolved, dict) else {}
     secrets_ref = resolved.get("secrets_ref") if isinstance(resolved, dict) else None
     load_bundle = d.get("load_bundle")
@@ -113,17 +144,17 @@ async def invoke_tool_once(req: dict[str, Any], deps: dict[str, Any] | None = No
             )
 
     try:
-        fac = await open_factory(
-            cfg,
-            {
-                "source": source or {},
-                "secrets_ref": secrets_ref,
-                "fetch": d.get("fetch"),
-                "load_bundle": load_bundle,
-                "list_tools": d.get("list_tools"),
-                "run_tool": d.get("run_tool"),
-            },
-        )
+        factory_deps = {
+            "source": source or {},
+            "secrets_ref": secrets_ref,
+            "fetch": d.get("fetch"),
+            "load_bundle": load_bundle,
+            "list_tools": d.get("list_tools"),
+            "run_tool": d.get("run_tool"),
+        }
+        if selected_secrets is not _LEGACY:
+            factory_deps["secrets"] = selected_secrets
+        fac = await open_factory(cfg, factory_deps)
     except RuntimeError as err:
         return {"type": "mcp.invoke.error", "ok": False, "error": str(err)}
 

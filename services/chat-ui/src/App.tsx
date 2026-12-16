@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChangePasswordForm } from '@/components/ChangePasswordForm';
 import { Composer } from '@/components/Composer';
 import { CreateAgentModal } from '@/components/CreateAgentModal';
@@ -10,6 +10,9 @@ import { LoginForm } from '@/components/LoginForm';
 import { MessageThread, type ChatMessage } from '@/components/MessageThread';
 import { SessionExpiredDialog } from '@/components/SessionExpiredDialog';
 import { SettingsDrawer } from '@/components/SettingsDrawer';
+import { McpInputsPanel } from '@/components/McpInputsPanel';
+import { MySecretsPanel } from '@/components/MySecretsPanel';
+import { checkMyInputs, type MissingInput } from '@/lib/my-inputs';
 import { StatePanel } from '@/components/StatePanel';
 import { ChatShell } from '@/components/shell/ChatShell';
 import { createAgUiClient } from '@/lib/ag-ui-client';
@@ -91,6 +94,9 @@ export function App() {
   /** Login screen banner after an expiry (cleared on successful login). */
   const [loginNotice, setLoginNotice] = useState<string | null>(null);
   const [passwordOpen, setPasswordOpen] = useState(false);
+  const [secretsOpen, setSecretsOpen] = useState(false);
+  /** Pre-chat check: required MCP inputs I still need to fill (bundle-inputs §6.4). */
+  const [missingInputs, setMissingInputs] = useState<MissingInput[]>([]);
   const [view, setView] = useState<View>('gallery');
   const [agents, setAgents] = useState<AgentSource[]>([]);
   const [agentsLoaded, setAgentsLoaded] = useState(false);
@@ -161,6 +167,25 @@ export function App() {
       session: labMode ? null : session,
       adminBearer: settingsBearer,
     }) ?? '';
+
+  const refreshMissingInputs = useCallback(async () => {
+    if (!tenantId || !principalId || !agentName || !agentVersion) {
+      setMissingInputs([]);
+      return;
+    }
+    try {
+      setMissingInputs(
+        await checkMyInputs({ tenantId, principalId, adminBearer, agent: agentName, version: agentVersion }),
+      );
+    } catch {
+      // Advisory only — the tool error at run time is the last line of defence.
+      setMissingInputs([]);
+    }
+  }, [tenantId, principalId, adminBearer, agentName, agentVersion]);
+
+  useEffect(() => {
+    void refreshMissingInputs();
+  }, [refreshMissingInputs]);
 
   // Proactive: open the dialog the moment the JWT `exp` passes.
   useEffect(() => {
@@ -697,6 +722,7 @@ export function App() {
         onOpenSettings={
           labMode ? () => setSettingsOpen(true) : undefined
         }
+        onManageSecrets={principalId ? () => setSecretsOpen(true) : undefined}
         onChangePassword={
           !labMode && authMode?.mode === 'local' && session
             ? () => setPasswordOpen(true)
@@ -863,6 +889,29 @@ export function App() {
                 ))}
               </ul>
             ) : null}
+            {hasAgent && missingInputs.length > 0 ? (
+              <div
+                id="pre-chat-inputs"
+                className="mx-2 mt-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950"
+              >
+                <p className="font-medium">
+                  이 에이전트를 쓰려면 값이 더 필요해요:{' '}
+                  {missingInputs.map((m) => `${m.server} · ${m.label}`).join(', ')}
+                </p>
+                {[...new Map(missingInputs.map((m) => [m.server, m])).values()].map((m) => (
+                  <McpInputsPanel
+                    key={m.server}
+                    tenantId={tenantId}
+                    principalId={principalId}
+                    adminBearer={adminBearer}
+                    server={m.server}
+                    version={m.version}
+                    onlyNeeded
+                    onChanged={() => void refreshMissingInputs()}
+                  />
+                ))}
+              </div>
+            ) : null}
             <div className="flex min-h-0 flex-1 overflow-hidden">
               <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
                 <MessageThread
@@ -976,6 +1025,13 @@ export function App() {
           open={settingsOpen}
           onClose={() => setSettingsOpen(false)}
         />
+      ) : null}
+      {principalId ? (
+        <Drawer open={secretsOpen} title="시크릿 관리" onClose={() => setSecretsOpen(false)}>
+          {secretsOpen ? (
+            <MySecretsPanel tenantId={tenantId} principalId={principalId} adminBearer={adminBearer} />
+          ) : null}
+        </Drawer>
       ) : null}
       {session && authMode?.mode === 'local' ? (
         <Drawer

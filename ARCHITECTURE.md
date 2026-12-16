@@ -23,7 +23,7 @@ Aura의 **컴포넌트 간 계약**과 그 계약을 구현하는 **인터페이
 9. **메모리 파이프라인.** capture(인라인 topic-summarize→triple→**persist** items+graph→embed) → retrieve. 유형 승격 consolidate CronJob **퇴역**. 배치 TTL/archive/object_gc는 CronJob 유지. Agent는 `aura.rpc.memory.recall`만 사용하고, 원문 전량을 프롬프트에 덤프하지 않는다([`memory-capture-topic-ltm.md`](deploy/docs/memory-capture-topic-ltm.md)).
 10. **Zero Direct Write (런타임).** `agent_invoke` / `mcp_invoke`는 도메인 메모리를 PG에 쓰지 않는다 — NATS 태스크만 발행. `memory_capture`는 JetStream 핸들러로서 **persist 모듈만** 경유해 쓴다(capture 파일 인라인 SQL 금지). 세션 체크포인트 등 런타임 예외 테이블은 §6에 명시한 것만 허용한다.
 11. **번들 계약.** invoke payload는 식별자만 담는다. 코드·config는 `svc-control` resolve로 얻는다. factory 시그니처는 `(cfg, secrets) -> instance` (하위호환 zero-arg·1-arg 허용). **func-env 권위는 `source_meta.runtime`**(nodejs|python|custom; 기본 nodejs) — `svc-control`만 쓰기. 메시지 `runtime`은 Gateway 스탬프일 뿐이며 Function·이미지는 resolve로 재검증한다. `runtime=custom`일 때 Router 이름은 **`source_meta.function`**(entrypoint와 분리)이며 Gateway는 resolve의 그 값을 payload `function`으로 스탬프한다. 클라이언트가 `runtime`/`function`을 만들지 않는다. `user_meta`/`cfg`에 runtime·function을 두지 않는다. **nodejs/python 테넌트 번들**은 Garage 객체 1개 = **소스 zip(멀티파일)** 또는 하위호환 단일 소스 파일. `entrypoint`=`path/to/module:attr`(zip 루트 기준, 확장자 생략) · zip 안 상대 import/require 허용 · `node_modules`/site-packages 업로드 금지(공유 Function deps만). 상세: [`deploy/docs/tenant-bundle-scaffold.md`](deploy/docs/tenant-bundle-scaffold.md).
-12. **MCP 대칭.** agent→mcp는 NATS Request-Reply다. Aura 컴포넌트 사이에는 MCP 프로토콜을 두지 않는다. 제3자 MCP의 Streamable HTTP는 `mcp_invoke` Function 안에서만 연다. 공유 Function은 `cfg.mcp_endpoint`면 그 HTTP를, `module.path:attr`이면서 `sig_uri`와 checksum이 맞으면 `factory(cfg, secrets_ref)`를 호출한다. 둘 다 없으면 `mcp_backend_missing`이다. 미서명 번들은 공유 풀에 로드하지 않는다. **외부 RAG**(벡터·GraphRAG 등)는 이 제3자 MCP로만 붙이며 다수 등록을 허용한다 — 턴 시작 inject/`aura.rpc.memory.recall`을 대체하지 않는다([`deploy/docs/external-rag-mcp.md`](deploy/docs/external-rag-mcp.md) · [`external_rags/`](external_rags/)).
+12. **MCP 대칭.** agent→mcp는 NATS Request-Reply다. Aura 컴포넌트 사이에는 MCP 프로토콜을 두지 않는다. 제3자 MCP의 Streamable HTTP는 `mcp_invoke` Function 안에서만 연다. 공유 Function은 `cfg.mcp_endpoint`면 그 HTTP를, `module.path:attr`이면서 `sig_uri`와 checksum이 맞으면 `factory(cfg, secrets_ref)`를 호출한다. 둘 다 없으면 `mcp_backend_missing`이다. 미서명 번들은 공유 풀에 로드하지 않는다. **MCP 입력 항목**: 번들이 `source_meta.inputs`(이름·type·secret·required·`user_editable`)로 필요한 값을 선언하고 관리자 값(`config`·`secret_refs`)을 함께 등록한다. 사용자는 프로필 시크릿과 **바인딩**(사용자×MCP 이름×항목)으로 `user_editable` 항목만 덮어쓴다. 실행 시 값은 **호출 principal**의 바인딩 → 관리자 값 순으로 고르며 에이전트 cfg에는 값·시크릿을 두지 않는다 — [`deploy/docs/bundle-inputs-user-secrets.md`](deploy/docs/bundle-inputs-user-secrets.md). **외부 RAG**(벡터·GraphRAG 등)는 이 제3자 MCP로만 붙이며 다수 등록을 허용한다 — 턴 시작 inject/`aura.rpc.memory.recall`을 대체하지 않는다([`deploy/docs/external-rag-mcp.md`](deploy/docs/external-rag-mcp.md) · [`external_rags/`](external_rags/)).
 13. **Agent UX = AG-UI 풀스택(B+) · 양방향.** 대화형 `agent_invoke`는 `aura.stream.<run_id>`(NATS Core)에 **AG-UI 이벤트**를 직접 publish한다(`RUN_*` · `TEXT_MESSAGE_{START,CONTENT,END}` · `TOOL_CALL_{START,ARGS,END,RESULT}` · `CUSTOM` · `STATE_SNAPSHOT` + 단조 `seq`). Gateway는 **검증·pass-through**만 하고(레거시 Aura 프레임은 이행기 번역), per-run buffer로 `after_seq` replay를 제공한다. 업링크(cancel · HITL · frontend tool result · A2UI action)는 소유 principal만 · exact **`aura.control.<run_id>`**. **`run_id`는 Gateway 발급.** invoke HTTP는 Aura **202 + SSE/WS**가 SoR(Fair Queue·콜드스타트); AG-UI `RunAgentInput` 필드(`messages`/`tools`/`context`/`state`/`forwardedProps`)는 호환 normalize하며 단일 POST 즉시 SSE façade는 **non-SoR 선택**. GenUI는 **A2UI**를 `CUSTOM name=a2ui`로 · Chat catalog 밖 거부. 제품 대화면: [`deploy/docs/chat-ui.md`](deploy/docs/chat-ui.md). **Chat History 목록·이름·요약**은 `svc-memory` `memory_chat_sessions`, **대화 원문**은 `memory_chat_messages`(텍스트+턴 조각 `parts`=text·tool-call·a2ui — `agent_invoke` 핸들러가 번들 밖 AG-UI 발행 경로에서 축약 · capture TX 적재 · AG-UI 이벤트 로그 아님); UI hydrate=원문을 라이브 렌더러로 복원(A2UI 보기 전용 · 없으면 요약+최근 턴); HITL/그래프 resume=`agent_checkpoints`([`deploy/docs/chat-history-memory.md`](deploy/docs/chat-history-memory.md)).
 14. **멀티테넌트 HNSW는 post-filter 함정을 계약으로 막는다.** 공유 `model_key` HNSW에서 `tenant_id` 필터만 걸고 전역 Top-K를 자르면 소형 테넌트 Recall이 0에 수렴할 수 있다. recall 트랜잭션은 **pgvector 0.8+ `hnsw.iterative_scan`을 켠 상태**에서 테넌트 조건과 ANN을 함께 평가한다(§6.2.3). M1에서 왜곡 테넌트 픽스처로 검증하고, 실패 시 테넌트 해시/대형 테넌트 분리 파티션으로 승격한다.
 15. **그래프 순회는 방어적으로만.** `memory_edges` 1–2홉은 **유효 엣지만**, **출·입 방향 인덱스**, **홉/팬아웃 LIMIT**, **visited 사이클 방지**, **슈퍼노드 차수 캡**을 지킨다(§6.2.4). 무제한 재귀·무제한 JOIN 금지.
@@ -102,7 +102,7 @@ Aura의 **컴포넌트 간 계약**과 그 계약을 구현하는 **인터페이
 | `compliance.erase` | crypto-shred + redact | **async** **별도** Deployment (memory 파드 금지) | OpenBao · Pooler redact |
 | **`aura-control-admin`** | ops 관리 HTTP (`/v1/sources`·bundles·overlays·`/v1/audit`) · **ns `aura`** · Admin UI 전용 · Phase 2 quota는 NATS RR로 Gateway만 호출(KV 직접 금지) | 상시 ≥2 | 컨트롤 메타 쓰기 + `control_audit` → **Pooler**; RustFS GetObject(activate checksum) |
 | **Admin UI** | 플랫폼 ops 콘솔(소스·번들·overlay·audit). Chat **기능/탭**·테넌트 self-serve **비범위** · ops→Gateway HTTP 금지 | Vite SPA → `aura-control-admin`만 | 없음(API 경유) |
-| **Chat UI** | Aura Chat · **갤러리+CreateAgent 빌더**+대화 · Gateway **AG-UI**(+A2UI) · nginx `/chat/` bake · AuthN=엣지 · AuthZ=control ACL · History=`memory_chat_sessions` · secrets UI 비범위 | Vite SPA → Gateway + control-admin `/v1` (+엣지 AuthN) | 없음 |
+| **Chat UI** | Aura Chat · **갤러리+CreateAgent 빌더**+대화 · Gateway **AG-UI**(+A2UI) · nginx `/chat/` bake · AuthN=엣지 · AuthZ=control ACL · History=`memory_chat_sessions` · secrets=**프로필 개인 시크릿(write-only)+MCP 입력 바인딩**만(번들 입력 항목·공통 시크릿=Admin) | Vite SPA → Gateway + control-admin `/v1` (+엣지 AuthN) | 없음 |
 | **Connection Pooler** | FaaS fan-out ↔ PG `max_connections` 완충 | 상시 | **CloudNativePG `Pooler`**, **transaction** 모드 |
 
 ### 2.1 Connection Pooler · RLS GUC
@@ -375,6 +375,8 @@ CREATE TABLE source_meta (
   sig_uri TEXT,
   config JSONB NOT NULL DEFAULT '{}',
   runtime TEXT NOT NULL DEFAULT 'nodejs',  -- 'nodejs' | 'python' | 'custom' (func-env; not in cfg)
+  inputs JSONB,                -- 입력 항목 선언 [{name,type,secret,required,user_editable,…}] · 값 없음 (설계 · 구현 전)
+  secret_refs JSONB,           -- { <input>: k8s:secret/<ns>/<name>#<key> } 관리자 시크릿 참조만 (설계 · 구현 전)
   status TEXT NOT NULL,        -- 'pending' | 'active' | 'retired'
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   UNIQUE (tenant_id, kind, name, version)
@@ -386,7 +388,7 @@ CREATE TABLE user_meta (
   source_meta_id UUID NOT NULL REFERENCES source_meta(id) ON DELETE CASCADE,
   principal_id TEXT NOT NULL,
   config JSONB NOT NULL DEFAULT '{}',
-  secrets_ref TEXT,            -- 참조만; plaintext 금지
+  secrets_ref TEXT,            -- 참조만; plaintext 금지 · 레거시(inputs NULL 번들만)
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   UNIQUE (source_meta_id, principal_id)
 );
@@ -404,7 +406,7 @@ CREATE TABLE control_audit (
 );
 ```
 
-resolve 성공 응답 `type=control.resolve.done` 은 `source`(incl. `runtime`) + `user`(nullable) + `cfg`(1-depth merge, user wins) + `secrets_ref` + top-level **`runtime`**(=`source.runtime`) 을 담는다. `aura.rpc.control.resolve` 브리지 Warm(minReplicas ≥ 2): [`deploy/docs/control-resolve-bridge.md`](deploy/docs/control-resolve-bridge.md) · `deploy/k8s/control-resolve/`. Pooler SELECT: [`services/control/src/pooler_select.rs`](services/control/src/pooler_select.rs) (Rust · RecordingClient) · live [`sqlx_pooler`](services/control/src/sqlx_pooler.rs)/[`pg_dsn`](services/control/src/pg_dsn.rs) · Node 참고 [`services/control/pooler-lookup.js`](services/control/pooler-lookup.js).
+resolve 성공 응답 `type=control.resolve.done` 은 `source`(incl. `runtime`) + `user`(nullable) + `cfg`(1-depth merge, user wins) + `secrets_ref`(`user_meta` · 레거시) + `inputs`·`secret_refs`·`bindings`(호출 principal · 설계 · 구현 전) + top-level **`runtime`**(=`source.runtime`) 을 담는다. `aura.rpc.control.resolve` 브리지 Warm(minReplicas ≥ 2): [`deploy/docs/control-resolve-bridge.md`](deploy/docs/control-resolve-bridge.md) · `deploy/k8s/control-resolve/`. Pooler SELECT: [`services/control/src/pooler_select.rs`](services/control/src/pooler_select.rs) (Rust · RecordingClient) · live [`sqlx_pooler`](services/control/src/sqlx_pooler.rs)/[`pg_dsn`](services/control/src/pg_dsn.rs) · Node 참고 [`services/control/pooler-lookup.js`](services/control/pooler-lookup.js).
 
 ### 6.1.2 런타임 체크포인트 DDL (`agent_checkpoints`)
 

@@ -1,0 +1,18 @@
+[
+  {
+    "name": "forecast_days",
+    "label": "기본 예보 일수",
+    "description": "도구 입력에 forecast_days가 없을 때 쓰는 값 (1–16)",
+    "type": "number",
+    "validate": { "min": 1, "max": 16 },
+    "user_editable": true
+  },
+  {
+    "name": "timezone",
+    "label": "기본 시간대",
+    "description": "IANA 시간대 또는 auto",
+    "placeholder": "auto",
+    "type": "string",
+    "user_editable": true
+  }
+]

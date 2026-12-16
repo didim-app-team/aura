@@ -103,7 +103,37 @@ function publicUser(user) {
  * Build resolve RPC response from DB rows (already tenant-scoped).
  * Only status=active sources succeed.
  */
-function buildResolveResponse({ source, user }) {
+const DEFAULT_USER_SECRETS_NS = 'aura-mcp-secrets';
+
+function userSecretsNamespace() {
+  const v = process.env.AURA_USER_SECRETS_NAMESPACE;
+  return v && v.trim() ? v.trim() : DEFAULT_USER_SECRETS_NS;
+}
+
+/**
+ * Binding rows → `{ input: {secret_ref} | {value} }` for user_editable inputs only
+ * (Rust pooler_select::bindings_from_rows parity · testdata/resolve-bindings.cases.json).
+ */
+function bindingsFromRows(inputs, rows, namespace) {
+  if (!Array.isArray(inputs)) return null;
+  const ns = namespace || userSecretsNamespace();
+  const out = {};
+  for (const row of rows || []) {
+    const name = row && row.input_name;
+    const item = inputs.find((it) => it && it.name === name);
+    if (!item || item.user_editable !== true) continue;
+    if (item.secret === true) {
+      if (typeof row.k8s_name === 'string' && row.k8s_name) {
+        out[name] = { secret_ref: `k8s:secret/${ns}/${row.k8s_name}#value` };
+      }
+    } else if (row.value != null) {
+      out[name] = { value: row.value };
+    }
+  }
+  return out;
+}
+
+function buildResolveResponse({ source, user, bindings }) {
   if (!source || source.status !== 'active') {
     return {
       type: 'control.resolve.error',
@@ -120,6 +150,9 @@ function buildResolveResponse({ source, user }) {
     secrets_ref: usr ? usr.secrets_ref : null,
     runtime: src.runtime,
     function: src.function,
+    inputs: Array.isArray(source.inputs) ? source.inputs : null,
+    secret_refs: isPlainObject(source.secret_refs) ? source.secret_refs : null,
+    bindings: bindings === undefined ? null : bindings,
   };
 }
 
@@ -130,4 +163,6 @@ module.exports = {
   mergeConfigs,
   validateResolveRequest,
   buildResolveResponse,
+  bindingsFromRows,
+  userSecretsNamespace,
 };

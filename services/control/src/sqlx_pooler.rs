@@ -7,9 +7,10 @@ use crate::acl_gate::{
     SELECT_MCP_ACL_WITH_NAME_SQL, SELECT_SOURCE_ACL_SQL,
 };
 use crate::pooler_select::{
-    platform_catalog_eligible, PoolerSelectError, SELECT_SOURCE_META_SQL, SELECT_USER_META_SQL,
+    bindings_from_rows, platform_catalog_eligible, user_secrets_namespace, PoolerSelectError,
+    SELECT_INPUT_BINDINGS_SQL, SELECT_SOURCE_META_SQL, SELECT_USER_META_SQL,
 };
-use crate::{build_resolve_response, validate_resolve_request};
+use crate::{build_resolve_response_with_bindings, validate_resolve_request};
 use aura_tenant_tx::SET_TENANT_GUC_SQL;
 use chrono::{DateTime, Utc};
 use serde_json::{json, Value};
@@ -46,8 +47,68 @@ fn row_to_source(row: &PgRow) -> Result<Value, PoolerSelectError> {
             .try_get::<String, _>("runtime")
             .unwrap_or_else(|_| "nodejs".into()),
         "status": row_opt_str(row, "status"),
+        "inputs": row_opt_json(row, "inputs"),
+        "secret_refs": row_opt_json(row, "secret_refs"),
         "created_at": created_at.map(|t| t.to_rfc3339()),
     }))
+}
+
+fn row_opt_json(row: &PgRow, col: &str) -> Value {
+    match row.try_get::<Option<sqlx::types::Json<Value>>, _>(col) {
+        Ok(Some(j)) => j.0,
+        Ok(None) | Err(_) => Value::Null,
+    }
+}
+
+/// Caller-tenant bindings in their own TX (platform fallback ran under another GUC).
+/// Errors (e.g. table not yet applied) degrade to "no bindings" — admin values still apply.
+async fn load_bindings(
+    pool: &PgPool,
+    tenant_id: &str,
+    principal_id: Option<&str>,
+    kind: &str,
+    source: &Value,
+) -> Value {
+    let inputs = source.get("inputs").cloned().unwrap_or(Value::Null);
+    if !inputs.is_array() {
+        return Value::Null;
+    }
+    let ns = user_secrets_namespace();
+    let Some(pid) = principal_id.filter(|p| !p.is_empty()) else {
+        return bindings_from_rows(&inputs, &[], &ns);
+    };
+    let name = source.get("name").and_then(|v| v.as_str()).unwrap_or("");
+    let rows: Vec<Value> = async {
+        let mut tx = pool.begin().await.ok()?;
+        sqlx::query(SET_TENANT_GUC_SQL)
+            .bind(tenant_id)
+            .execute(&mut *tx)
+            .await
+            .ok()?;
+        let rows = sqlx::query(SELECT_INPUT_BINDINGS_SQL)
+            .bind(tenant_id)
+            .bind(pid)
+            .bind(kind)
+            .bind(name)
+            .fetch_all(&mut *tx)
+            .await
+            .ok()?;
+        tx.commit().await.ok()?;
+        Some(
+            rows.iter()
+                .map(|r| {
+                    json!({
+                        "input_name": r.try_get::<String, _>("input_name").unwrap_or_default(),
+                        "value": row_opt_json(r, "value"),
+                        "k8s_name": row_opt_str(r, "k8s_name"),
+                    })
+                })
+                .collect(),
+        )
+    }
+    .await
+    .unwrap_or_default();
+    bindings_from_rows(&inputs, &rows, &ns)
 }
 
 fn row_to_user(row: &PgRow) -> Result<Value, PoolerSelectError> {
@@ -203,7 +264,8 @@ pub async fn resolve_with_sqlx_pool(
         .await
         .map_err(|e| PoolerSelectError::Query(e.to_string()))?;
 
-    Ok(build_resolve_response(&source, user.as_ref()))
+    let bindings = load_bindings(pool, tenant_id, principal_id, kind, &source).await;
+    Ok(build_resolve_response_with_bindings(&source, user.as_ref(), &bindings))
 }
 
 async fn lookup_in_tenant(

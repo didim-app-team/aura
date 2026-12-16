@@ -22,6 +22,47 @@ function requireObjectStore(file) {
   throw err;
 }
 
+function requireSelectInputs() {
+  const candidates = [
+    path.join(__dirname, 'select-inputs.js'),
+    path.join(__dirname, '..', '..', 'secrets-resolver', 'select-inputs.js'),
+  ];
+  for (const p of candidates) {
+    if (fs.existsSync(p)) return require(p).selectInputs;
+  }
+  const err = new Error('secrets_resolver_module_missing');
+  err.status = 500;
+  throw err;
+}
+
+/**
+ * inputs present → caller binding / admin value selection (bundle-inputs-user-secrets.md §4.2).
+ * Legacy (inputs null) → resolved cfg + secrets_ref unchanged.
+ */
+async function selectResolvedInputs(resolved, d) {
+  const cfg = (resolved && resolved.cfg) || {};
+  if (!resolved || !Array.isArray(resolved.inputs)) {
+    return { cfg, secrets: undefined };
+  }
+  const selectInputs = d.selectInputs || requireSelectInputs();
+  try {
+    return await selectInputs(
+      {
+        inputs: resolved.inputs,
+        cfg,
+        secretRefs: resolved.secret_refs,
+        bindings: resolved.bindings,
+      },
+      { reader: d.inputsReader, mountRoot: d.secretsMountRoot }
+    );
+  } catch (e) {
+    const err = new Error(e.code || e.message || 'inputs_select_failed');
+    err.status = e.status || 422;
+    if (e.inputs) err.inputs = e.inputs;
+    throw err;
+  }
+}
+
 function defaultLoadBundle(tenantId, deps) {
   const { loadCachedBundle } = requireObjectStore('bundle-cache.js');
   const d = deps || {};
@@ -137,8 +178,9 @@ async function invokeToolOnce(req, deps) {
     throw err;
   }
 
-  const cfg = (resolved && resolved.cfg) || {};
+  const { cfg, secrets } = await selectResolvedInputs(resolved, d);
   const factory = await buildFactory(cfg, {
+    secrets,
     fetchImpl: d.fetchImpl,
     runTool: d.runTool,
     listTools: d.listTools,
@@ -228,6 +270,7 @@ async function handleTask(req, deps) {
       body: JSON.stringify({
         error: err.message || 'mcp_invoke_failed',
         type: 'mcp.invoke.error',
+        ...(Array.isArray(err.inputs) ? { inputs: err.inputs } : {}),
       }),
     };
   }
@@ -270,6 +313,7 @@ async function handleRpc(req, deps) {
         type: 'mcp.tool.error',
         ok: false,
         error: err.message || 'mcp_tool_failed',
+        ...(Array.isArray(err.inputs) ? { inputs: err.inputs } : {}),
         subject: 'aura.rpc.mcp.tool',
       }),
     };

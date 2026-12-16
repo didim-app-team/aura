@@ -1,0 +1,328 @@
+# 번들 입력 항목 · 개인 시크릿 · 바인딩 (설계 · 구현 전)
+
+계약: [ARCHITECTURE.md](../../ARCHITECTURE.md) §1 #11 · #12 · §6.1 · §9.2.  
+선행: [`secrets-k8s-ref.md`](secrets-k8s-ref.md) (K8s Secret SoR · etcd at-rest · Admin write-only) · [`svc-control-resolve.md`](svc-control-resolve.md) (resolve wire) · [`tenant-bundle-scaffold.md`](tenant-bundle-scaffold.md) (`config.defaults.json`).  
+ACL: [`chat-identity-acl.md`](chat-identity-acl.md) · Chat: [`chat-ui.md`](chat-ui.md) · [`chat-self-service.md`](chat-self-service.md).
+
+**이 문서 범위:** MCP 번들이 필요로 하는 **입력 항목 선언**(`source_meta.inputs`) · 관리자 값(공통 값·공통 시크릿) · 사용자 프로필 **시크릿 관리** · 사용자 **바인딩**(내 값/내 시크릿을 MCP 항목에 연결) · 실행 시 값 선택 규칙 · 오버레이(`user_meta`) 축소.  
+**Non-goals (1차):** agent 번들 입력 항목(같은 스키마를 후속 적용) · OAuth 연결 · `mcp_endpoint` 헤더 주입 · `any_of`/그룹/조건부 항목 · 에이전트별 바인딩 덮어쓰기 · global MCP에 테넌트별 공통 키 · 새 값 스토어(OpenBao 등) · 시크릿 값 재조회.
+
+---
+
+## 0. 개념 요약
+
+| 개념 | 무엇 | 주인 | 저장 | 보이는 곳 |
+|------|------|------|------|-----------|
+| **입력 항목** (`inputs`) | "이 MCP가 필요로 하는 값" 선언 — 이름·설명·type·시크릿 여부·필수·**사용자 입력 허용** | 번들(관리자) | `source_meta.inputs` | Admin 번들 등록 · Chat 빌더 |
+| **관리자 값** | 항목의 기본/공통 값 | 번들(관리자) | 일반=`source_meta.config` · 시크릿=`source_meta.secret_refs` → K8s Secret | Admin 번들 등록 (시크릿은 "등록됨"만) |
+| **개인 시크릿** | 사용자가 프로필에 등록한 비밀 값 하나 | 사용자 | `control_user_secrets`(메타) + K8s Secret(값) | Chat 프로필 "시크릿 관리" |
+| **바인딩** | "내가 이 MCP의 이 항목에 쓸 값/시크릿" | 사용자 | `control_input_bindings` | Chat 빌더 MCP 선택 · 프로필 |
+| **에이전트** | 이름·지시문·모델·MCP 목록 | 만든 사람(공유 가능) | `source_meta`(kind=agent) | 갤러리 — **시크릿·바인딩 없음** |
+| 오버레이 (`user_meta`) | Admin 전용 per-principal cfg 덮어쓰기 | 관리자 | `user_meta` | Admin만 · Chat에 노출 안 함 (§9) |
+
+핵심 원칙:
+
+1. **번들은 선언 + 관리자 값**, **사용자 값은 사용자 소유**, **에이전트에는 아무 값도 없다.**
+2. 실행 시 값은 **호출한 사람**(채팅하는 principal)의 바인딩으로 고른다. 공유 에이전트를 B가 쓰면 B의 바인딩을 쓴다.
+3. 사용자가 바꿀 수 있는 항목은 관리자가 **"사용자 입력 허용"을 켠 것만**이다(기본 꺼짐).
+
+---
+
+## 1. 입력 항목 선언 (`source_meta.inputs`)
+
+```json
+[
+  { "name": "api_base", "label": "API 주소", "type": "url",
+    "required": true, "user_editable": false },
+  { "name": "notion_token", "label": "Notion 통합 토큰", "type": "string", "secret": true,
+    "description": "Notion → 설정 → 통합에서 발급한 토큰",
+    "help_url": "https://www.notion.so/my-integrations",
+    "required": true, "user_editable": true,
+    "validate": { "pattern": "^(secret_|ntn_)" } },
+  { "name": "root_page_id", "label": "기본 페이지 ID", "type": "string",
+    "required": false, "user_editable": true }
+]
+```
+
+| 속성 | 필수 | 의미 |
+|------|------|------|
+| `name` | ✔ | factory가 받는 키. `^[a-z][a-z0-9_]{0,62}$` · 번들 내 유일 |
+| `label` · `description` · `help_url` · `placeholder` | | 폼 표시 |
+| `type` | ✔ | `string` · `number` · `boolean` · `select` · `url` · `multiline` |
+| `options` | `select`면 ✔ | 선택지 |
+| `secret` | | 기본 `false`. `true`면 값은 K8s Secret에만 · 마스킹 · `default` 금지 · `type`은 `string`/`multiline`만 |
+| `required` | | 기본 `false`. 실행 시 최종 값이 없으면 `inputs_required` |
+| `user_editable` | | 기본 **`false`**. `true`인 항목만 Chat에 입력칸이 생기고 사용자 바인딩을 받는다 |
+| `validate` | | `pattern` · `min` · `max` · `max_length` — 관리자 값·사용자 값 **저장 시 서버 검사** |
+
+### 1.1 관리자 값 × 사용자 입력 허용 → 동작
+
+| 관리자 값 | `user_editable` | 동작 |
+|-----------|-----------------|------|
+| 있음 | `false` | 관리자 값만. 사용자 입력칸 없음 (예: `api_base` — 사용자가 바꾸면 호출을 자기 서버로 돌릴 수 있어 잠근다) |
+| 있음 | `true` | 관리자 값이 기본 · 사용자가 원하면 자기 값/시크릿으로 덮어씀 |
+| 없음 | `true` | 사용자가 채움 · `required`면 필수 |
+| 없음 | `false` | `required`면 **활성화 거부**(`inputs_admin_value_missing`) · 아니면 빈 값 |
+
+"누가 채우나"를 따로 두지 않는다 — 관리자 값 유무와 `user_editable`로 결정된다.
+
+### 1.2 저장 위치 (불변 행 + rotate)
+
+- `inputs`·`config`·`secret_refs`는 `source_meta` 행과 함께 **등록 시점**에 쓴다(행은 불변). 정의를 바꾸려면 새 버전을 등록한다.
+- 시크릿 관리자 값은 Secret **값**만 rotate하면 되므로 버전이 필요 없다(`PUT /v1/secrets/{name}` 기존 경로 · rotated 이벤트).
+- 새 버전 등록 시 Admin UI는 이전 버전의 `inputs`·`config`·`secret_refs`를 미리 채운다(기존 Copy-from 흐름 확장).
+- `inputs`는 `config`에 넣지 않는다 — 정의가 `cfg`로 병합돼 factory·Chat에 흘러가지 않게.
+
+### 1.3 번들 파일 (미리 채우기 전용)
+
+- zip 루트 **`config.schema.json`**(선택) = `inputs`와 같은 형태. Admin UI가 업로드 시 읽어 항목 편집기를 **미리 채운다**.
+- 기존 **`config.defaults.json`**(평평한 값 맵)은 그대로 두고 관리자 값(일반 항목) 미리 채우기에 쓴다. 두 파일을 섞지 않는다(기존 번들 호환).
+- **정본은 관리자가 저장한 `source_meta.inputs`**다. 실행 시 zip의 스키마를 읽지 않는다. zip이 없는 MCP(`mcp_endpoint`)는 UI에서 직접 정의한다.
+- 스캐폴드(`scaffolds/mcp-*`)에 `config.schema.json` 예시를 추가한다(Naver: `client_id`·`client_secret` secret).
+
+---
+
+## 2. DDL (`control_meta.sql` · ensure)
+
+```sql
+ALTER TABLE source_meta ADD COLUMN IF NOT EXISTS inputs      JSONB;  -- 항목 선언 · 값 없음
+ALTER TABLE source_meta ADD COLUMN IF NOT EXISTS secret_refs JSONB;  -- { "<input>": "k8s:secret/aura-mcp-secrets/<name>#<key>" }
+
+-- 사용자 프로필 시크릿 (메타만 · 값은 K8s Secret)
+CREATE TABLE IF NOT EXISTS control_user_secrets (
+  id            UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id     UUID NOT NULL,
+  principal_id  TEXT NOT NULL,
+  name          TEXT NOT NULL,          -- 표시 이름 (사용자 지정 · 예: "내 Notion 토큰")
+  description   TEXT,
+  k8s_name      TEXT NOT NULL,          -- 서버 파생 · 클라이언트 비노출
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (tenant_id, principal_id, name)
+);
+
+-- 사용자 바인딩: (나, MCP 이름, 항목) → 내 시크릿 또는 내 일반 값
+CREATE TABLE IF NOT EXISTS control_input_bindings (
+  tenant_id       UUID NOT NULL,
+  principal_id    TEXT NOT NULL,
+  kind            TEXT NOT NULL DEFAULT 'mcp',
+  source_name     TEXT NOT NULL,        -- MCP 이름 (버전 무관)
+  input_name      TEXT NOT NULL,
+  user_secret_id  UUID REFERENCES control_user_secrets (id) ON DELETE RESTRICT,
+  value           JSONB,                -- 일반 항목 값 (secret 항목이면 NULL)
+  updated_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (tenant_id, principal_id, kind, source_name, input_name),
+  CHECK ((user_secret_id IS NULL) <> (value IS NULL))
+);
+-- 두 테이블 모두 ENABLE + FORCE RLS · tenant_id = current_setting('app.tenant_id')
+```
+
+- 바인딩은 **MCP 이름 기준**이라 버전을 올려도 유지된다. 새 버전에서 사라진 항목의 바인딩은 무시되고, 새로 생긴 `required` 항목은 Chat에 "필요"로 보인다.
+- `ON DELETE RESTRICT`: 바인딩에 쓰이는 시크릿은 바로 지우지 못한다 — 삭제 API가 사용처를 보여 주고 `force=true`일 때 바인딩도 함께 지운다(§5.1).
+
+---
+
+## 3. 저장 · 전달
+
+### 3.1 K8s Secret
+
+| 용도 | ns | 이름 | 키 | 라벨 |
+|------|----|------|----|------|
+| 관리자 공통 값 | `aura-mcp-secrets` | 관리자 지정(기존 규칙) | 항목별 키(한 Secret에 여러 키 허용) | `aura.secret/managed=true` · `aura.secret/scope=shared` · `aura.secret/tenant` |
+| 개인 시크릿 | `aura-mcp-secrets` | `aus-<hex(sha256(tenant|principal|id))[0:24]>` (서버 파생) | **`value` 하나** (시크릿 1개 = 값 1개) | `scope=personal` · `tenant` · `principal-hash` |
+| 레거시 | `default` | 기존 | 기존 | 기존 (`k8s:secret/<name>` 마운트 경로 유지) |
+
+### 3.2 Ref 형식
+
+```text
+k8s:secret/<name>                # 기존 · ns=default · Fission 마운트 · 맵 전체
+k8s:secret/<ns>/<name>           # 신규 · ns 허용 목록(aura-mcp-secrets) · K8s API · 맵 전체
+k8s:secret/<ns>/<name>#<key>     # 신규 · 키 하나
+```
+
+### 3.3 읽기 경로
+
+- 개인 시크릿은 사용자가 만들 때마다 생기므로 Fission `spec.secrets` 마운트(이름 사전 나열)로 받을 수 없다. **mcp-invoke(Node·Python · async·RPC 4종)가 `aura-mcp-secrets` ns secrets `get`만** 받아 K8s API로 읽는다(`list`·`watch` 없음).
+- 실제 주체: Fission 런타임 컨테이너에는 SA 토큰이 마운트되지 않는다(fetcher 사이드카만 받음). 그래서 전용 SA **`aura-mcp-input-reader`**(ns `default` · `aura-mcp-secrets` secrets `get`만)의 토큰 Secret `aura-mcp-input-reader-token`을 mcp-invoke Function 4종의 `spec.secrets`로 마운트하고, 리더는 `/secrets/default/aura-mcp-input-reader-token/{token,ca.crt}`를 쓴다(`AURA_INPUT_SECRETS_TOKEN_DIR`로 바꿀 수 있음 · 없으면 파드 SA 경로). `fission-fetcher`에는 권한을 주지 않는다 — [`deploy/k8s/mcp-input-secrets/`](../k8s/mcp-input-secrets/).
+- **알려진 위험:** 서명된 테넌트 번들 코드는 mcp-invoke와 같은 프로세스에서 돌므로 마운트된 리더 토큰을 읽을 수 있다 — 같은 읽기 권한을 갖는다(다른 사용자의 `aus-*`를 이름만 알면 GET 가능 · 이름은 해시라 추측은 어렵다). 지금의 마운트 Secret도 같은 모델이다. 후속: 호출자 ref만 내주는 브로커 또는 요청 단위 토큰.
+- 프로세스 캐시: ref별 TTL ≤ 60s(`select-inputs` reader). `aura.events.control.secrets.rotated` 무효화는 후속(현재 어디에도 배선 없음) — 1차는 TTL로 교체를 반영한다.
+- 값은 메모리에서만 다루고 로그·스팬·스트림 프레임·DLQ에 남기지 않는다(`maskSecrets`).
+- ref가 하나도 없으면 K8s API·캐시를 건너뛴다 — 시크릿 없는 랩에서 ns/RBAC이 없어도 실패하지 않는다.
+
+---
+
+## 4. resolve · 실행
+
+### 4.1 resolve wire 추가 (`control.resolve.done`)
+
+| 필드 | 출처 | 비고 |
+|------|------|------|
+| `inputs` | `source_meta.inputs` | nullable · 값 없음 |
+| `secret_refs` | `source_meta.secret_refs` | 관리자 시크릿 ref |
+| `bindings` | `control_input_bindings` ⨝ `control_user_secrets` (호출 principal · `source_name`) | `{ "<input>": { "secret_ref": "k8s:secret/aura-mcp-secrets/aus-…#value" } \| { "value": … } }` · **`user_editable=true` 항목만** 포함 |
+
+- 기존 `cfg`(`source.config` ⊕ 오버레이) · `secrets_ref`(오버레이 · 레거시)는 그대로 둔다.
+- 평문 시크릿 금지 유지(`secrets_plaintext_forbidden`). 바인딩 조인은 `principal_id = 호출 principal`로만 — 남의 시크릿 ref는 resolve 결과에 들어올 수 없다.
+- Rust `pooler_select.rs` · JS `resolve.js` parity 테스트에 세 필드를 추가한다.
+
+### 4.2 값 선택 (mcp-invoke · Node/Python 동일)
+
+```text
+if inputs == null:                       # 레거시 번들
+    factory(cfg, materialize(secrets_ref))   # 현행 그대로
+for item in inputs:
+    b = bindings[item.name]              # user_editable일 때만 존재
+    if b:        v = b                   # 사용자 값 우선
+    elif admin:  v = item.secret ? secret_refs[item.name] : cfg[item.name]
+    else:        v = none
+    if item.required and v is none: missing += item.name
+    item.secret ? secrets[item.name] = materialize(v) : cfg[item.name] = v
+missing → 422 inputs_required { inputs: [...] }
+factory(cfg, secrets)
+```
+
+| 상황 | 결과 |
+|------|------|
+| `inputs` NULL (기존 번들) | 현행 동작 · 마이그레이션 없음 |
+| 항목 0개 / 값 모두 없음 · 필수 없음 | `factory(cfg, null)` · K8s 호출 없음 |
+| 사용자 바인딩 있음 | 사용자 값 (관리자 값 무시) |
+| 사용자 바인딩 없음 · 관리자 값 있음 | 관리자 값 |
+| 둘 다 없음 · `required` | `inputs_required` (빠진 이름 목록) |
+| **사용자 시크릿 ref가 끊김** | `secrets_personal_unresolved` — 관리자 값으로 **넘어가지 않는다**(사용자 의도 우선) |
+| 관리자 시크릿 ref가 끊김 | `secrets_unresolved` (설정 오류를 숨기지 않음) |
+| `user_editable=false` 항목에 바인딩 행이 남아 있음 | resolve가 제외 → 관리자 값 |
+
+- 시크릿 항목은 `secrets` 맵, 일반 항목은 `cfg`로 간다. factory 시그니처 `(cfg, secrets)`는 그대로.
+- `inputs_required`·`secrets_personal_unresolved`는 MCP 도구 오류로 에이전트에 돌아가고, Chat 도구 카드에 "Notion 토큰을 등록하세요"처럼 항목 label로 보인다.
+
+---
+
+## 5. HTTP (control-admin)
+
+### 5.1 Chat 셀프서비스 (principal 본인만 · principal은 `verify_principal` 헤더에서만)
+
+| Method | Path | 내용 |
+|--------|------|------|
+| `GET` | `/v1/me/secrets` | `{ items: [{ id, name, description, updated_at, used_by: [{ source_name, input_name }] }] }` · 값 없음 |
+| `POST` | `/v1/me/secrets` | `{ name, description?, value }` → K8s Secret 생성 + 메타 행 · audit `secret.personal.create` |
+| `PUT` | `/v1/me/secrets/{id}` | `{ name?, description?, value? }` · `value` 있으면 rotate(반영은 mcp-invoke 캐시 TTL ≤ 60s) |
+| `DELETE` | `/v1/me/secrets/{id}?force=` | 바인딩에 쓰이면 `409 secret_in_use { used_by }` · `force=true`면 바인딩 함께 삭제 |
+| `GET` | `/v1/me/inputs/{kind}/{name}` | 그 MCP의 `user_editable` 항목별 `{ item, admin_value_set, binding: { user_secret_id \| value } \| null }` (관리자 시크릿 값 없음 · 있음/없음만) |
+| `PUT` | `/v1/me/inputs/{kind}/{name}` | `{ bindings: { "<input>": { user_secret_id } \| { value } \| null } }` · null=해제 · 검사 아래 |
+| `GET` | `/v1/me/inputs/check?agent=<name>&version=<v>` | 에이전트 `cfg`의 MCP 목록 기준 **채팅 전 점검** → `{ missing: [{ server, input, label }] }` |
+
+`PUT /v1/me/inputs` 서버 검사:
+
+- 대상 MCP를 볼 권한(ACL) · 활성 버전의 `inputs`에 그 항목이 있고 **`user_editable=true`** (아니면 `403 input_not_editable`) · 선언 밖 항목은 `400 input_unknown`.
+- `secret` 항목은 `user_secret_id`만 · 그 시크릿의 `principal_id = 나` (아니면 `403 secret_forbidden`). 일반 항목은 `value`만 · `type`/`validate` 검사.
+
+### 5.2 Admin
+
+| Method | Path | 변경 |
+|--------|------|------|
+| `POST` | `/v1/sources` | body에 `inputs?` · `secret_refs?` · 스키마 검사 · `secret_refs` 키 ⊆ secret 항목 · 일반 항목 관리자 값은 `config[name]` |
+| `POST` | `/v1/sources/{id}/activate` | `required && !user_editable && 관리자 값 없음` → `422 inputs_admin_value_missing { inputs }` |
+| `PUT` | `/v1/secrets/{name}` | body `scope: "shared"` → ns `aura-mcp-secrets` · 라벨 `scope=shared`·`tenant` · 응답 ref는 `k8s:secret/aura-mcp-secrets/<name>` · 같은 이름이 다른 테넌트/개인이면 `403 secret_forbidden` · `scope` 없으면 기존(ns default) |
+| `GET` | `/v1/secrets?scope=shared` | 내 테넌트 공통(shared)만 나열 · 개인 시크릿은 Admin 목록·값 모두 비노출 · `scope` 없으면 기존 목록 |
+| `PUT` | `/v1/sources/{id}/overlays/{principal}` | `inputs`가 있는 번들에 `secrets_ref` → `400 overlay_secrets_ref_inputs` (§9) |
+
+RBAC: control-admin SA → `aura-mcp-secrets` secrets get/create/update/patch/delete · mcp-invoke SA → get.
+
+---
+
+## 6. UI
+
+### 6.1 Admin — 번들 등록 (kind=mcp)
+
+- **입력 항목 편집기**(Config 편집기 옆): 행마다 이름 · 라벨 · 설명 · type · 시크릿 · 필수 · **사용자 입력 허용** · 검사 규칙 · **관리자 값**.
+  - 일반 항목의 관리자 값 → `config`. 시크릿 항목의 관리자 값 → 공통 Secret 선택(combobox) 또는 즉석 Create(write-only) → `secret_refs`.
+- zip 업로드 시 `config.schema.json`으로 항목을, `config.defaults.json`으로 일반 값을 미리 채운다.
+- 활성화 전 검사 결과(관리자 값이 필요한 항목)를 폼에 표시한다.
+
+### 6.2 Chat — 프로필 "시크릿 관리"
+
+- 목록: 이름 · 설명 · 수정 시각 · **사용처**(MCP·항목). 값은 보이지 않는다.
+- 추가 · 값 교체(rotate) · 이름 변경 · 삭제(사용처가 있으면 확인 후 바인딩 함께 해제).
+
+### 6.3 Chat — 에이전트 빌더 MCP 선택
+
+- MCP를 고르면 `user_editable` 항목만 펼친다.
+  - 시크릿 항목: **내 시크릿 드롭다운** + "새 시크릿 만들기"(프로필과 같은 API) + "관리자 기본값 사용"(관리자 값이 있을 때).
+  - 일반 항목: type별 입력 · placeholder · 관리자 기본값 표시.
+  - 상태 뱃지: `관리자 값 사용` / `내 값 사용` / (`required`이고 둘 다 없음) `입력 필요`.
+- 저장 대상은 **내 바인딩**(`PUT /v1/me/inputs/mcp/{name}`) — 에이전트 `cfg`에는 MCP 목록만 들어간다. 같은 MCP를 쓰는 내 다른 에이전트에도 적용된다는 안내를 붙인다.
+- `입력 필요`가 남아 있어도 publish는 막지 않는다(공유받는 사람은 자기 바인딩을 쓰므로) — 경고만.
+
+### 6.4 Chat — 채팅 시작 전
+
+- 에이전트를 열 때 `GET /v1/me/inputs/check`로 빠진 필수 항목을 확인하고, 있으면 "이 에이전트는 Notion 토큰이 필요해요" 패널에서 바로 바인딩하게 한다. 실행 중 `inputs_required`는 최후 방어선.
+
+---
+
+## 7. 시나리오 — 사용자가 Notion MCP로 에이전트 생성
+
+1. **관리자**가 Notion MCP 번들 등록: `api_base`(관리자 값 · 잠금) · `notion_token`(secret · 필수 · 사용자 입력 허용 · 관리자 값 없음) · `root_page_id`(선택 · 사용자 입력 허용). 활성화 검사 통과 · ACL로 공개.
+2. **사용자 A** 프로필 → 시크릿 관리에서 "내 Notion 토큰" 등록 → K8s Secret `aus-…` + 메타 행.
+3. A가 빌더에서 Notion 선택 → `notion_token`에 "내 Notion 토큰" 선택, `root_page_id` 입력 → `control_input_bindings`에 2행(A × notion).
+4. A가 에이전트 publish → `source_meta`(agent) cfg = `{ …, mcp: [{ server: "notion", version }] }` — 시크릿·바인딩 없음.
+5. A가 채팅 → mcp-invoke가 A로 resolve → `bindings`(A의 ref · 값) + `secret_refs`/`config`(관리자) → `factory({ api_base, root_page_id, … }, { notion_token })`.
+6. A가 에이전트를 B에게 공유 → B가 열면 채팅 전 점검이 "Notion 토큰 필요" → B가 자기 시크릿을 바인딩. 바인딩 없이 호출되면 `inputs_required`. A의 토큰은 절대 쓰이지 않는다.
+
+---
+
+## 8. 감사 · 관측 · 삭제
+
+| 이벤트 | `control_audit.action` | `resource_id` |
+|--------|------------------------|---------------|
+| 공통 시크릿 upsert | `secret.upsert` (기존) | Secret 이름 |
+| 개인 시크릿 생성/교체/이름 변경/삭제 | `secret.personal.create` · `.rotate` · `.update` · `.delete` | `control_user_secrets.id` |
+| 바인딩 변경 | `input.binding.upsert` · `.delete` | `<kind>/<name>/<input>` |
+
+- 값·ref는 audit·OTel attribute에 넣지 않는다.
+- `compliance.erase`(principal 삭제) 시 `control_user_secrets`·`control_input_bindings` 행과 라벨 `principal-hash`의 K8s Secret을 함께 지운다 — 구현 항목.
+
+---
+
+## 9. 오버레이(`user_meta`) 축소
+
+- 역할을 **Admin 운영 도구**(특정 principal에게 특정 버전 cfg 덮어쓰기 — 카나리·디버그)로 좁힌다. Chat에는 노출하지 않는다.
+- `user_meta.secrets_ref`는 **레거시**: `inputs`가 NULL인 번들에서만 현행대로 쓰인다. `inputs`가 있는 번들에는 오버레이로 시크릿을 넣지 않는다(Admin UI에서 필드 숨김).
+- 사용자 개인화는 **보이는 것**으로: 값·키 = 바인딩/프로필 시크릿, 동작 = 내 에이전트(새 `source_meta`).
+- 사용 실적을 보고 후속에서 "그룹/테넌트 단위 설정 레이어"로 키우거나 제거를 결정한다.
+
+---
+
+## 10. 오류 코드
+
+| 코드 | HTTP | 위치 |
+|------|------|------|
+| `inputs_required` | 422 | mcp-invoke · 필수 항목 최종 값 없음 (`inputs: [...]`) |
+| `secrets_personal_unresolved` | 422 | mcp-invoke · 사용자 시크릿 ref 끊김 (관리자 값으로 폴백 안 함) |
+| `secrets_unresolved` | 422 | 관리자/레거시 Secret 없음 (기존) |
+| `secrets_ref_unsupported` | 422 | 허용 ns 밖 · 형식 오류 |
+| `inputs_admin_value_missing` | 422 | activate · 잠긴 필수 항목에 관리자 값 없음 |
+| `inputs_schema_invalid` | 400 | `/v1/sources` · `inputs` 스키마 위반 |
+| `input_not_editable` | 403 | `/v1/me/inputs` · `user_editable=false` |
+| `input_unknown` | 400 | `/v1/me/inputs` · 선언 밖 항목 |
+| `input_value_invalid` | 400 | type/`validate` 위반 |
+| `secret_forbidden` | 403 | 남의 시크릿 바인딩 |
+| `secret_in_use` | 409 | 사용 중인 개인 시크릿 삭제 (`used_by`) |
+| `secret_ref_missing` · `secret_ref_key_missing` | 400 | `/v1/sources` · `secret_refs`가 없는 공통 Secret/키를 가리킴 |
+| `overlay_secrets_ref_inputs` | 400 | 입력 항목 번들에 오버레이 `secrets_ref` |
+
+---
+
+## 11. 구현 순서 (TDD)
+
+1. DDL ensure(`source_meta.inputs`·`secret_refs` · `control_user_secrets` · `control_input_bindings` · RLS) + `inputs` 스키마 검사 모듈(Node·Rust 공유 픽스처).
+2. resolve(Rust/JS) `inputs`·`secret_refs`·`bindings` + parity.
+3. `secrets-resolver`(Node/Python): `k8s:secret/<ns>/<name>[#key]` · K8s API 읽기 · TTL 캐시 · 값 선택 함수(§4.2).
+4. `mcp-invoke` 4종 적용 · RBAC(전용 리더 SA `aura-mcp-input-reader` get + 토큰 Secret 마운트) · ns `aura-mcp-secrets` 매니페스트([`deploy/k8s/mcp-input-secrets/`](../k8s/mcp-input-secrets/)).
+5. control-admin: `/v1/me/secrets` · `/v1/me/inputs` · check · `/v1/sources` 확장 · activate 검사 · audit (rotated 이벤트=후속 · TTL로 반영).
+6. Admin UI 입력 항목 편집기 + `config.schema.json` 미리 채우기 · 스캐폴드 예시.
+7. Chat UI 프로필 시크릿 관리 · 빌더 MCP 항목 · 채팅 전 점검 · 도구 카드 오류 문구.
+8. 랩 E2E: 관리자 값만 → 사용자 바인딩 우선 → 바인딩 해제 후 관리자 값 → 공유 에이전트 B는 B 바인딩/`inputs_required` → 시크릿 삭제 409/force.
+
+랩 E2E: `bash deploy/scripts/smoke-bundle-inputs-e2e.sh` (2026-12-16 랩 PASS · control-admin/resolve는 카나리로 검증) — 활성화 거부 → 관리자 값 → 내 바인딩 우선 → 다른 사용자=관리자 값 → 남의 시크릿 403 → 삭제 409/force 후 관리자 값 → `inputs_required` → 채팅 전 점검(테스트 MCP는 값 대신 지문만 반환).
+
+검증(오프라인): `bash deploy/scripts/check-bundle-inputs.sh` — 문서·DDL·매니페스트·아카이브·스캐폴드 스키마 + control/resolver/mcp-invoke/Admin UI/Chat UI 단위 테스트.

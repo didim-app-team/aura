@@ -15,7 +15,7 @@
 1. Admin → Bundles **Download scaffold (.zip)** — 폴더 전체(`main` · `lib/` · 테스트 · **`package.json`/`requirements.txt`**).
 2. 압축 해제 후 `npm install` / `pip install -r requirements.txt` (로컬만).
 3. 소스 추가·수정 · 상대 `require`/`import` · scaffold 테스트.
-4. Agent 기본 Entrypoint=`aura:createAgent`(플랫폼 LLM · **zip 없음** · 플랫폼 cfg: `system_prompt`/`model`/`tools`…). `main:factory`면 zip 업로드 · Config는 zip 루트 **`config.defaults.json`**(개발자 SoT). MCP는 `main:factory` + 같은 파일.
+4. Agent 기본 Entrypoint=`aura:createAgent`(플랫폼 LLM · **zip 없음** · 플랫폼 cfg: `system_prompt`/`model`/`tools`…). `main:factory`면 zip 업로드 · Config는 zip 루트 **`config.defaults.json`**(개발자 SoT). MCP는 `main:factory` + 같은 파일 · 선택 **`config.schema.json`**(입력 항목 시드 — [`bundle-inputs-user-secrets.md`](bundle-inputs-user-secrets.md) §1.3).
 5. Activate (객체 전체 sha256).
 
 단일 `.js`/`.py` 업로드는 **하위호환**. 제품 권장은 **멀티파일 zip**.
@@ -49,7 +49,8 @@ echo만으로는 tool schema·외부 HTTPS·에러 경로를 배우기 어렵다
 |--|------------|------------|
 | tool | `naver_search` | `weather` |
 | API | `openapi.naver.com` Search | `api.open-meteo.com` forecast |
-| 시크릿 | `{ client_id, client_secret }` / `NAVER_*` env · Admin은 **`secrets_ref`만** | 없음 (`secrets` 자리만) |
+| 시크릿 | `{ client_id, client_secret }` / `NAVER_*` env · 입력 항목(secret)=공통 Secret 키 또는 사용자 시크릿 · 레거시=`secrets_ref` | 없음 (`secrets` 자리만) |
+| `config.schema.json` | `client_id`·`client_secret`(secret) · `service` · `display` | `forecast_days` · `timezone` (일반 항목) |
 | HTTP 클라이언트 | `fetch` | **stdlib `urllib`** (`httpx` **미도입** — 공유 Function 핀 확대 보류) |
 | Egress 등록 | `openapi.naver.com` | `api.open-meteo.com` |
 | 오프라인 테스트 | mock `fetchImpl` | mock `fetch_impl` |

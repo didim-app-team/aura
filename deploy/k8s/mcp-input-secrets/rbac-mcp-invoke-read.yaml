@@ -1,0 +1,58 @@
+# mcp_invoke reads input secrets via the K8s API (GET only, no list/watch).
+# Fission runtime containers get no ServiceAccount token (only the fetcher sidecar does),
+# so a dedicated reader SA's token Secret is mounted into the 4 mcp-invoke Functions via
+# `spec.secrets` → /secrets/default/aura-mcp-input-reader-token/{token,ca.crt}.
+# This token can only GET Secrets in aura-mcp-secrets — narrower than fission-fetcher.
+# Known risk: tenant bundle code runs in the same process and can read the token
+# (same as today's mounted Secrets). See bundle-inputs-user-secrets.md §3.3.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: aura-mcp-input-reader
+  namespace: default
+  labels:
+    app.kubernetes.io/part-of: aura
+    app.kubernetes.io/name: aura-mcp-invoke
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: aura-mcp-input-reader-token
+  namespace: default
+  labels:
+    app.kubernetes.io/part-of: aura
+    app.kubernetes.io/name: aura-mcp-invoke
+  annotations:
+    kubernetes.io/service-account.name: aura-mcp-input-reader
+type: kubernetes.io/service-account-token
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: aura-mcp-invoke-input-secrets
+  namespace: aura-mcp-secrets
+  labels:
+    app.kubernetes.io/part-of: aura
+    app.kubernetes.io/name: aura-mcp-invoke
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: aura-mcp-invoke-input-secrets
+  namespace: aura-mcp-secrets
+  labels:
+    app.kubernetes.io/part-of: aura
+    app.kubernetes.io/name: aura-mcp-invoke
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: aura-mcp-invoke-input-secrets
+subjects:
+  - kind: ServiceAccount
+    name: aura-mcp-input-reader
+    namespace: default

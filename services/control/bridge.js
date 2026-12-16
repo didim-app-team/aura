@@ -59,10 +59,12 @@ async function handleResolve(req, opts = {}) {
 
   let source;
   let user;
+  let bindings;
   if (typeof opts.lookup === 'function') {
     const rows = await opts.lookup(req);
     source = rows && rows.source;
     user = rows && rows.user;
+    bindings = rows && rows.bindings;
   } else {
     // stub: only match the fixture identifiers; otherwise source_not_active
     const match =
@@ -75,7 +77,7 @@ async function handleResolve(req, opts = {}) {
       match && req.principal.id === STUB_USER.principal_id ? STUB_USER : null;
   }
 
-  const body = buildResolveResponse({ source, user });
+  const body = buildResolveResponse({ source, user, bindings });
   return {
     ...body,
     subject: SUBJECT,

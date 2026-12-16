@@ -129,6 +129,15 @@ fn public_user(user: Option<&Value>) -> Value {
 
 /// Build resolve RPC response from rows (already tenant-scoped). Node parity.
 pub fn build_resolve_response(source: &Value, user: Option<&Value>) -> Value {
+    build_resolve_response_with_bindings(source, user, &Value::Null)
+}
+
+/// `inputs`/`secret_refs` come from source_meta; `bindings` = caller's (refs/values only).
+pub fn build_resolve_response_with_bindings(
+    source: &Value,
+    user: Option<&Value>,
+    bindings: &Value,
+) -> Value {
     let status = source.get("status").and_then(|v| v.as_str()).unwrap_or("");
     if status != "active" {
         return json!({
@@ -153,6 +162,13 @@ pub fn build_resolve_response(source: &Value, user: Option<&Value>) -> Value {
         "secrets_ref": secrets_ref,
         "runtime": runtime,
         "function": function,
+        "inputs": source.get("inputs").filter(|v| v.is_array()).cloned().unwrap_or(Value::Null),
+        "secret_refs": source
+            .get("secret_refs")
+            .filter(|v| v.is_object())
+            .cloned()
+            .unwrap_or(Value::Null),
+        "bindings": bindings.clone(),
     });
     if let Some(obj) = out.as_object_mut() {
         obj.remove("secrets");

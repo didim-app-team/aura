@@ -1,0 +1,46 @@
+{
+  "valid": [
+    { "name": "null inputs", "inputs": null },
+    { "name": "empty", "inputs": [] },
+    {
+      "name": "notion",
+      "inputs": [
+        { "name": "api_base", "label": "API 주소", "type": "url", "required": true },
+        { "name": "notion_token", "type": "string", "secret": true, "required": true,
+          "user_editable": true, "validate": { "pattern": "^(secret_|ntn_)" },
+          "help_url": "https://www.notion.so/my-integrations" },
+        { "name": "region", "type": "select", "options": ["us", "eu"], "user_editable": true },
+        { "name": "page_size", "type": "number", "validate": { "min": 1, "max": 100 } },
+        { "name": "debug", "type": "boolean" },
+        { "name": "notes", "type": "multiline", "validate": { "max_length": 2000 } }
+      ]
+    }
+  ],
+  "invalid": [
+    { "name": "not array", "inputs": {}, "error": "inputs_schema_invalid" },
+    { "name": "bad name", "inputs": [{ "name": "Api-Key", "type": "string" }], "error": "inputs_schema_invalid" },
+    { "name": "dup name", "inputs": [{ "name": "a", "type": "string" }, { "name": "a", "type": "string" }], "error": "inputs_schema_invalid" },
+    { "name": "missing type", "inputs": [{ "name": "a" }], "error": "inputs_schema_invalid" },
+    { "name": "unknown type", "inputs": [{ "name": "a", "type": "json" }], "error": "inputs_schema_invalid" },
+    { "name": "select without options", "inputs": [{ "name": "a", "type": "select" }], "error": "inputs_schema_invalid" },
+    { "name": "secret number", "inputs": [{ "name": "a", "type": "number", "secret": true }], "error": "inputs_schema_invalid" },
+    { "name": "unknown key", "inputs": [{ "name": "a", "type": "string", "defualt": "x" }], "error": "inputs_schema_invalid" },
+    { "name": "bad regex", "inputs": [{ "name": "a", "type": "string", "validate": { "pattern": "(" } }], "error": "inputs_schema_invalid" },
+    { "name": "bad help_url", "inputs": [{ "name": "a", "type": "string", "help_url": "javascript:alert(1)" }], "error": "inputs_schema_invalid" },
+    { "name": "required not bool", "inputs": [{ "name": "a", "type": "string", "required": "yes" }], "error": "inputs_schema_invalid" }
+  ],
+  "values": [
+    { "item": { "name": "a", "type": "string" }, "value": "x", "ok": true },
+    { "item": { "name": "a", "type": "string" }, "value": 3, "ok": false },
+    { "item": { "name": "a", "type": "string", "validate": { "pattern": "^secret_" } }, "value": "nope", "ok": false },
+    { "item": { "name": "a", "type": "string", "validate": { "max_length": 3 } }, "value": "abcd", "ok": false },
+    { "item": { "name": "a", "type": "url" }, "value": "https://x.example/v1", "ok": true },
+    { "item": { "name": "a", "type": "url" }, "value": "ftp://x", "ok": false },
+    { "item": { "name": "a", "type": "number", "validate": { "min": 1, "max": 5 } }, "value": 3, "ok": true },
+    { "item": { "name": "a", "type": "number", "validate": { "min": 1, "max": 5 } }, "value": 9, "ok": false },
+    { "item": { "name": "a", "type": "number" }, "value": "3", "ok": false },
+    { "item": { "name": "a", "type": "boolean" }, "value": false, "ok": true },
+    { "item": { "name": "a", "type": "select", "options": ["us", "eu"] }, "value": "kr", "ok": false },
+    { "item": { "name": "a", "type": "select", "options": ["us", "eu"] }, "value": "eu", "ok": true }
+  ]
+}

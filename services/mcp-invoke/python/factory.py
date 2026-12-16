@@ -167,7 +167,8 @@ async def open_bundle(source: dict, cfg: dict, deps: dict) -> dict:
     if sha256_prefixed(body) != source.get("checksum"):
         raise _fail("bundle_checksum_mismatch")
     factory = load_factory(bytes(body), source["entrypoint"])
-    secrets = materialize_secrets(deps.get("secrets_ref"), deps)
+    # inputs path passes already-selected secrets (None allowed); legacy reads secrets_ref.
+    secrets = deps["secrets"] if "secrets" in deps else materialize_secrets(deps.get("secrets_ref"), deps)
     instance = factory(cfg, secrets)
     if not isinstance(instance, dict):
         raise _fail("factory_instance_missing")

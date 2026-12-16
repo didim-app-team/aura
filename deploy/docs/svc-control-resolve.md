@@ -100,7 +100,10 @@ UNIQUE `(source_meta_id, principal_id)`. FORCE RLS.
   "cfg": {},
   "secrets_ref": "k8s:secret/…",
   "runtime": "nodejs",
-  "function": null
+  "function": null,
+  "inputs": null,
+  "secret_refs": null,
+  "bindings": null
 }
 ```
 
@@ -110,7 +113,9 @@ UNIQUE `(source_meta_id, principal_id)`. FORCE RLS.
 | `function` | `source.function` 복제 (top-level). custom이면 Router 이름 · 아니면 `null`. Gateway payload `function` 스탬프 SoT |
 | `cfg` | `mergeConfigs(source.config, user?.config)` — **1-depth 섹션 merge, user wins** |
 | `user` | 해당 principal 행 없으면 `null`; 이때 `cfg = source.config`, `secrets_ref = null` |
-| `secrets_ref` | ref 문자열만. **`secrets` plaintext 키 금지** |
+| `secrets_ref` | ref 문자열만. **`secrets` plaintext 키 금지** · `inputs`가 있는 번들에서는 쓰지 않음(레거시) |
+| `inputs` · `secret_refs` | `source_meta.inputs`(배열) · `source_meta.secret_refs`(객체) 복제 · 없으면 `null` — [`bundle-inputs-user-secrets.md`](bundle-inputs-user-secrets.md) |
+| `bindings` | `inputs`가 있을 때만 객체 · **호출 principal**의 `control_input_bindings` 중 `user_editable` 항목만: `{ "<input>": { "secret_ref": "k8s:secret/<ns>/aus-…#value" } \| { "value": … } }` · 조회는 **호출자 테넌트 GUC**(platform fallback 후에도) · 조회 실패=빈 객체 · 레거시=`null` |
 | 실패 | `{ "type": "control.resolve.error", "error": "source_not_active" \| … }` |
 
 헬퍼·테스트: [`../../services/control/src/lib.rs`](../../services/control/src/lib.rs) · `cargo test -p aura-control`.

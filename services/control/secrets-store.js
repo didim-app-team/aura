@@ -10,8 +10,21 @@ const SECRET_KEY_RE = /^[-._a-zA-Z0-9]+$/;
 const MANAGED_LABEL = 'aura.secret/managed';
 const PART_OF_LABEL = 'app.kubernetes.io/part-of';
 
-function toSecretsRef(name) {
+function toSecretsRef(name, namespace) {
+  if (namespace && namespace !== 'default') return `k8s:secret/${namespace}/${name}`;
   return `k8s:secret/${name}`;
+}
+
+function labelsMatch(labels, want) {
+  if (!want) return true;
+  const have = labels || {};
+  return Object.entries(want).every(([k, v]) => have[k] === v);
+}
+
+function labelSelector(want) {
+  return [`${MANAGED_LABEL}=true`]
+    .concat(Object.entries(want || {}).map(([k, v]) => `${k}=${v}`))
+    .join(',');
 }
 
 function assertSecretName(name) {
@@ -37,11 +50,11 @@ function assertSecretKey(key) {
 /**
  * @param {{ name: string, keys: string[] }} row
  */
-function publicItem(row) {
+function publicItem(row, namespace) {
   return {
     name: row.name,
     keys: [...row.keys].sort(),
-    secrets_ref: toSecretsRef(row.name),
+    secrets_ref: toSecretsRef(row.name, namespace),
   };
 }
 
@@ -49,18 +62,42 @@ function publicItem(row) {
  * In-memory store for selftests / local without K8s.
  * @param {Record<string, Record<string, string>>} [seed]
  */
-function createMemorySecretsStore(seed = {}) {
+function createMemorySecretsStore(seed = {}, opts = {}) {
+  const namespace = opts.namespace || 'default';
   /** @type {Map<string, Record<string, string>>} */
   const map = new Map();
+  /** @type {Map<string, Record<string, string>>} */
+  const labelMap = new Map();
   for (const [name, data] of Object.entries(seed)) {
     map.set(assertSecretName(name), { ...data });
   }
 
   return {
-    async list() {
+    namespace,
+    /** @param {{ labels?: Record<string,string> }} [filter] */
+    async list(filter) {
       return [...map.entries()]
-        .map(([name, data]) => publicItem({ name, keys: Object.keys(data) }))
+        .filter(([name]) => labelsMatch(labelMap.get(name), filter && filter.labels))
+        .map(([name, data]) => publicItem({ name, keys: Object.keys(data) }, namespace))
         .sort((a, b) => a.name.localeCompare(b.name));
+    },
+
+    /** Names/keys/labels only — never values. */
+    async meta(name) {
+      const n = assertSecretName(name);
+      if (!map.has(n)) return null;
+      return { name: n, keys: Object.keys(map.get(n)).sort(), labels: { ...(labelMap.get(n) || {}) } };
+    },
+
+    async remove(name) {
+      const n = assertSecretName(name);
+      map.delete(n);
+      labelMap.delete(n);
+    },
+
+    /** Selftest helper only (values never leave the K8s store). */
+    _peek(name) {
+      return map.get(name) ? { ...map.get(name) } : null;
     },
 
     /**
@@ -110,7 +147,8 @@ function createMemorySecretsStore(seed = {}) {
         throw err;
       }
       map.set(name, next);
-      return publicItem({ name, keys: Object.keys(next) });
+      if (body.labels) labelMap.set(name, { ...(labelMap.get(name) || {}), ...body.labels });
+      return publicItem({ name, keys: Object.keys(next) }, namespace);
     },
   };
 }
@@ -216,9 +254,11 @@ function createK8sSecretsStore(opts = {}) {
   }
 
   return {
-    async list() {
+    namespace,
+    /** @param {{ labels?: Record<string,string> }} [filter] */
+    async list(filter) {
       const qs = new URLSearchParams({
-        labelSelector: `${MANAGED_LABEL}=true`,
+        labelSelector: labelSelector(filter && filter.labels),
       });
       const json = await k8s(
         'GET',
@@ -230,10 +270,41 @@ function createK8sSecretsStore(opts = {}) {
           const name = item.metadata && item.metadata.name;
           if (!name) return null;
           const data = item.data || {};
-          return publicItem({ name, keys: Object.keys(data) });
+          return publicItem({ name, keys: Object.keys(data) }, namespace);
         })
         .filter(Boolean)
         .sort((a, b) => a.name.localeCompare(b.name));
+    },
+
+    /** Names/keys/labels only — never values. */
+    async meta(name) {
+      const n = assertSecretName(name);
+      try {
+        const json = await k8s(
+          'GET',
+          `/api/v1/namespaces/${encodeURIComponent(namespace)}/secrets/${encodeURIComponent(n)}`
+        );
+        return {
+          name: n,
+          keys: Object.keys(json.data || {}).sort(),
+          labels: { ...((json.metadata && json.metadata.labels) || {}) },
+        };
+      } catch (err) {
+        if (err.code === 'SECRET_NOT_FOUND') return null;
+        throw err;
+      }
+    },
+
+    async remove(name) {
+      const n = assertSecretName(name);
+      try {
+        await k8s(
+          'DELETE',
+          `/api/v1/namespaces/${encodeURIComponent(namespace)}/secrets/${encodeURIComponent(n)}`
+        );
+      } catch (err) {
+        if (err.code !== 'SECRET_NOT_FOUND') throw err;
+      }
     },
 
     async upsert(body) {
@@ -303,6 +374,7 @@ function createK8sSecretsStore(opts = {}) {
           ...(existing && existing.metadata && existing.metadata.labels
             ? existing.metadata.labels
             : {}),
+          ...(body.labels || {}),
           [MANAGED_LABEL]: 'true',
           [PART_OF_LABEL]: 'aura',
         },
@@ -336,9 +408,21 @@ function createK8sSecretsStore(opts = {}) {
           }
         );
       }
-      return publicItem({ name, keys: Object.keys(next) });
+      return publicItem({ name, keys: Object.keys(next) }, namespace);
     },
   };
+}
+
+/** Bundle input secrets (shared + personal) — ns aura-mcp-secrets. */
+function createInputSecretsStoreFromEnv() {
+  const namespace = process.env.AURA_USER_SECRETS_NAMESPACE || 'aura-mcp-secrets';
+  if (process.env.AURA_SECRETS_STORE === 'memory') {
+    return createMemorySecretsStore({}, { namespace });
+  }
+  if (process.env.KUBERNETES_SERVICE_HOST || process.env.AURA_SECRETS_STORE === 'k8s') {
+    return createK8sSecretsStore({ namespace });
+  }
+  return createMemorySecretsStore({}, { namespace });
 }
 
 function createSecretsStoreFromEnv() {
@@ -368,5 +452,6 @@ module.exports = {
   assertSecretKey,
   createMemorySecretsStore,
   createK8sSecretsStore,
+  createInputSecretsStoreFromEnv,
   createSecretsStoreFromEnv,
 };

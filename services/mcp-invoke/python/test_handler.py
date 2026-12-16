@@ -127,3 +127,77 @@ async def test_default_load_bundle_caches_bytes(fixtures):
     assert second["ok"] is True
     assert second["result"]["cfg_flag"] is False
     assert calls["n"] == 1
+
+
+def _inputs_setup(fixtures, bindings, cfg=None, secret_refs=None):
+    fx = json.loads((Path(__file__).resolve().parents[1] / "testdata" / "mcp_bundle.json").read_text())
+    raw = fx["py"].encode("utf-8")
+    source = {
+        "entrypoint": fx["entrypoint"],
+        "sig_uri": fx["sig_uri"],
+        "checksum": "sha256:" + hashlib.sha256(raw).hexdigest(),
+        "bundle_uri": "s3://aura-content/tenants/t/bundles/mcp/demo/1/mod.py",
+    }
+
+    async def resolve(_req):
+        return {
+            "runtime": "python",
+            "cfg": {"flag": "admin"} if cfg is None else cfg,
+            "secrets_ref": "k8s:secret/legacy-should-be-ignored",
+            "source": source,
+            "inputs": [
+                {"name": "flag", "type": "string", "required": True, "user_editable": True},
+                {"name": "token", "type": "string", "secret": True, "required": True, "user_editable": True},
+            ],
+            "secret_refs": {"token": "k8s:secret/aura-mcp-secrets/admin#token"} if secret_refs is None else secret_refs,
+            "bindings": bindings,
+        }
+
+    store = {
+        "aura-mcp-secrets/admin": {"token": "admin-token"},
+        "aura-mcp-secrets/aus-me": {"value": "my-token"},
+    }
+
+    class Reader:
+        async def read(self, ns, name):
+            hit = store.get(f"{ns}/{name}")
+            if hit is None:
+                from select_inputs import InputsError
+
+                raise InputsError("secrets_unresolved")
+            return dict(hit)
+
+    async def load_bundle(_src):
+        return raw
+
+    req = dict(fixtures["valid_list"])
+    req["action"] = "call"
+    req["tool"] = "echo"
+    return req, {"resolve": resolve, "load_bundle": load_bundle, "inputs_reader": Reader()}
+
+
+@pytest.mark.asyncio
+async def test_inputs_binding_wins(fixtures):
+    req, deps = _inputs_setup(
+        fixtures, {"token": {"secret_ref": "k8s:secret/aura-mcp-secrets/aus-me#value"}}
+    )
+    out = await invoke_tool_once(req, deps)
+    assert out["ok"] is True
+    assert out["result"]["secrets_ref"] == {"token": "my-token"}
+    assert out["result"]["cfg_flag"] == "admin"
+
+
+@pytest.mark.asyncio
+async def test_inputs_required_and_dangling(fixtures):
+    req, deps = _inputs_setup(fixtures, {}, cfg={}, secret_refs={})
+    out = await invoke_tool_once(req, deps)
+    assert out["ok"] is False
+    assert out["error"] == "inputs_required"
+    assert out["inputs"] == ["flag", "token"]
+
+    req, deps = _inputs_setup(
+        fixtures, {"token": {"secret_ref": "k8s:secret/aura-mcp-secrets/aus-gone#value"}}
+    )
+    out = await invoke_tool_once(req, deps)
+    assert out["error"] == "secrets_personal_unresolved"
+    assert out["inputs"] == ["token"]

@@ -1,0 +1,35 @@
+[
+  {
+    "name": "client_id",
+    "label": "Naver Client ID",
+    "description": "네이버 개발자센터 → 애플리케이션 → 검색 API의 Client ID",
+    "help_url": "https://developers.naver.com/apps/#/register",
+    "type": "string",
+    "secret": true,
+    "required": true,
+    "user_editable": true
+  },
+  {
+    "name": "client_secret",
+    "label": "Naver Client Secret",
+    "description": "같은 애플리케이션의 Client Secret",
+    "help_url": "https://developers.naver.com/apps/#/register",
+    "type": "string",
+    "secret": true,
+    "required": true,
+    "user_editable": true
+  },
+  {
+    "name": "service",
+    "label": "기본 검색 종류",
+    "type": "select",
+    "options": ["webkr", "news", "blog", "book", "encyc", "cafearticle", "kin", "image", "shop", "doc", "adult", "errata", "local"],
+    "user_editable": true
+  },
+  {
+    "name": "display",
+    "label": "기본 결과 수",
+    "type": "number",
+    "validate": { "min": 1, "max": 100 }
+  }
+]

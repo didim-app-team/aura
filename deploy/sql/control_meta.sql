@@ -73,6 +73,16 @@ ALTER TABLE source_meta ADD COLUMN IF NOT EXISTS ephemeral BOOLEAN NOT NULL DEFA
 CREATE INDEX IF NOT EXISTS idx_source_meta_ephemeral_created
   ON source_meta (tenant_id, ephemeral, created_at);
 
+-- Bundle input items (deploy/docs/bundle-inputs-user-secrets.md): declarations only, no values.
+-- secret_refs = admin secret refs per input ({ "<input>": "k8s:secret/<ns>/<name>#<key>" }).
+ALTER TABLE source_meta ADD COLUMN IF NOT EXISTS inputs JSONB;
+ALTER TABLE source_meta ADD COLUMN IF NOT EXISTS secret_refs JSONB;
+ALTER TABLE source_meta DROP CONSTRAINT IF EXISTS chk_source_meta_inputs_shape;
+ALTER TABLE source_meta ADD CONSTRAINT chk_source_meta_inputs_shape CHECK (
+  (inputs IS NULL OR jsonb_typeof(inputs) = 'array')
+  AND (secret_refs IS NULL OR jsonb_typeof(secret_refs) = 'object')
+);
+
 ALTER TABLE source_meta ENABLE ROW LEVEL SECURITY;
 ALTER TABLE source_meta FORCE ROW LEVEL SECURITY;
 

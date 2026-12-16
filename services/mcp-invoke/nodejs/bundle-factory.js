@@ -100,7 +100,9 @@ async function openBundleFactory(source, cfg, deps) {
     throw err;
   }
   const factory = loadFactoryFromBundle(body, source.entrypoint);
-  const secrets = materializeSecrets(d.secrets_ref || null, d);
+  // inputs path hands over already-selected secrets (null allowed); legacy path reads secrets_ref.
+  const secrets =
+    d.secrets !== undefined ? d.secrets : materializeSecrets(d.secrets_ref || null, d);
   const instance = await Promise.resolve(factory(cfg, secrets));
   if (!instance || typeof instance !== 'object') {
     const err = new Error('factory_instance_missing');

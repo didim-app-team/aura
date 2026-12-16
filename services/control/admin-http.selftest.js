@@ -102,6 +102,8 @@ function createMemoryStore() {
           runtime: params[11],
           status: 'pending',
           ephemeral: params[12] === true,
+          inputs: params[13] == null ? null : JSON.parse(params[13]),
+          secret_refs: params[14] == null ? null : JSON.parse(params[14]),
           created_at: new Date().toISOString(),
         };
         if (
@@ -283,9 +285,10 @@ function createMemoryStore() {
           text
         ) ||
         /SELECT id, tenant_id, kind, name, version, entrypoint, function, bundle_uri/.test(text) ||
-        /SELECT id, status, bundle_uri, checksum(?:, runtime, entrypoint(?:, function)?)?(?:, kind, name, version)?\s+FROM source_meta/.test(
+        /SELECT id, status, bundle_uri, checksum(?:, runtime, entrypoint(?:, function)?)?(?:, kind, name, version)?(?:,\s+config, inputs, secret_refs)?\s+FROM source_meta/.test(
           text
         ) ||
+        /SELECT id, inputs FROM source_meta/.test(text) ||
         /SELECT id, status, ephemeral FROM source_meta/.test(text) ||
         /SELECT id, status FROM source_meta/.test(text) ||
         /SELECT id FROM source_meta WHERE tenant_id/.test(text)
@@ -421,6 +424,10 @@ function createMemoryStore() {
           rows = idx >= 0 ? rows.slice(idx + 1) : rows;
         }
         return { rows: rows.slice(0, limit) };
+      }
+      // ACL tables (platform catalog / enforce): no rows in this fake.
+      if (/FROM control_source_acl|FROM control_group_members|FROM control_mcp_acl/.test(text)) {
+        return { rows: [] };
       }
       throw new Error(`unexpected: ${text}`);
     },
@@ -1265,7 +1272,104 @@ async function main() {
   assert.ok(store.audits.some((a) => a.action === 'feedback.upsert'));
   assert.ok(store.audits.some((a) => a.action === 'feedback.clear'));
 
+  await bundleInputsCases();
+
   console.log('admin-http.selftest: PASS');
+}
+
+/** Bundle input items: register / activate gate / overlay / shared secrets (bundle-inputs-user-secrets.md §5.2). */
+async function bundleInputsCases() {
+  const store = createMemoryStore();
+  const inputStore = createMemorySecretsStore({}, { namespace: 'aura-mcp-secrets' });
+  const blob = Buffer.from('notion-bundle');
+  const checksum = 'sha256:' + crypto.createHash('sha256').update(blob).digest('hex');
+  const { dispatch } = createAdminHandlers({
+    client: store,
+    secretsStore: createMemorySecretsStore(),
+    inputSecretsStore: inputStore,
+    authenticate: (t) => (t === 'Bearer ops-token' ? { ok: true, actor: 'ops@aura' } : { ok: false }),
+    objectStore: { async getObject() { return blob; } },
+  });
+  const auth = { authorization: 'Bearer ops-token', headers: { 'x-aura-tenant-id': TENANT_A } };
+  const inputs = [
+    { name: 'api_base', type: 'url', required: true },
+    { name: 'admin_token', type: 'string', secret: true, required: true },
+    { name: 'notion_token', type: 'string', secret: true, required: true, user_editable: true },
+  ];
+  const base = {
+    kind: 'mcp',
+    runtime: 'nodejs',
+    entrypoint: 'index.js:createMcp',
+    bundle_uri: `s3://aura-content/bundles/${TENANT_A}/mcp/notion/1.zip`,
+    checksum,
+  };
+
+  // Shared secret goes to aura-mcp-secrets with tenant labels; listed under scope=shared.
+  const shared = await dispatch({
+    ...auth,
+    method: 'PUT',
+    path: '/v1/secrets/notion-admin',
+    body: { scope: 'shared', data: { token: 'adm' } },
+  });
+  assert.strictEqual(shared.status, 200);
+  assert.strictEqual(shared.body.secret.secrets_ref, 'k8s:secret/aura-mcp-secrets/notion-admin');
+  assert.ok(!JSON.stringify(shared.body).includes('adm"'));
+  const sharedList = await dispatch({ ...auth, method: 'GET', path: '/v1/secrets', query: { scope: 'shared' } });
+  assert.deepStrictEqual(sharedList.body.items.map((i) => i.name), ['notion-admin']);
+
+  // Schema violation / secret value in config / foreign ref.
+  const badSchema = await dispatch({
+    ...auth, method: 'POST', path: '/v1/sources',
+    body: { ...base, name: 'notion', version: '0', inputs: [{ name: 'Bad Name' }] },
+  });
+  assert.strictEqual(badSchema.status, 400);
+  assert.strictEqual(badSchema.body.error, 'inputs_schema_invalid');
+  const secretInCfg = await dispatch({
+    ...auth, method: 'POST', path: '/v1/sources',
+    body: { ...base, name: 'notion', version: '0', inputs, config: { admin_token: 'plain' } },
+  });
+  assert.strictEqual(secretInCfg.status, 400);
+  await inputStore.upsert({ name: 'other-tenant', data: { token: 'x' }, labels: { 'aura.secret/scope': 'shared', 'aura.secret/tenant': 'someone-else' } });
+  const foreign = await dispatch({
+    ...auth, method: 'POST', path: '/v1/sources',
+    body: { ...base, name: 'notion', version: '0', inputs, secret_refs: { admin_token: 'k8s:secret/aura-mcp-secrets/other-tenant#token' } },
+  });
+  assert.strictEqual(foreign.status, 403);
+  assert.strictEqual(foreign.body.error, 'secret_forbidden');
+
+  // Registered without admin values → activate blocked for locked required items only.
+  const created = await dispatch({
+    ...auth, method: 'POST', path: '/v1/sources',
+    body: { ...base, name: 'notion', version: '1', inputs },
+  });
+  assert.strictEqual(created.status, 201);
+  assert.deepStrictEqual(created.body.source.inputs, inputs);
+  const blocked = await dispatch({ ...auth, method: 'POST', path: `/v1/sources/${created.body.source.id}/activate` });
+  assert.strictEqual(blocked.status, 422);
+  assert.strictEqual(blocked.body.error, 'inputs_admin_value_missing');
+  assert.deepStrictEqual(blocked.body.inputs, ['api_base', 'admin_token']);
+
+  const good = await dispatch({
+    ...auth, method: 'POST', path: '/v1/sources',
+    body: {
+      ...base, name: 'notion', version: '2', inputs,
+      config: { api_base: 'https://api.notion.com' },
+      secret_refs: { admin_token: 'k8s:secret/aura-mcp-secrets/notion-admin#token' },
+    },
+  });
+  assert.strictEqual(good.status, 201);
+  const sid = good.body.source.id;
+  assert.strictEqual((await dispatch({ ...auth, method: 'POST', path: `/v1/sources/${sid}/activate` })).status, 200);
+  const got = await dispatch({ ...auth, method: 'GET', path: `/v1/sources/${sid}` });
+  assert.deepStrictEqual(got.body.source.secret_refs, { admin_token: 'k8s:secret/aura-mcp-secrets/notion-admin#token' });
+
+  // Overlay secrets_ref refused for input bundles; plain cfg overlay still fine.
+  const ov = await dispatch({
+    ...auth, method: 'PUT', path: `/v1/sources/${sid}/overlays/alice`,
+    body: { secrets_ref: 'k8s:secret/aura-naver-search' },
+  });
+  assert.strictEqual(ov.status, 400);
+  assert.strictEqual(ov.body.error, 'overlay_secrets_ref_inputs');
 }
 
 main().catch((err) => {

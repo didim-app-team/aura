@@ -7,6 +7,7 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 SQL="$ROOT/deploy/sql/control_meta.sql"
 ACL_SQL="$ROOT/deploy/sql/control_acl.sql"
 FEEDBACK_SQL="$ROOT/deploy/sql/control_chat_feedback.sql"
+USER_SECRETS_SQL="$ROOT/deploy/sql/control_user_secrets.sql"
 
 need() { command -v "$1" >/dev/null 2>&1 || { echo "need $1" >&2; exit 1; }; }
 need kubectl
@@ -51,6 +52,16 @@ if [[ -f "$FEEDBACK_SQL" ]]; then
     psql -h "$HOST" -U "$USER" -d "$DB" -v ON_ERROR_STOP=1 -f /tmp/control_chat_feedback.sql
   echo "OK: control_chat_feedback DDL ensured"
 fi
+if [[ -f "$USER_SECRETS_SQL" ]]; then
+  if grep -Eqi 'DROP[[:space:]]+TABLE' "$USER_SECRETS_SQL"; then
+    echo "FAIL: $USER_SECRETS_SQL must not DROP TABLE on apply path" >&2
+    exit 1
+  fi
+  kubectl -n aura cp "$USER_SECRETS_SQL" aura-admin-ddl:/tmp/control_user_secrets.sql
+  kubectl -n aura exec aura-admin-ddl -- \
+    psql -h "$HOST" -U "$USER" -d "$DB" -v ON_ERROR_STOP=1 -f /tmp/control_user_secrets.sql
+  echo "OK: control_user_secrets DDL ensured"
+fi
 kubectl -n aura delete pod aura-admin-ddl --wait=false >/dev/null 2>&1 || true
 echo "OK: control_meta DDL ensured (rows preserved)"
 
@@ -71,6 +82,8 @@ kubectl apply -k "$ROOT/deploy/k8s/admin-ui"
 # Apply RBAC only — mcp-secrets kustomize would rewrite placeholder Secret values.
 echo "== control-admin secrets RBAC =="
 kubectl apply -f "$ROOT/deploy/k8s/mcp-secrets/rbac-control-admin-secrets.yaml"
+# Bundle input secrets ns + RBAC (no Secret values in this kustomize).
+kubectl apply -k "$ROOT/deploy/k8s/mcp-input-secrets"
 
 # Lab: bake just built :local (kustomize pins ghcr sha-* which may be unpullable offline).
 # :local tag is unchanged across rebuilds → must restart or pods keep stale layers.

@@ -1,0 +1,30 @@
+# control-admin writes shared + personal input secrets (values write-only; never returned).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: aura-control-admin-input-secrets
+  namespace: aura-mcp-secrets
+  labels:
+    app.kubernetes.io/part-of: aura
+    app.kubernetes.io/name: aura-control-admin
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["get", "list", "create", "update", "patch", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: aura-control-admin-input-secrets
+  namespace: aura-mcp-secrets
+  labels:
+    app.kubernetes.io/part-of: aura
+    app.kubernetes.io/name: aura-control-admin
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: aura-control-admin-input-secrets
+subjects:
+  - kind: ServiceAccount
+    name: aura-control-admin
+    namespace: aura

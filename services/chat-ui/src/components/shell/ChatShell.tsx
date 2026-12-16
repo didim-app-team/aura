@@ -11,6 +11,7 @@ export type ChatShellProps = {
   onNewChat?: () => void;
   onOpenSettings?: () => void;
   onChangePassword?: () => void;
+  onManageSecrets?: () => void;
   onLogout?: () => void;
   onRenameDisplayName?: (name: string) => void;
   onLogoClick?: () => void;
@@ -32,6 +33,7 @@ export function ChatShell({
   onNewChat,
   onOpenSettings,
   onChangePassword,
+  onManageSecrets,
   onLogout,
   onRenameDisplayName,
   onLogoClick,
@@ -65,6 +67,7 @@ export function ChatShell({
           onNewChat={onNewChat}
           onOpenSettings={onOpenSettings}
           onChangePassword={onChangePassword}
+          onManageSecrets={onManageSecrets}
           onLogout={onLogout}
           onRenameDisplayName={onRenameDisplayName}
         />
