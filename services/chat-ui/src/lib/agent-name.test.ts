@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { agentDisplayName, agentLabelByName, agentSlug } from './agent-name';
+import { agentDisplayName, agentLabelByName, agentSlug, heroAgent } from './agent-name';
 
 describe('agentSlug (bundle-identity.md §2.1)', () => {
   it('keeps an ASCII stem and adds an 8-hex suffix', () => {
@@ -42,5 +42,20 @@ describe('agentLabelByName', () => {
     expect(label('helper-1')).toBe('도우미');
     expect(label('legacy')).toBe('legacy');
     expect(label('gone')).toBe('gone');
+  });
+});
+
+describe('heroAgent', () => {
+  const a = (id: string, createdAt?: string, ephemeral = false) => ({ id, name: id, version: '1', createdAt, ephemeral });
+
+  it('picks the first registered non-draft agent, not the list head', () => {
+    const list = [a('notion', '2026-12-10T00:00:00Z'), a('research', '2026-12-01T00:00:00Z'), a('draft', '2026-11-01T00:00:00Z', true)];
+    expect(heroAgent(list)?.id).toBe('research');
+  });
+
+  it('falls back to drafts, then the list head, when nothing else qualifies', () => {
+    expect(heroAgent([a('d1', '2026-12-02T00:00:00Z', true), a('d0', '2026-12-01T00:00:00Z', true)])?.id).toBe('d0');
+    expect(heroAgent([a('x'), a('y')])?.id).toBe('x');
+    expect(heroAgent([])).toBeUndefined();
   });
 });

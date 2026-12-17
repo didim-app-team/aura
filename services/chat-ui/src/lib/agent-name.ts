@@ -35,3 +35,27 @@ export function agentLabelByName(sources: Named[]): (name: string) => string {
   for (const s of sources) if (!map.has(s.name)) map.set(s.name, agentDisplayName(s));
   return (name) => map.get(name) ?? name;
 }
+
+type Registered = { id: string; createdAt?: string; ephemeral?: boolean };
+
+function createdMs(a: Registered): number {
+  const t = a.createdAt ? Date.parse(a.createdAt) : NaN;
+  return Number.isFinite(t) ? t : Number.POSITIVE_INFINITY;
+}
+
+/** Oldest registration first; rows without a time keep their input order after timed ones. */
+export function byRegistered<T extends Registered>(list: T[]): T[] {
+  return list
+    .map((a, i) => ({ a, i, t: createdMs(a) }))
+    .sort((x, y) => (x.t === y.t ? x.i - y.i : x.t < y.t ? -1 : 1))
+    .map((x) => x.a);
+}
+
+/**
+ * Gallery hero (main) agent = the first registered (deployed) agent the caller can see.
+ * Drafts (ephemeral) only when nothing else exists — chat-ui.md "갤러리 히어로".
+ */
+export function heroAgent<T extends Registered>(list: T[]): T | undefined {
+  const published = list.filter((a) => a.ephemeral !== true);
+  return byRegistered(published.length ? published : list)[0];
+}

@@ -1,5 +1,5 @@
 /** Gallery ACL filter helpers (chat-identity-acl.md). */
-import { agentDisplayName } from './agent-name';
+import { agentDisplayName, byRegistered } from './agent-name';
 
 export type Visibility = 'private' | 'group' | 'tenant' | 'global';
 
@@ -81,8 +81,10 @@ export function filterAgents(
 
 export type GallerySortId = 'registered' | 'name' | 'favorite';
 
-/** Gallery order: API order (등록순) · ko name · favorites first (stable). */
-export function sortAgents<T extends { id: string; name: string; config?: Record<string, unknown> }>(
+/** Gallery order: 등록순 (oldest createdAt first) · ko name · favorites first (stable). */
+export function sortAgents<
+  T extends { id: string; name: string; config?: Record<string, unknown>; createdAt?: string },
+>(
   agents: T[],
   sort: GallerySortId,
   favorites: Set<string>,
@@ -97,7 +99,7 @@ export function sortAgents<T extends { id: string; name: string; config?: Record
       .sort((a, b) => a.f - b.f || a.i - b.i)
       .map((x) => x.r);
   }
-  return rows;
+  return byRegistered(rows);
 }
 
 /** Builder "권한 미리보기" copy for an owner-settable visibility. */

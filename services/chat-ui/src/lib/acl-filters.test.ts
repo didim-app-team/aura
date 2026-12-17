@@ -97,6 +97,15 @@ describe('sortAgents', () => {
     { id: 'c', name: 'Zeta', version: '1' },
   ];
 
+  it('registered = oldest first by createdAt, rows without it keep API order', () => {
+    const timed = [
+      { id: 'n', name: 'notion', version: '1', createdAt: '2026-12-10T00:00:00Z' },
+      { id: 'r', name: 'research', version: '1', createdAt: '2026-12-01T00:00:00Z' },
+      { id: 'u', name: 'untimed', version: '1' },
+    ];
+    expect(sortAgents(timed, 'registered', new Set()).map((r) => r.id)).toEqual(['r', 'n', 'u']);
+  });
+
   it('registered keeps API order (copy, not in place)', () => {
     const out = sortAgents(rows, 'registered', new Set());
     expect(out.map((r) => r.id)).toEqual(['b', 'a', 'c']);

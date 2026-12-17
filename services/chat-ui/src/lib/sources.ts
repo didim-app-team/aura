@@ -16,6 +16,8 @@ export type AgentSource = {
   /** Short blurb for CreateAgent tool cards (config.description · goal). */
   description?: string;
   catalog?: 'tenant' | 'platform';
+  /** Row registration time (ISO) — gallery 등록순 · hero agent. */
+  createdAt?: string;
 };
 
 function mapAgentRow(r: Record<string, unknown>): AgentSource {
@@ -52,6 +54,7 @@ function mapAgentRow(r: Record<string, unknown>): AgentSource {
     status: String(r.status || 'active'),
     kind: String(r.kind || 'agent'),
     ephemeral: r.ephemeral === true,
+    createdAt: typeof r.created_at === 'string' ? r.created_at : undefined,
     config,
     visibility,
     ownerPrincipalId:
