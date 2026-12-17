@@ -10,7 +10,7 @@ import {
 } from '@/lib/acl-filters';
 import { Button } from '@/components/ui/button';
 import { Composer } from '@/components/Composer';
-import { agentDisplayName } from '@/lib/agent-name';
+import { agentDisplayName, heroAgent } from '@/lib/agent-name';
 import { cn } from '@/lib/utils';
 
 export type GalleryProps = {
@@ -154,7 +154,8 @@ export function Gallery({
     [mapped, filter, principalId, search, sort, favorites],
   );
 
-  const heroTitle = agents[0] ? agentDisplayName(agents[0]) : 'Aura';
+  const hero = heroAgent(agents);
+  const heroTitle = hero ? agentDisplayName(hero) : 'Aura';
 
   return (
     <div className="mx-auto flex h-full w-full max-w-5xl flex-col overflow-y-auto">

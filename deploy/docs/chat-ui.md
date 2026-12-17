@@ -46,6 +46,8 @@ co-located bake ≠ Admin Chat 기능.
 | 컬럼 | `source_meta.ephemeral BOOLEAN NOT NULL DEFAULT false` |
 | 테스트 | INSERT `ephemeral=true` → activate → AG-UI |
 | 갤러리 | 기본 `ephemeral=false` · 초안 필터=owner ephemeral |
+| 갤러리 히어로 | 상단 제목·입력창의 대상 = 볼 수 있는 agent 중 **가장 먼저 등록(배포)된 것**(`created_at` 최소 · 초안 제외 · 초안뿐이면 초안 중 최초) — `heroAgent` · 목록 API 순서(`kind, name`)를 쓰지 않는다 |
+| 갤러리 등록순 | `created_at` 오래된 것부터 (`byRegistered`) |
 | 저장(노출) | `POST …/publish` → `ephemeral=false` (+ visibility) |
 | TTL | `created_at + 7d` && ephemeral → CronJob retire |
 

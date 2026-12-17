@@ -34,7 +34,7 @@ import {
   isFrontendToolCallable,
   runFrontendTool,
 } from '@/lib/frontend-tools';
-import { agentDisplayName, agentLabelByName } from '@/lib/agent-name';
+import { agentDisplayName, agentLabelByName, heroAgent } from '@/lib/agent-name';
 import { newId } from '@/lib/id';
 import { formatChatError, isChatLabMode } from '@/lib/settings';
 import {
@@ -517,8 +517,8 @@ export function App() {
 
   async function onHeroSend() {
     const text = heroInput.trim();
-    if ((!text && attachments.length === 0) || agents.length === 0) return;
-    const target = agents[0];
+    const target = heroAgent(agents);
+    if ((!text && attachments.length === 0) || !target) return;
     const sid = `sess-${newId()}`;
     setHeroInput('');
     setAgentName(target.name);
