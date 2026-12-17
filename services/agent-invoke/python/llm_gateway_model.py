@@ -74,6 +74,41 @@ def _content_text(content: Any) -> str:
     return json.dumps(content)
 
 
+def _image_part(p: Any) -> dict[str, Any] | None:
+    """LangChain image block → OpenAI image_url part (parity with Node imagePart)."""
+    if not isinstance(p, dict):
+        return None
+    if p.get("type") == "image_url":
+        iu = p.get("image_url")
+        url = iu if isinstance(iu, str) else (iu.get("url") if isinstance(iu, dict) else None)
+        return {"type": "image_url", "image_url": {"url": url}} if isinstance(url, str) and url else None
+    if p.get("type") == "image":
+        if isinstance(p.get("url"), str) and p["url"]:
+            return {"type": "image_url", "image_url": {"url": p["url"]}}
+        mime = p.get("mime_type") or p.get("mimeType")
+        if isinstance(p.get("data"), str) and p["data"] and isinstance(mime, str):
+            return {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{p['data']}"}}
+    return None
+
+
+def _user_content(content: Any) -> Any:
+    """Text-only → string · text + images → OpenAI parts (attachments) · else JSON form."""
+    if not isinstance(content, list) or not any(_image_part(p) for p in content):
+        return _content_text(content)
+    parts: list[dict[str, Any]] = []
+    for p in content:
+        if isinstance(p, str):
+            parts.append({"type": "text", "text": p})
+        elif isinstance(p, dict) and p.get("type") == "text" and isinstance(p.get("text"), str):
+            parts.append({"type": "text", "text": p["text"]})
+        else:
+            img = _image_part(p)
+            if img is None:
+                return json.dumps(content)
+            parts.append(img)
+    return parts
+
+
 def _to_openai_messages(messages: Sequence[BaseMessage]) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     for m in messages:
@@ -81,7 +116,7 @@ def _to_openai_messages(messages: Sequence[BaseMessage]) -> list[dict[str, Any]]
             content = _content_text(m.content)
             out.append({"role": "system", "content": content})
         elif isinstance(m, HumanMessage):
-            content = _content_text(m.content)
+            content = _user_content(m.content)
             out.append({"role": "user", "content": content})
         elif isinstance(m, ToolMessage):
             content = _content_text(m.content)

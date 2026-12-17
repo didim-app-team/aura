@@ -63,7 +63,26 @@ Chat (paperclip | DragOverlay)
 |------|---------------|
 | presign | `POST /v1/attachments/presign` → `{ upload_url, headers, content_ref }` |
 
-Gateway: `input.attachments`는 기존 `input` pass-through(별도 GW ACL 없음). Agent 본문 fetch=후속.
+Gateway: `input.attachments`는 기존 `input` pass-through(별도 GW ACL 없음).
+
+---
+
+## 에이전트 읽기 (agent-invoke · Node `attachments.js` = Python `attachments.py`)
+
+agent-invoke가 `input.attachments[]`를 읽어 **이번 턴 사용자 메시지**에 붙인다. 바이트는 object store에서 직접 읽고 NATS에는 싣지 않는다.
+
+| 규칙 | 내용 |
+|------|------|
+| 읽기 범위 | `getRefObject` / `get_ref_object` — 키가 `tenants/{principal.tenant_id}/refs/`로 **시작**해야 함(다른 테넌트·`bundles/`·`..`·다른 버킷은 fetch 전에 `content_ref_uri_tenant_mismatch`) |
+| 텍스트 (`text/plain`·`text/markdown`·`application/json`) | `[첨부: 이름 (형식, 크기)]` + `<<<`본문`>>>`로 질문 뒤에 붙임 · 파일당 **12,000자** · 턴 합계 **24,000자**(넘으면 자르거나 생략하고 그렇게 적음) |
+| 이미지 (`png`·`jpeg`·`webp`) | OpenAI `image_url` data URL 파트로 전달(텍스트 파트 다음) · Gateway는 배열 content를 그대로 provider에 넘김 |
+| PDF | 본문을 읽지 않고 "정상 첨부됐지만 아직 PDF 본문을 읽지 못함 · 텍스트로 붙여 달라고 안내" 한 줄(추출 라이브러리는 allowlist 밖 · 후속). 이유를 적지 않으면 모델이 "파일이 손상됐다"고 지어냄(랩 실측) |
+| 그 밖 | `[첨부: 이름 (형식, 크기) — 이 형식은 본문을 읽을 수 없음]` 한 줄 |
+| 실패 | 읽기 실패·5 MiB 초과는 해당 파일에 한 줄로 적고 턴은 진행 |
+| 이름 | 줄바꿈·`]` 제거, 200자 · 최대 10개 |
+
+같은 테넌트 안에서는 `content_id`(무작위)를 아는 사람만 그 첨부를 가리킬 수 있다. principal 단위 소유 검증은 후속.
+히스토리: 첨부 본문은 이번 턴에만 들어간다(이후 턴의 history·메모리 캡처에는 질문 텍스트만).
 
 ---
 

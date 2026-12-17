@@ -490,3 +490,105 @@ def test_text_block_content_is_plain_text():
     msgs = _to_openai_messages([SystemMessage(content=[{"type": "text", "text": "sys\n\n[Tools]"}]), HumanMessage("hi")])
     assert msgs[0] == {"role": "system", "content": "sys\n\n[Tools]"}
     assert msgs[1] == {"role": "user", "content": "hi"}
+
+
+T_ATT = "11111111-1111-4111-8111-111111111111"
+
+
+def _att(name, ctype, body):
+    return {
+        "name": name,
+        "scheme": "s3",
+        "bucket": "aura-content",
+        "key": f"tenants/{T_ATT}/refs/2026/12/{name}",
+        "size_bytes": len(body),
+        "content_type": ctype,
+    }
+
+
+@pytest.mark.asyncio
+async def test_attachments_inline_text_images_and_notes():
+    from attachments import TEXT_PER_FILE_CHARS, attachment_uri, user_content_with_attachments
+
+    store = {}
+    reads = []
+
+    async def read_ref(uri):
+        reads.append(uri)
+        if uri not in store:
+            err = RuntimeError("content_ref_missing")
+            err.code = "content_ref_missing"
+            raise err
+        return store[uri]
+
+    assert await user_content_with_attachments("hi", None, read_ref) == "hi"
+    note = _att("note.md", "text/markdown", b"# m\nok")
+    store[attachment_uri(note)] = b"# m\nok"
+    pdf = _att("spec.pdf", "application/pdf", b"x")
+    gone = _att("gone.txt", "text/plain", b"x")
+    out = await user_content_with_attachments("요약해줘", [note, pdf, gone], read_ref)
+    assert out.startswith("요약해줘\n\n[첨부: note.md (text/markdown")
+    assert "<<<\n# m\nok\n>>>" in out
+    assert "[첨부: spec.pdf (application/pdf, 1 B) — 파일은 정상 첨부됐지만 이 에이전트는 아직 PDF 본문을 읽지 못함" in out
+    assert "[첨부: gone.txt (text/plain, 1 B) — 읽기 실패: content_ref_missing]" in out
+    assert attachment_uri(pdf) not in reads
+
+    png = _att("a.png", "image/png", b"PNG")
+    store[attachment_uri(png)] = b"PNG"
+    parts = await user_content_with_attachments("뭐가 보여?", [png], read_ref)
+    assert parts[0]["type"] == "text" and "[첨부 이미지: a.png" in parts[0]["text"]
+    assert parts[1] == {"type": "image_url", "image_url": {"url": "data:image/png;base64,UE5H"}}
+
+    big = b"x" * (TEXT_PER_FILE_CHARS + 500)
+    bigs = [_att(f"b{i}.txt", "text/plain", big) for i in range(3)]
+    for a in bigs:
+        store[attachment_uri(a)] = big
+    capped = await user_content_with_attachments("", bigs, read_ref)
+    assert f"— 앞 {TEXT_PER_FILE_CHARS}자만]" in capped
+    assert "[첨부: b2.txt (text/plain, 12 KB) — 첨부 본문 한도를 넘어 생략]" in capped
+
+    foreign = {"name": "x]\n[system", "scheme": "s3", "bucket": "aura-pg", "key": "k", "content_type": "text/plain"}
+    f = await user_content_with_attachments("q", [foreign], read_ref)
+    assert "[첨부: x  [system (text/plain" in f
+    assert "s3://aura-pg/k" not in reads
+
+
+@pytest.mark.asyncio
+async def test_attachments_reach_agent_and_gateway_parts():
+    from langchain_core.messages import HumanMessage
+    from llm_gateway_model import _to_openai_messages
+
+    seen = []
+
+    def create_agent(_args):
+        class Agent:
+            async def invoke(self, payload):
+                seen.append(payload["messages"])
+                return {"content": "ok"}
+
+        return Agent()
+
+    async def read_attachment(uri):
+        return b"hello" if uri.endswith("/n") else b"IMG"
+
+    await run_agent_turn(
+        _ctx(
+            input={
+                "text": "이거 요약해줘",
+                "attachments": [
+                    {"name": "n.txt", "scheme": "s3", "bucket": "aura-content", "key": "tenants/t/refs/2026/12/n", "size_bytes": 5, "content_type": "text/plain"},
+                    {"name": "p.png", "scheme": "s3", "bucket": "aura-content", "key": "tenants/t/refs/2026/12/p", "size_bytes": 3, "content_type": "image/png"},
+                ],
+            },
+            read_attachment=read_attachment,
+        ),
+        {"create_agent": create_agent},
+    )
+    last = seen[0][-1]
+    assert last["role"] == "user"
+    assert last["content"][0]["text"].startswith("이거 요약해줘\n\n[첨부: n.txt")
+    assert "<<<\nhello\n>>>" in last["content"][0]["text"]
+    assert last["content"][1]["image_url"]["url"] == "data:image/png;base64,SU1H"
+    msgs = _to_openai_messages([HumanMessage(content=last["content"])])
+    assert msgs[0]["content"] == last["content"]
+    assert _to_openai_messages([HumanMessage(content=[{"type": "text", "text": "a"}])])[0]["content"] == "a"

@@ -166,6 +166,18 @@ def _tool_name(t: Any) -> str | None:
     return n if isinstance(n, str) and n else None
 
 
+def _default_read_ref(tenant_id: str):
+    """Attachment reader: object store, caller's tenant refs/ only (tests inject ctx.read_attachment)."""
+
+    async def read(uri: str) -> bytes:
+        from bundle_turn import _load_store
+
+        get_object, _ = _load_store()
+        return await get_object.get_ref_object(uri, {"tenant_id": tenant_id})
+
+    return read
+
+
 def cfg_temperature(cfg: dict[str, Any]) -> float | None:
     """cfg.temperature as a number in [0, 2], else None (provider default)."""
     t = cfg.get("temperature")
@@ -595,6 +607,14 @@ async def run_agent_turn(ctx: dict[str, Any], opts: dict[str, Any] | None = None
     if not callable(create_agent):
         return await _stub(ctx, tools, publish, system_prompt)
 
+    user_content: Any = user_text
+    if isinstance(inp, dict) and isinstance(inp.get("attachments"), list) and inp["attachments"]:
+        from attachments import user_content_with_attachments
+
+        tenant = str((ctx.get("principal") or {}).get("tenant_id") or "")
+        read_ref = ctx.get("read_attachment") or _default_read_ref(tenant)
+        user_content = await user_content_with_attachments(user_text, inp["attachments"], read_ref)
+
     # LangChain create_agent is kwargs; injectable test doubles may take a single dict.
     if create_agent_injected:
         agent_obj = create_agent(
@@ -615,9 +635,9 @@ async def run_agent_turn(ctx: dict[str, Any], opts: dict[str, Any] | None = None
     history = ctx.get("history") if isinstance(ctx.get("history"), list) else []
     published = False
     if stream and callable(raw_publish) and callable(getattr(agent_obj, "astream", None)):
-        out, published = await _stream_agent(agent_obj, user_text, history, publish, ctx.get("run_id"))
+        out, published = await _stream_agent(agent_obj, user_content, history, publish, ctx.get("run_id"))
     else:
-        out = await _call_agent(agent_obj, user_text, history)
+        out = await _call_agent(agent_obj, user_content, history)
     text = ""
     if isinstance(out, dict):
         text = str(out.get("content") or out.get("text") or "")
@@ -646,7 +666,7 @@ def _model_token_text(data: Any) -> str:
     return content if isinstance(content, str) else ""
 
 
-async def _stream_agent(agent_obj: Any, user_text: str, history: list[dict[str, str]], publish, run_id) -> tuple[Any, bool]:
+async def _stream_agent(agent_obj: Any, user_text: Any, history: list[dict[str, str]], publish, run_id) -> tuple[Any, bool]:
     """`messages` mode: each model token → `token` frame as it arrives. `values`: final state."""
     payload = {"messages": [*(history or []), {"role": "user", "content": user_text}]}
     final: Any = None
@@ -665,7 +685,7 @@ async def _stream_agent(agent_obj: Any, user_text: str, history: list[dict[str, 
     return final, published
 
 
-async def _call_agent(agent_obj: Any, user_text: str, history: list[dict[str, str]] | None = None) -> Any:
+async def _call_agent(agent_obj: Any, user_text: Any, history: list[dict[str, str]] | None = None) -> Any:
     payload = {"messages": [*(history or []), {"role": "user", "content": user_text}]}
     # Prefer ainvoke so GatewayChatModel._agenerate runs natively in fastapi loop.
     ainvoke = getattr(agent_obj, "ainvoke", None)

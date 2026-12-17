@@ -220,7 +220,24 @@ async function readBody(res) {
  */
 async function getObject(uri, opts) {
   const o = opts || {};
-  const key = assertBundleUri(uri, o.tenantId);
+  return fetchAuraKey(assertBundleUri(uri, o.tenantId), o, 'bundle_missing');
+}
+
+/**
+ * Chat attachment bytes (`s3://aura-content/tenants/{tenantId}/refs/…`) — the caller's tenant only.
+ * @param {string} uri
+ * @param {{ tenantId: string, fetchImpl?: Function, env?: object }} [opts]
+ */
+async function getRefObject(uri, opts) {
+  const o = opts || {};
+  const key = assertRefsUri(uri, o.tenantId);
+  if (!key.startsWith(`tenants/${o.tenantId}/refs/`)) {
+    throw fail('content_ref_uri_tenant_mismatch', 422);
+  }
+  return fetchAuraKey(key, o, 'content_ref_missing');
+}
+
+async function fetchAuraKey(key, o, missingCode) {
   const cred = creds(o);
   if (!cred.endpoint || !cred.region || !cred.accessKeyId || !cred.secretAccessKey) {
     throw fail('object_store_unconfigured', 500);
@@ -236,15 +253,15 @@ async function getObject(uri, opts) {
   try {
     res = await fetchImpl(url.toString(), { method: 'GET', headers });
   } catch (_) {
-    throw fail('bundle_missing', 422);
+    throw fail(missingCode, 422);
   }
   const status = res && res.status != null ? Number(res.status) : 200;
   if (status >= 300) {
-    throw fail('bundle_missing', 422);
+    throw fail(missingCode, 422);
   }
   const body = await readBody(res);
   if (body == null) {
-    throw fail('bundle_missing', 422);
+    throw fail(missingCode, 422);
   }
   return body;
 }
@@ -255,6 +272,7 @@ module.exports = {
   assertBundleUri,
   assertRefsUri,
   getObject,
+  getRefObject,
   authorizePut,
   presignPut,
   presignPutRef,

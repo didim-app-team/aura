@@ -58,6 +58,42 @@ function contentText(content) {
   return JSON.stringify(content);
 }
 
+/** LangChain image block → OpenAI `image_url` part (null when not an image block). */
+function imagePart(p) {
+  if (!p || typeof p !== 'object') return null;
+  if (p.type === 'image_url') {
+    const url = typeof p.image_url === 'string' ? p.image_url : p.image_url && p.image_url.url;
+    return typeof url === 'string' && url ? { type: 'image_url', image_url: { url } } : null;
+  }
+  if (p.type === 'image') {
+    if (typeof p.url === 'string' && p.url) return { type: 'image_url', image_url: { url: p.url } };
+    const mime = p.mimeType || p.mime_type;
+    if (typeof p.data === 'string' && p.data && typeof mime === 'string') {
+      return { type: 'image_url', image_url: { url: `data:${mime};base64,${p.data}` } };
+    }
+  }
+  return null;
+}
+
+/**
+ * User content: text-only → string (contentText) · text + images → OpenAI parts
+ * (attachments, see attachments.js) · anything else keeps the JSON form.
+ */
+function userContent(content) {
+  if (!Array.isArray(content) || !content.some((p) => imagePart(p))) return contentText(content);
+  const parts = [];
+  for (const p of content) {
+    if (typeof p === 'string') parts.push({ type: 'text', text: p });
+    else if (p && p.type === 'text' && typeof p.text === 'string') parts.push({ type: 'text', text: p.text });
+    else {
+      const img = imagePart(p);
+      if (!img) return JSON.stringify(content);
+      parts.push(img);
+    }
+  }
+  return parts;
+}
+
 function toOpenAiMessages(messages) {
   return (messages || []).map((m) => {
     if (SystemMessage.isInstance(m)) {
@@ -69,7 +105,7 @@ function toOpenAiMessages(messages) {
     if (HumanMessage.isInstance(m)) {
       return {
         role: 'user',
-        content: contentText(m.content),
+        content: userContent(m.content),
       };
     }
     if (ToolMessage.isInstance(m)) {
@@ -342,5 +378,6 @@ module.exports = {
   GatewayChatModel,
   AUTO_MODEL,
   contentText,
+  userContent,
   toOpenAiMessages,
 };
