@@ -1,6 +1,7 @@
 import { MoreHorizontal } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import cardUrl from '@/assets/icons/agent/card/default.svg';
+import homeUrl from '@/assets/icons/common/home.svg';
 import symbolUrl from '@/assets/icons/agent/logo/symbol.svg';
 import searchUrl from '@/assets/icons/common/input-search.svg';
 import sidebarUrl from '@/assets/icons/common/sidebar.svg';
@@ -59,32 +60,34 @@ export function AppSidebar({
           type="button"
           className={cn(
             'flex flex-col items-center text-center',
-            collapsed ? 'gap-0' : 'mt-3 gap-2',
+            collapsed
+              ? 'gap-0 rounded p-1 opacity-80 hover:bg-white/10 hover:opacity-100'
+              : 'mt-3 gap-2',
           )}
           onClick={onLogoClick}
           aria-label="홈"
         >
-          <img
-            src={symbolUrl}
-            alt=""
-            className={collapsed ? 'h-8 w-8' : 'h-12 w-12'}
-          />
-          {!collapsed ? (
-            <span className="text-xl font-bold tracking-tight text-white">
-              Aura
-            </span>
-          ) : null}
+          {collapsed ? (
+            <img src={homeUrl} alt="" className="size-6" />
+          ) : (
+            <>
+              <img src={symbolUrl} alt="" className="h-12 w-12" />
+              <span className="text-xl font-bold tracking-tight text-white">
+                Aura
+              </span>
+            </>
+          )}
         </button>
         <button
           type="button"
           className={cn(
             'rounded p-1 opacity-80 hover:bg-white/10 hover:opacity-100',
-            !collapsed && 'absolute right-3 top-3',
+            collapsed ? 'order-first' : 'absolute right-3 top-3',
           )}
           aria-label={collapsed ? '사이드바 펼치기' : '사이드바 접기'}
           onClick={() => setCollapsed((c) => !c)}
         >
-          <img src={sidebarUrl} alt="" className="size-4 invert" />
+          <img src={sidebarUrl} alt="" className="size-6" />
         </button>
       </div>
 
