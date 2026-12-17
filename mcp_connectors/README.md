@@ -20,5 +20,6 @@
 | [`slack/`](slack/) | `slack_bot_token` · 허용 채널(관리자 전용) | `slack_list_channels` · `slack_post_message` · `slack_reply_to_thread` · `slack_add_reaction` · `slack_get_channel_history` · `slack_get_thread_replies` · `slack_get_users` · `slack_get_user_profile` | `slack.com` |
 | [`notion/`](notion/) | `notion_api_key` (내부 통합 토큰) | `API-*` 19종 (원본 OpenAPI 프록시와 같은 이름 · 정적 표 `lib/tools.js`) | `api.notion.com` |
 | [`tavily/`](tavily/) | `tavily_api_key` (조직 공통 또는 개인) | `tavily-search` · `tavily-extract` · `tavily-crawl` · `tavily-map` | `api.tavily.com` |
+| [`didimrag/`](didimrag/) | 관리자 `engine_url` · `allowed_stores` · (선택) `engine_token` | `search_additional_document` | DidimRAG 엔진(랩 `didimrag-engine.didimrag.svc:48082`) |
 
-원본: agent-builder `mcp-server` 각 컨테이너. 도구 이름은 원본과 같다(기존 agent 지시문 재사용). 원본의 `shared/`(세션·DB·정규화)는 플랫폼 기능이 대신하거나 각 번들 `lib/`로 흡수했다. `didimrag`는 이식 대상 아님.
+원본: agent-builder `mcp-server` 각 컨테이너. 도구 이름은 원본과 같다(기존 agent 지시문 재사용). 원본의 `shared/`(세션·DB·정규화)는 플랫폼 기능이 대신하거나 각 번들 `lib/`로 흡수했다. `didimrag`는 agent-builder 중계기가 아니라 그 위쪽 **원본 MCP 래퍼 jar**(소스 없음)를 같은 계약으로 다시 만든 것이다 — [`didimrag/README.md`](didimrag/README.md).

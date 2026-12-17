@@ -1,0 +1,6 @@
+{
+  "top_k": 10,
+  "rerank": false,
+  "full_text": true,
+  "max_content_chars": 8000
+}
