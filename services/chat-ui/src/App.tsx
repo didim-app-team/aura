@@ -34,6 +34,7 @@ import {
   isFrontendToolCallable,
   runFrontendTool,
 } from '@/lib/frontend-tools';
+import { agentDisplayName, agentLabelByName } from '@/lib/agent-name';
 import { newId } from '@/lib/id';
 import { formatChatError, isChatLabMode } from '@/lib/settings';
 import {
@@ -134,6 +135,7 @@ export function App() {
   const runIdRef = useRef<string | null>(null);
   const historyTimersRef = useRef<number[]>([]);
   const hasAgent = Boolean(agentName && agentVersion);
+  const agentLabel = useMemo(() => agentLabelByName(agents), [agents]);
   const currentAgent = useMemo(
     () =>
       agents.find((a) => a.name === agentName && a.version === agentVersion) ??
@@ -713,7 +715,11 @@ export function App() {
   return (
     <>
       <ChatShell
-        title={view === 'chat' ? agentName || 'Aura' : undefined}
+        title={
+          view === 'chat'
+            ? (currentAgent ? agentDisplayName(currentAgent) : agentName) || 'Aura'
+            : undefined
+        }
         agentMenu={
           view === 'chat' && currentAgent
             ? {
@@ -756,6 +762,7 @@ export function App() {
         sidebarSearch={sidebarSearch}
         onSidebarSearchChange={setSidebarSearch}
         history={history}
+        agentLabel={agentLabel}
         onSelectHistory={(item) => {
           void (async () => {
             setAgentName(item.agentName);

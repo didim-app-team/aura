@@ -95,6 +95,7 @@ bash deploy/scripts/check-admin-ui-mvp.sh
 node services/control/secrets-store.selftest.js
 node services/control/inputs-schema.selftest.js     # bundle inputs schema
 node services/control/inputs-admin.selftest.js      # /v1/me/secrets · /v1/me/inputs
+node services/control/bundle-identity.selftest.js   # name_taken · input_contract_changed (bundle-identity.md)
 node services/control/resolve-bindings.selftest.js
 node services/control/quota-rpc.selftest.js
 node services/control/favorites.selftest.js

@@ -52,6 +52,7 @@ const {
   adminValueMissing,
 } = require('./inputs-schema');
 const inputsAdmin = require('./inputs-admin');
+const { checkBundleIdentity } = require('./bundle-identity');
 
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -836,6 +837,19 @@ async function createSource(client, tenantId, actor, body, principalId = null, i
 
   try {
     const row = await withTenantTx(client, tenantId, async (c) => {
+      // Bundle identity (bundle-identity.md §2): same name = same lineage, checked in the INSERT TX.
+      const prior = await c.query(
+        `SELECT config, inputs FROM source_meta
+          WHERE tenant_id = $1::uuid AND kind = $2 AND name = $3`,
+        [tenantId, body.kind, body.name]
+      );
+      const identityErr = checkBundleIdentity({
+        kind: body.kind,
+        owner: config.owner_principal_id,
+        inputs,
+        prior: prior.rows || [],
+      });
+      if (identityErr) return { __http: identityErr };
       const id = body.id || crypto.randomUUID();
       const ephemeral = body.ephemeral === true;
       const ins = await c.query(
@@ -871,6 +885,7 @@ async function createSource(client, tenantId, actor, body, principalId = null, i
       });
       return ins.rows[0];
     });
+    if (row && row.__http) return row.__http;
     return { status: 201, body: { source: row } };
   } catch (err) {
     if (isUniqueViolation(err)) {

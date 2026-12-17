@@ -10,6 +10,7 @@ import {
 } from '@/lib/acl-filters';
 import { Button } from '@/components/ui/button';
 import { Composer } from '@/components/Composer';
+import { agentDisplayName } from '@/lib/agent-name';
 import { cn } from '@/lib/utils';
 
 export type GalleryProps = {
@@ -153,7 +154,7 @@ export function Gallery({
     [mapped, filter, principalId, search, sort, favorites],
   );
 
-  const heroTitle = agents[0]?.name || 'Aura';
+  const heroTitle = agents[0] ? agentDisplayName(agents[0]) : 'Aura';
 
   return (
     <div className="mx-auto flex h-full w-full max-w-5xl flex-col overflow-y-auto">
@@ -281,7 +282,7 @@ export function Gallery({
                   >
                     <img src={defaultCardUrl} alt="" className="size-10" />
                     <span className="pr-6 text-base font-semibold text-[var(--aura-chat-ink)]">
-                      {a.name}
+                      {agentDisplayName(a)}
                     </span>
                     {a.description || a.goal ? (
                       <span className="line-clamp-2 text-xs leading-relaxed text-[var(--aura-chat-muted)]">

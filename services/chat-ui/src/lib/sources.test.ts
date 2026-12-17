@@ -256,5 +256,23 @@ describe('createCreateAgentSource', () => {
     const config = (sent as unknown as { config: Record<string, unknown> })
       .config;
     expect('tools' in config).toBe(false);
+    expect('display_name' in config).toBe(false);
+  });
+
+  it('stores the user-facing name in config.display_name (bundle-identity.md §2.1)', async () => {
+    let sent: Record<string, unknown> | null = null;
+    await createCreateAgentSource({
+      tenantId: 't1',
+      fetchImpl: async (_input, init) => {
+        sent = JSON.parse(String(init?.body));
+        return new Response(JSON.stringify({ source: { id: 's1' } }), {
+          status: 201,
+        });
+      },
+      body: { name: 'agent-1a2b3c4d', displayName: '회의록 도우미', version: '0.0.1' },
+    });
+    const body = sent as unknown as { name: string; config: Record<string, unknown> };
+    expect(body.name).toBe('agent-1a2b3c4d');
+    expect(body.config.display_name).toBe('회의록 도우미');
   });
 });
