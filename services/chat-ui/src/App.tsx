@@ -431,10 +431,15 @@ export function App() {
     // new session (gallery hero) whose thread was just reset; the closure's `messages`
     // still holds the previous thread there, so send none.
     const invokeMessages = buildInvokeMessages(override ? [] : messages, text);
+    const sentAttachments = attachments
+      .filter((a) => a.meta)
+      .map(({ name, contentType, size }) => ({ name, contentType, size }));
     const userMsg: ChatMessage = {
       id: newId(),
       role: 'user',
-      content: [{ type: 'text', text: displayText }],
+      // Attachment-only turns show just the file cards, not the placeholder.
+      content: [{ type: 'text', text: sentAttachments.length ? text : displayText }],
+      ...(sentAttachments.length ? { attachments: sentAttachments } : {}),
     };
     const asstId = newId();
     setMessages((m) => [

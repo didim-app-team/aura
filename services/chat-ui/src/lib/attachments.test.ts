@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   MAX_ATTACHMENTS,
+  formatAttachmentSize,
   toInvokeAttachments,
   uploadAttachment,
   validateAttachmentFiles,
@@ -107,5 +108,13 @@ describe('attachments', () => {
     expect(
       toInvokeAttachments(r.ok ? [r.ref] : []).map((a) => a.name),
     ).toEqual(['note.txt']);
+  });
+});
+
+describe('formatAttachmentSize', () => {
+  it('formats bytes, KB and MB', () => {
+    expect(formatAttachmentSize(512)).toBe('512 B');
+    expect(formatAttachmentSize(1536)).toBe('1.5 KB');
+    expect(formatAttachmentSize(5 * 1024 * 1024)).toBe('5.0 MB');
   });
 });

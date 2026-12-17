@@ -169,3 +169,10 @@ export function toInvokeAttachments(
     .map((r) => r.meta)
     .filter((m): m is ContentRefMeta => Boolean(m));
 }
+
+/** Human size for the attachment chips on sent messages. */
+export function formatAttachmentSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
