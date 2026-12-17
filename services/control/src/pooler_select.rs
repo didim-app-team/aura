@@ -499,6 +499,13 @@ mod tests {
     }
 
     #[test]
+    fn bindings_sql_takes_three_params() {
+        // sqlx_pooler binds exactly tenant, principal, source id — keep them in step.
+        assert!(SELECT_INPUT_BINDINGS_SQL.contains("$3::uuid"));
+        assert!(!SELECT_INPUT_BINDINGS_SQL.contains("$4"));
+    }
+
+    #[test]
     fn legacy_source_skips_bindings_query() {
         let tenant = "11111111-1111-1111-1111-111111111111";
         let req = json!({

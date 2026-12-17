@@ -111,6 +111,9 @@ async function register(name, extra, version = '1') {
     ...extra,
   });
   assert(created.status === 201, `create ${name} ${created.status} ${JSON.stringify(created.body)}`);
+  // Live resolve enforces MCP grants (AURA_ACL_ENFORCE=1): open the test MCP to the tenant.
+  const acl = await api('PUT', `/v1/sources/${created.body.source.id}/acl`, { grants: [{ visibility: 'tenant' }] });
+  assert(acl.status < 300, `acl ${name} ${acl.status} ${JSON.stringify(acl.body)}`);
   return created.body.source.id;
 }
 

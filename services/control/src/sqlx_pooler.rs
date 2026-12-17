@@ -66,7 +66,6 @@ async fn load_bindings(
     pool: &PgPool,
     tenant_id: &str,
     principal_id: Option<&str>,
-    kind: &str,
     source: &Value,
 ) -> Value {
     let inputs = source.get("inputs").cloned().unwrap_or(Value::Null);
@@ -77,7 +76,11 @@ async fn load_bindings(
     let Some(pid) = principal_id.filter(|p| !p.is_empty()) else {
         return bindings_from_rows(&inputs, &[], &ns);
     };
-    let name = source.get("name").and_then(|v| v.as_str()).unwrap_or("");
+    // Bindings are keyed by the resolved version row (bundle-inputs-user-secrets.md §2).
+    let source_id = source.get("id").and_then(|v| v.as_str()).unwrap_or("");
+    if source_id.is_empty() {
+        return bindings_from_rows(&inputs, &[], &ns);
+    }
     let rows: Vec<Value> = async {
         let mut tx = pool.begin().await.ok()?;
         sqlx::query(SET_TENANT_GUC_SQL)
@@ -88,8 +91,7 @@ async fn load_bindings(
         let rows = sqlx::query(SELECT_INPUT_BINDINGS_SQL)
             .bind(tenant_id)
             .bind(pid)
-            .bind(kind)
-            .bind(name)
+            .bind(source_id)
             .fetch_all(&mut *tx)
             .await
             .ok()?;
@@ -264,7 +266,7 @@ pub async fn resolve_with_sqlx_pool(
         .await
         .map_err(|e| PoolerSelectError::Query(e.to_string()))?;
 
-    let bindings = load_bindings(pool, tenant_id, principal_id, kind, &source).await;
+    let bindings = load_bindings(pool, tenant_id, principal_id, &source).await;
     Ok(build_resolve_response_with_bindings(&source, user.as_ref(), &bindings))
 }
 
