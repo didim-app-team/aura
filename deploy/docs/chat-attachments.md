@@ -14,7 +14,7 @@
 Chat (paperclip | DragOverlay)
   → validate MIME/개수/크기 (client + server)
   → POST /v1/attachments/presign  { name, content_type, size_bytes }
-  → PUT upload_url (SigV4 · UNSIGNED-PAYLOAD · Content-Type)
+  → PUT upload_path (브라우저 · 같은 origin nginx `/s3/`) | upload_url (클러스터 내부) (SigV4 · UNSIGNED-PAYLOAD · Content-Type)
   → invoke input.attachments[] = content_ref 메타 (원문 금지)
 ```
 
@@ -61,7 +61,22 @@ Chat (paperclip | DragOverlay)
 
 | 동작 | Method · Path |
 |------|---------------|
-| presign | `POST /v1/attachments/presign` → `{ upload_url, headers, content_ref }` |
+| presign | `POST /v1/attachments/presign` → `{ upload_url, upload_path?, headers, content_ref }` |
+
+### 브라우저 업로드 경로 (`upload_path`)
+
+`upload_url`의 S3 호스트(`rustfs.aura.svc.cluster.local:9000`)는 클러스터 안에서만 풀린다. 브라우저에서 그대로 PUT하면 실패한다(`upload_failed`).
+control-admin에 `AURA_S3_BROWSER_PATH_PREFIX=/s3`가 있으면 응답에 `upload_path=/s3/aura-content/<key>`를 더하고, UI는 이 경로를 우선한다.
+admin-ui nginx `location /s3/aura-content/`가 RustFS로 넘긴다.
+
+| 규칙 | 내용 |
+|------|------|
+| 메서드 | **PUT만**(`limit_except PUT { deny all; }`) — UI origin으로 GET·목록 불가 |
+| Host | 서명한 내부 호스트(`rustfs.aura.svc.cluster.local:9000`)로 고정 — SigV4가 `host`를 서명 |
+| 인증 | presign 서명 그대로(키·만료·Content-Type 변조 시 403) · nginx는 자격 증명을 갖지 않음 |
+| 크기 | `client_max_body_size 64m`(번들 포함) · 첨부 5 MiB 한도는 presign·클라이언트가 강제 |
+
+같은 경로를 Admin 번들 업로드(`/v1/bundles/presign`)도 쓴다. 스크립트·클러스터 내부 호출은 `upload_url`을 그대로 쓴다.
 
 Gateway: `input.attachments`는 기존 `input` pass-through(별도 GW ACL 없음).
 

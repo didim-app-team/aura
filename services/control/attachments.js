@@ -90,6 +90,7 @@ function presignAttachment(objectStore, tenantId, body) {
     status: 200,
     body: {
       upload_url: signed.upload_url,
+      ...(signed.upload_path ? { upload_path: signed.upload_path } : {}),
       headers: signed.headers || {},
       content_ref,
       content_uri,
