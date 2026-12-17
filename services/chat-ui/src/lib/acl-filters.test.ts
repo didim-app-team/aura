@@ -51,6 +51,19 @@ describe('acl-filters', () => {
     expect(list[0].name).toBe('Weather');
   });
 
+  it('filterAgents searches config.display_name (bundle-identity.md §2.1)', () => {
+    const list = filterAgents(
+      [
+        { ...base, name: 'agent-1a2b3c4d', config: { display_name: '회의록 도우미' } },
+        { ...base, id: '2', name: 'News' },
+      ],
+      'all',
+      'u',
+      '회의록',
+    );
+    expect(list.map((a) => a.name)).toEqual(['agent-1a2b3c4d']);
+  });
+
   it('all excludes ephemeral; tenant/group/platform match', () => {
     expect(matchesGalleryFilter({ ...base, ephemeral: true }, 'all', 'u')).toBe(
       false,
@@ -96,6 +109,14 @@ describe('sortAgents', () => {
       'b',
       'c',
     ]);
+  });
+
+  it('name sorts by display name when set', () => {
+    const named = [
+      { id: 'x', name: 'zzz-00000000', version: '1', config: { display_name: '가나다' } },
+      { id: 'y', name: 'aaa-00000000', version: '1', config: { display_name: '하하' } },
+    ];
+    expect(sortAgents(named, 'name', new Set()).map((r) => r.id)).toEqual(['x', 'y']);
   });
 
   it('favorite floats starred, stable otherwise', () => {

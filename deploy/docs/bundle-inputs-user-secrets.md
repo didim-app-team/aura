@@ -85,6 +85,7 @@ ACL: [`chat-identity-acl.md`](chat-identity-acl.md) · Chat: [`chat-ui.md`](chat
 - 시크릿 관리자 값은 Secret **값**만 rotate하면 되므로 버전이 필요 없다(`PUT /v1/secrets/{name}` 기존 경로 · rotated 이벤트).
 - 새 버전 등록 시 Admin UI는 이전 버전의 `inputs`·`config`·`secret_refs`를 미리 채운다(기존 Copy-from 흐름 확장).
 - `inputs`는 `config`에 넣지 않는다 — 정의가 `cfg`로 병합돼 factory·Chat에 흘러가지 않게.
+- **항목 계약 연속성:** 바인딩은 MCP 이름을 따라 버전을 넘나든다. 그래서 같은 번들 안에서 **항목 이름이 같으면 뜻도 같다** — 과거 모든 버전의 같은 이름 항목과 `type`/`secret`이 다르면 등록 거부(`400 input_contract_changed`). 뜻이 바뀌면 이름을 바꾼다. 상세·시나리오: [`bundle-identity.md`](bundle-identity.md).
 
 ### 1.3 번들 파일 (미리 채우기 전용)
 
@@ -233,7 +234,7 @@ factory(cfg, secrets)
 
 | Method | Path | 변경 |
 |--------|------|------|
-| `POST` | `/v1/sources` | body에 `inputs?` · `secret_refs?` · 스키마 검사 · `secret_refs` 키 ⊆ secret 항목 · 일반 항목 관리자 값은 `config[name]` |
+| `POST` | `/v1/sources` | body에 `inputs?` · `secret_refs?` · 스키마 검사 · `secret_refs` 키 ⊆ secret 항목 · 일반 항목 관리자 값은 `config[name]` · 과거 버전과 항목 계약 비교(`input_contract_changed`) · agent 소유자 비교(`name_taken`) — [`bundle-identity.md`](bundle-identity.md) |
 | `POST` | `/v1/sources/{id}/activate` | `required && !user_editable && 관리자 값 없음` → `422 inputs_admin_value_missing { inputs }` |
 | `PUT` | `/v1/secrets/{name}` | body `scope: "shared"` → ns `aura-mcp-secrets` · 라벨 `scope=shared`·`tenant` · 응답 ref는 `k8s:secret/aura-mcp-secrets/<name>` · 같은 이름이 다른 테넌트/개인이면 `403 secret_forbidden` · `scope` 없으면 기존(ns default) |
 | `GET` | `/v1/secrets?scope=shared` | 내 테넌트 공통(shared)만 나열 · 개인 시크릿은 Admin 목록·값 모두 비노출 · `scope` 없으면 기존 목록 |
@@ -326,6 +327,8 @@ RBAC: control-admin SA → `aura-mcp-secrets` secrets get/create/update/patch/de
 | `secret_in_use` | 409 | 사용 중인 개인 시크릿 삭제 (`used_by`) |
 | `secret_ref_missing` · `secret_ref_key_missing` | 400 | `/v1/sources` · `secret_refs`가 없는 공통 Secret/키를 가리킴 |
 | `overlay_secrets_ref_inputs` | 400 | 입력 항목 번들에 오버레이 `secrets_ref` |
+| `input_contract_changed` | 400 | `/v1/sources` · 과거 버전의 같은 이름 항목과 `type`/`secret` 다름 (`inputs: [...]`) — [`bundle-identity.md`](bundle-identity.md) |
+| `name_taken` | 409 | `/v1/sources` · 같은 이름 agent의 소유자가 다름 — [`bundle-identity.md`](bundle-identity.md) |
 
 ---
 

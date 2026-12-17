@@ -1,4 +1,5 @@
 /** Gallery ACL filter helpers (chat-identity-acl.md). */
+import { agentDisplayName } from './agent-name';
 
 export type Visibility = 'private' | 'group' | 'tenant' | 'global';
 
@@ -28,6 +29,7 @@ export type GalleryAgent = {
   goal?: string;
   description?: string;
   catalog?: 'tenant' | 'platform';
+  config?: Record<string, unknown>;
 };
 
 export function matchesGalleryFilter(
@@ -70,6 +72,7 @@ export function filterAgents(
     if (!needle) return true;
     return (
       a.name.toLowerCase().includes(needle) ||
+      agentDisplayName(a).toLowerCase().includes(needle) ||
       a.version.toLowerCase().includes(needle) ||
       (a.goal ?? '').toLowerCase().includes(needle)
     );
@@ -79,14 +82,14 @@ export function filterAgents(
 export type GallerySortId = 'registered' | 'name' | 'favorite';
 
 /** Gallery order: API order (등록순) · ko name · favorites first (stable). */
-export function sortAgents<T extends { id: string; name: string }>(
+export function sortAgents<T extends { id: string; name: string; config?: Record<string, unknown> }>(
   agents: T[],
   sort: GallerySortId,
   favorites: Set<string>,
 ): T[] {
   const rows = [...agents];
   if (sort === 'name') {
-    return rows.sort((a, b) => a.name.localeCompare(b.name, 'ko'));
+    return rows.sort((a, b) => agentDisplayName(a).localeCompare(agentDisplayName(b), 'ko'));
   }
   if (sort === 'favorite') {
     return rows

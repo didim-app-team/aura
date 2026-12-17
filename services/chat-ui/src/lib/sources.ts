@@ -174,7 +174,10 @@ export async function listActiveMcpSources(
 export type McpToolRef = { server: string; version: string };
 
 export type CreateAgentBody = {
+  /** Lineage key (builder slug) — bundle-identity.md §2.1. */
   name: string;
+  /** User-facing name → `config.display_name` (may repeat across users). */
+  displayName?: string;
   version: string;
   systemPrompt?: string;
   goal?: string;
@@ -201,6 +204,7 @@ export async function createCreateAgentSource(
   if (b.reasoning) config.reasoning = b.reasoning;
   if (b.visibility) config.visibility = b.visibility;
   if (b.goal) config.goal = b.goal;
+  if (b.displayName?.trim()) config.display_name = b.displayName.trim();
 
   try {
     const res = await fetchImpl(`${base}/sources`, {

@@ -14,6 +14,7 @@ import {
   createAgentFormFingerprint,
   formFromAgentConfig,
 } from '@/lib/create-agent-form';
+import { agentDisplayName, agentSlug } from '@/lib/agent-name';
 import { newId } from '@/lib/id';
 import { formatChatError } from '@/lib/settings';
 import {
@@ -229,7 +230,7 @@ export function CreateAgentModal({
         ...cfg,
         visibility: editAgent.visibility ?? cfg?.visibility,
       });
-      setName(editAgent.name);
+      setName(agentDisplayName({ name: editAgent.name, config: cfg ?? editAgent.config }));
       setGoal(f.goal || editAgent.goal || '');
       setInstructions(f.instructions);
       setTemperature(f.temperature);
@@ -309,13 +310,15 @@ export function CreateAgentModal({
         sessionId,
       };
     }
-    const n = name.trim() || `agent-${newId().slice(0, 8)}`;
+    // Lineage key stays fixed for this draft; the typed name is display-only (bundle-identity.md §2.1).
+    const n = agentName || agentSlug(name);
     const v = `0.0.1-${Date.now().toString(36)}`;
     const created = await createCreateAgentSource({
       tenantId,
       adminBearer,
       body: {
         name: n,
+        displayName: name.trim() || undefined,
         version: v,
         goal: goal.trim() || undefined,
         systemPrompt: instructions.trim() || undefined,
@@ -485,7 +488,7 @@ export function CreateAgentModal({
           'flex max-h-[90vh] w-full max-w-5xl flex-col overflow-hidden rounded-xl border border-[var(--aura-chat-border)] bg-white shadow-[var(--shadow-16)]',
         )}
         role="dialog"
-        aria-label={editing ? `${editAgent!.name} 설정` : '에이전트 만들기'}
+        aria-label={editing ? `${agentDisplayName(editAgent!)} 설정` : '에이전트 만들기'}
         aria-modal="true"
       >
         <header className="flex items-center justify-between border-b border-[var(--aura-chat-border)] px-4 py-3">

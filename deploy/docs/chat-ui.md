@@ -1,6 +1,6 @@
 # Chat UI (Aura Chat · Agent Builder + Gateway AG-UI)
 
-계약: [ARCHITECTURE.md](../../ARCHITECTURE.md) §1 #1 · #6 · #11 · #13 · §6.1.1 · §2 · §3.5 · §7.  
+계약: [ARCHITECTURE.md](../../ARCHITECTURE.md) §1 #1 · #6 · #11 · #13 · #19 · §6.1.1 · §2 · §3.5 · §7.  
 AuthN: [`chat-authn-edge.md`](chat-authn-edge.md) · ACL: [`chat-identity-acl.md`](chat-identity-acl.md) · History: [`chat-history-memory.md`](chat-history-memory.md) · Favorites: [`chat-favorites.md`](chat-favorites.md) · Attachments: [`chat-attachments.md`](chat-attachments.md) · Feedback: [`chat-feedback.md`](chat-feedback.md) · Self-service: [`chat-self-service.md`](chat-self-service.md) · State: [`chat-state-snapshot.md`](chat-state-snapshot.md) · P1 RTL: [`chat-rtl-p1.md`](chat-rtl-p1.md).  
 와이어: [`gateway-sse-ws.md`](gateway-sse-ws.md) · [`agent-invoke-mqt.md`](agent-invoke-mqt.md).  
 내부: [`../../services/chat-ui/DESIGN.md`](../../services/chat-ui/DESIGN.md).  
@@ -27,7 +27,7 @@ co-located bake ≠ Admin Chat 기능.
 | GenUI | A2UI catalog (`Citation` 포함) · catalog 밖 거부 |
 | 셸 | **Gallery** · **CreateAgentModal** · **Chat** · History 사이드바 |
 | 카탈로그 | `GET /v1/sources` ACL 필터 · `kind=agent` · `status=active` · 기본 `ephemeral=false` |
-| 빌더 쓰기 | `POST /v1/sources`(`aura:createAgent` · `ephemeral=true`) → activate → 테스트 → publish(+visibility) · `config.tools`=`[{server, version}]`(선택 MCP · 턴마다 `tools/list`로 확장) · `temperature` 0..2 |
+| 빌더 쓰기 | `POST /v1/sources`(`aura:createAgent` · `ephemeral=true`) → activate → 테스트 → publish(+visibility) · `config.tools`=`[{server, version}]`(선택 MCP · 턴마다 `tools/list`로 확장) · `temperature` 0..2 · `name`=자동 slug(소유자 번들 하나) · 사용자 입력 이름=`config.display_name`(겹쳐도 됨 · 화면은 `display_name ?? name`) — [`bundle-identity.md`](bundle-identity.md) |
 | 도구 선택 | ACL로 보이는 MCP만(외부 RAG=MCP) · Key/연결테스트=Admin |
 | History | `memory_chat_sessions` 목록·rename·hide·제목 다시 만들기 · 원문+조각 `memory_chat_messages` · hydrate=라이브와 같은 화면 복원(도구 카드·A2UI · A2UI 보기 전용 · 없으면 요약+recent) |
 | Favorites | `control_favorites` list/star/unstar · Gallery 토글 |
@@ -48,6 +48,31 @@ co-located bake ≠ Admin Chat 기능.
 | 갤러리 | 기본 `ephemeral=false` · 초안 필터=owner ephemeral |
 | 저장(노출) | `POST …/publish` → `ephemeral=false` (+ visibility) |
 | TTL | `created_at + 7d` && ephemeral → CronJob retire |
+
+---
+
+## MCP 버전 고정 (사용자 가시성 한계)
+
+계약: [ARCHITECTURE.md](../../ARCHITECTURE.md) §1 #19. 이 절은 그 계약이 **사용자에게 어떻게 보이는지**와 Chat 쪽 대응만 다룬다.
+
+**현재 동작:** 빌더는 MCP를 **이름**(`ToolSelectCard`)으로만 보여 준다. 저장 시 그 순간 `listActiveMcpSources`가 돌려준 행의 `version`이 `config.tools=[{server, version}]`에 들어가고, 이후 바뀌지 않는다. 사용자는 이 버전을 보지도 고르지도 않는다.
+
+**결과 (알려진 한계):**
+
+| 상황 | 사용자가 보는 것 | 실제 |
+|------|------------------|------|
+| MCP `search` V1 시점에 에이전트 A, V2 시점에 B 생성 | 같은 프롬프트·같은 도구 `search`를 고른 **같은 구성의 두 에이전트** | A=`search@V1` · B=`search@V2` — 툴 목록·인자·결과가 다를 수 있음 |
+| `search` V2에 버그·보안 수정 | A도 고쳐졌으리라 기대 | A는 계속 V1. 갱신 수단은 새 agent version뿐 |
+| 관리자가 `search` V1 retire | 멀쩡하던 A가 갑자기 그 도구를 못 씀 | A의 턴 시작 `tools/list` 실패 → 그 서버 툴 0개로 턴 진행(오류 없음) |
+
+"같은 에이전트 두 개"가 아니라 **"사용자 눈에 구성이 같은 두 에이전트가 다른 도구 동작을 가진다"**가 정확한 표현이다. 고정 자체는 의도한 설계(재현성·감사)이며, 문제는 그 차이가 **보이지 않는다**는 점이다.
+
+**완화책 후보 (미결정 · 채택 시 [ROADMAP.md](../../ROADMAP.md)):**
+
+1. 에이전트 상세/편집 화면에 도구별 버전(또는 등록일) 표시 — 가장 싸다.
+2. 갤러리 카드에 "도구 업데이트 있음" 배지(고정 version < 같은 이름의 최신 active) + "최신 도구로 새 버전 만들기".
+3. 고정 MCP version이 retire되면 카드·채팅에 경고 표시(조용한 툴 0개 대신).
+4. 정책 변경(MCP를 floating으로) — 재현성을 잃으므로 채택하려면 ARCHITECTURE §1 #19를 먼저 고친다.
 
 ---
 

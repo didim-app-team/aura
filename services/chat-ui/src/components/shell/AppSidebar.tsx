@@ -19,6 +19,8 @@ export type AppSidebarProps = {
   onHideHistory?: (sessionId: string) => void;
   /** Rebuild the title/summary from the stored transcript (server LLM). */
   onResummarizeHistory?: (sessionId: string) => void;
+  /** Agent slug → display name (bundle-identity.md §2.1). Defaults to the slug. */
+  agentLabel?: (agentName: string) => string;
 };
 
 export function AppSidebar({
@@ -30,6 +32,7 @@ export function AppSidebar({
   onRenameHistory,
   onHideHistory,
   onResummarizeHistory,
+  agentLabel = (n) => n,
 }: AppSidebarProps) {
   const [collapsed, setCollapsed] = useState(false);
 
@@ -39,7 +42,8 @@ export function AppSidebar({
     return (
       h.title.toLowerCase().includes(needle) ||
       h.summary.toLowerCase().includes(needle) ||
-      h.agentName.toLowerCase().includes(needle)
+      h.agentName.toLowerCase().includes(needle) ||
+      agentLabel(h.agentName).toLowerCase().includes(needle)
     );
   });
 
@@ -135,6 +139,7 @@ export function AppSidebar({
                   <HistoryRow
                     key={h.sessionId}
                     item={h}
+                    agentLabel={agentLabel(h.agentName)}
                     onSelect={() => onSelectHistory?.(h)}
                     onRename={
                       onRenameHistory
@@ -162,12 +167,14 @@ export function AppSidebar({
 
 function HistoryRow({
   item,
+  agentLabel,
   onSelect,
   onRename,
   onHide,
   onResummarize,
 }: {
   item: ChatHistoryItem;
+  agentLabel: string;
   onSelect: () => void;
   onRename?: (title: string) => void;
   onHide?: () => void;
@@ -175,7 +182,7 @@ function HistoryRow({
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [editing, setEditing] = useState(false);
-  const title = item.title || item.agentName || item.sessionId;
+  const title = item.title || agentLabel || item.sessionId;
   const [draft, setDraft] = useState(title);
   const rowRef = useRef<HTMLLIElement>(null);
 
@@ -231,7 +238,7 @@ function HistoryRow({
               {title}
             </span>
             <span className="mt-0.5 flex items-center justify-between gap-2 text-[11px] text-white/50">
-              <span className="truncate">{item.agentName}</span>
+              <span className="truncate">{agentLabel}</span>
               <span className="shrink-0">{formatRelativeTime(item.updatedAt)}</span>
             </span>
           </span>

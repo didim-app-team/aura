@@ -8,6 +8,6 @@
     "pg": "8.13.1"
   },
   "scripts": {
-    "test": "node inputs-schema.selftest.js && node resolve-bindings.selftest.js && node inputs-admin.selftest.js && node secrets-store.selftest.js && node quota-rpc.selftest.js && node principal-hmac.selftest.js && node admin-http.selftest.js"
+    "test": "node inputs-schema.selftest.js && node bundle-identity.selftest.js && node resolve-bindings.selftest.js && node inputs-admin.selftest.js && node secrets-store.selftest.js && node quota-rpc.selftest.js && node principal-hmac.selftest.js && node admin-http.selftest.js"
   }
 }

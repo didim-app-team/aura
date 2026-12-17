@@ -1,0 +1,37 @@
+/**
+ * Agent identifier vs display name — deploy/docs/bundle-identity.md §2.1.
+ *
+ * `source_meta.name` is the bundle's lineage key (one owner per tenant+name), so the
+ * builder generates a slug; the user's free-text name lives in `config.display_name`.
+ */
+import { newId } from './id';
+
+const MAX_STEM = 40;
+
+/** `<ascii stem>-<8 hex>` · `agent-<8 hex>` when no ASCII is left. */
+export function agentSlug(displayName: string, random: string = newId()): string {
+  const suffix = random.replace(/[^0-9a-f]/gi, '').toLowerCase().slice(0, 8).padEnd(8, '0');
+  const stem = displayName
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .slice(0, MAX_STEM + 2)
+    .replace(/^-+|-+$/g, '')
+    .slice(0, MAX_STEM)
+    .replace(/-+$/g, '');
+  return `${stem || 'agent'}-${suffix}`;
+}
+
+type Named = { name: string; config?: Record<string, unknown> };
+
+/** What the user sees: `config.display_name ?? name`. */
+export function agentDisplayName(src: Named): string {
+  const d = src.config?.display_name;
+  return typeof d === 'string' && d.trim() ? d.trim() : src.name;
+}
+
+/** Label lookup for places that only keep the agent name (History). First match wins. */
+export function agentLabelByName(sources: Named[]): (name: string) => string {
+  const map = new Map<string, string>();
+  for (const s of sources) if (!map.has(s.name)) map.set(s.name, agentDisplayName(s));
+  return (name) => map.get(name) ?? name;
+}

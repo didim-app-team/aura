@@ -1273,6 +1273,7 @@ async function main() {
   assert.ok(store.audits.some((a) => a.action === 'feedback.clear'));
 
   await bundleInputsCases();
+  await bundleIdentityCases();
 
   console.log('admin-http.selftest: PASS');
 }
@@ -1392,6 +1393,75 @@ async function bundleInputsCases() {
   });
   assert.strictEqual(ov.status, 400);
   assert.strictEqual(ov.body.error, 'overlay_secrets_ref_inputs');
+}
+
+/** Bundle identity: name = lineage · agent owner · input contract (bundle-identity.md §2). */
+async function bundleIdentityCases() {
+  const store = createMemoryStore();
+  const { dispatch } = createAdminHandlers({
+    client: store,
+    secretsStore: createMemorySecretsStore(),
+    inputSecretsStore: createMemorySecretsStore({}, { namespace: 'aura-mcp-secrets' }),
+    authenticate: (t) => (t === 'Bearer ops-token' ? { ok: true, actor: 'ops@aura' } : { ok: false }),
+  });
+  const as = (principal) => ({
+    authorization: 'Bearer ops-token',
+    headers: { 'x-aura-tenant-id': TENANT_A, ...(principal ? { 'x-aura-principal-id': principal } : {}) },
+  });
+  const agent = (name, version, extra = {}) => ({
+    kind: 'agent', name, version, entrypoint: 'aura:createAgent', runtime: 'nodejs', ...extra,
+  });
+
+  // Alice owns "helper"; she may add versions, Bob may not (even with a fresh version string).
+  const a1 = await dispatch({ ...as('alice'), method: 'POST', path: '/v1/sources', body: agent('helper', '1') });
+  assert.strictEqual(a1.status, 201);
+  const a2 = await dispatch({ ...as('alice'), method: 'POST', path: '/v1/sources', body: agent('helper', '2') });
+  assert.strictEqual(a2.status, 201);
+  const b1 = await dispatch({ ...as('bob'), method: 'POST', path: '/v1/sources', body: agent('helper', '3') });
+  assert.strictEqual(b1.status, 409);
+  assert.deepStrictEqual(b1.body, { error: 'name_taken' });
+  assert.strictEqual(store.sources.filter((s) => s.name === 'helper').length, 2);
+  // Same name, other tenant: independent lineage.
+  const otherTenant = await dispatch({
+    authorization: 'Bearer ops-token',
+    headers: { 'x-aura-tenant-id': TENANT_B, 'x-aura-principal-id': 'bob' },
+    method: 'POST', path: '/v1/sources', body: agent('helper', '1'),
+  });
+  assert.strictEqual(otherTenant.status, 201);
+  // Duplicate version by the owner is still version_exists.
+  const dup = await dispatch({ ...as('alice'), method: 'POST', path: '/v1/sources', body: agent('helper', '2') });
+  assert.strictEqual(dup.status, 409);
+  assert.strictEqual(dup.body.error, 'version_exists');
+
+  // MCP: tenant-owned; input item names keep type/secret across every past version.
+  const mcp = (version, inputs) => ({
+    kind: 'mcp', name: 'notion', version, runtime: 'nodejs', entrypoint: 'aura:streamableHttp',
+    config: { mcp_endpoint: 'https://mcp.example/notion' }, inputs,
+  });
+  const m1 = await dispatch({
+    ...as(null), method: 'POST', path: '/v1/sources',
+    body: mcp('1', [{ name: 'token', type: 'string', secret: true, user_editable: true }]),
+  });
+  assert.strictEqual(m1.status, 201);
+  const m2 = await dispatch({
+    ...as(null), method: 'POST', path: '/v1/sources',
+    body: mcp('2', [{ name: 'workspace', type: 'string', user_editable: true }]),
+  });
+  assert.strictEqual(m2.status, 201);
+  const m3 = await dispatch({
+    ...as(null), method: 'POST', path: '/v1/sources',
+    body: mcp('3', [{ name: 'token', type: 'string', user_editable: true }]),
+  });
+  assert.strictEqual(m3.status, 400);
+  assert.deepStrictEqual(m3.body, { error: 'input_contract_changed', inputs: ['token'] });
+  const m4 = await dispatch({
+    ...as(null), method: 'POST', path: '/v1/sources',
+    body: mcp('4', [
+      { name: 'token', type: 'string', secret: true, user_editable: true, required: true },
+      { name: 'workspace', type: 'string', user_editable: true },
+    ]),
+  });
+  assert.strictEqual(m4.status, 201);
 }
 
 main().catch((err) => {
