@@ -20,6 +20,8 @@ Chat (paperclip | DragOverlay)
 
 헤더: `X-Aura-Tenant-Id` · `X-Aura-Principal-Id` · Admin Bearer.
 
+진입점: 대화 화면 입력창과 **갤러리 히어로 입력창** 모두 paperclip을 켠다(같은 업로드·같은 `attachments` 상태). 히어로는 첨부만 있어도 보낼 수 있고, 보내면 히어로 에이전트로 새 세션을 연다.
+
 ---
 
 ## 한도 (가드)
