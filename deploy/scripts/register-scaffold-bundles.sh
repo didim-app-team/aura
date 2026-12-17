@@ -240,8 +240,9 @@ async function main() {
     {
       zip: 'agent-python.zip',
       kind: 'agent',
-      name: 'research-agent',
-      version: '1-python',
+      // Python variant is its own bundle (bundle-identity.md §2 rule 4): name + '-py'.
+      name: 'research-agent-py',
+      version: '1',
       runtime: 'python',
       entrypoint: 'aura:createAgent',
       config: {

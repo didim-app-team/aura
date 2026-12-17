@@ -33,7 +33,7 @@
    - 직전 버전만 보지 않는다: v1 `token: string` → v2 삭제 → v3 `token: secret`도 거부.
    - 뜻만 바뀌는 경우(형식 동일)는 기계가 알 수 없다 → **작성 규칙**(API 필드 이름을 재사용하지 않는 관례와 같음). 스캐폴드·Admin UI 안내에 명시.
    - 항목 삭제·추가·`required`/`user_editable`/`label`/`validate` 변경은 허용.
-4. **runtime 변경은 허용한다.** 같은 MCP를 python→nodejs로 옮기는 것은 같은 번들이다. resolve는 행마다 `runtime`을 읽으므로 실행은 깨지지 않는다.
+4. **runtime 변경은 허용한다 — 옮겨 가는 경우(port)만.** 같은 MCP를 python→nodejs로 옮기는 것은 같은 번들이다. resolve는 행마다 `runtime`을 읽으므로 실행은 깨지지 않는다. 런타임 변형을 **동시에** 유지할 거면 이름을 나눈다 — version 접미사(`1-nodejs`/`1-python`)로 런타임을 가르지 않는다. 플랫폼 스캐폴드 관례: python 변형은 이름 뒤 **`-py`**(`research-agent` ↔ `research-agent-py`).
 
 ### 2.1 빌더 — 표시 이름과 식별자 분리
 
@@ -54,7 +54,8 @@
 | 이름 같고 type/secret 바뀜 | `400 input_contract_changed` — 이름을 바꿔야 한다 |
 | 이름·형식 같고 뜻만 바뀜 | 작성 규칙 위반. 기계로는 못 막는다 |
 | 버전마다 다른 값이 필요 | 지원 안 함 — 다른 값이 필요하다는 것 자체가 이름을 바꿔야 한다는 신호 |
-| python→nodejs로 새 버전 | 허용 (규칙 4) |
+| python→nodejs로 새 버전 (옮김) | 허용 (규칙 4) |
+| nodejs·python 변형을 동시에 유지 | 이름을 나눈다 (`research-agent` · `research-agent-py`) |
 
 ---
 
@@ -88,4 +89,5 @@
 | 테넌트↔platform 카탈로그 이름 가리기 | 테넌트 mcp `A`와 platform mcp `A`는 다른 번들인데 바인딩 키에 소유 테넌트가 없다. (a) platform에 있는 이름을 테넌트가 못 쓰게 하거나 (b) 바인딩 키에 소유 테넌트 추가 — 미결정 |
 | 소유자 이관 | 에이전트 소유자가 떠나면 새 버전을 못 올린다 — Admin이 `owner_principal_id`를 바꾼 새 버전을 올리는 경로 |
 | 기존 데이터 점검 | 규칙 이전에 생긴 "같은 이름 · 다른 소유자" agent 행 — 랩에서 찾아 rename(새 slug로 재등록) |
+| 랩 `research-agent@1-python` | 규칙 4 이전 등록 — `research-agent-py@1`로 재등록 후 retire |
 | 고정 버전 retire 시 점검 | `/v1/me/inputs/check`가 retired 고정 버전을 조용히 건너뜀(`selectActive`=active만) → `unavailable` 신호 필요 (#19) |
