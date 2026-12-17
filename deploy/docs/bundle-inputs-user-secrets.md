@@ -311,6 +311,43 @@ RBAC: control-admin SA → `aura-mcp-secrets` secrets get/create/update/patch/de
 - 사용자 개인화는 **보이는 것**으로: 값·키 = 바인딩/프로필 시크릿, 동작 = 내 에이전트(새 `source_meta`).
 - 사용 실적을 보고 후속에서 "그룹/테넌트 단위 설정 레이어"로 키우거나 제거를 결정한다.
 
+### 9.1 제거해도 되는 이유 (2026-12-17 검토 · 결정=당분간 유지)
+
+**사용 실적 (랩 실측 2026-12-17)**
+
+- `user_meta` 행 **0개**.
+- `control_audit`에 오버레이 생성·삭제 기록 **0건**. 한 번도 쓰이지 않았다.
+- 레거시 번들(`naver-search` 등)도 오버레이 없이 돈다. 제거로 깨질 번들이 없다.
+
+**원래 목적은 모두 다른 기능으로 대체됐다**
+
+| 오버레이로 하려던 것 | 지금 대신하는 것 |
+|---|---|
+| 특정 principal에게 다른 cfg (카나리) | 새 버전 등록 + 가시성 `group`·`private` 제한 ([`chat-identity-acl.md`](chat-identity-acl.md)) |
+| 디버그용 cfg 바꿔 보기 | 빌더 ephemeral 사본 (7일 retire · [`source-ephemeral.md`](source-ephemeral.md)) |
+| 사용자별 키·값 | 입력 항목 + 개인 시크릿 + 바인딩 (§3–§6) |
+| 사용자별 동작 | 내 에이전트 (새 `source_meta`) |
+
+**남겨 두는 비용**
+
+- resolve가 호출마다 `user_meta`를 한 번 더 SELECT한다(`sqlx_pooler.rs` · `pooler_select.rs`). 결과는 비어도 Pooler 왕복이 한 번 는다.
+- cfg 병합에 "user wins" 단계가 하나 더 있다. 값의 출처를 설명할 때 경우의 수가 는다.
+- 시크릿 경로가 세 갈래다: 오버레이 `secrets_ref`(레거시) · 관리자 `secret_refs` · 사용자 바인딩.
+- Admin UI에 실제로는 안 쓰이는 메뉴(오버레이 페이지 · 버전 등록 시 "오버레이 복사" 기본 ON)가 남는다.
+
+남겨서 얻는 것은 "나중에 필요할지도"뿐이다. 필요해지면 그룹/테넌트 단위 설정 레이어처럼 목적에 맞게 새로 설계한다.
+
+**지금 유지하는 이유**: 급한 비용이 아니고, 고객 환경의 사용 여부를 아직 확인하지 않았다.
+
+**다시 볼 때 확인할 것**: `user_meta` 행 수 · `control_audit`의 오버레이 기록 · 고객 환경 사용 여부. 모두 0이면 아래 순서로 제거한다.
+
+**제거 순서 (결정 시)**
+
+1. **쓰기 중단·UI 제거** — Admin UI 오버레이 페이지 · 오버레이 복사 · `SecretsRefField` 제거. control-admin `/v1/sources/{id}/overlays`는 `410 Gone`.
+2. **읽기 중단** — resolve(Rust `pooler_select`·`sqlx_pooler`, Node 참고 `pooler-lookup.js`)에서 `user_meta` SELECT와 `user`·`secrets_ref` 병합 제거. 응답 `user`는 `null` 고정(와이어 모양 유지). mcp-invoke 레거시 `secrets_ref` 분기 정리.
+3. **계약·문서** — ARCHITECTURE §1 #6 · §6.1.1 · resolve 응답 설명 · [`svc-control-resolve.md`](svc-control-resolve.md) · [`secrets-k8s-ref.md`](secrets-k8s-ref.md) · [`admin-ui.md`](admin-ui.md) · 이 절.
+4. **테이블** — `control_meta.sql` ensure는 DROP 금지라 `user_meta`는 남긴다(빈 테이블은 무해). 실제 DROP은 랩 wipe(`control_meta_reset.sql`) 또는 별도 마이그레이션에서.
+
 ---
 
 ## 10. 오류 코드
