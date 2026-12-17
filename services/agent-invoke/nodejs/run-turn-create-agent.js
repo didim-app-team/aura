@@ -192,11 +192,15 @@ function bindMcpToolLc(toolFn, mcpTool, principal, publish, runId, stream, spec)
 const PROMPT_TOOL_NAMES_MAX = 30;
 
 /**
- * System prompt = cfg prompt + [Tools] awareness (when tools are bound) + [Memory] (when recalled).
- * Memory is past conversation; it must never override what the bound tools can do now
- * (a stored "no access" reply otherwise keeps the model from calling a working tool).
+ * System prompt = cfg prompt + [Tools] awareness (when tools are bound) + memory (when recalled).
+ * Memory comes in two parts (agent-inject-contract «주입 우선순위»):
+ *  - notes from the user's other conversations — lowest priority, may be stale, never limit tools;
+ *  - this conversation's earlier turns — only when no chat history is sent (history already has them).
+ * The current conversation always wins over notes ("that file" means the one in this conversation).
+ * @param {string|{conversation?: string, notes?: string}} memory — a plain string = notes (legacy)
+ * @param {{ hasHistory?: boolean }} [opts]
  */
-function composeSystemPrompt(basePrompt, toolNames, memoryText) {
+function composeSystemPrompt(basePrompt, toolNames, memory, opts) {
   const parts = [basePrompt || 'You are an Aura agent.'];
   const names = (toolNames || []).filter((n) => typeof n === 'string' && n);
   if (names.length) {
@@ -209,12 +213,26 @@ function composeSystemPrompt(basePrompt, toolNames, memoryText) {
         'If a tool call fails, report its error as is.',
     );
   }
-  if (memoryText) {
+  const m = memory && typeof memory === 'object' ? memory : { notes: memory };
+  const notes = m.notes ? String(m.notes) : '';
+  const conversation = m.conversation && !(opts && opts.hasHistory) ? String(m.conversation) : '';
+  if (notes) {
     parts.push(
-      '[Past conversation notes]\nNotes left from earlier conversations. They may be outdated or wrong. ' +
-        'Use them only for facts about the user and their preferences. ' +
+      "[Notes from other conversations]\nNotes from the user's other, earlier conversations. " +
+        'They may be outdated or wrong and matter less than the current conversation. ' +
+        'Use them only for lasting facts about the user and their preferences. ' +
+        'If they conflict with the current conversation, follow the current conversation. ' +
+        'Words like "that file" or "it" refer to the current conversation, not to these notes. ' +
+        'Do not bring up topics from these notes unless the user asks. ' +
         'What you can do now is decided by the connected tools, not by these notes.\n' +
-        String(memoryText),
+        notes,
+    );
+  }
+  if (conversation) {
+    parts.push(
+      '[This conversation so far]\nEarlier turns of the current conversation (summarized). ' +
+        'This is the context the user is talking about now.\n' +
+        conversation,
     );
   }
   return parts.join('\n\n');
@@ -426,6 +444,7 @@ function subAgentTools(ctx, stack, depth, publish, opts) {
             secrets_ref: (resolved && resolved.secrets_ref) || null,
             packed: ctx.packed,
             memoryText: ctx.memoryText,
+            memory: ctx.memory,
             stream: ctx.stream,
             publishStream: ctx.publishStream,
             mcpTool: ctx.mcpTool,
@@ -584,14 +603,15 @@ async function createAgentRunTurn(ctx, opts) {
   let createAgent =
     o.createAgent !== undefined ? o.createAgent : ctx.createAgent;
 
+  const history = Array.isArray(ctx.history) ? ctx.history : [];
   const systemPrompt = composeSystemPrompt(
     ctx.cfg && ctx.cfg.system_prompt,
     tools.map((t) => t && t.name).filter((n) => n !== 'emit_a2ui'),
-    ctx.memoryText,
+    ctx.memory || ctx.memoryText,
+    { hasHistory: history.length > 0 },
   );
   const userText =
     ctx.input && typeof ctx.input.text === 'string' ? ctx.input.text : '';
-  const history = Array.isArray(ctx.history) ? ctx.history : [];
   const attachments = ctx.input && ctx.input.attachments;
   const userContent =
     Array.isArray(attachments) && attachments.length && !(!createAgentInjected && !chatModel)

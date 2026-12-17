@@ -107,7 +107,7 @@ WS /agent/v1/runs/:run_id/ws   (권장)
 재연결: GET /events?after_seq=<n>
 ```
 
-**대화 이력:** invoke body 최상위 `messages` = 현재 스레드의 이전 턴(user·assistant **텍스트만**) + 현재 user 입력(AG-UI `RunAgentInput` 규약 · Gateway pass-through). 같은 세션 스레드일 때만 · 최근 **12**개. 에이전트가 LLM 대화 이력으로 쓴다(메모리 recall은 별도 system 슬롯).  
+**대화 이력:** invoke body 최상위 `messages` = 현재 스레드의 이전 턴(user·assistant **텍스트만**) + 현재 user 입력(AG-UI `RunAgentInput` 규약 · Gateway pass-through). 같은 세션 스레드일 때만 · 최근 **12**개 · **메인 채팅과 빌더 테스트 창 모두**. 에이전트가 LLM 대화 이력으로 쓴다(메모리 recall은 별도 system 슬롯 · 이력이 있으면 이번 세션 요약 블록은 생략 — [`agent-inject-contract.md`](agent-inject-contract.md) «시스템 프롬프트 조립»).  
 Stop = cancel(+Abort). 채팅 UX = HITL · 툴 카드 · frontend tools · `after_seq` · 👍👎 · 첨부 · **messageId 버블** · **STATE_SNAPSHOT 패널**.  
 재연결: `subscribeRun` → `GET /events?after_seq=` (새 invoke 금지). Frontend tool=`complete`만.  
 Settings=`aura.chat.settings` localStorage — **lab only** (`import.meta.env.DEV` 또는 `VITE_AURA_CHAT_LAB=1`).  

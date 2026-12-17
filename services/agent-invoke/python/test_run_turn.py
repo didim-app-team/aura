@@ -438,18 +438,52 @@ async def test_server_level_envelope_list_and_input_schema():
 def test_compose_system_prompt_tools_and_memory():
     from run_turn import compose_system_prompt
 
+    notes_h, conv_h = "[Notes from other conversations]\n", "[This conversation so far]\n"
     assert compose_system_prompt("", [], "") == "You are an Aura agent."
+    # Legacy string memory = notes from other conversations.
     p = compose_system_prompt("Notion helper.", ["API-post-search", "API-get-self"], "agent said it has no access")
     assert p.startswith("Notion helper.\n\n[Tools]\n")
     assert "API-post-search, API-get-self" in p
     assert 'Never answer that you have "no access"' in p
-    assert p.index("[Past conversation notes]\n") > p.index("[Tools]")
+    assert p.index(notes_h) > p.index("[Tools]")
     assert "decided by the connected tools, not by these notes" in p
+    assert "If they conflict with the current conversation, follow the current conversation." in p
+    assert "refer to the current conversation, not to these notes" in p
+    assert "Do not bring up topics from these notes unless the user asks." in p
     assert p.endswith("agent said it has no access")
+    assert conv_h not in p and "[Past conversation notes]" not in p
     assert "[Tools]" not in compose_system_prompt("x", [], "m")
-    assert "[Past conversation notes]" not in compose_system_prompt("x", ["a"], "")
+    assert notes_h not in compose_system_prompt("x", ["a"], "")
+    assert compose_system_prompt("x", [], {"conversation": "", "notes": ""}) == "x"
     many = compose_system_prompt("x", [f"t{i}" for i in range(33)], "")
     assert "t29, … (+3)" in many and "t30" not in many
+    # Split memory: notes first, then this conversation (closest to the turn) — no history sent.
+    split = compose_system_prompt("x", [], {"conversation": "we discussed violet-otter.pdf", "notes": "user likes 콩쥐팥쥐"})
+    assert 0 < split.index(notes_h) < split.index(conv_h)
+    assert "Earlier turns of the current conversation" in split
+    assert split.endswith("we discussed violet-otter.pdf") and "user likes 콩쥐팥쥐" in split
+    # With chat history the conversation block is redundant.
+    with_hist = compose_system_prompt("x", [], {"conversation": "dup", "notes": "n"}, has_history=True)
+    assert conv_h not in with_hist and "dup" not in with_hist and with_hist.endswith("n")
+    assert compose_system_prompt("x", [], {"conversation": "c", "notes": ""}).endswith("c")
+
+
+def test_split_memory_by_session():
+    from handler import pack_recall_items, split_memory
+
+    packed = pack_recall_items(
+        [
+            {"memory_type": "short_term", "content": "cur-st", "session_id": "S"},
+            {"memory_type": "short_term", "content": "st-no-sid"},
+            {"memory_type": "episodic", "content": "cur-ep", "session_id": "S"},
+            {"memory_type": "episodic", "content": "other-ep", "session_id": "X"},
+            {"memory_type": "long_term", "content": "lt-no-sid"},
+            {"memory_type": "semantic", "content": "other-sem", "session_id": "X"},
+        ]
+    )
+    assert split_memory(packed, "S") == {"conversation": "cur-st\nst-no-sid\ncur-ep", "notes": "other-ep\nlt-no-sid\nother-sem"}
+    assert split_memory(pack_recall_items([]), "S") == {"conversation": "", "notes": ""}
+    assert split_memory(pack_recall_items([{"memory_type": "episodic", "content": "e", "session_id": "S"}]), "")["notes"] == "e"
 
 
 @pytest.mark.asyncio
@@ -478,6 +512,17 @@ async def test_bound_tools_and_memory_reach_system_prompt():
     )
     assert "connected to these tools: API-post-search." in seen[0]
     assert seen[0].endswith("old note")
+    # ctx memory (split) wins over the flat memory_text; history drops the conversation block.
+    await run_agent_turn(_ctx(memory_text="flat", memory={"conversation": "conv", "notes": "other"}), {"create_agent": create_agent})
+    assert "[Notes from other conversations]" in seen[1] and seen[1].endswith("conv") and "flat" not in seen[1]
+    await run_agent_turn(
+        _ctx(
+            memory={"conversation": "conv", "notes": "other"},
+            history=[{"role": "user", "content": "a"}, {"role": "assistant", "content": "b"}],
+        ),
+        {"create_agent": create_agent},
+    )
+    assert "[This conversation so far]" not in seen[2] and seen[2].endswith("other")
 
 
 def test_text_block_content_is_plain_text():

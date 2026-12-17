@@ -8,6 +8,7 @@ import { MessageThread, type ChatMessage } from '@/components/MessageThread';
 import { McpInputsPanel } from '@/components/McpInputsPanel';
 import { Button } from '@/components/ui/button';
 import { createAgUiClient } from '@/lib/ag-ui-client';
+import { buildInvokeMessages } from '@/lib/conversation-history';
 import { toastMessageForApiError } from '@/lib/api-error';
 import { visibilityPreview } from '@/lib/acl-filters';
 import {
@@ -374,6 +375,9 @@ export function CreateAgentModal({
     setInput('');
     const agent = await ensureEphemeralActive();
     if (!agent) return;
+    // Prior turns of this test thread → AG-UI messages (LLM history), same as the main chat.
+    // Without them the agent only sees recalled notes and loses "that file" from the last answer.
+    const invokeMessages = buildInvokeMessages(messages, text);
     const userMsg: ChatMessage = {
       id: newId(),
       role: 'user',
@@ -395,6 +399,7 @@ export function CreateAgentModal({
           version: agent.version,
           text,
           sessionId: agent.sessionId,
+          messages: invokeMessages,
         },
         ac.signal,
       )) {
