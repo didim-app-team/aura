@@ -78,8 +78,30 @@ export function filterAgents(
 
 export type GallerySortId = 'registered' | 'name' | 'favorite';
 
-/** Gallery order: API order (등록순) · ko name · favorites first (stable). */
-export function sortAgents<T extends { id: string; name: string }>(
+type Registered = { createdAt?: number };
+
+/**
+ * 등록순: oldest `createdAt` first. Rows without it keep their API order after the dated ones
+ * (the list API itself orders by kind, name, created_at DESC — not registration order).
+ */
+function byRegistered<T extends Registered>(rows: T[]): T[] {
+  return rows
+    .map((r, i) => ({ r, i }))
+    .sort((a, b) => {
+      const ta = a.r.createdAt ?? Infinity;
+      const tb = b.r.createdAt ?? Infinity;
+      return ta - tb || a.i - b.i;
+    })
+    .map((x) => x.r);
+}
+
+/** Gallery hero agent: the first registered one (same rule as 등록순). */
+export function firstRegisteredAgent<T extends Registered>(agents: T[]): T | undefined {
+  return byRegistered(agents)[0];
+}
+
+/** Gallery order: 등록순 (oldest first) · ko name · favorites first (stable). */
+export function sortAgents<T extends { id: string; name: string } & Registered>(
   agents: T[],
   sort: GallerySortId,
   favorites: Set<string>,
@@ -94,7 +116,7 @@ export function sortAgents<T extends { id: string; name: string }>(
       .sort((a, b) => a.f - b.f || a.i - b.i)
       .map((x) => x.r);
   }
-  return rows;
+  return byRegistered(rows);
 }
 
 /** Builder "권한 미리보기" copy for an owner-settable visibility. */

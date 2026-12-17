@@ -16,6 +16,8 @@ export type AgentSource = {
   /** Short blurb for CreateAgent tool cards (config.description · goal). */
   description?: string;
   catalog?: 'tenant' | 'platform';
+  /** Registration time (ms) from `created_at` — gallery 등록순 · hero agent. */
+  createdAt?: number;
 };
 
 function mapAgentRow(r: Record<string, unknown>): AgentSource {
@@ -59,7 +61,13 @@ function mapAgentRow(r: Record<string, unknown>): AgentSource {
     goal,
     description: descriptionRaw || undefined,
     catalog,
+    ...createdAtField(r.created_at),
   };
+}
+
+function createdAtField(v: unknown): { createdAt?: number } {
+  const ms = typeof v === 'string' ? Date.parse(v) : NaN;
+  return Number.isFinite(ms) ? { createdAt: ms } : {};
 }
 
 /** Personal MCP = private/group grant; else admin/tenant/platform shared. */

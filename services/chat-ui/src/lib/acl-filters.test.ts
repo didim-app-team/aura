@@ -4,6 +4,7 @@ import {
   matchesGalleryFilter,
   sortAgents,
   visibilityPreview,
+  firstRegisteredAgent,
 } from './acl-filters';
 
 const base = {
@@ -84,10 +85,22 @@ describe('sortAgents', () => {
     { id: 'c', name: 'Zeta', version: '1' },
   ];
 
-  it('registered keeps API order (copy, not in place)', () => {
+  it('registered keeps API order without createdAt (copy, not in place)', () => {
     const out = sortAgents(rows, 'registered', new Set());
     expect(out.map((r) => r.id)).toEqual(['b', 'a', 'c']);
     expect(out).not.toBe(rows);
+  });
+
+  it('registered = oldest createdAt first; undated rows last in API order', () => {
+    const dated = [
+      { id: 'new', name: 'research-agent', version: '2-nodejs', createdAt: 300 },
+      { id: 'x', name: 'z-undated', version: '1' },
+      { id: 'old', name: 'research-agent', version: '1-nodejs', createdAt: 100 },
+      { id: 'mid', name: 'research-agent', version: '1-python', createdAt: 200 },
+    ];
+    expect(sortAgents(dated, 'registered', new Set()).map((r) => r.id)).toEqual(['old', 'mid', 'new', 'x']);
+    expect(firstRegisteredAgent(dated)?.id).toBe('old');
+    expect(firstRegisteredAgent([])).toBeUndefined();
   });
 
   it('name sorts ko-locale', () => {
