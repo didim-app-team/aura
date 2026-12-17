@@ -41,37 +41,48 @@ const {
 
 const AUTO_MODEL = 'aura-auto';
 
+/**
+ * LangChain message content → OpenAI `content` string. Text blocks (createAgent wraps the
+ * system prompt as `[{type:'text', text}]`) are joined as plain text; stringifying them sent
+ * the model a JSON array with escaped newlines. Other block kinds keep the JSON form.
+ */
+function contentText(content) {
+  if (typeof content === 'string') return content;
+  if (content == null) return '';
+  if (
+    Array.isArray(content) &&
+    content.every((p) => typeof p === 'string' || (p && p.type === 'text' && typeof p.text === 'string'))
+  ) {
+    return content.map((p) => (typeof p === 'string' ? p : p.text)).join('');
+  }
+  return JSON.stringify(content);
+}
+
 function toOpenAiMessages(messages) {
   return (messages || []).map((m) => {
     if (SystemMessage.isInstance(m)) {
       return {
         role: 'system',
-        content: typeof m.content === 'string' ? m.content : JSON.stringify(m.content),
+        content: contentText(m.content),
       };
     }
     if (HumanMessage.isInstance(m)) {
       return {
         role: 'user',
-        content: typeof m.content === 'string' ? m.content : JSON.stringify(m.content),
+        content: contentText(m.content),
       };
     }
     if (ToolMessage.isInstance(m)) {
       return {
         role: 'tool',
-        content:
-          typeof m.content === 'string' ? m.content : JSON.stringify(m.content),
+        content: contentText(m.content),
         tool_call_id: m.tool_call_id,
       };
     }
     if (AIMessage.isInstance(m)) {
       const out = {
         role: 'assistant',
-        content:
-          typeof m.content === 'string'
-            ? m.content
-            : m.content == null
-              ? ''
-              : JSON.stringify(m.content),
+        content: contentText(m.content),
       };
       if (Array.isArray(m.tool_calls) && m.tool_calls.length) {
         out.tool_calls = m.tool_calls.map((tc) => ({
@@ -330,4 +341,6 @@ module.exports = {
   createGatewayChatModel,
   GatewayChatModel,
   AUTO_MODEL,
+  contentText,
+  toOpenAiMessages,
 };

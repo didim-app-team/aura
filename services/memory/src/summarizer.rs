@@ -211,7 +211,33 @@ pub fn parse_summary_reply(content: &str, candidates: &[Value]) -> Option<LlmSum
     Some(LlmSummary { topic_id, title, summary })
 }
 
+/// Subjects that mean the assistant itself. Triples about it (abilities, access, limits,
+/// advice) are claims from one turn, not facts about the user: recalled later they override
+/// the tools actually bound ("에이전트 -접근할 수 없음-> 노션 계정" kept a Notion agent from
+/// calling its working tools).
+const SELF_SUBJECTS: &[&str] = &[
+    "에이전트",
+    "ai 에이전트",
+    "어시스턴트",
+    "ai 어시스턴트",
+    "ai",
+    "챗봇",
+    "assistant",
+    "agent",
+    "ai agent",
+    "ai assistant",
+    "bot",
+    "chatbot",
+];
+
+/// True when `subject` names the assistant itself (case and spacing ignored).
+pub fn is_self_subject(subject: &str) -> bool {
+    let norm = subject.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
+    SELF_SUBJECTS.contains(&norm.as_str())
+}
+
 /// Validate a triple-extract reply (max [`TRIPLES_MAX`], subject/predicate/object required).
+/// Triples whose subject is the assistant itself ([`is_self_subject`]) are dropped.
 pub fn parse_triples_reply(content: &str) -> Option<Vec<Value>> {
     let v = extract_json_object(content)?;
     let arr = v.get("triples")?.as_array()?;
@@ -221,7 +247,7 @@ pub fn parse_triples_reply(content: &str) -> Option<Vec<Value>> {
             let s = t.get("subject")?.as_str()?.trim();
             let p = t.get("predicate")?.as_str()?.trim();
             let o = t.get("object")?.as_str()?.trim();
-            if s.is_empty() || p.is_empty() || o.is_empty() {
+            if s.is_empty() || p.is_empty() || o.is_empty() || is_self_subject(s) {
                 return None;
             }
             Some(json!({
@@ -239,12 +265,16 @@ pub fn parse_triples_reply(content: &str) -> Option<Vec<Value>> {
 
 const SUMMARIZE_SYSTEM: &str = "너는 대화 메모리 요약기다. 기존 주제 목록과 이번 대화 턴을 받는다. \
 이번 턴이 기존 주제의 연속이면 그 topic_id를, 새 주제면 null을 고른다. \
-선택한 주제의 이전 요약과 이번 턴을 합쳐 사용자가 무엇을 물었고 에이전트가 무엇을 답했는지 \
-사실 위주로 800자 이내 한국어로 다시 요약한다. 제목은 30자 이내 명사구. \
+선택한 주제의 이전 요약과 이번 턴을 합쳐 사용자가 무엇을 요청했는지, 사용자에 관한 사실·선호, \
+그리고 실제로 얻은 결과(조회한 내용·만든 것)를 사실 위주로 800자 이내 한국어로 다시 요약한다. \
+에이전트가 자기 능력·권한·접근·한계에 대해 한 말, 거절·사과·안내, 오류 이유는 적지 않는다. \
+처리되지 않은 요청도 무엇을 요청했는지는 적고 끝에 '(미처리)'만 붙인다(이유는 적지 않는다). \
+제목은 30자 이내 명사구. \
 반드시 JSON 한 개만 출력: {\"topic_id\": string|null, \"title\": string, \"summary\": string}";
 
 const TRIPLES_SYSTEM: &str = "너는 지식 그래프 추출기다. 요약에서 오래 유효한 사실만 \
 (주어, 관계, 목적어) 트리플로 최대 8개 뽑는다. 엔티티 이름은 정규화한다(같은 대상은 같은 이름). \
+에이전트·어시스턴트·AI 자신이 주어인 트리플(능력·권한·한계·안내)은 뽑지 않는다. \
 반드시 JSON 한 개만 출력: {\"triples\": [{\"subject\": string, \"subject_type\": string, \
 \"predicate\": string, \"object\": string, \"object_type\": string}]}";
 
@@ -457,6 +487,29 @@ mod tests {
         assert_eq!(out.len(), TRIPLES_MAX);
         assert_eq!(out[0]["subject"], json!("s0"));
         assert_eq!(out[0]["subject_type"], json!("Entity"));
+    }
+
+    #[test]
+    fn triples_about_the_assistant_are_dropped() {
+        let content = json!({"triples": [
+            {"subject": "에이전트", "predicate": "접근할 수 없음", "object": "사용자의 노션 계정"},
+            {"subject": " AI  에이전트 ", "predicate": "권고함", "object": "직접 확인"},
+            {"subject": "Assistant", "predicate": "cannot", "object": "Notion"},
+            {"subject": "사용자", "predicate": "사용함", "object": "노션"},
+            {"subject": "에이전트 빌더", "predicate": "만듦", "object": "노션 에이전트"},
+        ]})
+        .to_string();
+        let out = parse_triples_reply(&content).unwrap();
+        let subjects: Vec<_> = out.iter().map(|t| t["subject"].as_str().unwrap()).collect();
+        assert_eq!(subjects, vec!["사용자", "에이전트 빌더"]);
+        assert!(is_self_subject("AGENT") && !is_self_subject("노션 에이전트"));
+    }
+
+    #[test]
+    fn prompts_exclude_assistant_self_statements() {
+        assert!(SUMMARIZE_SYSTEM.contains("자기 능력·권한·접근·한계"));
+        assert!(SUMMARIZE_SYSTEM.contains("'(미처리)'"));
+        assert!(TRIPLES_SYSTEM.contains("자신이 주어인 트리플"));
     }
 
     #[test]
