@@ -72,7 +72,7 @@ echo만으로는 tool schema·외부 HTTPS·에러 경로를 배우기 어렵다
 | agent-nodejs | [`scaffolds/agent-nodejs/README.md`](../../scaffolds/agent-nodejs/README.md) |
 | agent-python | [`scaffolds/agent-python/README.md`](../../scaffolds/agent-python/README.md) |
 
-권장 등록 순서(라이브 tool 경로): `naver-search`(+Overlay) → `weather` → `research-agent` (nodejs/python).  
+권장 등록 순서(라이브 tool 경로): `naver-search`(+Overlay) → `weather` → `research-agent`(nodejs) · `research-agent-py`(python).  
 랩·Admin 기본 research-agent는 **`aura:createAgent`**(플랫폼 cfg · A2UI · 무업로드).  
 `main:factory`는 커스텀 `runTurn` + zip **`config.defaults.json`** → Bundles Config 시드(플랫폼 createAgent cfg와 **별 SoT**).
 
@@ -112,5 +112,5 @@ bash deploy/scripts/build-admin-images.sh
 kubectl -n aura rollout restart deploy/aura-control-admin
 bash deploy/scripts/register-scaffold-bundles.sh
 # tenant default=11111111-1111-4111-8111-111111111111
-# mcp: naver-search@1 · weather@1 · agent: research-agent@1-nodejs|1-python → active
+# mcp: naver-search@1 · weather@1 · agent: research-agent@1-nodejs · research-agent-py@1 → active
 ```

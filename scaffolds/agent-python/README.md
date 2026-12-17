@@ -63,8 +63,8 @@ Admin Bundles 기본 entrypoint=`aura:createAgent`(플랫폼 LLM cfg · **zip �
 |------|-----|
 | Kind | `agent` |
 | Runtime | `python` |
-| Name | `research-agent` |
-| Version | `1-python` |
+| Name | `research-agent-py` (nodejs `research-agent`와 별개 번들 — 이름 뒤 `-py`) |
+| Version | `1` |
 | Entrypoint | **`aura:createAgent`** (기본 · zip 없음) · 또는 `main:factory` |
 | Bundle file | createAgent=없음 · `main:factory`=위 zip |
 
@@ -81,7 +81,7 @@ Admin Bundles 기본 entrypoint=`aura:createAgent`(플랫폼 LLM cfg · **zip �
 
 - Config에 `runtime` / `function` 키 **금지**.
 - **Upload & create pending** → **Activate now**.
-- 수정 시 **새 Version** (`1-python`; nodejs는 `1-nodejs`).
+- 수정 시 같은 이름의 **새 Version** (`2`, `3`, …). 런타임은 이름으로 나눈다(`research-agent-py` ↔ nodejs `research-agent`).
 
 ### 3) Overlays
 
@@ -91,4 +91,4 @@ agent 자체 시크릿이 없으면 생략. Naver 키는 **MCP `naver-search` Ov
 
 1. 위 두 MCP `active` + egress(`openapi.naver.com`, `api.open-meteo.com`).
 2. agent·MCP 모두 필요 시 **플랫폼 서명(`sig_uri`)**.
-3. invoke: agent=`research-agent`, version=`1-python`.
+3. invoke: agent=`research-agent-py`, version=`1`.
