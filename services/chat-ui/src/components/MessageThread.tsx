@@ -1,4 +1,4 @@
-import { Check, ChevronDown, Copy, ThumbsDown, ThumbsUp } from 'lucide-react';
+import { Check, ChevronDown, Copy, FileText, Image as ImageIcon, ThumbsDown, ThumbsUp } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -6,6 +6,7 @@ import commentsUrl from '@/assets/icons/agent/chat/comments.svg';
 import symbolUrl from '@/assets/icons/agent/logo/symbol.svg';
 import { A2uiSurfaceView } from '@/components/A2uiSurface';
 import type { AgUiContentPart } from '@/lib/ag-ui-client';
+import { formatAttachmentSize } from '@/lib/attachments';
 import { formatMessageTime } from '@/lib/time-format';
 import { inputErrorFromResult } from '@/lib/my-inputs';
 import { cn } from '@/lib/utils';
@@ -19,7 +20,11 @@ export type ChatMessage = {
   createdAt?: number;
   /** Reopened from Chat History — its run is over, so A2UI is view-only. */
   restored?: boolean;
+  /** Files sent with a user turn — shown as cards above the bubble. */
+  attachments?: SentAttachment[];
 };
+
+export type SentAttachment = { name: string; contentType: string; size: number };
 
 function textOf(parts: AgUiContentPart[]): string {
   return parts
@@ -258,9 +263,35 @@ export function MessageThread({
               key={m.id}
               className="msg-enter ml-auto flex max-w-[85%] flex-col items-end"
             >
-              <div className="rounded-lg bg-[#E9EAEE] px-4 py-2.5 text-sm leading-relaxed text-[var(--aura-chat-ink)]">
-                <div className="whitespace-pre-wrap">{text}</div>
-              </div>
+              {m.attachments?.length ? (
+                <ul className="mb-1.5 flex flex-wrap justify-end gap-1.5">
+                  {m.attachments.map((a, i) => (
+                    <li
+                      key={`${a.name}:${i}`}
+                      className="flex max-w-64 items-center gap-2 rounded-lg border border-[var(--aura-chat-border)] bg-white px-3 py-2 text-left"
+                    >
+                      {a.contentType.startsWith('image/') ? (
+                        <ImageIcon className="size-5 shrink-0 text-[var(--aura-chat-muted)]" />
+                      ) : (
+                        <FileText className="size-5 shrink-0 text-[var(--aura-chat-muted)]" />
+                      )}
+                      <span className="min-w-0">
+                        <span className="block truncate text-xs font-medium text-[var(--aura-chat-ink)]">
+                          {a.name}
+                        </span>
+                        <span className="block text-[11px] text-[var(--aura-chat-tertiary)]">
+                          {formatAttachmentSize(a.size)}
+                        </span>
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+              {text ? (
+                <div className="rounded-lg bg-[#E9EAEE] px-4 py-2.5 text-sm leading-relaxed text-[var(--aura-chat-ink)]">
+                  <div className="whitespace-pre-wrap">{text}</div>
+                </div>
+              ) : null}
             </article>
           );
         }
