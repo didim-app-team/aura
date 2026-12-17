@@ -915,14 +915,14 @@ export function App() {
                   이 에이전트를 쓰려면 값이 더 필요해요:{' '}
                   {missingInputs.map((m) => `${m.server} · ${m.label}`).join(', ')}
                 </p>
-                {[...new Map(missingInputs.map((m) => [m.server, m])).values()].map((m) => (
+                {[...new Map(missingInputs.filter((m) => m.source_id).map((m) => [m.source_id, m])).values()].map((m) => (
                   <McpInputsPanel
-                    key={m.server}
+                    key={m.source_id}
                     tenantId={tenantId}
                     principalId={principalId}
                     adminBearer={adminBearer}
                     server={m.server}
-                    version={m.version}
+                    sourceId={m.source_id as string}
                     onlyNeeded
                     onChanged={() => void refreshMissingInputs()}
                   />

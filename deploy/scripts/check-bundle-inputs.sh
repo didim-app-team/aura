@@ -24,7 +24,7 @@ ok "docs"
 grep -q 'inputs JSONB' "$ROOT/deploy/sql/control_meta.sql" || fail "control_meta.sql must add source_meta.inputs"
 grep -q 'secret_refs JSONB' "$ROOT/deploy/sql/control_meta.sql" || fail "control_meta.sql must add source_meta.secret_refs"
 USQL="$ROOT/deploy/sql/control_user_secrets.sql"
-for s in 'control_user_secrets' 'control_input_bindings' 'FORCE ROW LEVEL SECURITY' 'ON DELETE RESTRICT'; do
+for s in 'control_user_secrets' 'control_input_bindings' 'FORCE ROW LEVEL SECURITY' 'ON DELETE RESTRICT' 'PRIMARY KEY (tenant_id, principal_id, source_meta_id, input_name)'; do
   grep -q "$s" "$USQL" || fail "control_user_secrets.sql must contain $s"
 done
 grep -q 'control_user_secrets.sql' "$ROOT/deploy/scripts/apply-admin-ui.sh" || fail "apply-admin-ui must apply control_user_secrets.sql"

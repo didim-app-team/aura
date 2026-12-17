@@ -10,6 +10,7 @@ import {
   listMySecrets,
   parseInputText,
   putMyInputs,
+  secretUseLabels,
   updateMySecret,
   type EditableInput,
 } from './my-inputs';
@@ -64,13 +65,13 @@ describe('my-inputs client', () => {
       [200, { items: [{ ...item, binding: { user_secret_id: 's1' } }] }],
       [200, { missing: [{ server: 'notion', input: 'notion_token', label: 'Notion 토큰' }] }],
     ]);
-    expect(await getMyInputs({ ...r.opts, name: 'notion', version: '1' })).toEqual([item]);
-    const after = await putMyInputs({ ...r.opts, name: 'notion', bindings: { notion_token: { user_secret_id: 's1' } } });
+    expect(await getMyInputs({ ...r.opts, sourceId: 'src-1' })).toEqual([item]);
+    const after = await putMyInputs({ ...r.opts, sourceId: 'src-1', bindings: { notion_token: { user_secret_id: 's1' } } });
     expect(after[0].binding).toEqual({ user_secret_id: 's1' });
     expect((await checkMyInputs({ ...r.opts, agent: 'helper', version: '0.1' }))[0].label).toBe('Notion 토큰');
     expect(r.calls.map((c) => c.url)).toEqual([
-      '/v1/me/inputs/mcp/notion?version=1',
-      '/v1/me/inputs/mcp/notion',
+      '/v1/me/inputs/src-1',
+      '/v1/me/inputs/src-1',
       '/v1/me/inputs/check?agent=helper&version=0.1',
     ]);
     expect(r.calls[1].body).toEqual({ bindings: { notion_token: { user_secret_id: 's1' } } });
@@ -78,6 +79,16 @@ describe('my-inputs client', () => {
 });
 
 describe('input helpers', () => {
+  it('groups secret uses by name across versions', () => {
+    expect(
+      secretUseLabels([
+        { source_meta_id: 'a', kind: 'mcp', source_name: 'notion', input_name: 'token' },
+        { source_meta_id: 'b', kind: 'mcp', source_name: 'notion', input_name: 'token' },
+        { source_meta_id: 'c', kind: 'mcp', source_name: 'slack', input_name: 'token' },
+      ]),
+    ).toEqual(['notion · token', 'slack · token']);
+  });
+
   const base: EditableInput = { name: 'a', type: 'string', admin_value_set: false, binding: null };
   it('status badge', () => {
     expect(inputStatus({ ...base, binding: { value: 'x' } })).toBe('mine');

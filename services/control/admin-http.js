@@ -228,16 +228,15 @@ function createAdminHandlers(opts = {}) {
       const q = req.query || {};
       return inputsAdmin.checkMyInputs(client, tenantId, selfPrincipal, q.agent || '', q.version || null);
     }
-    const myInputs = path.match(/^\/v1\/me\/inputs\/([^/]+)\/([^/]+)$/);
-    if (myInputs) {
-      const kind = decodeURIComponent(myInputs[1]);
-      const name = decodeURIComponent(myInputs[2]);
+    // Bindings by version id (bundle-inputs-user-secrets.md §5.1).
+    const myInputs = path.match(/^\/v1\/me\/inputs\/([^/]+)$/);
+    if (myInputs && myInputs[1] !== 'check') {
+      const sourceId = decodeURIComponent(myInputs[1]);
       if (method === 'GET') {
-        const q = req.query || {};
-        return inputsAdmin.getMyInputs(client, tenantId, selfPrincipal, kind, name, q.version || null);
+        return inputsAdmin.getMyInputs(client, tenantId, selfPrincipal, sourceId);
       }
       if (method === 'PUT') {
-        return inputsAdmin.putMyInputs(client, tenantId, selfPrincipal, kind, name, req.body || {});
+        return inputsAdmin.putMyInputs(client, tenantId, selfPrincipal, sourceId, req.body || {});
       }
     }
 
@@ -839,14 +838,13 @@ async function createSource(client, tenantId, actor, body, principalId = null, i
     const row = await withTenantTx(client, tenantId, async (c) => {
       // Bundle identity (bundle-identity.md §2): same name = same lineage, checked in the INSERT TX.
       const prior = await c.query(
-        `SELECT config, inputs FROM source_meta
+        `SELECT config FROM source_meta
           WHERE tenant_id = $1::uuid AND kind = $2 AND name = $3`,
         [tenantId, body.kind, body.name]
       );
       const identityErr = checkBundleIdentity({
         kind: body.kind,
         owner: config.owner_principal_id,
-        inputs,
         prior: prior.rows || [],
       });
       if (identityErr) return { __http: identityErr };

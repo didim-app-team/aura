@@ -21,6 +21,10 @@ function fakeDb() {
         return { rows: [] };
       }
       const tenantGuard = () => assert.strictEqual(guc, p[0], `GUC ${guc} vs ${p[0]}: ${text}`);
+      if (/FROM source_meta/.test(text) && /AND id = \$2/.test(text)) {
+        tenantGuard();
+        return { rows: db.sources.filter((s) => s.tenant_id === p[0] && s.id === p[1] && s.status === 'active') };
+      }
       if (/FROM source_meta/.test(text)) {
         tenantGuard();
         const rows = db.sources
@@ -73,16 +77,17 @@ function fakeDb() {
       }
       if (/DELETE FROM control_input_bindings/.test(text)) {
         db.bindings = db.bindings.filter(
-          (b) => !(b.tenant_id === p[0] && b.principal_id === p[1] && b.kind === p[2] && b.source_name === p[3] && b.input_name === p[4])
+          (b) => !(b.tenant_id === p[0] && b.principal_id === p[1] && b.source_meta_id === p[2] && b.input_name === p[3])
         );
         return { rows: [] };
       }
       if (/INSERT INTO control_input_bindings/.test(text)) {
         tenantGuard();
+        assert.ok(/ON CONFLICT \(tenant_id, principal_id, source_meta_id, input_name\)/.test(text));
         db.bindings = db.bindings.filter(
-          (b) => !(b.tenant_id === p[0] && b.principal_id === p[1] && b.kind === p[2] && b.source_name === p[3] && b.input_name === p[4])
+          (b) => !(b.tenant_id === p[0] && b.principal_id === p[1] && b.source_meta_id === p[2] && b.input_name === p[5])
         );
-        db.bindings.push({ tenant_id: p[0], principal_id: p[1], kind: p[2], source_name: p[3], input_name: p[4], user_secret_id: p[5], value: p[6] });
+        db.bindings.push({ tenant_id: p[0], principal_id: p[1], source_meta_id: p[2], kind: p[3], source_name: p[4], input_name: p[5], user_secret_id: p[6], value: p[7] });
         return { rows: [] };
       }
       if (/FROM control_input_bindings/.test(text) && /user_secret_id = \$3/.test(text)) {
@@ -94,7 +99,7 @@ function fakeDb() {
       if (/FROM control_input_bindings/.test(text)) {
         tenantGuard();
         return {
-          rows: db.bindings.filter((b) => b.tenant_id === p[0] && b.principal_id === p[1] && b.kind === p[2] && b.source_name === p[3]),
+          rows: db.bindings.filter((b) => b.tenant_id === p[0] && b.principal_id === p[1] && b.source_meta_id === p[2]),
         };
       }
       throw new Error(`unexpected: ${text}`);
@@ -102,6 +107,10 @@ function fakeDb() {
   };
   return db;
 }
+
+const NOTION1 = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+const NOTION2 = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+const SEARCH1 = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
 
 const NOTION_INPUTS = [
   { name: 'api_base', type: 'url', required: true },
@@ -154,7 +163,7 @@ const NOTION_INPUTS = [
   assert.strictEqual((await ia.updateMySecret(db.client, store, T, 'bob', sid, { value: 'hijack' })).status, 404);
 
   // ── Bindings ──
-  const view0 = await ia.getMyInputs(db.client, T, 'alice', 'mcp', 'notion');
+  const view0 = await ia.getMyInputs(db.client, T, 'alice', NOTION1);
   assert.strictEqual(view0.status, 200);
   assert.deepStrictEqual(view0.body.items.map((i) => i.name), ['notion_token', 'root_page_id', 'region']);
   const region = view0.body.items.find((i) => i.name === 'region');
@@ -162,7 +171,7 @@ const NOTION_INPUTS = [
   assert.strictEqual(region.admin_value, 'us');
   assert.strictEqual(view0.body.items[0].admin_value_set, false);
 
-  const put = await ia.putMyInputs(db.client, T, 'alice', 'mcp', 'notion', {
+  const put = await ia.putMyInputs(db.client, T, 'alice', NOTION1, {
     bindings: { notion_token: { user_secret_id: sid }, root_page_id: { value: 'p-1' } },
   });
   assert.strictEqual(put.status, 200);
@@ -171,19 +180,19 @@ const NOTION_INPUTS = [
 
   // Locked item / unknown / bad value / someone else's secret.
   assert.strictEqual(
-    (await ia.putMyInputs(db.client, T, 'alice', 'mcp', 'notion', { bindings: { api_base: { value: 'https://evil' } } })).body.error,
+    (await ia.putMyInputs(db.client, T, 'alice', NOTION1, { bindings: { api_base: { value: 'https://evil' } } })).body.error,
     'input_not_editable'
   );
   assert.strictEqual(
-    (await ia.putMyInputs(db.client, T, 'alice', 'mcp', 'notion', { bindings: { nope: { value: 'x' } } })).body.error,
+    (await ia.putMyInputs(db.client, T, 'alice', NOTION1, { bindings: { nope: { value: 'x' } } })).body.error,
     'input_unknown'
   );
   assert.strictEqual(
-    (await ia.putMyInputs(db.client, T, 'alice', 'mcp', 'notion', { bindings: { region: { value: 'kr' } } })).body.error,
+    (await ia.putMyInputs(db.client, T, 'alice', NOTION1, { bindings: { region: { value: 'kr' } } })).body.error,
     'input_value_invalid'
   );
   const before = db.bindings.length;
-  const stolen = await ia.putMyInputs(db.client, T, 'alice', 'mcp', 'notion', {
+  const stolen = await ia.putMyInputs(db.client, T, 'alice', NOTION1, {
     bindings: { root_page_id: { value: 'p-2' }, notion_token: { user_secret_id: bobId } },
   });
   assert.strictEqual(stolen.status, 403);
@@ -194,19 +203,38 @@ const NOTION_INPUTS = [
   // ── Pre-chat check: notion bound; platform search missing ──
   const check = await ia.checkMyInputs(db.client, T, 'alice', 'helper', '1');
   assert.strictEqual(check.status, 200);
-  assert.deepStrictEqual(check.body.missing, [{ server: 'search', version: '1', input: 'key', label: 'key' }]);
+  assert.deepStrictEqual(check.body.missing, [{ server: 'search', version: '1', source_id: SEARCH1, input: 'key', label: 'key' }]);
   const checkBob = await ia.checkMyInputs(db.client, T, 'bob', 'helper', '1');
   assert.deepStrictEqual(checkBob.body.missing.map((m) => m.input), ['notion_token', 'key']);
 
   // Platform MCP binding is stored in the caller tenant.
-  const putPlat = await ia.putMyInputs(db.client, T, 'bob', 'mcp', 'search', { bindings: { key: { user_secret_id: bobId } } });
+  const putPlat = await ia.putMyInputs(db.client, T, 'bob', SEARCH1, { bindings: { key: { user_secret_id: bobId } } });
   assert.strictEqual(putPlat.status, 200);
   assert.strictEqual(putPlat.body.source.catalog, 'platform');
-  assert.ok(db.bindings.some((b) => b.tenant_id === T && b.source_name === 'search'));
+  assert.ok(db.bindings.some((b) => b.tenant_id === T && b.source_meta_id === SEARCH1 && b.source_name === 'search'));
+
+  // ── Bindings are per version id: notion v2 (token now a plain value) starts empty ──
+  db.sources.push({
+    id: NOTION2, tenant_id: T, kind: 'mcp', name: 'notion', version: '2', status: 'active', created_at: '2',
+    config: {}, inputs: [{ name: 'notion_token', type: 'string', required: true, user_editable: true }], secret_refs: null,
+  });
+  const v2 = await ia.getMyInputs(db.client, T, 'alice', NOTION2);
+  assert.strictEqual(v2.status, 200);
+  assert.strictEqual(v2.body.source.id, NOTION2);
+  assert.strictEqual(v2.body.items[0].binding, null, 'v1 secret binding does not cross into v2');
+  const v1Again = await ia.getMyInputs(db.client, T, 'alice', NOTION1);
+  assert.deepStrictEqual(v1Again.body.items[0].binding, { user_secret_id: sid });
+  // Pinned v1 agent still checks against v1 bindings.
+  assert.deepStrictEqual((await ia.checkMyInputs(db.client, T, 'alice', 'helper', '1')).body.missing.map((m) => m.server), ['search']);
+  // Unknown / other-tenant / malformed id.
+  assert.strictEqual((await ia.getMyInputs(db.client, T, 'alice', 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee')).status, 404);
+  assert.strictEqual((await ia.getMyInputs(db.client, T, 'alice', 'notion')).status, 404);
 
   // ── Delete in use → 409, force unbinds ──
   const listed = await ia.listMySecrets(db.client, T, 'alice');
-  assert.deepStrictEqual(listed.body.items[0].used_by, [{ kind: 'mcp', source_name: 'notion', input_name: 'notion_token' }]);
+  assert.deepStrictEqual(listed.body.items[0].used_by, [
+    { source_meta_id: NOTION1, kind: 'mcp', source_name: 'notion', input_name: 'notion_token' },
+  ]);
   const del = await ia.deleteMySecret(db.client, store, T, 'alice', sid, false);
   assert.strictEqual(del.status, 409);
   assert.strictEqual(del.body.error, 'secret_in_use');
@@ -218,7 +246,7 @@ const NOTION_INPUTS = [
   // Audits carry ids only.
   assert.ok(db.audits.some((a) => a.action === 'secret.personal.create'));
   assert.ok(db.audits.some((a) => a.action === 'secret.personal.rotate'));
-  assert.ok(db.audits.some((a) => a.action === 'input.binding.upsert' && a.resource_id === 'mcp/notion/notion_token'));
+  assert.ok(db.audits.some((a) => a.action === 'input.binding.upsert' && a.resource_id === `${NOTION1}/notion_token`));
   assert.ok(!JSON.stringify(db.audits).includes('secret_'));
 
   // ── Admin shared secrets ──

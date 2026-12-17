@@ -95,6 +95,29 @@ async function loadAclRows(c, ids) {
   return out;
 }
 
+function mapSourceRow(row) {
+  if (!row) return null;
+  return {
+    ...row,
+    id: String(row.id),
+    tenant_id: String(row.tenant_id),
+    config: parseJson(row.config, {}) || {},
+    inputs: parseJson(row.inputs, null),
+    secret_refs: parseJson(row.secret_refs, null),
+  };
+}
+
+async function selectActiveById(c, tenantId, id) {
+  const res = await c.query(
+    `SELECT id, tenant_id, kind, name, version, status, config, inputs, secret_refs, created_at
+       FROM source_meta
+      WHERE tenant_id = $1::uuid AND id = $2::uuid AND status = 'active'
+      LIMIT 1`,
+    [tenantId, id]
+  );
+  return mapSourceRow(res.rows && res.rows[0]);
+}
+
 async function selectActive(c, tenantId, kind, name, version) {
   const res = await c.query(
     `SELECT id, tenant_id, kind, name, version, status, config, inputs, secret_refs, created_at
@@ -105,16 +128,41 @@ async function selectActive(c, tenantId, kind, name, version) {
       LIMIT 1`,
     [tenantId, kind, name, version || null]
   );
-  const row = res.rows && res.rows[0];
-  if (!row) return null;
-  return {
-    ...row,
-    id: String(row.id),
-    tenant_id: String(row.tenant_id),
-    config: parseJson(row.config, {}) || {},
-    inputs: parseJson(row.inputs, null),
-    secret_refs: parseJson(row.secret_refs, null),
-  };
+  return mapSourceRow(res.rows && res.rows[0]);
+}
+
+async function principalGroups(c, principalId) {
+  const mem = await c.query(
+    `SELECT group_id::text AS group_id FROM control_group_members WHERE principal_id = $1`,
+    [principalId]
+  );
+  return new Set((mem.rows || []).map((r) => r.group_id).filter(Boolean));
+}
+
+/**
+ * One active version by `source_meta.id` the principal may use: caller tenant (ACL when
+ * enforced), else a platform `global` row. Binding API key (bundle-inputs-user-secrets.md §5.1).
+ */
+async function findVisibleSourceById(client, tenantId, principalId, id) {
+  if (!UUID_RE.test(String(id || ''))) return null;
+  const enforce = enforceFromEnv();
+  const own = await withTenantTx(client, tenantId, async (c) => {
+    const row = await selectActiveById(c, tenantId, id);
+    if (!row) return null;
+    if (!enforce) return row;
+    const acl = await loadAclRows(c, [row.id]);
+    const groups = await principalGroups(c, principalId);
+    return filterSourcesForPrincipal([row], principalId, groups, acl, true).length ? row : null;
+  });
+  if (own) return own;
+  const platformId = platformTenantIdFromEnv();
+  if (String(platformId) === String(tenantId)) return null;
+  return withTenantTx(client, platformId, async (c) => {
+    const row = await selectActiveById(c, platformId, id);
+    if (!row) return null;
+    const acl = await loadAclRows(c, [row.id]);
+    return isPlatformCatalogRow(row, acl[row.id] || []) ? row : null;
+  });
 }
 
 /**
@@ -127,11 +175,7 @@ async function findVisibleSource(client, tenantId, principalId, kind, name, vers
     if (!row) return null;
     if (!enforce) return row;
     const acl = await loadAclRows(c, [row.id]);
-    const mem = await c.query(
-      `SELECT group_id::text AS group_id FROM control_group_members WHERE principal_id = $1`,
-      [principalId]
-    );
-    const groups = new Set((mem.rows || []).map((r) => r.group_id).filter(Boolean));
+    const groups = await principalGroups(c, principalId);
     return filterSourcesForPrincipal([row], principalId, groups, acl, true).length ? row : null;
   });
   if (own) return own;
@@ -158,7 +202,8 @@ async function listMySecrets(client, tenantId, principalId) {
       [tenantId, principalId]
     );
     const used = await c.query(
-      `SELECT user_secret_id::text AS user_secret_id, kind, source_name, input_name
+      `SELECT user_secret_id::text AS user_secret_id, source_meta_id::text AS source_meta_id,
+              kind, source_name, input_name
          FROM control_input_bindings
         WHERE tenant_id = $1::uuid AND principal_id = $2 AND user_secret_id IS NOT NULL`,
       [tenantId, principalId]
@@ -166,6 +211,7 @@ async function listMySecrets(client, tenantId, principalId) {
     const byId = {};
     for (const u of used.rows || []) {
       (byId[u.user_secret_id] = byId[u.user_secret_id] || []).push({
+        source_meta_id: u.source_meta_id,
         kind: u.kind,
         source_name: u.source_name,
         input_name: u.input_name,
@@ -290,7 +336,8 @@ async function deleteMySecret(client, store, tenantId, principalId, id, force) {
     const cur = await loadMySecret(c, tenantId, principalId, id);
     if (!cur) return { res: bad(404, 'secret_not_found') };
     const used = await c.query(
-      `SELECT kind, source_name, input_name FROM control_input_bindings
+      `SELECT source_meta_id::text AS source_meta_id, kind, source_name, input_name
+         FROM control_input_bindings
         WHERE tenant_id = $1::uuid AND principal_id = $2 AND user_secret_id = $3::uuid`,
       [tenantId, principalId, id]
     );
@@ -323,14 +370,14 @@ async function deleteMySecret(client, store, tenantId, principalId, id, force) {
   return out.res;
 }
 
-// ─── Bindings (/v1/me/inputs/{kind}/{name}) ──────────────────────────────────
+// ─── Bindings (/v1/me/inputs/{source_id}) — keyed by source_meta.id, no carry-over ─
 
-async function loadBindings(c, tenantId, principalId, kind, name) {
+async function loadBindings(c, tenantId, principalId, sourceId) {
   const res = await c.query(
     `SELECT input_name, user_secret_id::text AS user_secret_id, value
        FROM control_input_bindings
-      WHERE tenant_id = $1::uuid AND principal_id = $2 AND kind = $3 AND source_name = $4`,
-    [tenantId, principalId, kind, name]
+      WHERE tenant_id = $1::uuid AND principal_id = $2 AND source_meta_id = $3::uuid`,
+    [tenantId, principalId, sourceId]
   );
   const out = {};
   for (const r of res.rows || []) {
@@ -363,13 +410,12 @@ function sourceSummary(src) {
   };
 }
 
-async function getMyInputs(client, tenantId, principalId, kind, name, version) {
+async function getMyInputs(client, tenantId, principalId, sourceId) {
   if (!requirePrincipal(principalId)) return bad(400, 'principal_required');
-  if (!KINDS.has(kind)) return bad(400, 'kind_invalid');
-  const src = await findVisibleSource(client, tenantId, principalId, kind, name, version);
-  if (!src) return bad(404, 'source_not_found');
+  const src = await findVisibleSourceById(client, tenantId, principalId, sourceId);
+  if (!src || !KINDS.has(src.kind)) return bad(404, 'source_not_found');
   const bindings = await withTenantTx(client, tenantId, (c) =>
-    loadBindings(c, tenantId, principalId, kind, name)
+    loadBindings(c, tenantId, principalId, src.id)
   );
   return {
     status: 200,
@@ -377,13 +423,12 @@ async function getMyInputs(client, tenantId, principalId, kind, name, version) {
   };
 }
 
-async function putMyInputs(client, tenantId, principalId, kind, name, body) {
+async function putMyInputs(client, tenantId, principalId, sourceId, body) {
   if (!requirePrincipal(principalId)) return bad(400, 'principal_required');
-  if (!KINDS.has(kind)) return bad(400, 'kind_invalid');
   const want = body && body.bindings;
   if (!want || typeof want !== 'object' || Array.isArray(want)) return bad(400, 'bindings_required');
-  const src = await findVisibleSource(client, tenantId, principalId, kind, name, body.version);
-  if (!src) return bad(404, 'source_not_found');
+  const src = await findVisibleSourceById(client, tenantId, principalId, sourceId);
+  if (!src || !KINDS.has(src.kind)) return bad(404, 'source_not_found');
   if (!Array.isArray(src.inputs)) return bad(400, 'inputs_not_declared');
   const items = new Map(src.inputs.map((it) => [it.name, it]));
 
@@ -424,16 +469,16 @@ async function putMyInputs(client, tenantId, principalId, kind, name, body) {
       if (b === null) {
         await c.query(
           `DELETE FROM control_input_bindings
-            WHERE tenant_id = $1::uuid AND principal_id = $2 AND kind = $3
-              AND source_name = $4 AND input_name = $5`,
-          [tenantId, principalId, kind, name, inputName]
+            WHERE tenant_id = $1::uuid AND principal_id = $2
+              AND source_meta_id = $3::uuid AND input_name = $4`,
+          [tenantId, principalId, src.id, inputName]
         );
         await insertAudit(c, {
           tenantId,
           actor: principalId,
           action: 'input.binding.delete',
           resourceType: 'control_input_bindings',
-          resourceId: `${kind}/${name}/${inputName}`,
+          resourceId: `${src.id}/${inputName}`,
         });
         continue;
       }
@@ -441,26 +486,26 @@ async function putMyInputs(client, tenantId, principalId, kind, name, body) {
       const value = item.secret ? null : JSON.stringify(b.value);
       await c.query(
         `INSERT INTO control_input_bindings
-           (tenant_id, principal_id, kind, source_name, input_name, user_secret_id, value)
-         VALUES ($1::uuid, $2, $3, $4, $5, $6::uuid, $7::jsonb)
-         ON CONFLICT (tenant_id, principal_id, kind, source_name, input_name)
+           (tenant_id, principal_id, source_meta_id, kind, source_name, input_name, user_secret_id, value)
+         VALUES ($1::uuid, $2, $3::uuid, $4, $5, $6, $7::uuid, $8::jsonb)
+         ON CONFLICT (tenant_id, principal_id, source_meta_id, input_name)
          DO UPDATE SET user_secret_id = EXCLUDED.user_secret_id,
                        value = EXCLUDED.value,
                        updated_at = now()`,
-        [tenantId, principalId, kind, name, inputName, secretId, value]
+        [tenantId, principalId, src.id, src.kind, src.name, inputName, secretId, value]
       );
       await insertAudit(c, {
         tenantId,
         actor: principalId,
         action: 'input.binding.upsert',
         resourceType: 'control_input_bindings',
-        resourceId: `${kind}/${name}/${inputName}`,
+        resourceId: `${src.id}/${inputName}`,
       });
     }
     return null;
   });
   if (res) return res;
-  return getMyInputs(client, tenantId, principalId, kind, name, body.version);
+  return getMyInputs(client, tenantId, principalId, src.id);
 }
 
 /** Required inputs the user can still fill, across the agent's MCP list (§6.4). */
@@ -479,12 +524,18 @@ async function checkMyInputs(client, tenantId, principalId, agentName, agentVers
     const src = await findVisibleSource(client, tenantId, principalId, 'mcp', server, version);
     if (!src || !Array.isArray(src.inputs)) continue;
     const bindings = await withTenantTx(client, tenantId, (c) =>
-      loadBindings(c, tenantId, principalId, 'mcp', server)
+      loadBindings(c, tenantId, principalId, src.id)
     );
     for (const it of src.inputs) {
       if (!it.required || it.user_editable !== true) continue;
       if (bindings[it.name] || hasAdminValue(it, src.config, src.secret_refs)) continue;
-      missing.push({ server, version: src.version, input: it.name, label: it.label || it.name });
+      missing.push({
+        server,
+        version: src.version,
+        source_id: src.id,
+        input: it.name,
+        label: it.label || it.name,
+      });
     }
   }
   return { status: 200, body: { missing } };
@@ -537,6 +588,7 @@ module.exports = {
   principalHash,
   personalSecretName,
   findVisibleSource,
+  findVisibleSourceById,
   listMySecrets,
   createMySecret,
   updateMySecret,

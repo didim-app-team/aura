@@ -23,7 +23,7 @@ pub const SELECT_USER_META_SQL: &str = "SELECT id, tenant_id, source_meta_id, pr
             AND principal_id = $3 \
           LIMIT 1";
 
-/// Caller's input bindings for one source name (deploy/docs/bundle-inputs-user-secrets.md §4.1).
+/// Caller's input bindings for one bundle version (`source_meta.id` · bundle-inputs-user-secrets.md §2 · §4.1).
 /// LEFT JOIN keeps the owner check in SQL: a secret row only joins for the same principal.
 pub const SELECT_INPUT_BINDINGS_SQL: &str = "SELECT b.input_name, b.value, s.k8s_name \
            FROM control_input_bindings b \
@@ -31,8 +31,7 @@ pub const SELECT_INPUT_BINDINGS_SQL: &str = "SELECT b.input_name, b.value, s.k8s
              ON s.id = b.user_secret_id AND s.tenant_id = b.tenant_id AND s.principal_id = b.principal_id \
           WHERE b.tenant_id = $1::uuid \
             AND b.principal_id = $2 \
-            AND b.kind = $3 \
-            AND b.source_name = $4";
+            AND b.source_meta_id = $3::uuid";
 
 /// Namespace holding personal secrets (`aus-*`).
 pub fn user_secrets_namespace() -> String {
@@ -173,7 +172,6 @@ fn load_bindings(
     client: &mut dyn PgClient,
     tenant_id: &str,
     principal_id: Option<&str>,
-    kind: &str,
     source: &Value,
 ) -> Value {
     if !source_has_inputs(source) {
@@ -183,14 +181,17 @@ fn load_bindings(
     let Some(pid) = principal_id.filter(|p| !p.is_empty()) else {
         return bindings_from_rows(&inputs, &[], &user_secrets_namespace());
     };
-    let name = source.get("name").and_then(|v| v.as_str()).unwrap_or("");
+    let source_id = source.get("id").and_then(|v| v.as_str()).unwrap_or("");
+    if source_id.is_empty() {
+        return bindings_from_rows(&inputs, &[], &user_secrets_namespace());
+    }
     if client.query(SET_TENANT_GUC_SQL, &[json!(tenant_id)]).is_err() {
         return bindings_from_rows(&inputs, &[], &user_secrets_namespace());
     }
     let rows = client
         .query(
             SELECT_INPUT_BINDINGS_SQL,
-            &[json!(tenant_id), json!(pid), json!(kind), json!(name)],
+            &[json!(tenant_id), json!(pid), json!(source_id)],
         )
         .unwrap_or_default();
     bindings_from_rows(&inputs, &rows, &user_secrets_namespace())
@@ -320,7 +321,7 @@ pub fn resolve_with_pg_client(
     }
 
     if !enforce_from_env() {
-        let bindings = load_bindings(client, tenant_id, principal_id, kind, &source);
+        let bindings = load_bindings(client, tenant_id, principal_id, &source);
         return Ok(build_resolve_response_with_bindings(&source, user.as_ref(), &bindings));
     }
 
@@ -343,7 +344,7 @@ pub fn resolve_with_pg_client(
     };
     match gate_source_access(true, kind, principal_id, &source, &acl_rows, &groups, &granted) {
         Ok(gated) => {
-            let bindings = load_bindings(client, tenant_id, principal_id, kind, &gated);
+            let bindings = load_bindings(client, tenant_id, principal_id, &gated);
             Ok(build_resolve_response_with_bindings(&gated, user.as_ref(), &bindings))
         }
         Err(deny) => Ok(json!({
@@ -491,8 +492,9 @@ mod tests {
             .expect("bindings query");
         assert_eq!(
             bind_call.1,
-            vec![json!(tenant), json!("user-1"), json!("mcp"), json!("notion")]
+            vec![json!(tenant), json!("user-1"), json!("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")]
         );
+        assert!(bind_call.0.contains("b.source_meta_id = $3::uuid"));
         assert!(done.get("secrets").is_none());
     }
 

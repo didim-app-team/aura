@@ -85,7 +85,7 @@ ACL: [`chat-identity-acl.md`](chat-identity-acl.md) · Chat: [`chat-ui.md`](chat
 - 시크릿 관리자 값은 Secret **값**만 rotate하면 되므로 버전이 필요 없다(`PUT /v1/secrets/{name}` 기존 경로 · rotated 이벤트).
 - 새 버전 등록 시 Admin UI는 이전 버전의 `inputs`·`config`·`secret_refs`를 미리 채운다(기존 Copy-from 흐름 확장).
 - `inputs`는 `config`에 넣지 않는다 — 정의가 `cfg`로 병합돼 factory·Chat에 흘러가지 않게.
-- **항목 계약 연속성:** 바인딩은 MCP 이름을 따라 버전을 넘나든다. 그래서 같은 번들 안에서 **항목 이름이 같으면 뜻도 같다** — 과거 모든 버전의 같은 이름 항목과 `type`/`secret`이 다르면 등록 거부(`400 input_contract_changed`). 뜻이 바뀌면 이름을 바꾼다. 상세·시나리오: [`bundle-identity.md`](bundle-identity.md).
+- **바인딩은 버전(`source_meta.id`)마다 독립:** 입력 정의(`inputs`)와 사용자 값이 같은 버전 행에 묶인다. 그래서 새 버전이 같은 이름 항목의 `type`·`secret`·`validate`·뜻을 바꿔도 옛 값이 들어가지 않고, 버전 사이 항목 계약 비교는 하지 않는다. 새 버전을 쓰는 에이전트를 처음 쓸 때 사용자가 다시 입력한다(**미리 채우기 없음** · 시크릿은 다시 고르기만). 이름 = 번들 묶음은 [`bundle-identity.md`](bundle-identity.md).
 
 ### 1.3 번들 파일 (미리 채우기 전용)
 
@@ -115,23 +115,27 @@ CREATE TABLE IF NOT EXISTS control_user_secrets (
   UNIQUE (tenant_id, principal_id, name)
 );
 
--- 사용자 바인딩: (나, MCP 이름, 항목) → 내 시크릿 또는 내 일반 값
+-- 사용자 바인딩: (나, 번들 버전 id, 항목) → 내 시크릿 또는 내 일반 값
 CREATE TABLE IF NOT EXISTS control_input_bindings (
-  tenant_id       UUID NOT NULL,
+  tenant_id       UUID NOT NULL,        -- 호출자 테넌트 (platform MCP도 여기에 저장)
   principal_id    TEXT NOT NULL,
-  kind            TEXT NOT NULL DEFAULT 'mcp',
-  source_name     TEXT NOT NULL,        -- MCP 이름 (버전 무관)
+  source_meta_id  UUID NOT NULL,        -- 버전 행 id · 값으로만 저장 (테넌트 간 FK 없음)
+  kind            TEXT NOT NULL DEFAULT 'mcp',  -- 표시·묶음용 (키 아님)
+  source_name     TEXT NOT NULL,        -- 표시·묶음용 (키 아님)
   input_name      TEXT NOT NULL,
   user_secret_id  UUID REFERENCES control_user_secrets (id) ON DELETE RESTRICT,
   value           JSONB,                -- 일반 항목 값 (secret 항목이면 NULL)
   updated_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
-  PRIMARY KEY (tenant_id, principal_id, kind, source_name, input_name),
+  PRIMARY KEY (tenant_id, principal_id, source_meta_id, input_name),
   CHECK ((user_secret_id IS NULL) <> (value IS NULL))
 );
 -- 두 테이블 모두 ENABLE + FORCE RLS · tenant_id = current_setting('app.tenant_id')
 ```
 
-- 바인딩은 **MCP 이름 기준**이라 버전을 올려도 유지된다. 새 버전에서 사라진 항목의 바인딩은 무시되고, 새로 생긴 `required` 항목은 Chat에 "필요"로 보인다.
+- 바인딩은 **버전 id 기준**이다. 에이전트는 MCP 버전을 고정하므로(ARCHITECTURE §1 #19) 새 MCP 버전은 새로 만든 에이전트에만 들어가고, 기존 에이전트는 옛 id의 바인딩을 그대로 쓴다. 관리자가 새 버전을 activate해도 기존 바인딩은 변하지 않고 복사도 없다.
+- platform 카탈로그 MCP id와 테넌트 MCP id는 다르므로, 같은 이름이어도 바인딩이 섞이지 않는다.
+- **이관(1회 · ensure SQL):** 이름 키 시절 행은 같은 이름의 **active 버전 전부**(자기 테넌트 · 없으면 `global` ACL인 platform 행)에 복사한 뒤 지운다. 대상 active 행이 없으면 버린다.
+- retire된 id의 바인딩 GC는 후속(N일 뒤).
 - `ON DELETE RESTRICT`: 바인딩에 쓰이는 시크릿은 바로 지우지 못한다 — 삭제 API가 사용처를 보여 주고 `force=true`일 때 바인딩도 함께 지운다(§5.1).
 
 ---
@@ -217,24 +221,24 @@ factory(cfg, secrets)
 
 | Method | Path | 내용 |
 |--------|------|------|
-| `GET` | `/v1/me/secrets` | `{ items: [{ id, name, description, updated_at, used_by: [{ source_name, input_name }] }] }` · 값 없음 |
+| `GET` | `/v1/me/secrets` | `{ items: [{ id, name, description, updated_at, used_by: [{ source_meta_id, kind, source_name, input_name }] }] }` · 값 없음 · Chat은 이름별로 묶어 표시 |
 | `POST` | `/v1/me/secrets` | `{ name, description?, value }` → K8s Secret 생성 + 메타 행 · audit `secret.personal.create` |
 | `PUT` | `/v1/me/secrets/{id}` | `{ name?, description?, value? }` · `value` 있으면 rotate(반영은 mcp-invoke 캐시 TTL ≤ 60s) |
 | `DELETE` | `/v1/me/secrets/{id}?force=` | 바인딩에 쓰이면 `409 secret_in_use { used_by }` · `force=true`면 바인딩 함께 삭제 |
-| `GET` | `/v1/me/inputs/{kind}/{name}` | 그 MCP의 `user_editable` 항목별 `{ item, admin_value_set, binding: { user_secret_id \| value } \| null }` (관리자 시크릿 값 없음 · 있음/없음만) |
-| `PUT` | `/v1/me/inputs/{kind}/{name}` | `{ bindings: { "<input>": { user_secret_id } \| { value } \| null } }` · null=해제 · 검사 아래 |
-| `GET` | `/v1/me/inputs/check?agent=<name>&version=<v>` | 에이전트 `cfg`의 MCP 목록 기준 **채팅 전 점검** → `{ missing: [{ server, input, label }] }` |
+| `GET` | `/v1/me/inputs/{source_id}` | 그 버전(`source_meta.id` · 자기 테넌트 또는 platform `global` · active)의 `user_editable` 항목별 `{ item, admin_value_set, binding: { user_secret_id \| value } \| null }` (관리자 시크릿 값 없음 · 있음/없음만) |
+| `PUT` | `/v1/me/inputs/{source_id}` | `{ bindings: { "<input>": { user_secret_id } \| { value } \| null } }` · null=해제 · 검사 아래 |
+| `GET` | `/v1/me/inputs/check?agent=<name>&version=<v>` | 에이전트 `cfg`의 MCP 목록 기준 **채팅 전 점검** → `{ missing: [{ server, version, source_id, input, label }] }` · 바인딩은 고정된 MCP 버전 id 기준 |
 
 `PUT /v1/me/inputs` 서버 검사:
 
-- 대상 MCP를 볼 권한(ACL) · 활성 버전의 `inputs`에 그 항목이 있고 **`user_editable=true`** (아니면 `403 input_not_editable`) · 선언 밖 항목은 `400 input_unknown`.
+- 대상 버전을 볼 권한(ACL) · 그 버전(active)의 `inputs`에 그 항목이 있고 **`user_editable=true`** (아니면 `403 input_not_editable`) · 선언 밖 항목은 `400 input_unknown`.
 - `secret` 항목은 `user_secret_id`만 · 그 시크릿의 `principal_id = 나` (아니면 `403 secret_forbidden`). 일반 항목은 `value`만 · `type`/`validate` 검사.
 
 ### 5.2 Admin
 
 | Method | Path | 변경 |
 |--------|------|------|
-| `POST` | `/v1/sources` | body에 `inputs?` · `secret_refs?` · 스키마 검사 · `secret_refs` 키 ⊆ secret 항목 · 일반 항목 관리자 값은 `config[name]` · 과거 버전과 항목 계약 비교(`input_contract_changed`) · agent 소유자 비교(`name_taken`) — [`bundle-identity.md`](bundle-identity.md) |
+| `POST` | `/v1/sources` | body에 `inputs?` · `secret_refs?` · 스키마 검사 · `secret_refs` 키 ⊆ secret 항목 · 일반 항목 관리자 값은 `config[name]` · agent 소유자 비교(`name_taken`) — [`bundle-identity.md`](bundle-identity.md) |
 | `POST` | `/v1/sources/{id}/activate` | `required && !user_editable && 관리자 값 없음` → `422 inputs_admin_value_missing { inputs }` |
 | `PUT` | `/v1/secrets/{name}` | body `scope: "shared"` → ns `aura-mcp-secrets` · 라벨 `scope=shared`·`tenant` · 응답 ref는 `k8s:secret/aura-mcp-secrets/<name>` · 같은 이름이 다른 테넌트/개인이면 `403 secret_forbidden` · `scope` 없으면 기존(ns default) |
 | `GET` | `/v1/secrets?scope=shared` | 내 테넌트 공통(shared)만 나열 · 개인 시크릿은 Admin 목록·값 모두 비노출 · `scope` 없으면 기존 목록 |
@@ -267,7 +271,7 @@ RBAC: control-admin SA → `aura-mcp-secrets` secrets get/create/update/patch/de
   - 시크릿 항목: **내 시크릿 드롭다운** + "새 시크릿 만들기"(프로필과 같은 API) + "관리자 기본값 사용"(관리자 값이 있을 때).
   - 일반 항목: type별 입력 · placeholder · 관리자 기본값 표시.
   - 상태 뱃지: `관리자 값 사용` / `내 값 사용` / (`required`이고 둘 다 없음) `입력 필요`.
-- 저장 대상은 **내 바인딩**(`PUT /v1/me/inputs/mcp/{name}`) — 에이전트 `cfg`에는 MCP 목록만 들어간다. 같은 MCP를 쓰는 내 다른 에이전트에도 적용된다는 안내를 붙인다.
+- 저장 대상은 **내 바인딩**(`PUT /v1/me/inputs/{source_id}` · 고른 MCP 버전 id) — 에이전트 `cfg`에는 MCP 목록만 들어간다. 같은 MCP **같은 버전**을 쓰는 내 다른 에이전트에도 적용된다.
 - `입력 필요`가 남아 있어도 publish는 막지 않는다(공유받는 사람은 자기 바인딩을 쓰므로) — 경고만.
 
 ### 6.4 Chat — 채팅 시작 전
@@ -327,7 +331,6 @@ RBAC: control-admin SA → `aura-mcp-secrets` secrets get/create/update/patch/de
 | `secret_in_use` | 409 | 사용 중인 개인 시크릿 삭제 (`used_by`) |
 | `secret_ref_missing` · `secret_ref_key_missing` | 400 | `/v1/sources` · `secret_refs`가 없는 공통 Secret/키를 가리킴 |
 | `overlay_secrets_ref_inputs` | 400 | 입력 항목 번들에 오버레이 `secrets_ref` |
-| `input_contract_changed` | 400 | `/v1/sources` · 과거 버전의 같은 이름 항목과 `type`/`secret` 다름 (`inputs: [...]`) — [`bundle-identity.md`](bundle-identity.md) |
 | `name_taken` | 409 | `/v1/sources` · 같은 이름 agent의 소유자가 다름 — [`bundle-identity.md`](bundle-identity.md) |
 
 ---
