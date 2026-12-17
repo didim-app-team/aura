@@ -4,6 +4,7 @@ import defaultCardUrl from '@/assets/icons/agent/card/default.svg';
 import type { AgentSource } from '@/lib/sources';
 import {
   filterAgents,
+  firstRegisteredAgent,
   sortAgents,
   type GalleryFilterId,
   type GallerySortId,
@@ -153,7 +154,8 @@ export function Gallery({
     [mapped, filter, principalId, search, sort, favorites],
   );
 
-  const heroTitle = agents[0]?.name || 'Aura';
+  // Hero = first registered agent (App.onHeroSend sends to the same one).
+  const heroTitle = firstRegisteredAgent(agents)?.name || 'Aura';
 
   return (
     <div className="mx-auto flex h-full w-full max-w-5xl flex-col overflow-y-auto">

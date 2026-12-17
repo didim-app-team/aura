@@ -13,6 +13,7 @@ import { SettingsDrawer } from '@/components/SettingsDrawer';
 import { McpInputsPanel } from '@/components/McpInputsPanel';
 import { MySecretsPanel } from '@/components/MySecretsPanel';
 import { checkMyInputs, type MissingInput } from '@/lib/my-inputs';
+import { firstRegisteredAgent } from '@/lib/acl-filters';
 import { StatePanel } from '@/components/StatePanel';
 import { ChatShell } from '@/components/shell/ChatShell';
 import { createAgUiClient } from '@/lib/ag-ui-client';
@@ -508,8 +509,8 @@ export function App() {
 
   async function onHeroSend() {
     const text = heroInput.trim();
-    if ((!text && attachments.length === 0) || agents.length === 0) return;
-    const target = agents[0];
+    const target = firstRegisteredAgent(agents);
+    if ((!text && attachments.length === 0) || !target) return;
     const sid = `sess-${newId()}`;
     setHeroInput('');
     setAgentName(target.name);
