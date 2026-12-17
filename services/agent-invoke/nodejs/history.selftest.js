@@ -113,6 +113,7 @@ async function main() {
 
   // handler: task.messages (Chat UI) → ctx.history; capture carries agent identity
   let seenHistory;
+  let seenMemory;
   const captures = [];
   const done = await invokeOnce(
     {
@@ -128,18 +129,26 @@ async function main() {
     {
       llmGatewayBaseUrl: null,
       resolve: async () => ({ type: 'control.resolve.done', cfg: {} }),
-      recall: async () => ({ items: [] }),
+      recall: async () => ({
+        items: [
+          { memory_type: 'short_term', content: 'this-session', session_id: 'sess-h' },
+          { memory_type: 'episodic', content: 'other-session', session_id: 'sess-old' },
+        ],
+      }),
       mcpTool: async () => ({ ok: true }),
       publishStream: async () => {},
       publishCapture: async (env) => captures.push(env),
       runTurn: async (c) => {
         seenHistory = c.history;
+        seenMemory = c.memory;
         return { text: 'ok' };
       },
     },
   );
   assert.strictEqual(done.type, 'agent.invoke.done');
   assert.deepStrictEqual(seenHistory, HISTORY);
+  // recall split by session: this session = conversation, others = notes (agent-inject-contract)
+  assert.deepStrictEqual(seenMemory, { conversation: 'this-session', notes: 'other-session' });
   assert.strictEqual(captures[0].payload.agent_name, 'demo');
   assert.strictEqual(captures[0].payload.agent_version, '1.0.0');
 

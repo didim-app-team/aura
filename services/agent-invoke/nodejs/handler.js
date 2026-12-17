@@ -179,6 +179,25 @@ function packedContextText(packed) {
   return parts.join('\n');
 }
 
+/**
+ * Split packed recall into the current conversation vs other conversations (agent-inject-contract).
+ * An item belongs to this conversation when its session_id is the current session; short_term
+ * without session_id is session-scoped by recall, so it counts too. Everything else = notes.
+ * @returns {{ conversation: string, notes: string }}
+ */
+function splitMemory(packed, sessionId) {
+  const sid = typeof sessionId === 'string' ? sessionId : '';
+  const conversation = [];
+  const notes = [];
+  for (const slot of ['short_term', 'episodic', 'long_term_semantic']) {
+    for (const it of (packed && packed[slot]) || []) {
+      const own = it.session_id ? sid !== '' && it.session_id === sid : slot === 'short_term';
+      (own ? conversation : notes).push(it.content);
+    }
+  }
+  return { conversation: conversation.join('\n'), notes: notes.join('\n') };
+}
+
 async function noopPublish() {}
 
 /**
@@ -397,6 +416,7 @@ async function invokeOnce(task, deps) {
       [];
     const packed = packRecallItems(recallItems);
     const memoryText = packedContextText(packed);
+    const memory = splitMemory(packed, task.session_id);
     // Inject evidence on stream (lab E2E) — non-text frame: Gateway passes it as RAW and the
     // Chat UI does not render it (a 'token' frame would prefix the answer bubble with mem:…).
     if (stream && memoryText) {
@@ -457,6 +477,7 @@ async function invokeOnce(task, deps) {
         agentStack: [],
         packed,
         memoryText,
+        memory,
         history: historyMessages(
           (Array.isArray(task.messages) && task.messages) ||
             (task.input && Array.isArray(task.input.messages) && task.input.messages) ||
@@ -736,6 +757,7 @@ module.exports = async function (context) {
 
 module.exports.validateInvokeTask = validateInvokeTask;
 module.exports.packRecallItems = packRecallItems;
+module.exports.splitMemory = splitMemory;
 module.exports.estimateTokens = estimateTokens;
 module.exports.buildStreamSubject = buildStreamSubject;
 module.exports.resolveLlmGatewayBaseUrl = resolveLlmGatewayBaseUrl;

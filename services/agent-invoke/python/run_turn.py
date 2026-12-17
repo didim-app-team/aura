@@ -136,10 +136,12 @@ async def expand_server_tools(mcp_tool, principal, allowlist):
 PROMPT_TOOL_NAMES_MAX = 30
 
 
-def compose_system_prompt(base_prompt: Any, tool_names: Any, memory_text: Any) -> str:
-    """cfg prompt + [Tools] awareness + [Memory] (parity with Node composeSystemPrompt).
+def compose_system_prompt(base_prompt: Any, tool_names: Any, memory: Any, has_history: bool = False) -> str:
+    """cfg prompt + [Tools] awareness + memory (parity with Node composeSystemPrompt).
 
-    Memory is past conversation; it must never override what the bound tools can do now.
+    memory = {"conversation", "notes"} or a plain string (= notes, legacy). Notes from other
+    conversations are lowest priority and never limit tools; this conversation's earlier turns are
+    added only without chat history (history already carries them). The current conversation wins.
     """
     parts = [base_prompt if isinstance(base_prompt, str) and base_prompt else "You are an Aura agent."]
     names = [n for n in (tool_names or []) if isinstance(n, str) and n]
@@ -152,11 +154,23 @@ def compose_system_prompt(base_prompt: Any, tool_names: Any, memory_text: Any) -
             'Never answer that you have "no access" or "no permission" to something these tools cover. '
             "If a tool call fails, report its error as is."
         )
-    if memory_text:
+    m = memory if isinstance(memory, dict) else {"notes": memory}
+    notes = str(m.get("notes")) if m.get("notes") else ""
+    conversation = str(m.get("conversation")) if m.get("conversation") and not has_history else ""
+    if notes:
         parts.append(
-            "[Past conversation notes]\nNotes left from earlier conversations. They may be outdated or wrong. "
-            "Use them only for facts about the user and their preferences. "
-            "What you can do now is decided by the connected tools, not by these notes.\n" + str(memory_text)
+            "[Notes from other conversations]\nNotes from the user's other, earlier conversations. "
+            "They may be outdated or wrong and matter less than the current conversation. "
+            "Use them only for lasting facts about the user and their preferences. "
+            "If they conflict with the current conversation, follow the current conversation. "
+            'Words like "that file" or "it" refer to the current conversation, not to these notes. '
+            "Do not bring up topics from these notes unless the user asks. "
+            "What you can do now is decided by the connected tools, not by these notes.\n" + notes
+        )
+    if conversation:
+        parts.append(
+            "[This conversation so far]\nEarlier turns of the current conversation (summarized). "
+            "This is the context the user is talking about now.\n" + conversation
         )
     return "\n\n".join(parts)
 
@@ -512,6 +526,7 @@ def sub_agent_tools(ctx: dict[str, Any], stack: list[str], depth: int, opts: dic
                 "cfg": resolved.get("cfg") or {},
                 "secrets_ref": resolved.get("secrets_ref"),
                 "memory_text": ctx.get("memory_text") or "",
+                "memory": ctx.get("memory"),
                 "stream": ctx.get("stream"),
                 "publish_stream": ctx.get("publish_stream"),
                 "mcp_tool": ctx.get("mcp_tool"),
@@ -573,10 +588,12 @@ async def run_agent_turn(ctx: dict[str, Any], opts: dict[str, Any] | None = None
         allowlist,
         prefer_lc=not create_agent_injected,
     ) + sub_agent_tools(ctx, stack, depth, o)
+    prior = ctx.get("history") if isinstance(ctx.get("history"), list) else []
     system_prompt = compose_system_prompt(
         cfg.get("system_prompt"),
         [n for n in (_tool_name(t) for t in tools) if n],
-        ctx.get("memory_text") or "",
+        ctx.get("memory") or ctx.get("memory_text") or "",
+        has_history=len(prior) > 0,
     )
 
     chat_model = o.get("chat_model", ctx.get("chat_model"))

@@ -187,6 +187,23 @@ def packed_context_text(packed: dict[str, list[dict[str, Any]]]) -> str:
     return "\n".join(parts)
 
 
+def split_memory(packed: dict[str, list[dict[str, Any]]], session_id: Any) -> dict[str, str]:
+    """Current conversation vs other conversations (parity with Node splitMemory · agent-inject-contract).
+
+    An item is this conversation's when its session_id is the current session; short_term without
+    session_id is session-scoped by recall, so it counts too. Everything else = notes.
+    """
+    sid = session_id if isinstance(session_id, str) else ""
+    conversation: list[str] = []
+    notes: list[str] = []
+    for slot in ("short_term", "episodic", "long_term_semantic"):
+        for it in packed.get(slot) or []:
+            item_sid = it.get("session_id")
+            own = (sid != "" and item_sid == sid) if item_sid else slot == "short_term"
+            (conversation if own else notes).append(it["content"])
+    return {"conversation": "\n".join(conversation), "notes": "\n".join(notes)}
+
+
 def _recall_items(res: Any) -> list[Any]:
     if not isinstance(res, dict):
         return []
@@ -370,6 +387,7 @@ async def invoke_once(task: dict[str, Any], deps: dict[str, Any] | None = None) 
             return {"type": "agent.invoke.error", "ok": False, "error": "cancelled"}
 
         memory_text = ""
+        memory: dict[str, str] = {"conversation": "", "notes": ""}
         recall = d.get("recall")
         if callable(recall):
             inp = task.get("input") if isinstance(task.get("input"), dict) else {}
@@ -382,9 +400,12 @@ async def invoke_once(task: dict[str, Any], deps: dict[str, Any] | None = None) 
                         "principal": task["principal"],
                     }
                 )
-                memory_text = packed_context_text(pack_recall_items(_recall_items(recall_res)))
+                packed = pack_recall_items(_recall_items(recall_res))
+                memory_text = packed_context_text(packed)
+                memory = split_memory(packed, task.get("session_id"))
             except Exception:
                 memory_text = ""
+                memory = {"conversation": "", "notes": ""}
             # Inject evidence on stream (lab E2E contract: mem:<packed text>) — non-text frame:
             # Gateway passes it as RAW; a 'token' frame would show mem:… in the Chat UI bubble.
             if stream and memory_text:
@@ -433,6 +454,7 @@ async def invoke_once(task: dict[str, Any], deps: dict[str, Any] | None = None) 
                     "run_control": control,
                     "memory_text": memory_text,
                     "memoryText": memory_text,
+                    "memory": memory,
                     "history": history,
                 }
             )
@@ -451,7 +473,7 @@ async def invoke_once(task: dict[str, Any], deps: dict[str, Any] | None = None) 
         run_turn = d.get("run_turn")
         if callable(run_turn):
             result = await run_turn(
-                task, {**d, "publish_stream": publish, "run_control": control, "memory_text": memory_text, "history": history}
+                task, {**d, "publish_stream": publish, "run_control": control, "memory_text": memory_text, "memory": memory, "history": history}
             )
             if isinstance(result, dict):
                 result.setdefault("type", "agent.invoke.done")
@@ -495,6 +517,7 @@ async def invoke_once(task: dict[str, Any], deps: dict[str, Any] | None = None) 
                 "depth": 1,
                 "agent_stack": [],
                 "memory_text": memory_text,
+                "memory": memory,
                 "history": history,
                 "llm_gateway_base_url": resolve_llm_gateway_base_url(d),
                 "llm_transport": d.get("llm_transport"),

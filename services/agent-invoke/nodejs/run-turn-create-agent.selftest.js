@@ -245,35 +245,73 @@ async function main() {
     /agent_cycle/,
   );
 
-  // System prompt: [Tools] awareness when tools are bound · [Past conversation notes] framed as never limiting tools.
+  // System prompt: [Tools] awareness when tools are bound · memory split into the current conversation
+  // and notes from other conversations; the current conversation always wins (agent-inject-contract).
   {
+    const NOTES = '[Notes from other conversations]\n';
+    const CONV = '[This conversation so far]\n';
     const bare = composeSystemPrompt('', [], '');
     assert.strictEqual(bare, 'You are an Aura agent.');
+    // Legacy string memory = notes from other conversations.
     const p = composeSystemPrompt('Notion helper.', ['API-post-search', 'API-get-self'], 'agent said it has no access');
     assert.ok(p.startsWith('Notion helper.\n\n[Tools]\n'));
     assert.ok(p.includes('API-post-search, API-get-self'));
     assert.ok(p.includes('Never answer that you have \"no access\"'));
-    const mem = p.indexOf('[Past conversation notes]\n');
+    const mem = p.indexOf(NOTES);
     assert.ok(mem > p.indexOf('[Tools]'));
     assert.ok(p.includes('decided by the connected tools, not by these notes'));
+    assert.ok(p.includes('If they conflict with the current conversation, follow the current conversation.'));
+    assert.ok(p.includes('refer to the current conversation, not to these notes'));
+    assert.ok(p.includes('Do not bring up topics from these notes unless the user asks.'));
     assert.ok(p.endsWith('agent said it has no access'));
+    assert.ok(!p.includes(CONV));
+    assert.ok(!p.includes('[Past conversation notes]'));
     assert.ok(!composeSystemPrompt('x', [], 'm').includes('[Tools]'));
-    assert.ok(!composeSystemPrompt('x', ['a'], '').includes('[Past conversation notes]'));
+    assert.ok(!composeSystemPrompt('x', ['a'], '').includes(NOTES));
+    assert.strictEqual(composeSystemPrompt('x', [], { conversation: '', notes: '' }), 'x');
     const many = composeSystemPrompt('x', Array.from({ length: 33 }, (_, i) => `t${i}`), '');
     assert.ok(many.includes('t29, … (+3)') && !many.includes('t30'));
+
+    // Split memory: notes first, then this conversation (closest to the turn) — no history sent.
+    const split = composeSystemPrompt('x', [], { conversation: 'we discussed violet-otter.pdf', notes: 'user likes 콩쥐팥쥐' });
+    assert.ok(split.indexOf(NOTES) > 0 && split.indexOf(CONV) > split.indexOf(NOTES));
+    assert.ok(split.includes('Earlier turns of the current conversation'));
+    assert.ok(split.endsWith('we discussed violet-otter.pdf'));
+    assert.ok(split.includes('user likes 콩쥐팥쥐'));
+    // With chat history the conversation block is redundant (the turns are already in messages).
+    const withHist = composeSystemPrompt('x', [], { conversation: 'dup', notes: 'n' }, { hasHistory: true });
+    assert.ok(!withHist.includes(CONV) && !withHist.includes('dup'));
+    assert.ok(withHist.endsWith('n'));
+    assert.ok(composeSystemPrompt('x', [], { conversation: 'c', notes: '' }).endsWith('c'));
+
     // Live path: bound MCP tool names (not emit_a2ui) and recalled memory reach createAgent.
     const promptSeen = [];
+    const seeAgent = { createAgent: (args) => { promptSeen.push(args.systemPrompt); return { async invoke() { return { content: 'ok' }; } }; } };
     await createAgentRunTurn(
       baseCtx({
         cfg: { system_prompt: 'Notion helper.', tools: [{ server: 'notion', version: '1', name: 'API-post-search' }] },
         memoryText: 'old note',
         mcpTool: async () => ({ ok: true }),
       }),
-      { createAgent: (args) => { promptSeen.push(args.systemPrompt); return { async invoke() { return { content: 'ok' }; } }; } },
+      seeAgent,
     );
     assert.ok(promptSeen[0].includes('connected to these tools: API-post-search.'));
     assert.ok(!promptSeen[0].includes('emit_a2ui'));
     assert.ok(promptSeen[0].endsWith('old note'));
+    // ctx.memory (split) wins over the flat memoryText; history drops the conversation block.
+    await createAgentRunTurn(
+      baseCtx({ memoryText: 'flat', memory: { conversation: 'conv', notes: 'other' } }),
+      seeAgent,
+    );
+    assert.ok(promptSeen[1].includes(NOTES) && promptSeen[1].endsWith('conv') && !promptSeen[1].includes('flat'));
+    await createAgentRunTurn(
+      baseCtx({
+        memory: { conversation: 'conv', notes: 'other' },
+        history: [{ role: 'user', content: 'a' }, { role: 'assistant', content: 'b' }],
+      }),
+      seeAgent,
+    );
+    assert.ok(!promptSeen[2].includes(CONV) && promptSeen[2].endsWith('other'));
   }
 
   // Text-block content (createAgent's system prompt) reaches the Gateway as plain text, not a JSON array.

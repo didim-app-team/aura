@@ -171,7 +171,10 @@ async def test_recall_injects_memory_and_turn_publishes_capture(fixtures):
     assert recalls[0]["tenant_id"] == task["principal"]["tenant_id"]
     prompt = seen_prompts[0]
     assert prompt.startswith("Base.")
-    assert "name is Minkyung\nuser likes spicy food" in prompt
+    # Split by session (no session_id: short_term = this conversation, long_term = other conversations).
+    assert "[Notes from other conversations]\n" in prompt and "user likes spicy food" in prompt
+    assert prompt.endswith("[This conversation so far]\nEarlier turns of the current conversation (summarized). "
+                           "This is the context the user is talking about now.\nname is Minkyung")
     assert "dropped" not in prompt
     # Evidence arrives as AG-UI RAW, never as answer text (the Chat UI would render it in the bubble).
     raw = [f for f in frames if f.get("type") == "RAW" and (f.get("event") or {}).get("type") == "memory.injected"]

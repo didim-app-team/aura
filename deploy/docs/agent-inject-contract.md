@@ -81,12 +81,17 @@ recall 기본과 동일. Agent는 이 상한을 넘긴 items를 추가로 요청
 
 ## 시스템 프롬프트 조립 (구속 · Node `composeSystemPrompt` = Python `compose_system_prompt`)
 
-순서: `cfg.system_prompt`(없으면 `You are an Aura agent.`) → `[Tools]` → `[Past conversation notes]`, 블록 사이 빈 줄. Gateway로는 **평문 문자열**로 보낸다(LangChain 텍스트 블록 배열은 이어 붙임 · `contentText`/`_content_text`).
+순서: `cfg.system_prompt`(없으면 `You are an Aura agent.`) → `[Tools]` → `[Notes from other conversations]` → `[This conversation so far]`, 블록 사이 빈 줄. Gateway로는 **평문 문자열**로 보낸다(LangChain 텍스트 블록 배열은 이어 붙임 · `contentText`/`_content_text`).
 
 | 블록 | 조건 | 내용 |
 |------|------|------|
 | `[Tools]` | 바인딩된 툴이 있을 때(`emit_a2ui` 제외) | 툴 이름(최대 30개, 넘으면 `… (+N)`) · 답하기 전에 **항상** 툴로 사용자 데이터를 조회·변경 · 툴이 다루는 대상에 `"no access"`·`"no permission"`이라고 **절대** 답하지 않음 · 실패하면 툴 오류를 그대로 전함 |
-| `[Past conversation notes]` | recall 텍스트가 있을 때 | 예전 대화의 메모이며 낡거나 틀릴 수 있음 · 사용자 사실·선호에**만** 씀 · **지금 할 수 있는 일은 연결된 툴이 정하고 메모가 정하지 않음** → 그 뒤에 recall 텍스트 |
+| `[Notes from other conversations]` | 다른 세션의 recall이 있을 때 | 사용자의 다른 예전 대화 메모이며 낡거나 틀릴 수 있고 **현재 대화보다 덜 중요** · 오래가는 사용자 사실·선호에**만** 씀 · **현재 대화와 다르면 현재 대화를 따름** · "저 파일"·"그거" 같은 지시어는 현재 대화를 가리킴 · 사용자가 묻지 않으면 메모의 주제를 꺼내지 않음 · **지금 할 수 있는 일은 연결된 툴이 정하고 메모가 정하지 않음** → 그 뒤에 메모 |
+| `[This conversation so far]` | 이번 세션의 recall이 있고 **대화 이력(`messages`)이 없을 때** | 현재 대화의 앞선 턴 요약 · 사용자가 지금 말하는 맥락 → 그 뒤에 요약. 이력이 오면 같은 턴이 이미 messages에 있으므로 넣지 않는다 |
+
+**나누는 규칙** (Node `splitMemory` = Python `split_memory`): recall 항목의 `session_id`가 현재 세션이면 이번 대화, 아니면 다른 대화. `session_id`가 없는 `short_term`은 recall이 세션 범위로만 주므로 이번 대화로 본다. 메모리 전체 텍스트(`memoryText`)는 그대로 두어 `memory.injected` 증거 프레임에 쓴다.
+
+**왜 나누나:** 예전에는 이번 세션 기억과 다른 세션 기억을 한 덩어리로 "예전 대화 메모"에 넣었다. 그래서 "저 파일의 주요 내용은?"처럼 현재 대화를 가리키는 질문에 다른 세션의 '콩쥐팥쥐' 파일을 같은 무게의 후보로 꺼냈다(빌더 테스트 창 · 2026-12-17). 랩 실측(gemma-4-12b · 그 빌더 에이전트의 실제 지시문 · temperature 1 · 실제 recall 항목 · 이력 없음 · LLM Gateway 캐시를 피하려고 실행마다 테넌트를 바꿈 · 8회): 한 덩어리 문구는 4/8에서 '콩쥐팥쥐'를 같이 꺼냈고, 나눈 문구는 0/8이었다. 이력을 보내면 두 문구 모두 0/8이다. 위 「접근 권한 없음」 조건도 나눈 문구로 다시 재서 8/8 툴 호출(temperature 기본·1 모두)이었다. 빌더가 대화 이력을 안 보낸 것이 주원인이었고([`chat-ui.md`](chat-ui.md) «대화 이력»), 이 분리는 이력이 없거나 짧을 때의 보강이다.
 
 문구는 랩 실측으로 고정했다(gemma-4-12b · "접근 권한 없음" 메모 주입 · 4회씩): 약한 문구("Use them…", "They never limit…")는 0/4, 위 문구는 4/4 툴 호출. 바꿀 때는 같은 조건으로 다시 잰다.
 

@@ -7,6 +7,7 @@ const path = require('path');
 const {
   validateInvokeTask,
   packRecallItems,
+  splitMemory,
   estimateTokens,
   buildStreamSubject,
   resolveLlmGatewayBaseUrl,
@@ -134,6 +135,22 @@ async function main() {
   assert.ok(!packed.short_term.some((x) => x.content === 's5-drop'));
   assert.ok(packed.episodic.length >= 1);
   assert.ok(packed.long_term_semantic.length >= 1);
+  // split: this session's items (any type) = current conversation; other sessions = notes.
+  const split = splitMemory(
+    packRecallItems([
+      { memory_type: 'short_term', content: 'cur-st', session_id: 'S' },
+      { memory_type: 'short_term', content: 'st-no-sid' },
+      { memory_type: 'episodic', content: 'cur-ep', session_id: 'S' },
+      { memory_type: 'episodic', content: 'other-ep', session_id: 'X' },
+      { memory_type: 'long_term', content: 'lt-no-sid' },
+      { memory_type: 'semantic', content: 'other-sem', session_id: 'X' },
+    ]),
+    'S',
+  );
+  assert.deepStrictEqual(split, { conversation: 'cur-st\nst-no-sid\ncur-ep', notes: 'other-ep\nlt-no-sid\nother-sem' });
+  assert.deepStrictEqual(splitMemory(packRecallItems([]), 'S'), { conversation: '', notes: '' });
+  // No session id → only short_term counts as the conversation.
+  assert.strictEqual(splitMemory(packRecallItems([{ memory_type: 'episodic', content: 'e', session_id: 'S' }]), '').notes, 'e');
   assert.ok(estimateTokens('abcd') >= 1);
   assert.strictEqual(resolveLlmGatewayBaseUrl({}), undefined);
   assert.strictEqual(resolveLlmGatewayBaseUrl({ llmGatewayBaseUrl: null }), null);
