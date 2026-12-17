@@ -1,4 +1,4 @@
-import { ChevronDown, Copy, ThumbsDown, ThumbsUp } from 'lucide-react';
+import { Check, ChevronDown, Copy, ThumbsDown, ThumbsUp } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -9,6 +9,7 @@ import type { AgUiContentPart } from '@/lib/ag-ui-client';
 import { formatMessageTime } from '@/lib/time-format';
 import { inputErrorFromResult } from '@/lib/my-inputs';
 import { cn } from '@/lib/utils';
+import { copyText } from '@/lib/clipboard';
 
 export type ChatMessage = {
   id: string;
@@ -181,6 +182,12 @@ function FeedbackBar({
   vote: 'up' | 'down' | null;
   onFeedback?: MessageThreadProps['onFeedback'];
 }) {
+  const [copied, setCopied] = useState<'ok' | 'fail' | null>(null);
+  useEffect(() => {
+    if (!copied) return;
+    const t = setTimeout(() => setCopied(null), 1500);
+    return () => clearTimeout(t);
+  }, [copied]);
   if (!text) return null;
   return (
     <div className="mt-1 flex items-center gap-1">
@@ -207,10 +214,10 @@ function FeedbackBar({
       <button
         type="button"
         className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-[var(--aura-chat-tertiary)] hover:bg-[#F0F0F0] hover:text-[var(--aura-chat-muted)]"
-        onClick={() => void navigator.clipboard?.writeText(text)}
+        onClick={() => void copyText(text).then((ok) => setCopied(ok ? 'ok' : 'fail'))}
       >
-        <Copy className="size-3" />
-        복사
+        {copied === 'ok' ? <Check className="size-3" /> : <Copy className="size-3" />}
+        {copied === 'ok' ? '복사됨' : copied === 'fail' ? '복사 실패' : '복사'}
       </button>
     </div>
   );
