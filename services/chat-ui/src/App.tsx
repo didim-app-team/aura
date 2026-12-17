@@ -74,6 +74,7 @@ import {
   type AgentSource,
 } from '@/lib/sources';
 import { buildInvokeMessages } from '@/lib/conversation-history';
+import { activeAgentVersion } from '@/lib/agent-version';
 import { useChatSettings } from '@/stores/settings';
 
 type View = 'gallery' | 'chat';
@@ -411,7 +412,8 @@ export function App() {
   ) {
     const text = textRaw.trim();
     const agent = override?.agent ?? agentName;
-    const version = override?.version ?? agentVersion;
+    const version = activeAgentVersion(agents, agent, override?.version ?? agentVersion);
+    if (!override && version !== agentVersion) setAgentVersion(version);
     const sid = override?.sessionId ?? sessionId;
     const invokeAttachments = toInvokeAttachments(attachments);
     if ((!text && invokeAttachments.length === 0) || busy || !agent || !version)
@@ -752,7 +754,7 @@ export function App() {
         onSelectHistory={(item) => {
           void (async () => {
             setAgentName(item.agentName);
-            setAgentVersion(item.agentVersion);
+            setAgentVersion(activeAgentVersion(agents, item.agentName, item.agentVersion));
             setSessionId(item.sessionId);
             setView('chat');
             const h = await hydrateChatHistory({
