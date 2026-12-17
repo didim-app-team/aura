@@ -291,6 +291,54 @@ async function main() {
     ['weather', 'alerts', 'search'],
   );
 
+  // Live reply shape: mcp-invoke envelope (handler unwraps via mcpReply) · inputSchema reaches the model.
+  const { mcpReply } = require('./tool-frames');
+  const envSeen = [];
+  const searchSchema = {
+    type: 'object',
+    properties: { query: { type: 'string', description: 'Title text' } },
+    required: ['query'],
+  };
+  await createAgentRunTurn(
+    baseCtx({
+      cfg: { tools: [{ server: 'notion', version: '1' }] },
+      mcpTool: async (req) =>
+        mcpReply(
+          req.action === 'list'
+            ? {
+                id: 'mcp-1',
+                type: 'mcp.invoke.done',
+                tenant_id: 't',
+                payload: {
+                  server: 'notion',
+                  version: '1',
+                  action: 'list',
+                  tools: [
+                    { name: 'API-post-search', description: 'Notion | Search', inputSchema: searchSchema },
+                    { name: 'API-get-self', inputSchema: { type: 'object', properties: {} } },
+                  ],
+                },
+              }
+            : { type: 'mcp.invoke.error', error: 'inputs_required', inputs: ['notion_api_key'] },
+        ),
+    }),
+    {
+      createAgent: (args) => {
+        envSeen.push(args);
+        return { async invoke() { return { content: 'ok' }; } };
+      },
+    },
+  );
+  const notionTools = envSeen[0].tools.filter((t) => t.name !== 'emit_a2ui');
+  assert.deepStrictEqual(notionTools.map((t) => t.name), ['API-post-search', 'API-get-self']);
+  const { convertToOpenAITool } = await import('@langchain/core/utils/function_calling');
+  const asOpenAi = convertToOpenAITool(notionTools[0]);
+  assert.deepStrictEqual(asOpenAi.function.parameters.required, ['query']);
+  assert.strictEqual(asOpenAi.function.parameters.properties.query.type, 'string');
+  // Tool call failure reaches the model as {ok:false,error,inputs} (not an opaque envelope).
+  const callOut = JSON.parse(await notionTools[0].invoke({ query: 'x' }));
+  assert.deepStrictEqual(callOut, { ok: false, error: 'inputs_required', inputs: ['notion_api_key'] });
+
   // cfg.temperature reaches the LLM Gateway request body.
   const tempCalls = [];
   const tempModel = createGatewayChatModel({

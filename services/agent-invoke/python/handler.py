@@ -273,7 +273,10 @@ def _bind_mcp_runtime(mcp_tool, resolve, task: dict[str, Any]):
                     r["runtime"] = rs["runtime"]
             except Exception:
                 pass  # keep bridge default runtime
-        return await mcp_tool(r)
+        from run_turn import mcp_reply
+
+        # Unwrap the mcp-invoke envelope once for list expansion, tool results and frames.
+        return mcp_reply(await mcp_tool(r))
 
     return bound
 

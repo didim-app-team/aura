@@ -127,6 +127,8 @@ async def expand_server_tools(mcp_tool, principal, allowlist):
             entry = {"server": spec["server"], "version": spec["version"], "name": t["name"]}
             if isinstance(t.get("description"), str) and t["description"]:
                 entry["description"] = t["description"]
+            if _json_object_schema(t.get("inputSchema")):
+                entry["schema"] = t["inputSchema"]
             out.append(entry)
     return out
 
@@ -150,6 +152,37 @@ def tool_result_content(out: Any) -> str:
     if len(text) > TOOL_RESULT_MAX_CHARS:
         return text[:TOOL_RESULT_MAX_CHARS] + "…"
     return text
+
+
+def mcp_reply(out: Any) -> Any:
+    """aura.rpc.mcp.tool reply → what the agent works with (parity with Node mcpReply).
+
+    mcp-invoke answers `mcp.invoke.done {payload}` or `mcp.invoke.error {error, inputs?}`.
+    done → payload · error → {ok: False, error, inputs?} · anything else unchanged.
+    """
+    if not isinstance(out, dict):
+        return out
+    body = out.get("payload") if isinstance(out.get("payload"), dict) else None
+    failed = (
+        out.get("type") == "mcp.invoke.error"
+        or out.get("ok") is False
+        or (body is not None and body.get("ok") is False and body.get("error"))
+    )
+    if failed:
+        src = out if out.get("error") else (body or out)
+        reply: dict[str, Any] = {"ok": False, "error": str(src.get("error") or "tool_error")}
+        inputs = out.get("inputs") or (body or {}).get("inputs")
+        if isinstance(inputs, list):
+            reply["inputs"] = inputs
+        return reply
+    if out.get("type") == "mcp.invoke.done" and body is not None:
+        return body
+    return out
+
+
+def _json_object_schema(s: Any) -> dict[str, Any] | None:
+    """tools/list inputSchema usable as a tool args schema (JSON Schema object)."""
+    return s if isinstance(s, dict) and s.get("type") == "object" else None
 
 
 def tool_call_frames(tool: Any, server: Any, args: Any):
@@ -220,6 +253,11 @@ def _bind_mcp_plain(mcp_tool, principal, publish, run_id, stream, spec) -> dict[
 
 
 def _mcp_tool_schema(spec: dict[str, Any]):
+    # Server-level refs carry the MCP's own inputSchema (tools/list) — pass it to the model as-is.
+    listed = _json_object_schema(spec.get("schema"))
+    if listed:
+        return listed
+
     from pydantic import BaseModel, Field
 
     name = spec.get("name")

@@ -389,3 +389,47 @@ async def test_temperature_reaches_gateway_request():
     if isinstance(body, str):
         body = json.loads(body)
     assert body["temperature"] == 0.2
+
+
+def test_mcp_reply_unwraps_envelope():
+    from run_turn import mcp_reply
+
+    tools = [{"name": "API-post-search", "inputSchema": {"type": "object"}}]
+    assert mcp_reply({"id": "m", "type": "mcp.invoke.done", "payload": {"action": "list", "tools": tools}}) == {
+        "action": "list",
+        "tools": tools,
+    }
+    assert mcp_reply({"type": "mcp.invoke.error", "error": "inputs_required", "inputs": ["notion_api_key"]}) == {
+        "ok": False,
+        "error": "inputs_required",
+        "inputs": ["notion_api_key"],
+    }
+    assert mcp_reply({"type": "mcp.invoke.error", "ok": False, "error": "x"}) == {"ok": False, "error": "x"}
+    assert mcp_reply({"ok": True, "tools": tools}) == {"ok": True, "tools": tools}
+    assert mcp_reply("text") == "text"
+
+
+@pytest.mark.asyncio
+async def test_server_level_envelope_list_and_input_schema():
+    from run_turn import _bind_mcp_lc, expand_server_tools, mcp_reply
+
+    schema = {"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]}
+
+    async def mcp_tool(req):
+        if req.get("action") == "list":
+            return mcp_reply(
+                {
+                    "type": "mcp.invoke.done",
+                    "payload": {"action": "list", "tools": [{"name": "API-post-search", "inputSchema": schema}]},
+                }
+            )
+        return mcp_reply({"type": "mcp.invoke.error", "error": "inputs_required", "inputs": ["notion_api_key"]})
+
+    principal = {"id": "p", "tenant_id": "t"}
+    specs = await expand_server_tools(mcp_tool, principal, [{"server": "notion", "version": "1"}])
+    assert specs == [{"server": "notion", "version": "1", "name": "API-post-search", "schema": schema}]
+
+    tool = _bind_mcp_lc(mcp_tool, principal, None, "r", False, specs[0])
+    assert tool.args == schema["properties"]
+    out = json.loads(await tool.ainvoke({"query": "x"}))
+    assert out == {"ok": False, "error": "inputs_required", "inputs": ["notion_api_key"]}

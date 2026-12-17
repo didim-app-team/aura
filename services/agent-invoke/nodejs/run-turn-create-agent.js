@@ -113,10 +113,15 @@ function bindMcpToolPlain(mcpTool, principal, publish, runId, stream, spec) {
   };
 }
 
+/** tools/list inputSchema usable as a LangChain tool schema (JSON Schema object). */
+function jsonObjectSchema(s) {
+  return s && typeof s === 'object' && !Array.isArray(s) && s.type === 'object' ? s : null;
+}
+
 function mcpToolSchema(spec) {
-  if (spec && spec.schema && typeof spec.schema === 'object') {
-    // Reserved for resolve-time JSON schema → zod (future).
-  }
+  // Server-level refs carry the MCP's own inputSchema (tools/list) — pass it to the model as-is.
+  const listed = jsonObjectSchema(spec && spec.schema);
+  if (listed) return listed;
   const name = spec && spec.name;
   if (name === 'weather') {
     return z.object({
@@ -229,6 +234,7 @@ async function expandServerTools(mcpTool, principal, allowlist) {
         ...(typeof t.description === 'string' && t.description
           ? { description: t.description }
           : {}),
+        ...(jsonObjectSchema(t.inputSchema) ? { schema: t.inputSchema } : {}),
       });
     }
   }
