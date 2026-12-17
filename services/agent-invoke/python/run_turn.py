@@ -133,6 +133,39 @@ async def expand_server_tools(mcp_tool, principal, allowlist):
     return out
 
 
+PROMPT_TOOL_NAMES_MAX = 30
+
+
+def compose_system_prompt(base_prompt: Any, tool_names: Any, memory_text: Any) -> str:
+    """cfg prompt + [Tools] awareness + [Memory] (parity with Node composeSystemPrompt).
+
+    Memory is past conversation; it must never override what the bound tools can do now.
+    """
+    parts = [base_prompt if isinstance(base_prompt, str) and base_prompt else "You are an Aura agent."]
+    names = [n for n in (tool_names or []) if isinstance(n, str) and n]
+    if names:
+        shown = ", ".join(names[:PROMPT_TOOL_NAMES_MAX])
+        more = f", … (+{len(names) - PROMPT_TOOL_NAMES_MAX})" if len(names) > PROMPT_TOOL_NAMES_MAX else ""
+        parts.append(
+            f"[Tools]\nYou are connected to these tools: {shown}{more}.\n"
+            "Always use them to look up or change the user's data before answering. "
+            'Never answer that you have "no access" or "no permission" to something these tools cover. '
+            "If a tool call fails, report its error as is."
+        )
+    if memory_text:
+        parts.append(
+            "[Past conversation notes]\nNotes left from earlier conversations. They may be outdated or wrong. "
+            "Use them only for facts about the user and their preferences. "
+            "What you can do now is decided by the connected tools, not by these notes.\n" + str(memory_text)
+        )
+    return "\n\n".join(parts)
+
+
+def _tool_name(t: Any) -> str | None:
+    n = t.get("name") if isinstance(t, dict) else getattr(t, "name", None)
+    return n if isinstance(n, str) and n else None
+
+
 def cfg_temperature(cfg: dict[str, Any]) -> float | None:
     """cfg.temperature as a number in [0, 2], else None (provider default)."""
     t = cfg.get("temperature")
@@ -528,10 +561,11 @@ async def run_agent_turn(ctx: dict[str, Any], opts: dict[str, Any] | None = None
         allowlist,
         prefer_lc=not create_agent_injected,
     ) + sub_agent_tools(ctx, stack, depth, o)
-    system_prompt = cfg.get("system_prompt") or "You are an Aura agent."
-    memory = ctx.get("memory_text") or ""
-    if memory:
-        system_prompt = f"{system_prompt}\n\nMemory context:\n{memory}"
+    system_prompt = compose_system_prompt(
+        cfg.get("system_prompt"),
+        [n for n in (_tool_name(t) for t in tools) if n],
+        ctx.get("memory_text") or "",
+    )
 
     chat_model = o.get("chat_model", ctx.get("chat_model"))
     gateway_url = ctx.get("llm_gateway_base_url")

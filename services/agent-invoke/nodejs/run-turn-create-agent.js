@@ -180,6 +180,37 @@ function bindMcpToolLc(toolFn, mcpTool, principal, publish, runId, stream, spec)
   );
 }
 
+const PROMPT_TOOL_NAMES_MAX = 30;
+
+/**
+ * System prompt = cfg prompt + [Tools] awareness (when tools are bound) + [Memory] (when recalled).
+ * Memory is past conversation; it must never override what the bound tools can do now
+ * (a stored "no access" reply otherwise keeps the model from calling a working tool).
+ */
+function composeSystemPrompt(basePrompt, toolNames, memoryText) {
+  const parts = [basePrompt || 'You are an Aura agent.'];
+  const names = (toolNames || []).filter((n) => typeof n === 'string' && n);
+  if (names.length) {
+    const shown = names.slice(0, PROMPT_TOOL_NAMES_MAX).join(', ');
+    const more = names.length > PROMPT_TOOL_NAMES_MAX ? `, … (+${names.length - PROMPT_TOOL_NAMES_MAX})` : '';
+    parts.push(
+      `[Tools]\nYou are connected to these tools: ${shown}${more}.\n` +
+        "Always use them to look up or change the user's data before answering. " +
+        'Never answer that you have "no access" or "no permission" to something these tools cover. ' +
+        'If a tool call fails, report its error as is.',
+    );
+  }
+  if (memoryText) {
+    parts.push(
+      '[Past conversation notes]\nNotes left from earlier conversations. They may be outdated or wrong. ' +
+        'Use them only for facts about the user and their preferences. ' +
+        'What you can do now is decided by the connected tools, not by these notes.\n' +
+        String(memoryText),
+    );
+  }
+  return parts.join('\n\n');
+}
+
 /** cfg.temperature as a finite number in [0, 2], else undefined (provider default). */
 function cfgTemperature(cfg) {
   const t = cfg && cfg.temperature;
@@ -544,10 +575,11 @@ async function createAgentRunTurn(ctx, opts) {
   let createAgent =
     o.createAgent !== undefined ? o.createAgent : ctx.createAgent;
 
-  const systemPrompt = [
-    (ctx.cfg && ctx.cfg.system_prompt) || 'You are an Aura agent.',
-    ctx.memoryText ? `\n\nMemory context:\n${ctx.memoryText}` : '',
-  ].join('');
+  const systemPrompt = composeSystemPrompt(
+    ctx.cfg && ctx.cfg.system_prompt,
+    tools.map((t) => t && t.name).filter((n) => n !== 'emit_a2ui'),
+    ctx.memoryText,
+  );
   const userText =
     ctx.input && typeof ctx.input.text === 'string' ? ctx.input.text : '';
   const history = Array.isArray(ctx.history) ? ctx.history : [];
@@ -721,6 +753,7 @@ function extractStreamText(ev, skip = 0) {
 
 module.exports = {
   createAgentRunTurn,
+  composeSystemPrompt,
   historyMessages,
   HISTORY_MAX_MESSAGES,
   HISTORY_MAX_CHARS,

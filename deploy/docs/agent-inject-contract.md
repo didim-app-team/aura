@@ -79,6 +79,19 @@ recall 기본과 동일. Agent는 이 상한을 넘긴 items를 추가로 요청
 
 헤더·구분선 토큰도 해당 슬롯 예산에 포함한다.
 
+## 시스템 프롬프트 조립 (구속 · Node `composeSystemPrompt` = Python `compose_system_prompt`)
+
+순서: `cfg.system_prompt`(없으면 `You are an Aura agent.`) → `[Tools]` → `[Past conversation notes]`, 블록 사이 빈 줄. Gateway로는 **평문 문자열**로 보낸다(LangChain 텍스트 블록 배열은 이어 붙임 · `contentText`/`_content_text`).
+
+| 블록 | 조건 | 내용 |
+|------|------|------|
+| `[Tools]` | 바인딩된 툴이 있을 때(`emit_a2ui` 제외) | 툴 이름(최대 30개, 넘으면 `… (+N)`) · 답하기 전에 **항상** 툴로 사용자 데이터를 조회·변경 · 툴이 다루는 대상에 `"no access"`·`"no permission"`이라고 **절대** 답하지 않음 · 실패하면 툴 오류를 그대로 전함 |
+| `[Past conversation notes]` | recall 텍스트가 있을 때 | 예전 대화의 메모이며 낡거나 틀릴 수 있음 · 사용자 사실·선호에**만** 씀 · **지금 할 수 있는 일은 연결된 툴이 정하고 메모가 정하지 않음** → 그 뒤에 recall 텍스트 |
+
+문구는 랩 실측으로 고정했다(gemma-4-12b · "접근 권한 없음" 메모 주입 · 4회씩): 약한 문구("Use them…", "They never limit…")는 0/4, 위 문구는 4/4 툴 호출. 바꿀 때는 같은 조건으로 다시 잰다.
+
+**왜:** 실패한 턴의 "에이전트는 접근 권한이 없다"가 기억으로 남아 다음 턴에 주입되면, 툴이 붙어 있어도 모델이 그 기억을 따르고 툴을 부르지 않는다(노션 커넥터 에이전트 실측). 캡처 쪽 차단은 [`memory-capture-topic-ltm.md`](memory-capture-topic-ltm.md) "에이전트 자기 진술 제외".
+
 ---
 
 ## V2.3 매핑

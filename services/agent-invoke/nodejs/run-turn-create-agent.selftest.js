@@ -4,6 +4,7 @@ const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
 const {
+  composeSystemPrompt,
   createAgentRunTurn,
   assertFunctionLlmEgress,
 } = require('./run-turn-create-agent');
@@ -243,6 +244,52 @@ async function main() {
       ),
     /agent_cycle/,
   );
+
+  // System prompt: [Tools] awareness when tools are bound · [Past conversation notes] framed as never limiting tools.
+  {
+    const bare = composeSystemPrompt('', [], '');
+    assert.strictEqual(bare, 'You are an Aura agent.');
+    const p = composeSystemPrompt('Notion helper.', ['API-post-search', 'API-get-self'], 'agent said it has no access');
+    assert.ok(p.startsWith('Notion helper.\n\n[Tools]\n'));
+    assert.ok(p.includes('API-post-search, API-get-self'));
+    assert.ok(p.includes('Never answer that you have \"no access\"'));
+    const mem = p.indexOf('[Past conversation notes]\n');
+    assert.ok(mem > p.indexOf('[Tools]'));
+    assert.ok(p.includes('decided by the connected tools, not by these notes'));
+    assert.ok(p.endsWith('agent said it has no access'));
+    assert.ok(!composeSystemPrompt('x', [], 'm').includes('[Tools]'));
+    assert.ok(!composeSystemPrompt('x', ['a'], '').includes('[Past conversation notes]'));
+    const many = composeSystemPrompt('x', Array.from({ length: 33 }, (_, i) => `t${i}`), '');
+    assert.ok(many.includes('t29, … (+3)') && !many.includes('t30'));
+    // Live path: bound MCP tool names (not emit_a2ui) and recalled memory reach createAgent.
+    const promptSeen = [];
+    await createAgentRunTurn(
+      baseCtx({
+        cfg: { system_prompt: 'Notion helper.', tools: [{ server: 'notion', version: '1', name: 'API-post-search' }] },
+        memoryText: 'old note',
+        mcpTool: async () => ({ ok: true }),
+      }),
+      { createAgent: (args) => { promptSeen.push(args.systemPrompt); return { async invoke() { return { content: 'ok' }; } }; } },
+    );
+    assert.ok(promptSeen[0].includes('connected to these tools: API-post-search.'));
+    assert.ok(!promptSeen[0].includes('emit_a2ui'));
+    assert.ok(promptSeen[0].endsWith('old note'));
+  }
+
+  // Text-block content (createAgent's system prompt) reaches the Gateway as plain text, not a JSON array.
+  {
+    const { contentText, toOpenAiMessages } = require('./llm-gateway-model');
+    const { SystemMessage, HumanMessage } = require('@langchain/core/messages');
+    assert.strictEqual(contentText([{ type: 'text', text: 'a\n' }, { type: 'text', text: 'b' }]), 'a\nb');
+    assert.strictEqual(contentText(null), '');
+    assert.strictEqual(contentText([{ type: 'image_url', image_url: { url: 'x' } }]), '[{"type":"image_url","image_url":{"url":"x"}}]');
+    const msgs = toOpenAiMessages([
+      new SystemMessage({ content: [{ type: 'text', text: 'sys\n\n[Tools]' }] }),
+      new HumanMessage('hi'),
+    ]);
+    assert.deepStrictEqual(msgs[0], { role: 'system', content: 'sys\n\n[Tools]' });
+    assert.deepStrictEqual(msgs[1], { role: 'user', content: 'hi' });
+  }
 
   // Server-level tools entry ({server, version}, no name) expands via MCP tools/list.
   const listCalls = [];

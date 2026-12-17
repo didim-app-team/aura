@@ -433,3 +433,60 @@ async def test_server_level_envelope_list_and_input_schema():
     assert tool.args == schema["properties"]
     out = json.loads(await tool.ainvoke({"query": "x"}))
     assert out == {"ok": False, "error": "inputs_required", "inputs": ["notion_api_key"]}
+
+
+def test_compose_system_prompt_tools_and_memory():
+    from run_turn import compose_system_prompt
+
+    assert compose_system_prompt("", [], "") == "You are an Aura agent."
+    p = compose_system_prompt("Notion helper.", ["API-post-search", "API-get-self"], "agent said it has no access")
+    assert p.startswith("Notion helper.\n\n[Tools]\n")
+    assert "API-post-search, API-get-self" in p
+    assert 'Never answer that you have "no access"' in p
+    assert p.index("[Past conversation notes]\n") > p.index("[Tools]")
+    assert "decided by the connected tools, not by these notes" in p
+    assert p.endswith("agent said it has no access")
+    assert "[Tools]" not in compose_system_prompt("x", [], "m")
+    assert "[Past conversation notes]" not in compose_system_prompt("x", ["a"], "")
+    many = compose_system_prompt("x", [f"t{i}" for i in range(33)], "")
+    assert "t29, … (+3)" in many and "t30" not in many
+
+
+@pytest.mark.asyncio
+async def test_bound_tools_and_memory_reach_system_prompt():
+    seen = []
+
+    def create_agent(args):
+        seen.append(args["system_prompt"])
+
+        class Agent:
+            async def invoke(self, _payload):
+                return {"content": "ok"}
+
+        return Agent()
+
+    async def mcp_tool(_req):
+        return {"ok": True}
+
+    await run_agent_turn(
+        _ctx(
+            cfg={"system_prompt": "Notion helper.", "tools": [{"server": "notion", "version": "1", "name": "API-post-search"}]},
+            memory_text="old note",
+            mcp_tool=mcp_tool,
+        ),
+        {"create_agent": create_agent},
+    )
+    assert "connected to these tools: API-post-search." in seen[0]
+    assert seen[0].endswith("old note")
+
+
+def test_text_block_content_is_plain_text():
+    from langchain_core.messages import HumanMessage, SystemMessage
+    from llm_gateway_model import _content_text, _to_openai_messages
+
+    assert _content_text([{"type": "text", "text": "a\n"}, {"type": "text", "text": "b"}]) == "a\nb"
+    assert _content_text(None) == ""
+    assert _content_text([{"type": "image_url", "image_url": {"url": "x"}}]).startswith("[{")
+    msgs = _to_openai_messages([SystemMessage(content=[{"type": "text", "text": "sys\n\n[Tools]"}]), HumanMessage("hi")])
+    assert msgs[0] == {"role": "system", "content": "sys\n\n[Tools]"}
+    assert msgs[1] == {"role": "user", "content": "hi"}

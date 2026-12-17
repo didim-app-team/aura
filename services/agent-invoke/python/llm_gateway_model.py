@@ -60,17 +60,31 @@ create_llm_gateway_client = _client_mod.create_llm_gateway_client
 LlmEgressError = _client_mod.LlmEgressError
 
 
+def _content_text(content: Any) -> str:
+    """Message content → OpenAI string; text blocks joined as plain text (parity with Node contentText)."""
+    if isinstance(content, str):
+        return content
+    if content is None:
+        return ""
+    if isinstance(content, list) and all(
+        isinstance(p, str) or (isinstance(p, dict) and p.get("type") == "text" and isinstance(p.get("text"), str))
+        for p in content
+    ):
+        return "".join(p if isinstance(p, str) else p["text"] for p in content)
+    return json.dumps(content)
+
+
 def _to_openai_messages(messages: Sequence[BaseMessage]) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     for m in messages:
         if isinstance(m, SystemMessage):
-            content = m.content if isinstance(m.content, str) else json.dumps(m.content)
+            content = _content_text(m.content)
             out.append({"role": "system", "content": content})
         elif isinstance(m, HumanMessage):
-            content = m.content if isinstance(m.content, str) else json.dumps(m.content)
+            content = _content_text(m.content)
             out.append({"role": "user", "content": content})
         elif isinstance(m, ToolMessage):
-            content = m.content if isinstance(m.content, str) else json.dumps(m.content)
+            content = _content_text(m.content)
             out.append(
                 {
                     "role": "tool",
@@ -79,7 +93,7 @@ def _to_openai_messages(messages: Sequence[BaseMessage]) -> list[dict[str, Any]]
                 }
             )
         elif isinstance(m, AIMessage):
-            content = m.content if isinstance(m.content, str) else ("" if m.content is None else json.dumps(m.content))
+            content = _content_text(m.content)
             row: dict[str, Any] = {"role": "assistant", "content": content}
             tcs = getattr(m, "tool_calls", None) or []
             if tcs:
