@@ -1,0 +1,23 @@
+{
+  "comment": "Aura MCP bundle (zip) on the shared mcp-invoke Function. Upload via Admin → Bundles; inputs from config.schema.json. Values below are lab placeholders.",
+  "mcp_source": {
+    "kind": "mcp",
+    "name": "didimrag",
+    "version": "1",
+    "runtime": "nodejs",
+    "entrypoint": "main:factory",
+    "zip_contents": ["main.js", "lib/", "config.schema.json", "config.defaults.json"],
+    "config": {
+      "engine_url": "http://didimrag-engine.didimrag.svc.cluster.local:48082",
+      "allowed_stores": "tb_edu_vct_data: 교육 자료\ntb_vector_didim_hrm: 인사 규정",
+      "top_k": 10,
+      "rerank": false,
+      "full_text": true,
+      "max_content_chars": 8000
+    }
+  },
+  "agent_tools_fragment": [
+    { "server": "didimrag", "version": "1", "name": "search_additional_document" }
+  ],
+  "egress_hosts": ["didimrag-engine.didimrag.svc.cluster.local"]
+}

@@ -25,7 +25,7 @@ This file provides guidance to AI coding assistants (Claude Code, Codex, Gemini,
 | `.factory/cd.yaml` | factory **tenant_cd** 호스트 적용 (`driver: host` · `deploy/scripts/apply-ghcr-pin.sh`) · GHCR `sha-<short>` 핀 | `.factory/` |
 | `scaffolds/` | 테넌트 agent/MCP **로컬 번들 샘플** + [`ALLOWED_PACKAGES.md`](scaffolds/ALLOWED_PACKAGES.md) allowlist (핀=`services/*/package.json`·`requirements.txt`) | 루트 |
 | `external_rags/` | 외부 RAG **통합 팩 카탈로그** (`<name>/{docs,install,register}/`) — 엔진 설치는 테넌트/업스트림 · 제품 `deploy/k8s` 비포함 · 계약 [`deploy/docs/external-rag-mcp.md`](deploy/docs/external-rag-mcp.md) | 루트 |
-| `mcp_connectors/` | 외부 SaaS **MCP 번들** (zip · `main:factory` · 공유 mcp-invoke) — agent-builder `mcp-server` 이식 (`gcalendar` · `gdrive` · `gmail` · `slack` · `notion` · `tavily`) · deps 없음(`fetch`) · 자격 증명=번들 입력 항목([`bundle-inputs-user-secrets.md`](deploy/docs/bundle-inputs-user-secrets.md)) | 루트 |
+| `mcp_connectors/` | 외부 SaaS **MCP 번들** (zip · `main:factory` · 공유 mcp-invoke) — agent-builder `mcp-server` 이식 (`gcalendar` · `gdrive` · `gmail` · `slack` · `notion` · `tavily`) + DidimRAG 검색(`didimrag` · 원본 jar 재구현) · deps 없음(`fetch`) · 자격 증명=번들 입력 항목([`bundle-inputs-user-secrets.md`](deploy/docs/bundle-inputs-user-secrets.md)) | 루트 |
 | `deploy/sql/` | 메모리·컨트롤·런타임 PG DDL (… · **`control_meta.sql` ensure**(+`ephemeral`) · **`control_meta_reset.sql` 랩 wipe** · **memory_*·`agent_checkpoints` ensure**(DROP 금지) · **`memory_partitions_ensure.sql`**(월 창 −1…+3 · 활성 임베딩 리프) · **`memory_reset.sql` 랩 wipe**) | `deploy/sql/` |
 | `deploy/k8s/control-ephemeral-gc/` | ephemeral source **CronJob** (7일 retire · ns `aura`) | `deploy/k8s/control-ephemeral-gc/` |
 | `deploy/docs/source-ephemeral.md` | `source_meta.ephemeral` · publish · GC | `deploy/docs/` |
