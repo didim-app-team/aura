@@ -69,6 +69,8 @@ cd mcp_connectors/notion && rm -f /tmp/notion.zip && zip -r /tmp/notion.zip main
 node tools/gen-tools.js <agent-builder>/notion/scripts/notion-openapi.json > lib/tools.js && node main.selftest.js
 ```
 
+생성된 `lib/tools.js`는 손으로 고치지 않는다. 스펙이 산문으로만 적은 제약(예: `API-post-search`의 `filter`는 정확히 `{"property":"object","value":"page"|"database"}`)은 [`lib/schema-overrides.js`](lib/schema-overrides.js)에서 `required`·`enum`·`additionalProperties:false`로 덧씌운다 — 로드 시 적용되므로 표를 다시 만들어도 유지된다. 모델이 `{"object":"page"}`처럼 형태를 지어내 Notion 400이 나던 문제의 대책.
+
 ## 등록 (Admin)
 
 1. **Bundles**: Kind=`mcp` · Runtime=`nodejs` · Name=`notion` · Version=`1` · Entrypoint=`main:factory` · 위 zip을 지정한다. 입력 항목과 기본값은 zip의 `config.schema.json`·`config.defaults.json`이 미리 채운다. 그다음 Upload → Activate.

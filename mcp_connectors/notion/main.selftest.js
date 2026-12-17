@@ -78,6 +78,24 @@ async function testListTools() {
     'sort',
     'start_cursor',
   ]);
+  // Search filter/sort constraints are schema, not just prose (models guessed {"object":"page"}).
+  const search = byName['API-post-search'].inputSchema.properties;
+  assert.deepStrictEqual(search.filter.required, ['property', 'value']);
+  assert.strictEqual(search.filter.additionalProperties, false);
+  assert.deepStrictEqual(search.filter.properties.property.enum, ['object']);
+  assert.deepStrictEqual(search.filter.properties.value.enum, ['page', 'database']);
+  assert.strictEqual(search.filter.properties.value.type, 'string');
+  assert.match(search.filter.description, /"property": "object", "value": "page"/);
+  assert.deepStrictEqual(search.sort.required, ['direction', 'timestamp']);
+  assert.deepStrictEqual(search.sort.properties.direction.enum, ['ascending', 'descending']);
+  assert.deepStrictEqual(search.sort.properties.timestamp.enum, ['last_edited_time']);
+  // Overrides never touch the generated table and reject unknown targets.
+  const { TOOL_TABLE: generated } = require('./lib/tools');
+  const { applySchemaOverrides } = require('./lib/schema-overrides');
+  assert.strictEqual(generated.find((t) => t.name === 'API-post-search').inputSchema.properties.filter.required, undefined);
+  assert.throws(() => applySchemaOverrides(generated, { 'API-nope': { x: {} } }), /unknown tool/);
+  assert.throws(() => applySchemaOverrides(generated, { 'API-post-search': { nope: {} } }), /has no nope/);
+
   // listTools needs no credentials.
   assert.strictEqual((await factory({}, null).listTools()).tools.length, 19);
 }
