@@ -51,7 +51,7 @@ NATS **subject 자체는 관리 대상이 아님**. 관리하는 것은 subject�
 | Tenant picker | `tenant_meta` ∪ `DISTINCT` ∪ UUID 입력 | PG |
 | `source_meta` | kind/name/version/runtime/entrypoint/bundle/checksum/config · pending→active→retired | PG |
 | Bundles | presign → Garage PUT → activate 서버 sha256 | Garage + PG |
-| `user_meta` overlays | principal `config` + `secrets_ref` only | PG |
+| `user_meta` overlays | principal `config` + `secrets_ref` only · 사용 실적 0 → 제거 후보([`bundle-inputs-user-secrets.md`](bundle-inputs-user-secrets.md) §9.1) | PG |
 | `control_audit` | activate/retire/overlay append · **GET `/v1/audit`** | PG |
 | ACL | principals/groups/members · agent visibility · MCP grants | PG (`control_acl.sql`) · [`admin-acl-crud.md`](admin-acl-crud.md) |
 
