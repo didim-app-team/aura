@@ -508,7 +508,7 @@ export function App() {
 
   async function onHeroSend() {
     const text = heroInput.trim();
-    if (!text || agents.length === 0) return;
+    if ((!text && attachments.length === 0) || agents.length === 0) return;
     const target = agents[0];
     const sid = `sess-${newId()}`;
     setHeroInput('');
@@ -863,6 +863,9 @@ export function App() {
             heroInput={heroInput}
             onHeroInputChange={setHeroInput}
             onHeroSend={onHeroSend}
+            heroAttachmentNames={attachments.map((a) => a.name)}
+            heroAttachNote={attachNote}
+            onHeroAttachFiles={(files) => void onAttachFiles(files)}
           />
         ) : (
           <DragOverlay
