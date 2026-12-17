@@ -39,6 +39,33 @@ describe('attachments', () => {
     if (!r.ok) expect(r.error).toBe('mime_denied');
   });
 
+  it('PUTs to the same-origin upload_path when the server gives one', async () => {
+    const calls: string[] = [];
+    const r = await uploadAttachment({
+      tenantId: 't1',
+      principalId: 'u1',
+      file: fakeFile('a.png', 'image/png', 3),
+      fetchImpl: async (input, init) => {
+        const url = String(input);
+        calls.push(`${init?.method ?? 'GET'} ${url}`);
+        if (url.includes('/attachments/presign')) {
+          return new Response(
+            JSON.stringify({
+              upload_url: 'http://rustfs.aura.svc.cluster.local:9000/aura-content/k',
+              upload_path: '/s3/aura-content/k',
+              headers: {},
+              content_ref: { name: 'a.png', scheme: 's3', bucket: 'aura-content', key: 'k', size_bytes: 3, content_type: 'image/png' },
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response(null, { status: 200 });
+      },
+    });
+    expect(r.ok).toBe(true);
+    expect(calls[1]).toBe('PUT /s3/aura-content/k');
+  });
+
   it('uploads via presign + PUT', async () => {
     const calls: string[] = [];
     const file = fakeFile('note.txt', 'text/plain', 4);
@@ -76,7 +103,7 @@ describe('attachments', () => {
       expect(r.ref.meta?.key).toContain('/refs/');
     }
     expect(calls[0]).toContain('POST');
-    expect(calls[1]).toContain('PUT');
+    expect(calls[1]).toBe('PUT https://s3.example/put');
     expect(
       toInvokeAttachments(r.ok ? [r.ref] : []).map((a) => a.name),
     ).toEqual(['note.txt']);

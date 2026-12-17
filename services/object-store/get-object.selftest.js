@@ -125,6 +125,19 @@ async function main() {
   );
   assert.ok(refSigned.upload_url.includes('/refs/'));
   assert.equal(refSigned.headers['content-type'], 'text/plain');
+  assert.equal(refSigned.upload_path, undefined, 'no browser path unless configured');
+  assert.equal(signed.upload_path, undefined);
+
+  // Browser path: same key under the UI-origin proxy prefix; signature/host unchanged.
+  for (const prefix of ['/s3', 's3/', '/s3/']) {
+    const b = presignPutRef(
+      envOpts({ content_uri: refUri, tenant_id: TENANT, content_type: 'text/plain', browserPathPrefix: prefix })
+    );
+    assert.equal(b.upload_path, `/s3/aura-content/tenants/${TENANT}/refs/2026/12/cid-1`);
+    assert.ok(b.upload_url.startsWith('http://rustfs.aura.svc.cluster.local:9000/aura-content/'));
+  }
+  const bb = presignPut(envOpts({ bundle_uri: URI, tenant_id: TENANT, env: { AURA_S3_BROWSER_PATH_PREFIX: '/s3' } }));
+  assert.ok(bb.upload_path.startsWith(`/s3/aura-content/tenants/${TENANT}/bundles/`));
 
   // Chat attachments: refs/ under the caller's tenant only; bundles and other tenants never fetched.
   const attRef = `s3://aura-content/tenants/${TENANT}/refs/2026/12/abc`;

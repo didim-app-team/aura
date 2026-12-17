@@ -168,11 +168,27 @@ function presignAuraPut(opts, uriField, assertFn) {
   const base = String(cred.endpoint).replace(/\/$/, '');
   const url = new URL(`${base}/aura-content/${encodeKey(key)}`);
   const contentType = o.content_type || o.contentType || 'application/octet-stream';
-  return {
+  const out = {
     upload_url: url.toString(),
     [uriField]: uri,
     headers: authorizePut(url, cred, contentType),
   };
+  const path = browserUploadPath(url, o);
+  if (path) out.upload_path = path;
+  return out;
+}
+
+/**
+ * Same-origin path for browsers (`AURA_S3_BROWSER_PATH_PREFIX`, e.g. `/s3`): the S3 endpoint is a
+ * cluster-internal host the browser cannot reach, so the UI's nginx proxies `<prefix>/aura-content/…`
+ * PUTs to it with `Host` = the signed host (SigV4 signs `host`). Unset → no `upload_path`.
+ */
+function browserUploadPath(url, o) {
+  const env = o.env || process.env;
+  const raw = o.browserPathPrefix != null ? o.browserPathPrefix : env.AURA_S3_BROWSER_PATH_PREFIX;
+  if (typeof raw !== 'string' || !raw.trim()) return null;
+  const prefix = `/${raw.trim().replace(/^\/+|\/+$/g, '')}`;
+  return `${prefix}${url.pathname}`;
 }
 
 /**
@@ -183,6 +199,7 @@ function presignPut(opts) {
   const signed = presignAuraPut(opts, 'bundle_uri', assertBundleUri);
   return {
     upload_url: signed.upload_url,
+    ...(signed.upload_path ? { upload_path: signed.upload_path } : {}),
     bundle_uri: (opts || {}).bundle_uri,
     headers: signed.headers,
   };
@@ -196,6 +213,7 @@ function presignPutRef(opts) {
   const signed = presignAuraPut(opts, 'content_uri', assertRefsUri);
   return {
     upload_url: signed.upload_url,
+    ...(signed.upload_path ? { upload_path: signed.upload_path } : {}),
     content_uri: (opts || {}).content_uri,
     headers: signed.headers,
   };

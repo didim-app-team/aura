@@ -425,6 +425,7 @@ export function BundlesPage() {
         setStatus('presigning…');
         const signed = await api.post<{
           upload_url: string;
+          upload_path?: string;
           bundle_uri: string;
           headers: Record<string, string>;
         }>('/v1/bundles/presign', {
@@ -436,7 +437,12 @@ export function BundlesPage() {
         form.setValue('bundle_uri', signed.body.bundle_uri);
 
         setStatus('uploading…');
-        await putBundle(signed.body.upload_url, file, signed.body.headers || {});
+        // upload_path = same-origin nginx `/s3/` proxy (upload_url's S3 host is cluster-internal).
+        await putBundle(
+          signed.body.upload_path || signed.body.upload_url,
+          file,
+          signed.body.headers || {}
+        );
 
         setStatus('creating pending source…');
         const parsed = createSourceSchema.parse({

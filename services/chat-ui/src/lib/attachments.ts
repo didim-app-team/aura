@@ -104,6 +104,8 @@ export async function uploadAttachment(
     if (!pre.ok) return { ok: false, error: 'upload_failed' };
     const body = (await pre.json()) as {
       upload_url?: string;
+      /** Same-origin proxy path (nginx `/s3/`) — the S3 host in upload_url is cluster-internal. */
+      upload_path?: string;
       headers?: Record<string, string>;
       content_ref?: ContentRefMeta;
       content_uri?: string;
@@ -111,7 +113,7 @@ export async function uploadAttachment(
     if (!body.upload_url || !body.content_ref) {
       return { ok: false, error: 'upload_failed' };
     }
-    const put = await fetchImpl(body.upload_url, {
+    const put = await fetchImpl(body.upload_path || body.upload_url, {
       method: 'PUT',
       headers: {
         ...(body.headers || {}),

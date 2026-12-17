@@ -83,6 +83,9 @@ spec:
                 configMapKeyRef:
                   name: aura-s3
                   key: AURA_S3_ENDPOINT
+            # Browser PUT goes through the admin-ui nginx `/s3/` proxy (S3 host is cluster-internal).
+            - name: AURA_S3_BROWSER_PATH_PREFIX
+              value: /s3
             - name: AURA_S3_REGION
               valueFrom:
                 configMapKeyRef:

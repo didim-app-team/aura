@@ -645,6 +645,7 @@ async function presign(objectStore, tenantId, body) {
     status: 200,
     body: {
       upload_url: signed.upload_url,
+      ...(signed.upload_path ? { upload_path: signed.upload_path } : {}),
       bundle_uri: signed.bundle_uri || bundle_uri,
       headers: signed.headers || {},
     },

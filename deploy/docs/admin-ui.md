@@ -102,7 +102,7 @@ Deployment `aura-control-admin` · ns `aura` · replicas≥2.
 | `PATCH` | `/v1/tenants/{id}` | rename `display_name` · audit |
 | `GET` | `/v1/quotas/{tenant_id}` | Phase 2 조회 · live `aura.rpc.gateway.quota` · 한도 수정 금지 |
 | `POST` | `/v1/quotas/{tenant_id}/reset` | Phase 2 리셋 · live RR · 한도 수정 금지 |
-| `POST` | `/v1/bundles/presign` | `{ upload_url, bundle_uri, headers }` |
+| `POST` | `/v1/bundles/presign` | `{ upload_url, upload_path?, bundle_uri, headers }` — 브라우저는 `upload_path`(nginx `/s3/` · [`chat-attachments.md`](chat-attachments.md) "브라우저 업로드 경로") |
 | `POST` | `/v1/sources` | INSERT pending · UNIQUE 409 |
 | `GET` | `/v1/sources` | 목록 |
 | `GET` | `/v1/sources/{id}` | 단건(prefill용 · config·entrypoint·function 포함) |
