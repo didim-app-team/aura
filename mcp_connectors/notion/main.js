@@ -8,11 +8,13 @@
  */
 'use strict';
 
-const { TOOL_TABLE } = require('./lib/tools');
+const { TOOL_TABLE: GENERATED_TOOLS } = require('./lib/tools');
+const { applySchemaOverrides } = require('./lib/schema-overrides');
 const { createExecutor } = require('./lib/notion-api');
 
 const DEFAULT_NOTION_VERSION = '2022-06-28';
 
+const TOOL_TABLE = applySchemaOverrides(GENERATED_TOOLS);
 const TOOLS = TOOL_TABLE.map((t) => ({ name: t.name, description: t.description, inputSchema: t.inputSchema }));
 const BY_NAME = new Map(TOOL_TABLE.map((t) => [t.name, t]));
 

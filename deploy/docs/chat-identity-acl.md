@@ -69,7 +69,7 @@ Agent `cfg.tools` allowlist와 **교집합**(resolve 시 필터 · 항목은 서
 3. Gateway invoke — resolve 실패 시 거부(별도 GW ACL 클라이언트 없음).
 4. `aura.rpc.mcp.tool` — resolve ACL + (agent 경로) `cfg.tools` 교집합.
 
-**플래그:** `AURA_ACL_ENFORCE=1|true|yes|on` → enforce. **기본 off**(랩). Prod 권장 on · control-resolve·control-admin·(간접) mcp resolve.
+**플래그:** `AURA_ACL_ENFORCE=1|true|yes|on` → enforce. 코드 기본값은 off, 제품 매니페스트(`deploy/k8s/control-{admin,resolve}`)는 **on**(랩 포함) · control-resolve·control-admin·(간접) mcp resolve. 등록은 grant를 자동으로 만들지 않으므로 on에서는 grant 없는 소스가 아무에게도 보이지 않는다 — 등록 후 Admin ACL로 범위를 지정한다.
 
 ---
 

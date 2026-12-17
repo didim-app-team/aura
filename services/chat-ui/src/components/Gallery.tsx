@@ -25,6 +25,10 @@ export type GalleryProps = {
   heroInput: string;
   onHeroInputChange: (value: string) => void;
   onHeroSend: () => void;
+  /** Hero composer attachments (same upload path as the chat composer). */
+  heroAttachmentNames?: string[];
+  heroAttachNote?: string | null;
+  onHeroAttachFiles?: (files: File[]) => void;
 };
 
 const FILTERS: { id: GalleryFilterId; label: string }[] = [
@@ -120,6 +124,9 @@ export function Gallery({
   heroInput,
   onHeroInputChange,
   onHeroSend,
+  heroAttachmentNames = [],
+  heroAttachNote = null,
+  onHeroAttachFiles,
 }: GalleryProps) {
   const [filter, setFilter] = useState<GalleryFilterId>('all');
   const [sort, setSort] = useState<GallerySortId>('registered');
@@ -157,6 +164,23 @@ export function Gallery({
           {heroTitle}
         </h2>
         <div className="w-full max-w-3xl">
+          {heroAttachNote ? (
+            <p className="px-2 pb-1 text-left text-xs text-[var(--aura-chat-muted)]">
+              {heroAttachNote}
+            </p>
+          ) : null}
+          {heroAttachmentNames.length > 0 ? (
+            <ul className="flex flex-wrap gap-1 px-2 pb-1 text-xs text-[var(--aura-chat-ink)]">
+              {heroAttachmentNames.map((n, i) => (
+                <li
+                  key={`${n}-${i}`}
+                  className="rounded border border-[var(--aura-chat-border)] bg-white px-2 py-0.5"
+                >
+                  {n}
+                </li>
+              ))}
+            </ul>
+          ) : null}
           <Composer
             value={heroInput}
             busy={false}
@@ -165,6 +189,9 @@ export function Gallery({
             onChange={onHeroInputChange}
             onSend={onHeroSend}
             onStop={() => undefined}
+            attachEnabled={agents.length > 0 && Boolean(onHeroAttachFiles)}
+            onAttachFiles={onHeroAttachFiles}
+            hasAttachments={heroAttachmentNames.length > 0}
           />
         </div>
       </section>

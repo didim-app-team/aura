@@ -41,37 +41,84 @@ const {
 
 const AUTO_MODEL = 'aura-auto';
 
+/**
+ * LangChain message content → OpenAI `content` string. Text blocks (createAgent wraps the
+ * system prompt as `[{type:'text', text}]`) are joined as plain text; stringifying them sent
+ * the model a JSON array with escaped newlines. Other block kinds keep the JSON form.
+ */
+function contentText(content) {
+  if (typeof content === 'string') return content;
+  if (content == null) return '';
+  if (
+    Array.isArray(content) &&
+    content.every((p) => typeof p === 'string' || (p && p.type === 'text' && typeof p.text === 'string'))
+  ) {
+    return content.map((p) => (typeof p === 'string' ? p : p.text)).join('');
+  }
+  return JSON.stringify(content);
+}
+
+/** LangChain image block → OpenAI `image_url` part (null when not an image block). */
+function imagePart(p) {
+  if (!p || typeof p !== 'object') return null;
+  if (p.type === 'image_url') {
+    const url = typeof p.image_url === 'string' ? p.image_url : p.image_url && p.image_url.url;
+    return typeof url === 'string' && url ? { type: 'image_url', image_url: { url } } : null;
+  }
+  if (p.type === 'image') {
+    if (typeof p.url === 'string' && p.url) return { type: 'image_url', image_url: { url: p.url } };
+    const mime = p.mimeType || p.mime_type;
+    if (typeof p.data === 'string' && p.data && typeof mime === 'string') {
+      return { type: 'image_url', image_url: { url: `data:${mime};base64,${p.data}` } };
+    }
+  }
+  return null;
+}
+
+/**
+ * User content: text-only → string (contentText) · text + images → OpenAI parts
+ * (attachments, see attachments.js) · anything else keeps the JSON form.
+ */
+function userContent(content) {
+  if (!Array.isArray(content) || !content.some((p) => imagePart(p))) return contentText(content);
+  const parts = [];
+  for (const p of content) {
+    if (typeof p === 'string') parts.push({ type: 'text', text: p });
+    else if (p && p.type === 'text' && typeof p.text === 'string') parts.push({ type: 'text', text: p.text });
+    else {
+      const img = imagePart(p);
+      if (!img) return JSON.stringify(content);
+      parts.push(img);
+    }
+  }
+  return parts;
+}
+
 function toOpenAiMessages(messages) {
   return (messages || []).map((m) => {
     if (SystemMessage.isInstance(m)) {
       return {
         role: 'system',
-        content: typeof m.content === 'string' ? m.content : JSON.stringify(m.content),
+        content: contentText(m.content),
       };
     }
     if (HumanMessage.isInstance(m)) {
       return {
         role: 'user',
-        content: typeof m.content === 'string' ? m.content : JSON.stringify(m.content),
+        content: userContent(m.content),
       };
     }
     if (ToolMessage.isInstance(m)) {
       return {
         role: 'tool',
-        content:
-          typeof m.content === 'string' ? m.content : JSON.stringify(m.content),
+        content: contentText(m.content),
         tool_call_id: m.tool_call_id,
       };
     }
     if (AIMessage.isInstance(m)) {
       const out = {
         role: 'assistant',
-        content:
-          typeof m.content === 'string'
-            ? m.content
-            : m.content == null
-              ? ''
-              : JSON.stringify(m.content),
+        content: contentText(m.content),
       };
       if (Array.isArray(m.tool_calls) && m.tool_calls.length) {
         out.tool_calls = m.tool_calls.map((tc) => ({
@@ -330,4 +377,7 @@ module.exports = {
   createGatewayChatModel,
   GatewayChatModel,
   AUTO_MODEL,
+  contentText,
+  userContent,
+  toOpenAiMessages,
 };

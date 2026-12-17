@@ -4,6 +4,7 @@ const assert = require('assert');
 const crypto = require('crypto');
 const {
   getObject,
+  getRefObject,
   sha256Prefixed,
   presignPut,
   presignPutRef,
@@ -124,6 +125,33 @@ async function main() {
   );
   assert.ok(refSigned.upload_url.includes('/refs/'));
   assert.equal(refSigned.headers['content-type'], 'text/plain');
+
+  // Chat attachments: refs/ under the caller's tenant only; bundles and other tenants never fetched.
+  const attRef = `s3://aura-content/tenants/${TENANT}/refs/2026/12/abc`;
+  const attBody = await getRefObject(
+    attRef,
+    envOpts({
+      fetchImpl: async (url) => {
+        assert.ok(String(url).endsWith(`/aura-content/tenants/${TENANT}/refs/2026/12/abc`));
+        return { status: 200, body: Buffer.from('hello') };
+      },
+    }),
+  );
+  assert.strictEqual(attBody.toString(), 'hello');
+  const never = envOpts({ fetchImpl: async () => { throw new Error('fetch_should_not_run'); } });
+  for (const bad of [
+    `s3://aura-content/tenants/other/refs/2026/12/abc`,
+    `s3://aura-content/tenants/${TENANT}/bundles/mcp/demo/1/mod.js`,
+    `s3://aura-content/x/tenants/${TENANT}/refs/2026/12/abc`,
+    `s3://aura-content/tenants/${TENANT}/refs/../bundles/x`,
+    `s3://aura-pg/tenants/${TENANT}/refs/2026/12/abc`,
+  ]) {
+    await assert.rejects(() => getRefObject(bad, never), /content_ref_uri_tenant_mismatch/, bad);
+  }
+  await assert.rejects(
+    () => getRefObject(attRef, envOpts({ fetchImpl: async () => ({ status: 404, body: '' }) })),
+    /content_ref_missing/,
+  );
 
   console.log('get-object.selftest: PASS');
 }

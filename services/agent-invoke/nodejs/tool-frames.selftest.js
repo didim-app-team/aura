@@ -2,7 +2,7 @@
 
 // MCP tool stream frames: paired id, args and the real result (AG-UI TOOL_CALL_*).
 const assert = require('assert');
-const { toolCallFrames, toolResultContent, TOOL_RESULT_MAX_CHARS } = require('./tool-frames');
+const { mcpReply, toolCallFrames, toolResultContent, TOOL_RESULT_MAX_CHARS } = require('./tool-frames');
 const { createAgUiPublisher } = require('./ag-ui-emit');
 
 async function collect(frames) {
@@ -55,6 +55,27 @@ async function main() {
   assert.strictEqual(results[0].toolCallId, starts[0].toolCallId);
   assert.strictEqual(results[1].toolCallId, starts[1].toolCallId);
   assert.strictEqual(results[1].content, 'r2');
+
+  // mcp-invoke envelope (live aura.rpc.mcp.tool reply) → payload / {ok:false,error,inputs}.
+  const tools = [{ name: 'API-post-search', inputSchema: { type: 'object' } }];
+  assert.deepStrictEqual(
+    mcpReply({ id: 'm', type: 'mcp.invoke.done', tenant_id: 't', payload: { action: 'list', tools } }),
+    { action: 'list', tools },
+  );
+  assert.deepStrictEqual(
+    mcpReply({ type: 'mcp.invoke.done', payload: { action: 'call', result: { ok: true, n: 1 } } }),
+    { action: 'call', result: { ok: true, n: 1 } },
+  );
+  assert.deepStrictEqual(
+    mcpReply({ type: 'mcp.invoke.error', error: 'inputs_required', inputs: ['notion_api_key'] }),
+    { ok: false, error: 'inputs_required', inputs: ['notion_api_key'] },
+  );
+  assert.deepStrictEqual(mcpReply({ type: 'mcp.invoke.error', ok: false, error: 'bundle_checksum_mismatch' }), {
+    ok: false,
+    error: 'bundle_checksum_mismatch',
+  });
+  assert.deepStrictEqual(mcpReply({ ok: true, tools }), { ok: true, tools });
+  assert.strictEqual(mcpReply('text'), 'text');
 
   console.log('tool-frames.selftest: PASS');
 }

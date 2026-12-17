@@ -127,8 +127,55 @@ async def expand_server_tools(mcp_tool, principal, allowlist):
             entry = {"server": spec["server"], "version": spec["version"], "name": t["name"]}
             if isinstance(t.get("description"), str) and t["description"]:
                 entry["description"] = t["description"]
+            if _json_object_schema(t.get("inputSchema")):
+                entry["schema"] = t["inputSchema"]
             out.append(entry)
     return out
+
+
+PROMPT_TOOL_NAMES_MAX = 30
+
+
+def compose_system_prompt(base_prompt: Any, tool_names: Any, memory_text: Any) -> str:
+    """cfg prompt + [Tools] awareness + [Memory] (parity with Node composeSystemPrompt).
+
+    Memory is past conversation; it must never override what the bound tools can do now.
+    """
+    parts = [base_prompt if isinstance(base_prompt, str) and base_prompt else "You are an Aura agent."]
+    names = [n for n in (tool_names or []) if isinstance(n, str) and n]
+    if names:
+        shown = ", ".join(names[:PROMPT_TOOL_NAMES_MAX])
+        more = f", … (+{len(names) - PROMPT_TOOL_NAMES_MAX})" if len(names) > PROMPT_TOOL_NAMES_MAX else ""
+        parts.append(
+            f"[Tools]\nYou are connected to these tools: {shown}{more}.\n"
+            "Always use them to look up or change the user's data before answering. "
+            'Never answer that you have "no access" or "no permission" to something these tools cover. '
+            "If a tool call fails, report its error as is."
+        )
+    if memory_text:
+        parts.append(
+            "[Past conversation notes]\nNotes left from earlier conversations. They may be outdated or wrong. "
+            "Use them only for facts about the user and their preferences. "
+            "What you can do now is decided by the connected tools, not by these notes.\n" + str(memory_text)
+        )
+    return "\n\n".join(parts)
+
+
+def _tool_name(t: Any) -> str | None:
+    n = t.get("name") if isinstance(t, dict) else getattr(t, "name", None)
+    return n if isinstance(n, str) and n else None
+
+
+def _default_read_ref(tenant_id: str):
+    """Attachment reader: object store, caller's tenant refs/ only (tests inject ctx.read_attachment)."""
+
+    async def read(uri: str) -> bytes:
+        from bundle_turn import _load_store
+
+        get_object, _ = _load_store()
+        return await get_object.get_ref_object(uri, {"tenant_id": tenant_id})
+
+    return read
 
 
 def cfg_temperature(cfg: dict[str, Any]) -> float | None:
@@ -150,6 +197,37 @@ def tool_result_content(out: Any) -> str:
     if len(text) > TOOL_RESULT_MAX_CHARS:
         return text[:TOOL_RESULT_MAX_CHARS] + "…"
     return text
+
+
+def mcp_reply(out: Any) -> Any:
+    """aura.rpc.mcp.tool reply → what the agent works with (parity with Node mcpReply).
+
+    mcp-invoke answers `mcp.invoke.done {payload}` or `mcp.invoke.error {error, inputs?}`.
+    done → payload · error → {ok: False, error, inputs?} · anything else unchanged.
+    """
+    if not isinstance(out, dict):
+        return out
+    body = out.get("payload") if isinstance(out.get("payload"), dict) else None
+    failed = (
+        out.get("type") == "mcp.invoke.error"
+        or out.get("ok") is False
+        or (body is not None and body.get("ok") is False and body.get("error"))
+    )
+    if failed:
+        src = out if out.get("error") else (body or out)
+        reply: dict[str, Any] = {"ok": False, "error": str(src.get("error") or "tool_error")}
+        inputs = out.get("inputs") or (body or {}).get("inputs")
+        if isinstance(inputs, list):
+            reply["inputs"] = inputs
+        return reply
+    if out.get("type") == "mcp.invoke.done" and body is not None:
+        return body
+    return out
+
+
+def _json_object_schema(s: Any) -> dict[str, Any] | None:
+    """tools/list inputSchema usable as a tool args schema (JSON Schema object)."""
+    return s if isinstance(s, dict) and s.get("type") == "object" else None
 
 
 def tool_call_frames(tool: Any, server: Any, args: Any):
@@ -220,6 +298,11 @@ def _bind_mcp_plain(mcp_tool, principal, publish, run_id, stream, spec) -> dict[
 
 
 def _mcp_tool_schema(spec: dict[str, Any]):
+    # Server-level refs carry the MCP's own inputSchema (tools/list) — pass it to the model as-is.
+    listed = _json_object_schema(spec.get("schema"))
+    if listed:
+        return listed
+
     from pydantic import BaseModel, Field
 
     name = spec.get("name")
@@ -490,10 +573,11 @@ async def run_agent_turn(ctx: dict[str, Any], opts: dict[str, Any] | None = None
         allowlist,
         prefer_lc=not create_agent_injected,
     ) + sub_agent_tools(ctx, stack, depth, o)
-    system_prompt = cfg.get("system_prompt") or "You are an Aura agent."
-    memory = ctx.get("memory_text") or ""
-    if memory:
-        system_prompt = f"{system_prompt}\n\nMemory context:\n{memory}"
+    system_prompt = compose_system_prompt(
+        cfg.get("system_prompt"),
+        [n for n in (_tool_name(t) for t in tools) if n],
+        ctx.get("memory_text") or "",
+    )
 
     chat_model = o.get("chat_model", ctx.get("chat_model"))
     gateway_url = ctx.get("llm_gateway_base_url")
@@ -523,6 +607,14 @@ async def run_agent_turn(ctx: dict[str, Any], opts: dict[str, Any] | None = None
     if not callable(create_agent):
         return await _stub(ctx, tools, publish, system_prompt)
 
+    user_content: Any = user_text
+    if isinstance(inp, dict) and isinstance(inp.get("attachments"), list) and inp["attachments"]:
+        from attachments import user_content_with_attachments
+
+        tenant = str((ctx.get("principal") or {}).get("tenant_id") or "")
+        read_ref = ctx.get("read_attachment") or _default_read_ref(tenant)
+        user_content = await user_content_with_attachments(user_text, inp["attachments"], read_ref)
+
     # LangChain create_agent is kwargs; injectable test doubles may take a single dict.
     if create_agent_injected:
         agent_obj = create_agent(
@@ -543,9 +635,9 @@ async def run_agent_turn(ctx: dict[str, Any], opts: dict[str, Any] | None = None
     history = ctx.get("history") if isinstance(ctx.get("history"), list) else []
     published = False
     if stream and callable(raw_publish) and callable(getattr(agent_obj, "astream", None)):
-        out, published = await _stream_agent(agent_obj, user_text, history, publish, ctx.get("run_id"))
+        out, published = await _stream_agent(agent_obj, user_content, history, publish, ctx.get("run_id"))
     else:
-        out = await _call_agent(agent_obj, user_text, history)
+        out = await _call_agent(agent_obj, user_content, history)
     text = ""
     if isinstance(out, dict):
         text = str(out.get("content") or out.get("text") or "")
@@ -574,7 +666,7 @@ def _model_token_text(data: Any) -> str:
     return content if isinstance(content, str) else ""
 
 
-async def _stream_agent(agent_obj: Any, user_text: str, history: list[dict[str, str]], publish, run_id) -> tuple[Any, bool]:
+async def _stream_agent(agent_obj: Any, user_text: Any, history: list[dict[str, str]], publish, run_id) -> tuple[Any, bool]:
     """`messages` mode: each model token → `token` frame as it arrives. `values`: final state."""
     payload = {"messages": [*(history or []), {"role": "user", "content": user_text}]}
     final: Any = None
@@ -593,7 +685,7 @@ async def _stream_agent(agent_obj: Any, user_text: str, history: list[dict[str, 
     return final, published
 
 
-async def _call_agent(agent_obj: Any, user_text: str, history: list[dict[str, str]] | None = None) -> Any:
+async def _call_agent(agent_obj: Any, user_text: Any, history: list[dict[str, str]] | None = None) -> Any:
     payload = {"messages": [*(history or []), {"role": "user", "content": user_text}]}
     # Prefer ainvoke so GatewayChatModel._agenerate runs natively in fastapi loop.
     ainvoke = getattr(agent_obj, "ainvoke", None)

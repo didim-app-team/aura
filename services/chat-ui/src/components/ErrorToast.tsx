@@ -1,6 +1,7 @@
 import { X } from 'lucide-react';
 import errorUrl from '@/assets/icons/status/error.svg';
 import { Button } from '@/components/ui/button';
+import { copyText } from '@/lib/clipboard';
 
 export type ErrorToastProps = {
   message: string;
@@ -35,7 +36,7 @@ export function ErrorToast({ message, onClose }: ErrorToastProps) {
           type="button"
           variant="outline"
           size="sm"
-          onClick={() => void navigator.clipboard?.writeText(message)}
+          onClick={() => void copyText(message)}
         >
           복사
         </Button>

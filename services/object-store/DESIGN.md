@@ -11,7 +11,7 @@
 
 ## 리더
 
-`get-object.js` / `get_object.py`. `GetObject`만. fetch는 주입하고, 없으면 env의 S3 endpoint(RustFS)로 읽는다.
+`get-object.js` / `get_object.py`. `GetObject`만. fetch는 주입하고, 없으면 env의 S3 endpoint(RustFS)로 읽는다. 번들은 `getObject`(`tenants/{t}/bundles/`), Chat 첨부는 `getRefObject`/`get_ref_object`(키가 `tenants/{t}/refs/`로 시작할 때만 · agent-invoke가 사용 · [`chat-attachments.md`](../../deploy/docs/chat-attachments.md) "에이전트 읽기").
 
 | 조건 | 결과 |
 |------|------|

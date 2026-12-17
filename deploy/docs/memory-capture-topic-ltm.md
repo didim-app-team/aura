@@ -38,8 +38,13 @@ agent_invoke (턴 종료)
 
 | 호출 | 요청 | 응답(JSON) |
 |------|------|-----------|
-| Summarize (route + incremental) | 기존 topic 후보(`topic_id`·제목·요약 — 12개 이하면 전부, 넘으면 앞 8개(`TOPIC_CANDIDATE_TOP_N`) · 임베딩 Top-N은 topic 임베딩 도입 후) + 턴 전사 | `{topic_id: <후보 id \| null>, title, summary}` — 후보에 없는 id는 신규로 취급 · summary는 이전 요약+이번 턴을 **800자 이내로 재압축** |
-| Triple extract | 갱신된 summary | `{triples:[{subject,subject_type,predicate,object,object_type}]}` 최대 8 · 엔티티 이름 정규화 |
+| Summarize (route + incremental) | 기존 topic 후보(`topic_id`·제목·요약 — 12개 이하면 전부, 넘으면 앞 8개(`TOPIC_CANDIDATE_TOP_N`) · 임베딩 Top-N은 topic 임베딩 도입 후) + 턴 전사 | `{topic_id: <후보 id \| null>, title, summary}` — 후보에 없는 id는 신규로 취급 · summary는 이전 요약+이번 턴을 **800자 이내로 재압축** · 사용자 요청·사용자 사실/선호·실제 얻은 결과만 |
+| Triple extract | 갱신된 summary | `{triples:[{subject,subject_type,predicate,object,object_type}]}` 최대 8 · 엔티티 이름 정규화 · 에이전트 자신이 주어인 트리플 금지 |
+
+**에이전트 자기 진술 제외.** 에이전트가 자기 능력·권한·접근·한계에 대해 한 말, 거절·사과·안내, 오류 이유는 기억하지 않는다. 한 턴의 주장일 뿐 사용자에 관한 사실이 아니고, 다음 턴에 주입되면 실제로 붙은 툴보다 우선해 버린다. 처리되지 않은 요청은 무엇을 요청했는지만 적고 `(미처리)`를 붙인다(이유 없이). 랩 실측: "접근 권한 없음" 실패 턴에서 기존 프롬프트는 에이전트 주어 트리플 3개를 만들었고, 새 프롬프트는 0개.
+- 프롬프트: `SUMMARIZE_SYSTEM`·`TRIPLES_SYSTEM`에 위 규칙.
+- 코드 가드: `parse_triples_reply`가 주어가 에이전트 자신(`is_self_subject` — `에이전트`·`어시스턴트`·`AI`·`챗봇`·`assistant`·`agent`·`bot` 등, 대소문자·공백 무시)인 트리플을 버린다. `노션 에이전트`처럼 수식어가 붙은 이름은 대상이 아니다.
+- 주입 쪽 방어(메모리는 툴을 제한하지 않음)는 [`agent-inject-contract.md`](agent-inject-contract.md) "시스템 프롬프트 조립".
 
 - 전송: `POST $AURA_LLM_GATEWAY_URL/v1/chat/completions` · `x-aura-tenant-id`=테넌트(쿼터·budget·billing 귀속) · model=`AURA_MEMORY_SUMMARY_MODEL`(기본 `aura-auto`) + `x-aura-route-pin: simple` · `temperature 0` · 호출당 타임아웃 20s.
 - **TX 밖**에서 먼저 호출하고 결과만 `persist_capture_result` 단일 TX로 쓴다.

@@ -10,7 +10,7 @@
  */
 
 const { createAgentRunTurn, historyMessages } = require('./run-turn-create-agent');
-const { toolCallFrames } = require('./tool-frames');
+const { mcpReply, toolCallFrames } = require('./tool-frames');
 const { createCheckpointStore } = require('./checkpoints');
 const { createTranscriptCollector } = require('./transcript-parts');
 const { resolveAgentRunTurn } = require('./bundle-turn');
@@ -434,7 +434,8 @@ async function invokeOnce(task, deps) {
                 /* keep default runtime */
               }
             }
-            return mcpTool(r);
+            // Unwrap the mcp-invoke envelope once for list expansion, tool results and frames.
+            return mcpReply(await mcpTool(r));
           }
         : mcpTool;
 

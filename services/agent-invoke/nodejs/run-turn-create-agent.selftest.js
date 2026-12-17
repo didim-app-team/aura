@@ -4,6 +4,7 @@ const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
 const {
+  composeSystemPrompt,
   createAgentRunTurn,
   assertFunctionLlmEgress,
 } = require('./run-turn-create-agent');
@@ -244,6 +245,98 @@ async function main() {
     /agent_cycle/,
   );
 
+  // System prompt: [Tools] awareness when tools are bound · [Past conversation notes] framed as never limiting tools.
+  {
+    const bare = composeSystemPrompt('', [], '');
+    assert.strictEqual(bare, 'You are an Aura agent.');
+    const p = composeSystemPrompt('Notion helper.', ['API-post-search', 'API-get-self'], 'agent said it has no access');
+    assert.ok(p.startsWith('Notion helper.\n\n[Tools]\n'));
+    assert.ok(p.includes('API-post-search, API-get-self'));
+    assert.ok(p.includes('Never answer that you have \"no access\"'));
+    const mem = p.indexOf('[Past conversation notes]\n');
+    assert.ok(mem > p.indexOf('[Tools]'));
+    assert.ok(p.includes('decided by the connected tools, not by these notes'));
+    assert.ok(p.endsWith('agent said it has no access'));
+    assert.ok(!composeSystemPrompt('x', [], 'm').includes('[Tools]'));
+    assert.ok(!composeSystemPrompt('x', ['a'], '').includes('[Past conversation notes]'));
+    const many = composeSystemPrompt('x', Array.from({ length: 33 }, (_, i) => `t${i}`), '');
+    assert.ok(many.includes('t29, … (+3)') && !many.includes('t30'));
+    // Live path: bound MCP tool names (not emit_a2ui) and recalled memory reach createAgent.
+    const promptSeen = [];
+    await createAgentRunTurn(
+      baseCtx({
+        cfg: { system_prompt: 'Notion helper.', tools: [{ server: 'notion', version: '1', name: 'API-post-search' }] },
+        memoryText: 'old note',
+        mcpTool: async () => ({ ok: true }),
+      }),
+      { createAgent: (args) => { promptSeen.push(args.systemPrompt); return { async invoke() { return { content: 'ok' }; } }; } },
+    );
+    assert.ok(promptSeen[0].includes('connected to these tools: API-post-search.'));
+    assert.ok(!promptSeen[0].includes('emit_a2ui'));
+    assert.ok(promptSeen[0].endsWith('old note'));
+  }
+
+  // Text-block content (createAgent's system prompt) reaches the Gateway as plain text, not a JSON array.
+  {
+    const { contentText, toOpenAiMessages } = require('./llm-gateway-model');
+    const { SystemMessage, HumanMessage } = require('@langchain/core/messages');
+    assert.strictEqual(contentText([{ type: 'text', text: 'a\n' }, { type: 'text', text: 'b' }]), 'a\nb');
+    assert.strictEqual(contentText(null), '');
+    assert.strictEqual(contentText([{ type: 'image_url', image_url: { url: 'x' } }]), '[{"type":"image_url","image_url":{"url":"x"}}]');
+    const msgs = toOpenAiMessages([
+      new SystemMessage({ content: [{ type: 'text', text: 'sys\n\n[Tools]' }] }),
+      new HumanMessage('hi'),
+    ]);
+    assert.deepStrictEqual(msgs[0], { role: 'system', content: 'sys\n\n[Tools]' });
+    assert.deepStrictEqual(msgs[1], { role: 'user', content: 'hi' });
+  }
+
+  // input.attachments → user message content (read via injected ctx.readAttachment, caller tenant).
+  {
+    const seenMsgs = [];
+    const readUris = [];
+    await createAgentRunTurn(
+      baseCtx({
+        input: {
+          text: '이거 요약해줘',
+          attachments: [
+            { name: 'n.txt', scheme: 's3', bucket: 'aura-content', key: 'tenants/t/refs/2026/12/n', size_bytes: 5, content_type: 'text/plain' },
+            { name: 'p.png', scheme: 's3', bucket: 'aura-content', key: 'tenants/t/refs/2026/12/p', size_bytes: 3, content_type: 'image/png' },
+          ],
+        },
+        readAttachment: async (uri) => {
+          readUris.push(uri);
+          return Buffer.from(uri.endsWith('/n') ? 'hello' : 'IMG');
+        },
+      }),
+      {
+        createAgent: () => ({
+          async invoke(payload) {
+            seenMsgs.push(payload.messages);
+            return { content: 'ok' };
+          },
+        }),
+      },
+    );
+    assert.deepStrictEqual(readUris, [
+      's3://aura-content/tenants/t/refs/2026/12/n',
+      's3://aura-content/tenants/t/refs/2026/12/p',
+    ]);
+    const last = seenMsgs[0][seenMsgs[0].length - 1];
+    assert.strictEqual(last.role, 'user');
+    assert.ok(Array.isArray(last.content));
+    assert.ok(last.content[0].text.startsWith('이거 요약해줘\n\n[첨부: n.txt'));
+    assert.ok(last.content[0].text.includes('<<<\nhello\n>>>'));
+    assert.strictEqual(last.content[1].image_url.url, `data:image/png;base64,${Buffer.from('IMG').toString('base64')}`);
+    // Gateway conversion keeps image parts (text-only arrays still flatten to a string).
+    const { userContent } = require('./llm-gateway-model');
+    assert.deepStrictEqual(userContent(last.content), last.content);
+    assert.strictEqual(userContent([{ type: 'text', text: 'a' }]), 'a');
+    assert.deepStrictEqual(userContent([{ type: 'image', mimeType: 'image/png', data: 'QQ==' }]), [
+      { type: 'image_url', image_url: { url: 'data:image/png;base64,QQ==' } },
+    ]);
+  }
+
   // Server-level tools entry ({server, version}, no name) expands via MCP tools/list.
   const listCalls = [];
   const expandSeen = [];
@@ -290,6 +383,54 @@ async function main() {
       .filter((n) => n !== 'emit_a2ui'),
     ['weather', 'alerts', 'search'],
   );
+
+  // Live reply shape: mcp-invoke envelope (handler unwraps via mcpReply) · inputSchema reaches the model.
+  const { mcpReply } = require('./tool-frames');
+  const envSeen = [];
+  const searchSchema = {
+    type: 'object',
+    properties: { query: { type: 'string', description: 'Title text' } },
+    required: ['query'],
+  };
+  await createAgentRunTurn(
+    baseCtx({
+      cfg: { tools: [{ server: 'notion', version: '1' }] },
+      mcpTool: async (req) =>
+        mcpReply(
+          req.action === 'list'
+            ? {
+                id: 'mcp-1',
+                type: 'mcp.invoke.done',
+                tenant_id: 't',
+                payload: {
+                  server: 'notion',
+                  version: '1',
+                  action: 'list',
+                  tools: [
+                    { name: 'API-post-search', description: 'Notion | Search', inputSchema: searchSchema },
+                    { name: 'API-get-self', inputSchema: { type: 'object', properties: {} } },
+                  ],
+                },
+              }
+            : { type: 'mcp.invoke.error', error: 'inputs_required', inputs: ['notion_api_key'] },
+        ),
+    }),
+    {
+      createAgent: (args) => {
+        envSeen.push(args);
+        return { async invoke() { return { content: 'ok' }; } };
+      },
+    },
+  );
+  const notionTools = envSeen[0].tools.filter((t) => t.name !== 'emit_a2ui');
+  assert.deepStrictEqual(notionTools.map((t) => t.name), ['API-post-search', 'API-get-self']);
+  const { convertToOpenAITool } = await import('@langchain/core/utils/function_calling');
+  const asOpenAi = convertToOpenAITool(notionTools[0]);
+  assert.deepStrictEqual(asOpenAi.function.parameters.required, ['query']);
+  assert.strictEqual(asOpenAi.function.parameters.properties.query.type, 'string');
+  // Tool call failure reaches the model as {ok:false,error,inputs} (not an opaque envelope).
+  const callOut = JSON.parse(await notionTools[0].invoke({ query: 'x' }));
+  assert.deepStrictEqual(callOut, { ok: false, error: 'inputs_required', inputs: ['notion_api_key'] });
 
   // cfg.temperature reaches the LLM Gateway request body.
   const tempCalls = [];
