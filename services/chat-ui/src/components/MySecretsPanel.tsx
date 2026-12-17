@@ -9,6 +9,7 @@ import {
   listMySecrets,
   updateMySecret,
   type MySecret,
+  secretUseLabels,
 } from '@/lib/my-inputs';
 
 export type MySecretsPanelProps = {
@@ -81,7 +82,7 @@ export function MySecretsPanel({ tenantId, principalId, adminBearer }: MySecrets
   }
 
   async function onDelete(s: MySecret) {
-    const uses = s.used_by.map((u) => `${u.source_name} · ${u.input_name}`).join(', ');
+    const uses = secretUseLabels(s.used_by).join(', ');
     const msg = uses
       ? `"${s.name}"은(는) ${uses}에 연결돼 있어요. 연결을 함께 해제하고 삭제할까요?`
       : `"${s.name}"을(를) 삭제할까요?`;
@@ -118,7 +119,7 @@ export function MySecretsPanel({ tenantId, principalId, adminBearer }: MySecrets
                 {s.description ? <p className="text-xs text-[var(--aura-chat-muted)]">{s.description}</p> : null}
                 <p className="text-xs text-[var(--aura-chat-muted)]">
                   {s.used_by.length
-                    ? `사용처: ${s.used_by.map((u) => `${u.source_name} · ${u.input_name}`).join(', ')}`
+                    ? `사용처: ${secretUseLabels(s.used_by).join(', ')}`
                     : '사용처 없음'}
                 </p>
               </div>

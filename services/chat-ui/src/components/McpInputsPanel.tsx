@@ -17,8 +17,10 @@ export type McpInputsPanelProps = {
   tenantId: string;
   principalId: string;
   adminBearer?: string;
+  /** Display name of the MCP. */
   server: string;
-  version?: string;
+  /** MCP version id (`source_meta.id`) — bindings are per version. */
+  sourceId: string;
   /** Called after any binding change (e.g. to re-run the pre-chat check). */
   onChanged?: () => void;
   /** Show only items that still block (pre-chat check). */
@@ -34,10 +36,10 @@ const STATUS_TEXT = {
 
 /**
  * Per-MCP user inputs (bundle-inputs-user-secrets.md §6.3 · §6.4).
- * Saves to *my bindings* — applies to every agent of mine that uses this MCP.
+ * Saves to *my bindings* for this MCP version — every agent of mine pinned to it.
  */
 export function McpInputsPanel(props: McpInputsPanelProps) {
-  const { tenantId, principalId, adminBearer, server, version, onChanged, onlyNeeded } = props;
+  const { tenantId, principalId, adminBearer, server, sourceId, onChanged, onlyNeeded } = props;
   const [items, setItems] = useState<EditableInput[] | null>(null);
   const [secrets, setSecrets] = useState<MySecret[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -45,14 +47,14 @@ export function McpInputsPanel(props: McpInputsPanelProps) {
   const load = useCallback(async () => {
     const opts = { tenantId, principalId, adminBearer };
     try {
-      const its = await getMyInputs({ ...opts, name: server, version });
+      const its = await getMyInputs({ ...opts, sourceId });
       setItems(its);
       if (its.some((i) => i.secret)) setSecrets(await listMySecrets(opts));
     } catch (e) {
       setItems([]);
       setError(e instanceof Error ? e.message : String(e));
     }
-  }, [tenantId, principalId, adminBearer, server, version]);
+  }, [tenantId, principalId, adminBearer, sourceId]);
 
   useEffect(() => {
     void load();
@@ -65,8 +67,7 @@ export function McpInputsPanel(props: McpInputsPanelProps) {
         tenantId,
         principalId,
         adminBearer,
-        name: server,
-        version,
+        sourceId,
         bindings: { [name]: binding },
       });
       setItems(next);
@@ -94,7 +95,7 @@ export function McpInputsPanel(props: McpInputsPanelProps) {
   return (
     <div className="mt-2 grid gap-2 rounded-lg border border-[var(--aura-chat-border)] bg-white p-3" data-mcp-inputs={server}>
       <p className="text-[11px] text-[var(--aura-chat-muted)]">
-        {server}에 넣을 내 값 — 이 MCP를 쓰는 내 다른 에이전트에도 똑같이 적용돼요.
+        {server}에 넣을 내 값 — 이 MCP 같은 버전을 쓰는 내 다른 에이전트에도 적용돼요. 새 버전은 다시 입력해요.
       </p>
       {shown.map((item) => (
         <InputRow

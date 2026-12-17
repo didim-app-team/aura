@@ -724,7 +724,7 @@ export function CreateAgentModal({
                                 principalId={principalId}
                                 adminBearer={adminBearer}
                                 server={t.name}
-                                version={t.version}
+                                sourceId={t.id}
                               />
                             ) : null}
                           </div>
@@ -760,7 +760,7 @@ export function CreateAgentModal({
                                 principalId={principalId}
                                 adminBearer={adminBearer}
                                 server={t.name}
-                                version={t.version}
+                                sourceId={t.id}
                               />
                             ) : null}
                           </div>

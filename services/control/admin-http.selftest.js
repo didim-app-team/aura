@@ -1433,7 +1433,7 @@ async function bundleIdentityCases() {
   assert.strictEqual(dup.status, 409);
   assert.strictEqual(dup.body.error, 'version_exists');
 
-  // MCP: tenant-owned; input item names keep type/secret across every past version.
+  // MCP: tenant-owned; bindings are per version id, so an item may change type/secret.
   const mcp = (version, inputs) => ({
     kind: 'mcp', name: 'notion', version, runtime: 'nodejs', entrypoint: 'aura:streamableHttp',
     config: { mcp_endpoint: 'https://mcp.example/notion' }, inputs,
@@ -1452,8 +1452,7 @@ async function bundleIdentityCases() {
     ...as(null), method: 'POST', path: '/v1/sources',
     body: mcp('3', [{ name: 'token', type: 'string', user_editable: true }]),
   });
-  assert.strictEqual(m3.status, 400);
-  assert.deepStrictEqual(m3.body, { error: 'input_contract_changed', inputs: ['token'] });
+  assert.strictEqual(m3.status, 201);
   const m4 = await dispatch({
     ...as(null), method: 'POST', path: '/v1/sources',
     body: mcp('4', [

@@ -17,7 +17,7 @@ export type MySecret = {
   name: string;
   description?: string | null;
   updated_at?: string;
-  used_by: { kind: string; source_name: string; input_name: string }[];
+  used_by: { source_meta_id?: string; kind: string; source_name: string; input_name: string }[];
 };
 
 export type InputType = 'string' | 'number' | 'boolean' | 'select' | 'url' | 'multiline';
@@ -40,7 +40,14 @@ export type EditableInput = {
   binding: InputBinding | null;
 };
 
-export type MissingInput = { server: string; version?: string; input: string; label: string };
+export type MissingInput = {
+  server: string;
+  version?: string;
+  /** MCP version id the agent pins — the binding key. */
+  source_id?: string;
+  input: string;
+  label: string;
+};
 
 function headers(opts: Opts, json = false): Record<string, string> {
   return {
@@ -112,33 +119,31 @@ export async function deleteMySecret(opts: Opts & { id: string; force?: boolean 
   );
 }
 
-export async function getMyInputs(
-  opts: Opts & { kind?: 'mcp' | 'agent'; name: string; version?: string },
-): Promise<EditableInput[]> {
-  const q = opts.version ? `?version=${encodeURIComponent(opts.version)}` : '';
+/** Bindings are per bundle version (`source_meta.id`) — no carry-over between versions. */
+export async function getMyInputs(opts: Opts & { sourceId: string }): Promise<EditableInput[]> {
   const body = await call<{ items?: EditableInput[] }>(
     opts,
     'GET',
-    `/me/inputs/${opts.kind ?? 'mcp'}/${encodeURIComponent(opts.name)}${q}`,
+    `/me/inputs/${encodeURIComponent(opts.sourceId)}`,
   );
   return body.items ?? [];
 }
 
 export async function putMyInputs(
-  opts: Opts & {
-    kind?: 'mcp' | 'agent';
-    name: string;
-    version?: string;
-    bindings: Record<string, InputBinding | null>;
-  },
+  opts: Opts & { sourceId: string; bindings: Record<string, InputBinding | null> },
 ): Promise<EditableInput[]> {
   const body = await call<{ items?: EditableInput[] }>(
     opts,
     'PUT',
-    `/me/inputs/${opts.kind ?? 'mcp'}/${encodeURIComponent(opts.name)}`,
-    { bindings: opts.bindings, ...(opts.version ? { version: opts.version } : {}) },
+    `/me/inputs/${encodeURIComponent(opts.sourceId)}`,
+    { bindings: opts.bindings },
   );
   return body.items ?? [];
+}
+
+/** Distinct "name · input" labels of a secret's uses (one line per name, not per version). */
+export function secretUseLabels(used: MySecret['used_by']): string[] {
+  return [...new Set(used.map((u) => `${u.source_name} · ${u.input_name}`))];
 }
 
 export async function checkMyInputs(

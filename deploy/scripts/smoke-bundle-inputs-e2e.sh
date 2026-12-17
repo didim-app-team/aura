@@ -81,12 +81,12 @@ async function api(method, p, body, principal) {
   return { status: res.status, body: json };
 }
 
-async function call(server, principal) {
+async function call(server, principal, version = '1') {
   const res = await fetch(`${ROUTER}/fission-function/${FN}`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({
-      server, version: '1', action: 'call', tool: 'whoami', input: {},
+      server, version, action: 'call', tool: 'whoami', input: {},
       principal: { id: principal, tenant_id: T },
     }),
   });
@@ -97,14 +97,14 @@ async function call(server, principal) {
   return { status: res.status, body, token_fp: r.token_fp, region: r.region };
 }
 
-async function register(name, extra) {
+async function register(name, extra, version = '1') {
   const bytes = Buffer.from(BUNDLE);
-  const signed = await api('POST', '/v1/bundles/presign', { kind: 'mcp', name, version: '1' });
+  const signed = await api('POST', '/v1/bundles/presign', { kind: 'mcp', name, version });
   assert(signed.status < 400, `presign ${signed.status}`);
   const up = await fetch(signed.body.upload_url, { method: 'PUT', headers: signed.body.headers || {}, body: bytes });
   assert(up.ok, `upload ${up.status}`);
   const created = await api('POST', '/v1/sources', {
-    kind: 'mcp', name, version: '1', runtime: 'nodejs', entrypoint: 'main:factory',
+    kind: 'mcp', name, version, runtime: 'nodejs', entrypoint: 'main:factory',
     bundle_uri: signed.body.bundle_uri,
     checksum: 'sha256:' + crypto.createHash('sha256').update(bytes).digest('hex'),
     sig_uri: `${signed.body.bundle_uri}.sig`,
@@ -147,7 +147,7 @@ async function register(name, extra) {
 
   const mine = await api('POST', '/v1/me/secrets', { name: 'my e2e token', value: 'a-personal' }, A);
   assert(mine.status === 201, `personal secret ${mine.status}`);
-  const bind = await api('PUT', `/v1/me/inputs/mcp/${mcp}`, {
+  const bind = await api('PUT', `/v1/me/inputs/${id}`, {
     bindings: { token: { user_secret_id: mine.body.secret.id }, region: { value: 'eu' } },
   }, A);
   assert(bind.status === 200, `bind ${bind.status} ${JSON.stringify(bind.body)}`);
@@ -155,11 +155,23 @@ async function register(name, extra) {
   assert(r.token_fp === fp('a-personal') && r.region === 'eu', `binding wins: ${JSON.stringify(r.body)}`);
   console.log('OK_BINDING_WINS');
 
+  // Bindings are per version id: v2 of the same MCP starts from the admin value; v1 keeps mine.
+  const idV2 = await register(mcp, {
+    inputs: INPUTS, config: { region: 'us' },
+    secret_refs: { token: `k8s:secret/aura-mcp-secrets/${shared}#token` },
+  }, '2');
+  assert((await api('POST', `/v1/sources/${idV2}/activate`)).status === 200, 'activate v2');
+  r = await call(mcp, A, '2');
+  assert(r.token_fp === fp('admin-value') && r.region === 'us', `v2 no carry-over: ${JSON.stringify(r.body)}`);
+  r = await call(mcp, A, '1');
+  assert(r.token_fp === fp('a-personal') && r.region === 'eu', `v1 keeps binding: ${JSON.stringify(r.body)}`);
+  console.log('OK_BINDING_PER_VERSION');
+
   r = await call(mcp, B);
   assert(r.token_fp === fp('admin-value') && r.region === 'us', `other principal: ${JSON.stringify(r.body)}`);
   console.log('OK_OTHER_PRINCIPAL_ADMIN');
 
-  const stolen = await api('PUT', `/v1/me/inputs/mcp/${mcp}`, { bindings: { token: { user_secret_id: mine.body.secret.id } } }, B);
+  const stolen = await api('PUT', `/v1/me/inputs/${id}`, { bindings: { token: { user_secret_id: mine.body.secret.id } } }, B);
   assert(stolen.status === 403 && stolen.body.error === 'secret_forbidden', `foreign secret ${stolen.status}`);
   console.log('OK_SECRET_FORBIDDEN');
 
@@ -186,7 +198,7 @@ async function register(name, extra) {
   assert(agent.status === 201, `agent ${agent.status}`);
   assert((await api('POST', `/v1/sources/${agent.body.source.id}/activate`)).status === 200, 'agent activate');
   const check = await api('GET', `/v1/me/inputs/check?agent=e2e-inputs-agent-${RUN}&version=1`, null, B);
-  assert(check.status === 200 && check.body.missing.length === 1 && check.body.missing[0].input === 'token', `check ${JSON.stringify(check.body)}`);
+  assert(check.status === 200 && check.body.missing.length === 1 && check.body.missing[0].input === 'token' && check.body.missing[0].source_id === id2, `check ${JSON.stringify(check.body)}`);
   console.log('OK_PRECHAT_CHECK');
 })().catch((e) => {
   console.error('FAIL_INNER', e.message);
@@ -206,7 +218,7 @@ OUT=$(kubectl -n "$NS" exec "$POD" -- env \
   TENANT_ID="${AURA_TENANT_ID:-11111111-1111-4111-8111-111111111111}" \
   node /tmp/inner.js 2>&1) || { printf '%s\n' "$OUT"; fail "inner failed"; }
 printf '%s\n' "$OUT"
-for m in OK_SHARED_SECRET OK_ACTIVATE_GATE OK_REGISTER_INPUTS OK_ADMIN_VALUE OK_BINDING_WINS \
+for m in OK_SHARED_SECRET OK_ACTIVATE_GATE OK_REGISTER_INPUTS OK_ADMIN_VALUE OK_BINDING_WINS OK_BINDING_PER_VERSION \
          OK_OTHER_PRINCIPAL_ADMIN OK_SECRET_FORBIDDEN OK_DELETE_FORCE_FALLBACK OK_INPUTS_REQUIRED OK_PRECHAT_CHECK; do
   grep -q "$m" <<<"$OUT" || fail "missing $m"
 done

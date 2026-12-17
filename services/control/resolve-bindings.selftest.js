@@ -52,7 +52,8 @@ const source = {
     principal: { id: 'user-1', tenant_id: TENANT },
   });
   const bindCall = calls.find(([t]) => /control_input_bindings/.test(t));
-  assert.deepStrictEqual(bindCall[1], [TENANT, 'user-1', 'mcp', 'notion']);
+  assert.deepStrictEqual(bindCall[1], [TENANT, 'user-1', source.id]);
+  assert.ok(/source_meta_id = \$3/.test(bindCall[0]), 'bindings keyed by version id');
   const done = buildResolveResponse(rows);
   assert.strictEqual(done.type, 'control.resolve.done');
   assert.strictEqual(done.inputs[0].name, 'token');

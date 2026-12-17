@@ -14,8 +14,7 @@ const SELECT_INPUT_BINDINGS_SQL = `SELECT b.input_name, b.value, s.k8s_name
              ON s.id = b.user_secret_id AND s.tenant_id = b.tenant_id AND s.principal_id = b.principal_id
           WHERE b.tenant_id = $1::uuid
             AND b.principal_id = $2
-            AND b.kind = $3
-            AND b.source_name = $4`;
+            AND b.source_meta_id = $3::uuid`;
 
 /**
  * @param {{ query: Function }} client
@@ -54,8 +53,7 @@ function createPoolerLookup(client) {
         const bRes = await c.query(SELECT_INPUT_BINDINGS_SQL, [
           tenantId,
           principalId,
-          req.kind,
-          source.name,
+          source.id,
         ]);
         bindings = bindingsFromRows(source.inputs, bRes.rows || []);
       }
