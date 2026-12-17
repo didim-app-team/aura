@@ -110,10 +110,36 @@ async def _default_fetch(url: str, headers: dict[str, str]) -> dict[str, Any]:
     return await asyncio.to_thread(run)
 
 
+def assert_refs_uri(uri: Any, tenant_id: Any) -> str:
+    """Chat attachment URI under the caller's tenant: s3://aura-content/tenants/{tenant}/refs/…."""
+    code = "content_ref_uri_tenant_mismatch"
+    if not isinstance(uri, str) or not uri.startswith("s3://aura-content/"):
+        raise BundleError(code)
+    if "?" in uri or ".." in uri:
+        raise BundleError(code)
+    if not isinstance(tenant_id, str) or not tenant_id:
+        raise BundleError(code)
+    key = uri[len("s3://aura-content/") :]
+    if not key.startswith(f"tenants/{tenant_id}/refs/"):
+        raise BundleError(code)
+    return key
+
+
 async def get_object(uri: str, opts: dict[str, Any] | None = None) -> bytes:
     o = opts or {}
+    return await _fetch_aura_key(assert_bundle_uri(uri, o.get("tenant_id") or o.get("tenantId")), o, "bundle_missing")
+
+
+async def get_ref_object(uri: str, opts: dict[str, Any] | None = None) -> bytes:
+    """Chat attachment bytes — the caller's tenant only (parity with Node getRefObject)."""
+    o = opts or {}
+    return await _fetch_aura_key(
+        assert_refs_uri(uri, o.get("tenant_id") or o.get("tenantId")), o, "content_ref_missing"
+    )
+
+
+async def _fetch_aura_key(key: str, o: dict[str, Any], missing: str) -> bytes:
     env = o["env"] if isinstance(o.get("env"), dict) else os.environ
-    key = assert_bundle_uri(uri, o.get("tenant_id") or o.get("tenantId"))
     endpoint = o.get("endpoint") or _env_or_fission(
         env, "AURA_S3_ENDPOINT", f"{_FISSION_CONFIG}/AURA_S3_ENDPOINT"
     )
@@ -146,7 +172,7 @@ async def get_object(uri: str, opts: dict[str, Any] | None = None) -> bytes:
     except BundleError:
         raise
     except Exception as err:
-        raise BundleError("bundle_missing") from err
+        raise BundleError(missing) from err
     status = 200
     body = b""
     if isinstance(res, dict):
@@ -156,7 +182,7 @@ async def get_object(uri: str, opts: dict[str, Any] | None = None) -> bytes:
     elif isinstance(res, (bytes, bytearray)):
         body = bytes(res)
     else:
-        raise BundleError("bundle_missing")
+        raise BundleError(missing)
     if status >= 300:
-        raise BundleError("bundle_missing")
+        raise BundleError(missing)
     return bytes(body)

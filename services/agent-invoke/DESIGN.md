@@ -54,6 +54,7 @@ resolve `cfg` 최상위. `runtime` 키는 금지. user overlay는 기존 1-depth
 
 | 키 | 형태 | 규칙 |
 |----|------|------|
+| (`input.attachments`) | content_ref 메타 | 이번 턴 사용자 메시지에 본문·이미지로 붙인다([`chat-attachments.md`](../../deploy/docs/chat-attachments.md) "에이전트 읽기") |
 | `system_prompt` | string | 없으면 `You are an Aura agent.` · 뒤에 `[Tools]`·`[Memory]` 블록이 붙는다([`agent-inject-contract.md`](../../deploy/docs/agent-inject-contract.md) "시스템 프롬프트 조립") |
 | `model` | string | 없으면 `aura-default`. LLM은 Gateway client만. `aura-auto`면 Gateway 휴리스틱 라우팅 + 턴 간 `X-Aura-Route-Pin` 재전달(하향 금지) |
 | `tools` | `{ server, version, name }[]` | 이 목록만 MCP 바인딩. 키 없음=레거시 범용 `mcp_tool`(input.tool). `[]`=툴 없음 |
@@ -84,6 +85,7 @@ node services/agent-invoke/nodejs/run-control.selftest.js
 node services/agent-invoke/nodejs/run-turn-create-agent.selftest.js
 node services/agent-invoke/nodejs/checkpoints.selftest.js
 node services/agent-invoke/nodejs/transcript-parts.selftest.js
+node services/agent-invoke/nodejs/attachments.selftest.js
 (cd services/agent-invoke/python && ../../.venv/bin/pytest test_run_control.py -q)
 # aura-agent-invoke-orch (rs/) removed — SoR = Node/Python Function
 ```

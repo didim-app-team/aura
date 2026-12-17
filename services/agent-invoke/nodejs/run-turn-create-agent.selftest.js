@@ -291,6 +291,52 @@ async function main() {
     assert.deepStrictEqual(msgs[1], { role: 'user', content: 'hi' });
   }
 
+  // input.attachments → user message content (read via injected ctx.readAttachment, caller tenant).
+  {
+    const seenMsgs = [];
+    const readUris = [];
+    await createAgentRunTurn(
+      baseCtx({
+        input: {
+          text: '이거 요약해줘',
+          attachments: [
+            { name: 'n.txt', scheme: 's3', bucket: 'aura-content', key: 'tenants/t/refs/2026/12/n', size_bytes: 5, content_type: 'text/plain' },
+            { name: 'p.png', scheme: 's3', bucket: 'aura-content', key: 'tenants/t/refs/2026/12/p', size_bytes: 3, content_type: 'image/png' },
+          ],
+        },
+        readAttachment: async (uri) => {
+          readUris.push(uri);
+          return Buffer.from(uri.endsWith('/n') ? 'hello' : 'IMG');
+        },
+      }),
+      {
+        createAgent: () => ({
+          async invoke(payload) {
+            seenMsgs.push(payload.messages);
+            return { content: 'ok' };
+          },
+        }),
+      },
+    );
+    assert.deepStrictEqual(readUris, [
+      's3://aura-content/tenants/t/refs/2026/12/n',
+      's3://aura-content/tenants/t/refs/2026/12/p',
+    ]);
+    const last = seenMsgs[0][seenMsgs[0].length - 1];
+    assert.strictEqual(last.role, 'user');
+    assert.ok(Array.isArray(last.content));
+    assert.ok(last.content[0].text.startsWith('이거 요약해줘\n\n[첨부: n.txt'));
+    assert.ok(last.content[0].text.includes('<<<\nhello\n>>>'));
+    assert.strictEqual(last.content[1].image_url.url, `data:image/png;base64,${Buffer.from('IMG').toString('base64')}`);
+    // Gateway conversion keeps image parts (text-only arrays still flatten to a string).
+    const { userContent } = require('./llm-gateway-model');
+    assert.deepStrictEqual(userContent(last.content), last.content);
+    assert.strictEqual(userContent([{ type: 'text', text: 'a' }]), 'a');
+    assert.deepStrictEqual(userContent([{ type: 'image', mimeType: 'image/png', data: 'QQ==' }]), [
+      { type: 'image_url', image_url: { url: 'data:image/png;base64,QQ==' } },
+    ]);
+  }
+
   // Server-level tools entry ({server, version}, no name) expands via MCP tools/list.
   const listCalls = [];
   const expandSeen = [];

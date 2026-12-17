@@ -107,3 +107,34 @@ async def test_cache_hit_and_checksum_miss():
     with pytest.raises(BundleError, match="bundle_checksum_mismatch"):
         await load_cached_bundle(source, _opts(bad_fetch, cache=fresh))
     assert bad["n"] == 2
+
+
+@pytest.mark.asyncio
+async def test_get_ref_object_tenant_refs_only():
+    from get_object import get_ref_object
+
+    ref = f"s3://aura-content/tenants/{TENANT}/refs/2026/12/abc"
+
+    async def ok(url, _headers):
+        assert url.endswith(f"/aura-content/tenants/{TENANT}/refs/2026/12/abc")
+        return {"status": 200, "body": b"hello"}
+
+    assert await get_ref_object(ref, _opts(ok)) == b"hello"
+
+    async def never(_url, _headers):
+        raise AssertionError("fetch_should_not_run")
+
+    for bad in [
+        "s3://aura-content/tenants/other/refs/2026/12/abc",
+        f"s3://aura-content/tenants/{TENANT}/bundles/mcp/demo/1/mod.js",
+        f"s3://aura-content/x/tenants/{TENANT}/refs/2026/12/abc",
+        f"s3://aura-content/tenants/{TENANT}/refs/../bundles/x",
+    ]:
+        with pytest.raises(BundleError, match="content_ref_uri_tenant_mismatch"):
+            await get_ref_object(bad, _opts(never))
+
+    async def missing(_url, _headers):
+        return {"status": 404, "body": b""}
+
+    with pytest.raises(BundleError, match="content_ref_missing"):
+        await get_ref_object(ref, _opts(missing))

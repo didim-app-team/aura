@@ -8,6 +8,15 @@
 const { z } = require('zod');
 const { createGatewayChatModel, assertFunctionLlmEgress } = require('./llm-gateway-model');
 const { toolCallFrames } = require('./tool-frames');
+const { userContentWithAttachments } = require('./attachments');
+
+/** Default attachment reader: object store, caller's tenant refs/ only (lazy — tests inject). */
+function defaultReadRef(tenantId) {
+  return async (uri) => {
+    const { requireObjectStore } = require('./bundle-turn');
+    return requireObjectStore('get-object.js').getRefObject(uri, { tenantId });
+  };
+}
 
 async function tryLoadCreateAgent() {
   try {
@@ -583,7 +592,15 @@ async function createAgentRunTurn(ctx, opts) {
   const userText =
     ctx.input && typeof ctx.input.text === 'string' ? ctx.input.text : '';
   const history = Array.isArray(ctx.history) ? ctx.history : [];
-  const llmMessages = [...history, { role: 'user', content: userText }];
+  const attachments = ctx.input && ctx.input.attachments;
+  const userContent =
+    Array.isArray(attachments) && attachments.length && !(!createAgentInjected && !chatModel)
+      ? await userContentWithAttachments(userText, attachments, {
+          tenantId: ctx.principal && ctx.principal.tenant_id,
+          readRef: ctx.readAttachment || defaultReadRef(ctx.principal && ctx.principal.tenant_id),
+        })
+      : userText;
+  const llmMessages = [...history, { role: 'user', content: userContent }];
 
   // Skip langchain import when offline stub is enough (no Gateway model).
   if (!createAgentInjected && !chatModel) {
