@@ -7,6 +7,7 @@ import { Drawer } from '@/components/Drawer';
 import { ErrorToast } from '@/components/ErrorToast';
 import { Gallery } from '@/components/Gallery';
 import { LoginForm } from '@/components/LoginForm';
+import { AttachmentTray } from '@/components/AttachmentTray';
 import { MessageThread, type ChatMessage } from '@/components/MessageThread';
 import { SessionExpiredDialog } from '@/components/SessionExpiredDialog';
 import { SettingsDrawer } from '@/components/SettingsDrawer';
@@ -382,9 +383,17 @@ export function App() {
       return;
     }
     setAttachments((prev) => [...prev, ...r.refs]);
-    setAttachNote(
-      `첨부 ${r.refs.length}건 준비 (${r.refs.map((x) => x.name).join(', ')})`,
-    );
+    // The tray above the composer lists them; the note is only for progress/errors.
+    setAttachNote(null);
+  }
+
+  function onRemoveAttachment(index: number) {
+    setAttachments((prev) => prev.filter((_, i) => i !== index));
+  }
+
+  function onClearAttachments() {
+    setAttachments([]);
+    setAttachNote(null);
   }
 
   useEffect(
@@ -880,6 +889,8 @@ export function App() {
             heroAttachmentNames={attachments.map((a) => a.name)}
             heroAttachNote={attachNote}
             onHeroAttachFiles={(files) => void onAttachFiles(files)}
+            onHeroRemoveAttachment={onRemoveAttachment}
+            onHeroClearAttachments={onClearAttachments}
           />
         ) : (
           <DragOverlay
@@ -893,18 +904,6 @@ export function App() {
               <p className="px-2 pt-2 text-xs text-[var(--aura-chat-muted)]">
                 {attachNote}
               </p>
-            ) : null}
-            {attachments.length > 0 ? (
-              <ul className="flex flex-wrap gap-1 px-2 pt-1 text-xs text-[var(--aura-chat-ink)]">
-                {attachments.map((a) => (
-                  <li
-                    key={a.contentRef}
-                    className="rounded border border-[var(--aura-chat-border)] bg-white px-2 py-0.5"
-                  >
-                    {a.name}
-                  </li>
-                ))}
-              </ul>
             ) : null}
             {hasAgent && missingInputs.length > 0 ? (
               <div
@@ -971,6 +970,12 @@ export function App() {
                   }}
                   onA2uiAction={onA2uiAction}
                   onHitlResume={onHitlResume}
+                />
+                <AttachmentTray
+                  names={attachments.map((a) => a.name)}
+                  onRemove={onRemoveAttachment}
+                  onClear={onClearAttachments}
+                  className="px-1 pb-3"
                 />
                 <Composer
                   value={input}

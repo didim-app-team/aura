@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   MAX_ATTACHMENTS,
+  attachmentExt,
   formatAttachmentSize,
   toInvokeAttachments,
   uploadAttachment,
@@ -116,5 +117,14 @@ describe('formatAttachmentSize', () => {
     expect(formatAttachmentSize(512)).toBe('512 B');
     expect(formatAttachmentSize(1536)).toBe('1.5 KB');
     expect(formatAttachmentSize(5 * 1024 * 1024)).toBe('5.0 MB');
+  });
+});
+
+describe('attachmentExt', () => {
+  it('returns the upper-case extension, or FILE when there is none', () => {
+    expect(attachmentExt('콩쥐팥쥐.txt')).toBe('TXT');
+    expect(attachmentExt('report.final.PDF')).toBe('PDF');
+    expect(attachmentExt('README')).toBe('FILE');
+    expect(attachmentExt('.env')).toBe('FILE');
   });
 });

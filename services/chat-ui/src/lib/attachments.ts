@@ -176,3 +176,10 @@ export function formatAttachmentSize(bytes: number): string {
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
+
+/** Upper-case extension for the pending-upload cards ("TXT"); FILE when none. */
+export function attachmentExt(name: string): string {
+  const dot = name.lastIndexOf('.');
+  if (dot <= 0 || dot === name.length - 1) return 'FILE';
+  return name.slice(dot + 1).toUpperCase();
+}
