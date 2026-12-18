@@ -66,6 +66,7 @@ import {
   logoutChat,
   patchMeDisplayName,
   retireOwnedAgent,
+  retireErrorMessage,
   setAgentVisibility,
   type MePrincipal,
   type MyGroup,
@@ -649,17 +650,18 @@ export function App() {
     return ok;
   }
 
-  async function onDeleteAgent(agent: AgentSource): Promise<boolean> {
-    const ok = await retireOwnedAgent({
+  /** null = deleted · string = message to show in the builder. */
+  async function onDeleteAgent(agent: AgentSource): Promise<string | null> {
+    const res = await retireOwnedAgent({
       tenantId,
       principalId,
       adminBearer,
       sourceId: agent.id,
     });
-    if (!ok) return false;
+    if (!res.ok) return retireErrorMessage(res);
     void refreshAgents();
     if (agent.name === agentName && agent.version === agentVersion) goGallery();
-    return true;
+    return null;
   }
 
   function onNewChat() {

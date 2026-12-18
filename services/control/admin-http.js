@@ -53,6 +53,7 @@ const {
 } = require('./inputs-schema');
 const inputsAdmin = require('./inputs-admin');
 const { checkBundleIdentity } = require('./bundle-identity');
+const { findRetireDependents, retireBlocked } = require('./retire-dependents');
 
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -414,7 +415,10 @@ function createAdminHandlers(opts = {}) {
         decodeURIComponent(retire[1])
       );
       if (!gate.ok) return gate;
-      return retireSource(client, tenantId, actor, retire[1], req.body || {});
+      // Self-service (principal) may not force past other people's agents.
+      return retireSource(client, tenantId, actor, retire[1], req.body || {}, {
+        allowForce: !selfPrincipal,
+      });
     }
     const publish = path.match(/^\/v1\/sources\/([^/]+)\/publish$/);
     if (method === 'POST' && publish) {
@@ -1173,34 +1177,87 @@ async function activateSource(client, objectStore, tenantId, actor, sourceId) {
   });
 }
 
-async function retireSource(client, tenantId, actor, sourceId, body) {
+const RETIRE_AGENT_CANDIDATES_SQL = `SELECT id, tenant_id, name, version, config, status, ephemeral
+       FROM source_meta
+      WHERE tenant_id = $1::uuid AND kind = 'agent' AND status = 'active' AND ephemeral = false`;
+
+/**
+ * Agents in other tenants that pin a platform-catalog row (bundle-identity.md §6).
+ * A tenant holding its own row of the same kind/name/version resolves to that row → skipped.
+ * One tenant GUC per transaction (RLS), so this runs outside the retire transaction.
+ */
+async function platformRetireDependents(client, platformId, target) {
+  const tenants = await client.query(
+    `SELECT id::text AS id, display_name FROM tenant_meta ORDER BY display_name, id`
+  );
+  const out = [];
+  for (const t of tenants.rows || []) {
+    if (String(t.id) === String(platformId)) continue;
+    const deps = await withTenantTx(client, t.id, async (c) => {
+      const shadow = await c.query(
+        `SELECT 1 AS shadow FROM source_meta
+          WHERE tenant_id = $1::uuid AND kind = $2 AND name = $3 AND version = $4 LIMIT 1`,
+        [t.id, target.kind, target.name, target.version]
+      );
+      if ((shadow.rows || []).length > 0) return [];
+      const agents = await c.query(RETIRE_AGENT_CANDIDATES_SQL, [t.id]);
+      return findRetireDependents({ target, agents: agents.rows || [] });
+    });
+    out.push(...deps);
+  }
+  return out;
+}
+
+async function retireSource(client, tenantId, actor, sourceId, body, opts = {}) {
   const reason = body && body.reason;
   if (!reason || !String(reason).trim()) {
     return { status: 400, body: { error: 'reason_required' } };
   }
-  return withTenantTx(client, tenantId, async (c) => {
+  const force = body.force === true && opts.allowForce !== false;
+  const found = await withTenantTx(client, tenantId, async (c) => {
     const cur = await c.query(
-      `SELECT id, status FROM source_meta
+      `SELECT id, kind, name, version, status FROM source_meta
         WHERE tenant_id = $1::uuid AND id = $2::uuid LIMIT 1`,
       [tenantId, sourceId]
     );
     const row = cur.rows && cur.rows[0];
-    if (!row) return { status: 404, body: { error: 'source_not_found' } };
+    if (!row) return { error: { status: 404, body: { error: 'source_not_found' } } };
     if (row.status !== 'active') {
-      return { status: 409, body: { error: 'status_not_active' } };
+      return { error: { status: 409, body: { error: 'status_not_active' } } };
     }
-    await c.query(
+    const target = { kind: row.kind, name: row.name, version: String(row.version) };
+    const agents = await c.query(RETIRE_AGENT_CANDIDATES_SQL, [tenantId]);
+    return { target, dependents: findRetireDependents({ target, agents: agents.rows || [], selfId: row.id }) };
+  });
+  if (found.error) return found.error;
+  const dependents = [...found.dependents];
+  const platformId = platformTenantIdFromEnv();
+  if (String(tenantId) === String(platformId)) {
+    dependents.push(...(await platformRetireDependents(client, platformId, found.target)));
+  }
+  const blocked = retireBlocked({ dependents, force });
+  if (blocked) return blocked;
+
+  const auditReason = dependents.length
+    ? `${String(reason)} [force: in use by ${dependents.map((d) => `${d.name}@${d.version}`).join(', ')}]`
+    : String(reason);
+  return withTenantTx(client, tenantId, async (c) => {
+    const upd = await c.query(
       `UPDATE source_meta SET status = 'retired'
-        WHERE tenant_id = $1::uuid AND id = $2::uuid AND status = 'active'`,
+        WHERE tenant_id = $1::uuid AND id = $2::uuid AND status = 'active'
+        RETURNING id`,
       [tenantId, sourceId]
     );
+    if ((upd.rows || []).length === 0) {
+      return { status: 409, body: { error: 'status_not_active' } };
+    }
     await insertAudit(c, {
       tenantId,
       actor,
       action: 'source.retire',
       resource_type: 'source_meta',
       resource_id: sourceId,
-      reason: String(reason),
+      reason: auditReason,
     });
     return { status: 200, body: { source: { id: sourceId, status: 'retired' } } };
   });

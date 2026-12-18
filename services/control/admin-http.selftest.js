@@ -291,10 +291,25 @@ function createMemoryStore() {
         /SELECT id, inputs FROM source_meta/.test(text) ||
         /SELECT id, status, ephemeral FROM source_meta/.test(text) ||
         /SELECT id, status FROM source_meta/.test(text) ||
+        /SELECT id, kind, name, version, status FROM source_meta/.test(text) ||
+        /SELECT config FROM source_meta\s+WHERE tenant_id = \$1::uuid AND id = \$2::uuid/.test(text) ||
         /SELECT id FROM source_meta WHERE tenant_id/.test(text)
       ) {
         const row = sources.find((s) => s.tenant_id === params[0] && s.id === params[1]);
         return { rows: row ? [row] : [] };
+      }
+      if (/FROM source_meta\s+WHERE tenant_id = \$1::uuid AND kind = 'agent' AND status = 'active' AND ephemeral = false/.test(text)) {
+        return {
+          rows: sources.filter(
+            (s) => s.tenant_id === params[0] && s.kind === 'agent' && s.status === 'active' && s.ephemeral !== true
+          ),
+        };
+      }
+      if (/SELECT 1 AS shadow FROM source_meta/.test(text)) {
+        const hit = sources.some(
+          (s) => s.tenant_id === params[0] && s.kind === params[1] && s.name === params[2] && s.version === params[3]
+        );
+        return { rows: hit ? [{ shadow: 1 }] : [] };
       }
       if (/UPDATE source_meta SET ephemeral = false/.test(text)) {
         const row = sources.find(
@@ -1274,6 +1289,7 @@ async function main() {
 
   await bundleInputsCases();
   await bundleIdentityCases();
+  await retireDependencyCases();
 
   console.log('admin-http.selftest: PASS');
 }
@@ -1461,6 +1477,98 @@ async function bundleIdentityCases() {
     ]),
   });
   assert.strictEqual(m4.status, 201);
+}
+
+/** Retire is blocked while active agents pin the version (bundle-identity.md §6). */
+async function retireDependencyCases() {
+  const PLATFORM = '00000000-0000-4000-a000-000000000001';
+  const store = createMemoryStore();
+  const { dispatch } = createAdminHandlers({
+    client: store,
+    secretsStore: createMemorySecretsStore(),
+    inputSecretsStore: createMemorySecretsStore({}, { namespace: 'aura-mcp-secrets' }),
+    authenticate: (t) => (t === 'Bearer ops-token' ? { ok: true, actor: 'ops@aura' } : { ok: false }),
+  });
+  const as = (tenant, principal) => ({
+    authorization: 'Bearer ops-token',
+    headers: { 'x-aura-tenant-id': tenant, ...(principal ? { 'x-aura-principal-id': principal } : {}) },
+  });
+  const seed = (tenant, kind, name, version, config = {}, extra = {}) => {
+    const row = {
+      id: crypto.randomUUID(), tenant_id: tenant, kind, name, version,
+      entrypoint: kind === 'agent' ? 'aura:createAgent' : 'main:factory', runtime: 'nodejs',
+      status: 'active', ephemeral: false, config, created_at: new Date().toISOString(), ...extra,
+    };
+    store.sources.push(row);
+    return row;
+  };
+  const retire = (tenant, id, body, principal) =>
+    dispatch({ ...as(tenant, principal), method: 'POST', path: `/v1/sources/${id}/retire`, body });
+
+  // MCP pinned by an active agent → 409 with the dependent; nothing changes.
+  const notion2 = seed(TENANT_A, 'mcp', 'notion', '2');
+  const notion8 = seed(TENANT_A, 'mcp', 'notion', '8');
+  const user = seed(TENANT_A, 'agent', 'notion-assistant', '1', {
+    tools: [{ server: 'notion', version: '2' }], display_name: 'Notion 비서',
+  });
+  seed(TENANT_A, 'agent', 'draft', '1', { tools: [{ server: 'notion', version: '8' }] }, { ephemeral: true });
+  const blocked = await retire(TENANT_A, notion2.id, { reason: 'cleanup' });
+  assert.strictEqual(blocked.status, 409);
+  assert.strictEqual(blocked.body.error, 'source_in_use');
+  assert.deepStrictEqual(blocked.body.dependents, [
+    { id: user.id, tenant_id: TENANT_A, name: 'notion-assistant', version: '1', display_name: 'Notion 비서' },
+  ]);
+  assert.strictEqual(notion2.status, 'active');
+  assert.ok(!store.audits.some((a) => a.action === 'source.retire' && a.resource_id === notion2.id));
+
+  // Only an ephemeral draft pins v8 → not blocking.
+  assert.strictEqual((await retire(TENANT_A, notion8.id, { reason: 'cleanup' })).status, 200);
+  assert.strictEqual(notion8.status, 'retired');
+
+  // Validation still comes first: no reason → 400 even when in use.
+  assert.strictEqual((await retire(TENANT_A, notion2.id, {})).status, 400);
+
+  // force → retired; audit records who still pinned it.
+  const forced = await retire(TENANT_A, notion2.id, { reason: 'cleanup', force: true });
+  assert.strictEqual(forced.status, 200);
+  assert.strictEqual(notion2.status, 'retired');
+  const audit = store.audits.find((a) => a.action === 'source.retire' && a.resource_id === notion2.id);
+  assert.ok(audit && /force/.test(audit.reason) && audit.reason.includes('notion-assistant@1'), audit && audit.reason);
+
+  // Agent pinned as a sub_agent → 409; once the parent is retired, the child retires.
+  const child = seed(TENANT_A, 'agent', 'helper', '1', { owner_principal_id: 'alice' });
+  const parent = seed(TENANT_A, 'agent', 'lead', '1', {
+    owner_principal_id: 'bob', sub_agents: [{ name: 'helper', version: '1', description: 'x' }],
+  });
+  const childBlocked = await retire(TENANT_A, child.id, { reason: 'mine' }, 'alice');
+  assert.strictEqual(childBlocked.status, 409);
+  assert.deepStrictEqual(childBlocked.body.dependents.map((d) => d.id), [parent.id]);
+  // Self-service (principal) cannot force past someone else's agent.
+  const selfForce = await retire(TENANT_A, child.id, { reason: 'mine', force: true }, 'alice');
+  assert.strictEqual(selfForce.status, 409);
+  assert.strictEqual(child.status, 'active');
+  assert.strictEqual((await retire(TENANT_A, parent.id, { reason: 'gone' }, 'bob')).status, 200);
+  assert.strictEqual((await retire(TENANT_A, child.id, { reason: 'mine' }, 'alice')).status, 200);
+
+  // Other tenants' agents do not pin a tenant-owned MCP.
+  const tavilyA = seed(TENANT_A, 'mcp', 'tavily', '1');
+  seed(TENANT_B, 'agent', 'researcher', '1', { tools: [{ server: 'tavily', version: '1' }] });
+  assert.strictEqual((await retire(TENANT_A, tavilyA.id, { reason: 'x' })).status, 200);
+
+  // Platform MCP: agents in every tenant count, unless that tenant has its own row of that version.
+  store.tenants.push(
+    { id: TENANT_A, display_name: 'a' },
+    { id: TENANT_B, display_name: 'b' },
+    { id: PLATFORM, display_name: 'platform' }
+  );
+  const shared = seed(PLATFORM, 'mcp', 'gmail', '3');
+  const userB = seed(TENANT_B, 'agent', 'mailer', '1', { tools: [{ server: 'gmail', version: '3' }] });
+  const platBlocked = await retire(PLATFORM, shared.id, { reason: 'x' });
+  assert.strictEqual(platBlocked.status, 409);
+  assert.deepStrictEqual(platBlocked.body.dependents.map((d) => [d.id, d.tenant_id]), [[userB.id, TENANT_B]]);
+  // Tenant B registers its own gmail@3 → B's agent resolves that one; the platform row is free.
+  seed(TENANT_B, 'mcp', 'gmail', '3');
+  assert.strictEqual((await retire(PLATFORM, shared.id, { reason: 'x' })).status, 200);
 }
 
 main().catch((err) => {

@@ -33,7 +33,7 @@ DDL: [`../sql/control_acl.sql`](../sql/control_acl.sql) (`control_principals` ·
 | patch me | `PATCH /v1/me` | `{ display_name }` |
 | my groups | `GET /v1/me/groups` | `{ groups: [{ id, name }] }` |
 | visibility | `PUT /v1/sources/:id/visibility` | `{ visibility, group_id? }` · agent only · owner · `private\|group\|tenant`(+`public` alias) · **`global` 거부** |
-| retire | `POST /v1/sources/:id/retire` | `{ reason }` · principal 있으면 owner 검사 |
+| retire | `POST /v1/sources/:id/retire` | `{ reason }` · principal 있으면 owner 검사 · 다른 active 에이전트가 서브에이전트로 고정하면 `409 source_in_use { dependents }`(셀프서비스는 `force` 불가 — [`bundle-identity.md`](bundle-identity.md) §6) |
 
 헤더: `X-Aura-Tenant-Id` · `X-Aura-Principal-Id` · Admin Bearer.
 

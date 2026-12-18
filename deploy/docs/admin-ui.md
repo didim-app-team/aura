@@ -109,7 +109,7 @@ Deployment `aura-control-admin` · ns `aura` · replicas≥2.
 | `GET` | `/v1/sources/{kind}/{name}` | 버전 타임라인 |
 | `GET` | `/v1/sources/{id}/bundle` | nodejs/python 객체 다운로드(`content_base64` · `filename`=`{kind}-{name}-{version}.zip`) · custom 거부 · audit `source.bundle.download` |
 | `POST` | `/v1/sources/{id}/activate` | Garage sha256 서버 대조 후 active |
-| `POST` | `/v1/sources/{id}/retire` | body `reason` 필수 |
+| `POST` | `/v1/sources/{id}/retire` | body `reason` 필수 · 선택 `force: true` · active 에이전트가 그 버전을 고정하면 `409 source_in_use { dependents }` ([`bundle-identity.md`](bundle-identity.md) §6) |
 | `GET` | `/v1/sources/{id}/overlays` | overlays |
 | `PUT` | `/v1/sources/{id}/overlays/{principal_id}` | upsert |
 | `DELETE` | `/v1/sources/{id}/overlays/{principal_id}` | `reason` 필수 |

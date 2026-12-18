@@ -5,6 +5,7 @@ import {
   logoutChat,
   patchMeDisplayName,
   retireOwnedAgent,
+  retireErrorMessage,
   setAgentVisibility,
 } from './self-service';
 
@@ -85,11 +86,46 @@ describe('self-service client', () => {
         sourceId: 's1',
         fetchImpl,
       }),
-    ).toBe(true);
+    ).toEqual({ ok: true });
     expect(methods[0]).toContain('PUT');
     expect(methods[0]).toContain('/sources/s1/visibility');
     expect(methods[1]).toContain('POST');
     expect(methods[1]).toContain('/sources/s1/retire');
+  });
+
+  it('retire refused as source_in_use names the agents that pin it', async () => {
+    const fetchImpl: typeof fetch = async () =>
+      new Response(
+        JSON.stringify({
+          error: 'source_in_use',
+          dependents: [
+            { id: 'p', tenant_id: 't1', name: 'lead', version: '2', display_name: '리서치 팀장' },
+            { id: 'q', tenant_id: 't1', name: 'bot', version: '1', display_name: null },
+          ],
+        }),
+        { status: 409 },
+      );
+    const res = await retireOwnedAgent({ tenantId: 't1', principalId: 'u1', sourceId: 's1', fetchImpl });
+    expect(res).toEqual({
+      ok: false,
+      error: 'source_in_use',
+      dependents: [
+        { name: 'lead', version: '2', display_name: '리서치 팀장' },
+        { name: 'bot', version: '1', display_name: null },
+      ],
+    });
+    expect(retireErrorMessage(res)).toBe(
+      '다른 에이전트가 서브에이전트로 쓰고 있어서 삭제할 수 없어요: 리서치 팀장, bot@1',
+    );
+  });
+
+  it('other retire failures keep the generic message', async () => {
+    const fetchImpl: typeof fetch = async () =>
+      new Response(JSON.stringify({ error: 'status_not_active' }), { status: 409 });
+    const res = await retireOwnedAgent({ tenantId: 't1', principalId: 'u1', sourceId: 's1', fetchImpl });
+    expect(res).toEqual({ ok: false, error: 'status_not_active' });
+    expect(retireErrorMessage(res)).toBe('에이전트를 삭제하지 못했습니다.');
+    expect(retireErrorMessage({ ok: true })).toBeNull();
   });
 
   it('logout clears settings+session and navigates', () => {
