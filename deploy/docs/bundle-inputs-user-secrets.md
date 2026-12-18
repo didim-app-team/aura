@@ -1,15 +1,17 @@
 # 번들 입력 항목 · 개인 시크릿 · 바인딩
 
+> 아래는 1차 설계다. 에이전트별 설정 범위, 기존 `user_meta`와 바인딩 통합, 실행 시 값 선택에 대한 후속 결정은 [Context 기반 Overlay 설계](context-overlay.md)를 따른다.
+
 계약: [ARCHITECTURE.md](../../ARCHITECTURE.md) §1 #11 · #12 · §6.1 · §9.2.  
 선행: [`secrets-k8s-ref.md`](secrets-k8s-ref.md) (K8s Secret SoR · etcd at-rest · Admin write-only) · [`svc-control-resolve.md`](svc-control-resolve.md) (resolve wire) · [`tenant-bundle-scaffold.md`](tenant-bundle-scaffold.md) (`config.defaults.json`).  
 ACL: [`chat-identity-acl.md`](chat-identity-acl.md) · Chat: [`chat-ui.md`](chat-ui.md) · [`chat-self-service.md`](chat-self-service.md).
 
-**이 문서 범위:** 번들(agent·MCP · 모든 런타임)이 필요로 하는 **입력 항목 선언**(`source_meta.inputs`) · 관리자 값(공통 값·공통 시크릿) · 사용자 프로필 **시크릿 관리** · 사용자 **바인딩**(내 값/내 시크릿을 MCP 항목에 연결) · 실행 시 값 선택 규칙 · 오버레이(`user_meta`) 축소.  
+**이 문서 범위:** 번들(agent·MCP · 모든 런타임)이 필요로 하는 **입력 항목 선언**(`source_meta.inputs`) · 관리자 값(공통 값·공통 시크릿) · 사용자 프로필 **시크릿 관리** · 사용자 **바인딩**(내 값/내 시크릿을 MCP 항목에 연결) · 실행 시 값 선택 규칙 · 레거시 `user_meta` 전환.
 **Non-goals (1차):** agent·custom 번들의 시크릿 항목·사용자 값(§1.2 — 실행기 값 선택 후속) · OAuth 연결 · `mcp_endpoint` 헤더 주입 · `any_of`/그룹/조건부 항목 · 에이전트별 바인딩 덮어쓰기 · global MCP에 테넌트별 공통 키 · 새 값 스토어(OpenBao 등) · 시크릿 값 재조회.
 
 ---
 
-## 0. 개념 요약
+## 0. 개념 요약 (1차 구현 기준)
 
 | 개념 | 무엇 | 주인 | 저장 | 보이는 곳 |
 |------|------|------|------|-----------|
@@ -85,7 +87,7 @@ ACL: [`chat-identity-acl.md`](chat-identity-acl.md) · Chat: [`chat-ui.md`](chat
 - 시크릿 관리자 값은 Secret **값**만 rotate하면 되므로 버전이 필요 없다(`PUT /v1/secrets/{name}` 기존 경로 · rotated 이벤트).
 - 새 버전 등록 시 Admin UI는 이전 버전의 `inputs`·`config`·`secret_refs`를 미리 채운다(기존 Copy-from 흐름 확장).
 - `inputs`는 `config`에 넣지 않는다 — 정의가 `cfg`로 병합돼 factory·Chat에 흘러가지 않게.
-- **바인딩은 버전(`source_meta.id`)마다 독립:** 입력 정의(`inputs`)와 사용자 값이 같은 버전 행에 묶인다. 그래서 새 버전이 같은 이름 항목의 `type`·`secret`·`validate`·뜻을 바꿔도 옛 값이 들어가지 않고, 버전 사이 항목 계약 비교는 하지 않는다. 새 버전을 쓰는 에이전트를 처음 쓸 때 사용자가 다시 입력한다(**미리 채우기 없음** · 시크릿은 다시 고르기만). 이름 = 번들 묶음은 [`bundle-identity.md`](bundle-identity.md).
+- 입력 명세는 `source_meta.id`별로 독립적이다. 다른 MCP 버전의 값은 자동 승계하지 않는다. 같은 MCP 버전에서도 [목표 설계](context-overlay.md)는 Agent별 Context를 분리한다.
 
 ### 1.3 번들 파일 (미리 채우기 전용)
 
@@ -96,7 +98,7 @@ ACL: [`chat-identity-acl.md`](chat-identity-acl.md) · Chat: [`chat-ui.md`](chat
 
 ---
 
-## 2. DDL (`control_meta.sql` · ensure)
+## 2. DDL (`control_meta.sql` · ensure) — 기존 저장 구조
 
 ```sql
 ALTER TABLE source_meta ADD COLUMN IF NOT EXISTS inputs      JSONB;  -- 항목 선언 · 값 없음
@@ -132,9 +134,9 @@ CREATE TABLE IF NOT EXISTS control_input_bindings (
 -- 두 테이블 모두 ENABLE + FORCE RLS · tenant_id = current_setting('app.tenant_id')
 ```
 
-- 바인딩은 **버전 id 기준**이다. 에이전트는 MCP 버전을 고정하므로(ARCHITECTURE §1 #19) 새 MCP 버전은 새로 만든 에이전트에만 들어가고, 기존 에이전트는 옛 id의 바인딩을 그대로 쓴다. 관리자가 새 버전을 activate해도 기존 바인딩은 변하지 않고 복사도 없다.
+- 현행 Binding은 MCP 버전 ID로 구분한다. 목표 구조에서는 같은 버전에서도 Context를 구분한다. 새 MCP 버전 활성화는 기존 Agent가 고정한 버전과 값을 바꾸지 않는다.
 - platform 카탈로그 MCP id와 테넌트 MCP id는 다르므로, 같은 이름이어도 바인딩이 섞이지 않는다.
-- **이관(1회 · ensure SQL):** 이름 키 시절 행은 같은 이름의 **active 버전 전부**(자기 테넌트 · 없으면 `global` ACL인 platform 행)에 복사한 뒤 지운다. 대상 active 행이 없으면 버린다.
+- **과거 이름 키 이관 기록 · Context 전환에 재사용 금지:** 이름 키 시절 행은 같은 이름의 **active 버전 전부**(자기 테넌트 · 없으면 `global` ACL인 platform 행)에 복사한 뒤 지운다. 대상 active 행이 없으면 버린다.
 - retire된 id의 바인딩 GC는 후속(N일 뒤).
 - `ON DELETE RESTRICT`: 바인딩에 쓰이는 시크릿은 바로 지우지 못한다 — 삭제 API가 사용처를 보여 주고 `force=true`일 때 바인딩도 함께 지운다(§5.1).
 
@@ -169,7 +171,7 @@ k8s:secret/<ns>/<name>#<key>     # 신규 · 키 하나
 
 ---
 
-## 4. resolve · 실행
+## 4. resolve · 실행 (현행 경로)
 
 ### 4.1 resolve wire 추가 (`control.resolve.done`)
 
@@ -177,7 +179,7 @@ k8s:secret/<ns>/<name>#<key>     # 신규 · 키 하나
 |------|------|------|
 | `inputs` | `source_meta.inputs` | nullable · 값 없음 |
 | `secret_refs` | `source_meta.secret_refs` | 관리자 시크릿 ref |
-| `bindings` | `control_input_bindings` ⨝ `control_user_secrets` (호출 principal · `source_name`) | `{ "<input>": { "secret_ref": "k8s:secret/aura-mcp-secrets/aus-…#value" } \| { "value": … } }` · **`user_editable=true` 항목만** 포함 |
+| `bindings` | `control_input_bindings` ⨝ `control_user_secrets` (호출 principal · `source_meta_id`) | `{ "<input>": { "secret_ref": "k8s:secret/aura-mcp-secrets/aus-…#value" } \| { "value": … } }` · **`user_editable=true` 항목만** 포함 |
 
 - 기존 `cfg`(`source.config` ⊕ 오버레이) · `secrets_ref`(오버레이 · 레거시)는 그대로 둔다.
 - 평문 시크릿 금지 유지(`secrets_plaintext_forbidden`). 바인딩 조인은 `principal_id = 호출 principal`로만 — 남의 시크릿 ref는 resolve 결과에 들어올 수 없다.
@@ -215,7 +217,7 @@ factory(cfg, secrets)
 
 ---
 
-## 5. HTTP (control-admin)
+## 5. HTTP (control-admin) — 현행 인터페이스
 
 ### 5.1 Chat 셀프서비스 (principal 본인만 · principal은 `verify_principal` 헤더에서만)
 
@@ -258,7 +260,7 @@ RBAC: control-admin SA → `aura-mcp-secrets` secrets get/create/update/patch/de
   - type `auto`(기본)는 값에서 추론(number/boolean/string). JSON 값(객체·배열)은 항목으로 만들 수 없다.
   - 시크릿 · 사용자 입력 허용 체크는 §1.2 ✘ 조합에서 비활성 + 이유 표시.
 - zip 업로드 시 `config.schema.json`으로 항목을, `config.defaults.json`으로 값을 미리 채운다.
-- 활성화 전 검사 결과(관리자 값이 필요한 항목)를 폼에 표시한다.
+- 현행 활성화 검사에서 표시하는 관리자 필수 항목은 [목표 설계](context-overlay.md)에서 등록 시 공급 경로를 검증한다.
 
 ### 6.2 Chat — 프로필 "시크릿 관리"
 
@@ -271,7 +273,7 @@ RBAC: control-admin SA → `aura-mcp-secrets` secrets get/create/update/patch/de
   - 시크릿 항목: **내 시크릿 드롭다운** + "새 시크릿 만들기"(프로필과 같은 API) + "관리자 기본값 사용"(관리자 값이 있을 때).
   - 일반 항목: type별 입력 · placeholder · 관리자 기본값 표시.
   - 상태 뱃지: `관리자 값 사용` / `내 값 사용` / (`required`이고 둘 다 없음) `입력 필요`.
-- 저장 대상은 **내 바인딩**(`PUT /v1/me/inputs/{source_id}` · 고른 MCP 버전 id) — 에이전트 `cfg`에는 MCP 목록만 들어간다. 같은 MCP **같은 버전**을 쓰는 내 다른 에이전트에도 적용된다.
+- 현행 `PUT /v1/me/inputs/{source_id}`는 MCP 버전별로 즉시 저장한다. 전환 후에는 생성 중 입력을 Draft에 보관하고 Agent ID 확보 후 해당 Context에서만 저장한다. 채팅 전 검사와 실행도 같은 범위를 사용한다.
 - `입력 필요`가 남아 있어도 publish는 막지 않는다(공유받는 사람은 자기 바인딩을 쓰므로) — 경고만.
 
 ### 6.4 Chat — 채팅 시작 전
@@ -280,13 +282,13 @@ RBAC: control-admin SA → `aura-mcp-secrets` secrets get/create/update/patch/de
 
 ---
 
-## 7. 시나리오 — 사용자가 Notion MCP로 에이전트 생성
+## 7. 목표 시나리오 — 사용자가 Notion MCP로 에이전트 생성
 
 1. **관리자**가 Notion MCP 번들 등록: `api_base`(관리자 값 · 잠금) · `notion_token`(secret · 필수 · 사용자 입력 허용 · 관리자 값 없음) · `root_page_id`(선택 · 사용자 입력 허용). 활성화 검사 통과 · ACL로 공개.
 2. **사용자 A** 프로필 → 시크릿 관리에서 "내 Notion 토큰" 등록 → K8s Secret `aus-…` + 메타 행.
-3. A가 빌더에서 Notion 선택 → `notion_token`에 "내 Notion 토큰" 선택, `root_page_id` 입력 → `control_input_bindings`에 2행(A × notion).
-4. A가 에이전트 publish → `source_meta`(agent) cfg = `{ …, mcp: [{ server: "notion", version }] }` — 시크릿·바인딩 없음.
-5. A가 채팅 → mcp-invoke가 A로 resolve → `bindings`(A의 ref · 값) + `secret_refs`/`config`(관리자) → `factory({ api_base, root_page_id, … }, { notion_token })`.
+3. A가 빌더에서 Notion을 선택하고 토큰 참조와 `root_page_id`를 Draft에 입력한다. 이 시점에는 다른 Agent의 설정을 변경하지 않는다.
+4. 적용·테스트·배포 시 Agent 버전을 확보하고 A × Notion 버전 × Agent 버전의 Overlay에 두 Binding을 저장한다. Agent 정의의 `cfg.tools`에는 `{ server, version }`을 기록한다. 개인 값은 넣지 않는다.
+5. A가 채팅하면 플랫폼이 호출 Agent 버전을 전달한다. Control은 정확히 일치하는 Overlay를 조회하고 실행기에서 승인된 Secret 참조를 해석한다.
 6. A가 에이전트를 B에게 공유 → B가 열면 채팅 전 점검이 "Notion 토큰 필요" → B가 자기 시크릿을 바인딩. 바인딩 없이 호출되면 `inputs_required`. A의 토큰은 절대 쓰이지 않는다.
 
 ---
@@ -304,49 +306,15 @@ RBAC: control-admin SA → `aura-mcp-secrets` secrets get/create/update/patch/de
 
 ---
 
-## 9. 오버레이(`user_meta`) 축소
+## 9. 레거시 Overlay에서 Context 기반 Overlay로 전환
 
-- 역할을 **Admin 운영 도구**(특정 principal에게 특정 버전 cfg 덮어쓰기 — 카나리·디버그)로 좁힌다. Chat에는 노출하지 않는다.
-- `user_meta.secrets_ref`는 **레거시**: `inputs`가 NULL인 번들에서만 현행대로 쓰인다. `inputs`가 있는 번들에는 오버레이로 시크릿을 넣지 않는다(Admin UI에서 필드 숨김).
-- 사용자 개인화는 **보이는 것**으로: 값·키 = 바인딩/프로필 시크릿, 동작 = 내 에이전트(새 `source_meta`).
-- 사용 실적을 보고 후속에서 "그룹/테넌트 단위 설정 레이어"로 키우거나 제거를 결정한다.
+기존 `user_meta`는 Principal별 JSON과 단일 `secrets_ref`를 관리한다. 입력 항목이 있는 번들은 이 레거시 참조 대신 필드별 참조를 사용한다. Admin의 Overlays 메뉴와 관리자의 계정별 대리 설정 기능은 유지한다.
 
-### 9.1 제거해도 되는 이유 (2026-12-17 검토 · 결정=당분간 유지)
+### 9.1 이전 제거 검토와 변경 결정
 
-**사용 실적 (랩 실측 2026-12-17)**
+2026-12-17 랩 실측에서 `user_meta` 행과 관련 감사 기록이 모두 0건이라 UI와 API 제거를 검토했다. 이 관측만으로 고객 환경의 미사용을 보장할 수 없다. 이후 Agent별 독립 설정과 서비스 계정 관리 요구에 따라 제거 계획을 [Context 기반 Overlay 통합](context-overlay.md)으로 대체했다.
 
-- `user_meta` 행 **0개**.
-- `control_audit`에 오버레이 생성·삭제 기록 **0건**. 한 번도 쓰이지 않았다.
-- 레거시 번들(`naver-search` 등)도 오버레이 없이 돈다. 제거로 깨질 번들이 없다.
-
-**원래 목적은 모두 다른 기능으로 대체됐다**
-
-| 오버레이로 하려던 것 | 지금 대신하는 것 |
-|---|---|
-| 특정 principal에게 다른 cfg (카나리) | 새 버전 등록 + 가시성 `group`·`private` 제한 ([`chat-identity-acl.md`](chat-identity-acl.md)) |
-| 디버그용 cfg 바꿔 보기 | 빌더 ephemeral 사본 (7일 retire · [`source-ephemeral.md`](source-ephemeral.md)) |
-| 사용자별 키·값 | 입력 항목 + 개인 시크릿 + 바인딩 (§3–§6) |
-| 사용자별 동작 | 내 에이전트 (새 `source_meta`) |
-
-**남겨 두는 비용**
-
-- resolve가 호출마다 `user_meta`를 한 번 더 SELECT한다(`sqlx_pooler.rs` · `pooler_select.rs`). 결과는 비어도 Pooler 왕복이 한 번 는다.
-- cfg 병합에 "user wins" 단계가 하나 더 있다. 값의 출처를 설명할 때 경우의 수가 는다.
-- 시크릿 경로가 세 갈래다: 오버레이 `secrets_ref`(레거시) · 관리자 `secret_refs` · 사용자 바인딩.
-- Admin UI에 실제로는 안 쓰이는 메뉴(오버레이 페이지 · 버전 등록 시 "오버레이 복사" 기본 ON)가 남는다.
-
-남겨서 얻는 것은 "나중에 필요할지도"뿐이다. 필요해지면 그룹/테넌트 단위 설정 레이어처럼 목적에 맞게 새로 설계한다.
-
-**지금 유지하는 이유**: 급한 비용이 아니고, 고객 환경의 사용 여부를 아직 확인하지 않았다.
-
-**다시 볼 때 확인할 것**: `user_meta` 행 수 · `control_audit`의 오버레이 기록 · 고객 환경 사용 여부. 모두 0이면 아래 순서로 제거한다.
-
-**제거 순서 (결정 시)**
-
-1. **쓰기 중단·UI 제거** — Admin UI 오버레이 페이지 · 오버레이 복사 · `SecretsRefField` 제거. control-admin `/v1/sources/{id}/overlays`는 `410 Gone`.
-2. **읽기 중단** — resolve(Rust `pooler_select`·`sqlx_pooler`, Node 참고 `pooler-lookup.js`)에서 `user_meta` SELECT와 `user`·`secrets_ref` 병합 제거. 응답 `user`는 `null` 고정(와이어 모양 유지). mcp-invoke 레거시 `secrets_ref` 분기 정리.
-3. **계약·문서** — ARCHITECTURE §1 #6 · §6.1.1 · resolve 응답 설명 · [`svc-control-resolve.md`](svc-control-resolve.md) · [`secrets-k8s-ref.md`](secrets-k8s-ref.md) · [`admin-ui.md`](admin-ui.md) · 이 절.
-4. **테이블** — `control_meta.sql` ensure는 DROP 금지라 `user_meta`는 남긴다(빈 테이블은 무해). 실제 DROP은 랩 wipe(`control_meta_reset.sql`) 또는 별도 마이그레이션에서.
+기존 JSON과 개인 Binding의 충돌 및 Secret 사용처를 먼저 확인한다. 과거 MCP 공통값을 모든 Agent에 복제하지 않는다. 기존 읽기·쓰기 경로의 종료 시점은 이관 결과와 실행 검증을 기준으로 정한다.
 
 ---
 
