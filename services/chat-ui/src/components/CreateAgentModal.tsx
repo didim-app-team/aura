@@ -14,6 +14,8 @@ import { visibilityPreview } from '@/lib/acl-filters';
 import {
   createAgentFormFingerprint,
   formFromAgentConfig,
+  isMcpToolSelected,
+  toggleMcpToolKey,
 } from '@/lib/create-agent-form';
 import { agentDisplayName, agentSlug } from '@/lib/agent-name';
 import { newId } from '@/lib/id';
@@ -130,6 +132,9 @@ function ToolSelectCard({
       <span className="min-w-0 flex-1">
         <span className="block text-sm font-semibold text-[var(--aura-chat-ink)]">
           {tool.name}
+          <span className="ml-1.5 text-[11px] font-normal text-[var(--aura-chat-tertiary)]">
+            v{tool.version}
+          </span>
         </span>
         <span className="mt-0.5 block text-xs leading-snug text-[var(--aura-chat-muted)]">
           {mcpToolDescription(tool)}
@@ -325,7 +330,7 @@ export function CreateAgentModal({
         systemPrompt: instructions.trim() || undefined,
         temperature,
         tools: mcpOptions
-          .filter((m) => tools.includes(m.name))
+          .filter((m) => isMcpToolSelected(tools, m))
           .map((m) => ({ server: m.name, version: m.version })),
         visibility,
         ephemeral: true,
@@ -474,10 +479,8 @@ export function CreateAgentModal({
   const definitionLocked = editing;
   const editDirty = editing && visibility !== savedVisibility;
 
-  function toggleTool(t: string) {
-    setTools((prev) =>
-      prev.includes(t) ? prev.filter((x) => x !== t) : [...prev, t],
-    );
+  function toggleTool(t: AgentSource) {
+    setTools((prev) => toggleMcpToolKey(prev, t));
   }
 
   return (
@@ -719,11 +722,11 @@ export function CreateAgentModal({
                           <div key={t.id}>
                             <ToolSelectCard
                               tool={t}
-                              checked={tools.includes(t.name)}
+                              checked={isMcpToolSelected(tools, t)}
                               disabled={definitionLocked}
-                              onToggle={() => toggleTool(t.name)}
+                              onToggle={() => toggleTool(t)}
                             />
-                            {tools.includes(t.name) ? (
+                            {isMcpToolSelected(tools, t) ? (
                               <McpInputsPanel
                                 tenantId={tenantId}
                                 principalId={principalId}
@@ -755,11 +758,11 @@ export function CreateAgentModal({
                           <div key={t.id}>
                             <ToolSelectCard
                               tool={t}
-                              checked={tools.includes(t.name)}
+                              checked={isMcpToolSelected(tools, t)}
                               disabled={definitionLocked}
-                              onToggle={() => toggleTool(t.name)}
+                              onToggle={() => toggleTool(t)}
                             />
-                            {tools.includes(t.name) ? (
+                            {isMcpToolSelected(tools, t) ? (
                               <McpInputsPanel
                                 tenantId={tenantId}
                                 principalId={principalId}

@@ -19,14 +19,38 @@ export function createAgentFormFingerprint(f: CreateAgentFormSlice): string {
   });
 }
 
+type McpToolIdentity = { name: string; version: string };
+
+/** Builder selection key: `name@version` — two versions of one server stay distinct cards. */
+export function mcpToolKey(t: McpToolIdentity): string {
+  return `${t.name}@${t.version}`;
+}
+
+/** Checked by exact `name@version`, or by a legacy bare name from older configs. */
+export function isMcpToolSelected(sel: string[], t: McpToolIdentity): boolean {
+  return sel.includes(mcpToolKey(t)) || sel.includes(t.name);
+}
+
+/** Toggle one version; picking it drops any other version of the same server. */
+export function toggleMcpToolKey(sel: string[], t: McpToolIdentity): string[] {
+  const key = mcpToolKey(t);
+  const others = sel.filter((k) => k !== t.name && !k.startsWith(`${t.name}@`));
+  return sel.includes(key) ? others : [...others, key];
+}
+
 /** cfg.tools entries: `{server, version}` refs (current) or bare names (legacy). */
-function toolNames(raw: unknown[]): string[] {
+function toolKeys(raw: unknown[]): string[] {
   const out: string[] = [];
   for (const t of raw) {
     if (typeof t === 'string' && t) out.push(t);
     else if (t && typeof t === 'object') {
-      const server = (t as { server?: unknown }).server;
-      if (typeof server === 'string' && server) out.push(server);
+      const { server, version } = t as { server?: unknown; version?: unknown };
+      if (typeof server !== 'string' || !server) continue;
+      out.push(
+        typeof version === 'string' && version
+          ? mcpToolKey({ name: server, version })
+          : server,
+      );
     }
   }
   return out;
@@ -61,7 +85,7 @@ export function formFromAgentConfig(
     goal,
     instructions,
     temperature: Number.isFinite(t) && c.temperature != null ? t : 1,
-    tools: Array.isArray(c.tools) ? toolNames(c.tools) : [],
+    tools: Array.isArray(c.tools) ? toolKeys(c.tools) : [],
     visibility,
   };
 }
