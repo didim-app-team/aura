@@ -116,7 +116,7 @@ Settings=`aura.chat.settings` localStorage — **lab only** (`import.meta.env.DE
 계정 생성·비밀번호 초기화는 Admin ACL([`admin-acl-crud.md`](admin-acl-crud.md)) — Chat 비포함.
 **MCP 입력값.** 현행 `McpInputsPanel`은 `/v1/me/inputs/{source_id}`로 같은 MCP 버전에 즉시 저장한다. [목표 설계](context-overlay.md)에서는 기존 화면을 유지하고 생성 중 입력과 Secret ID는 Draft에 둔다. 적용·테스트·배포 시 확보한 Agent 버전에 연결한다. 기존 Agent 상세와 채팅 전 누락 검사도 동일한 Context를 사용한다. 프로필의 Secret 원본은 재사용할 수 있다.
 
-**선택 목록.** 접근 가능한 Active 버전 중 동일 번들의 최신 하나만 표시한다. 기존 Agent의 연결 버전은 그대로 유지한다. 최신 순서 기준은 별도 확정한다.
+**선택 목록.** Principal별 Active·ACL 조건과 관리자 필수값 충족 여부를 먼저 확인한다. 사용자가 최초 입력할 수 있는 값은 비어 있어도 된다. 동일 Bundle에서 남은 버전 중 `created_at`이 가장 최근인 하나만 표시하고 기존 연결은 유지한다. 공유 Agent의 누락된 사용자 필수값은 최초 등록만 가능하다.
 
 ---
 
