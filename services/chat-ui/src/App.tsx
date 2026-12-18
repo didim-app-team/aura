@@ -898,19 +898,17 @@ export function App() {
           <DragOverlay
             enabled={hasAgent && !busy}
             onDropFiles={(files) => void onAttachFiles(files)}
-            className={`mx-auto flex h-full w-full flex-col overflow-hidden rounded-xl bg-[var(--aura-chat-bg)] ${
-              agentState != null ? 'max-w-5xl' : 'max-w-3xl'
-            }`}
+            className="flex h-full w-full flex-col overflow-hidden rounded-xl bg-[var(--aura-chat-bg)]"
           >
             {attachNote ? (
-              <p className="px-2 pt-2 text-xs text-[var(--aura-chat-muted)]">
+              <p className="mx-auto w-full max-w-3xl px-2 pt-2 text-xs text-[var(--aura-chat-muted)]">
                 {attachNote}
               </p>
             ) : null}
             {hasAgent && missingInputs.length > 0 ? (
               <div
                 id="pre-chat-inputs"
-                className="mx-2 mt-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950"
+                className="mx-auto mt-2 w-full max-w-3xl rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950"
               >
                 <p className="font-medium">
                   이 에이전트를 쓰려면 값이 더 필요해요:{' '}
@@ -973,26 +971,28 @@ export function App() {
                   onA2uiAction={onA2uiAction}
                   onHitlResume={onHitlResume}
                 />
-                <AttachmentTray
-                  names={attachments.map((a) => a.name)}
-                  onRemove={onRemoveAttachment}
-                  onClear={onClearAttachments}
-                  className="px-1 pb-3"
-                />
-                <Composer
-                  value={input}
-                  busy={busy}
-                  disabled={!hasAgent}
-                  attachEnabled
-                  hasAttachments={attachments.length > 0}
-                  onAttachFiles={(files) => void onAttachFiles(files)}
-                  onChange={setInput}
-                  onSend={() => void onSend()}
-                  onStop={onStop}
-                  reasoningOptions={reasoningOptions}
-                  reasoning={reasoning}
-                  onReasoningChange={setReasoning}
-                />
+                <div className="mx-auto w-full max-w-3xl">
+                  <AttachmentTray
+                    names={attachments.map((a) => a.name)}
+                    onRemove={onRemoveAttachment}
+                    onClear={onClearAttachments}
+                    className="px-1 pb-3"
+                  />
+                  <Composer
+                    value={input}
+                    busy={busy}
+                    disabled={!hasAgent}
+                    attachEnabled
+                    hasAttachments={attachments.length > 0}
+                    onAttachFiles={(files) => void onAttachFiles(files)}
+                    onChange={setInput}
+                    onSend={() => void onSend()}
+                    onStop={onStop}
+                    reasoningOptions={reasoningOptions}
+                    reasoning={reasoning}
+                    onReasoningChange={setReasoning}
+                  />
+                </div>
               </div>
               <StatePanel state={agentState} className="hidden w-64 md:block" />
             </div>

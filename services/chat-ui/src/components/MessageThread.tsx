@@ -253,144 +253,146 @@ export function MessageThread({
   }
 
   return (
-    <section className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-1 py-2">
-      {messages.map((m) => {
-        const isUser = m.role === 'user';
-        if (isUser) {
-          const text = textOf(m.content);
+    <section className="min-h-0 flex-1 overflow-y-auto">
+      <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 px-1 py-2">
+        {messages.map((m) => {
+          const isUser = m.role === 'user';
+          if (isUser) {
+            const text = textOf(m.content);
+            return (
+              <article
+                key={m.id}
+                className="msg-enter ml-auto flex max-w-[85%] flex-col items-end"
+              >
+                {m.attachments?.length ? (
+                  <ul className="mb-1.5 flex flex-wrap justify-end gap-1.5">
+                    {m.attachments.map((a, i) => (
+                      <li
+                        key={`${a.name}:${i}`}
+                        className="flex max-w-64 items-center gap-2 rounded-lg border border-[var(--aura-chat-border)] bg-white px-3 py-2 text-left"
+                      >
+                        {a.contentType.startsWith('image/') ? (
+                          <ImageIcon className="size-5 shrink-0 text-[var(--aura-chat-muted)]" />
+                        ) : (
+                          <FileText className="size-5 shrink-0 text-[var(--aura-chat-muted)]" />
+                        )}
+                        <span className="min-w-0">
+                          <span className="block truncate text-xs font-medium text-[var(--aura-chat-ink)]">
+                            {a.name}
+                          </span>
+                          <span className="block text-[11px] text-[var(--aura-chat-tertiary)]">
+                            {formatAttachmentSize(a.size)}
+                          </span>
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+                {text ? (
+                  <div className="rounded-lg bg-[#E9EAEE] px-4 py-2.5 text-sm leading-relaxed text-[var(--aura-chat-ink)]">
+                    <div className="whitespace-pre-wrap">{text}</div>
+                  </div>
+                ) : null}
+              </article>
+            );
+          }
+
+          const textParts = m.content.filter((p) => p.type === 'text');
+          const hasAnyText = textParts.some(
+            (p) => p.type === 'text' && p.text.length > 0,
+          );
+          const showTyping =
+            busy && !hasAnyText && m.content.every((p) => p.type === 'text');
+
           return (
             <article
               key={m.id}
-              className="msg-enter ml-auto flex max-w-[85%] flex-col items-end"
+              className="msg-enter mr-auto flex w-full max-w-[85%] flex-col items-start gap-2"
             >
-              {m.attachments?.length ? (
-                <ul className="mb-1.5 flex flex-wrap justify-end gap-1.5">
-                  {m.attachments.map((a, i) => (
-                    <li
-                      key={`${a.name}:${i}`}
-                      className="flex max-w-64 items-center gap-2 rounded-lg border border-[var(--aura-chat-border)] bg-white px-3 py-2 text-left"
-                    >
-                      {a.contentType.startsWith('image/') ? (
-                        <ImageIcon className="size-5 shrink-0 text-[var(--aura-chat-muted)]" />
-                      ) : (
-                        <FileText className="size-5 shrink-0 text-[var(--aura-chat-muted)]" />
-                      )}
-                      <span className="min-w-0">
-                        <span className="block truncate text-xs font-medium text-[var(--aura-chat-ink)]">
-                          {a.name}
-                        </span>
-                        <span className="block text-[11px] text-[var(--aura-chat-tertiary)]">
-                          {formatAttachmentSize(a.size)}
-                        </span>
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              ) : null}
-              {text ? (
-                <div className="rounded-lg bg-[#E9EAEE] px-4 py-2.5 text-sm leading-relaxed text-[var(--aura-chat-ink)]">
-                  <div className="whitespace-pre-wrap">{text}</div>
+              <div className="flex items-center gap-2 text-[11px] text-[var(--aura-chat-tertiary)]">
+                <img src={symbolUrl} alt="" className="size-5" />
+                {m.createdAt ? <time>{formatMessageTime(m.createdAt)}</time> : null}
+              </div>
+              {showTyping ? (
+                <div className="tool-dots inline-flex gap-1 py-1 text-sm text-[var(--aura-chat-muted)]" aria-label="응답 대기 중">
+                  <span>•</span>
+                  <span>•</span>
+                  <span>•</span>
                 </div>
               ) : null}
+              {m.content.map((p, i) => {
+                if (p.type === 'text') {
+                  if (!p.text && !busy) return null;
+                  const mid = p.messageId || `${m.id}:text:${i}`;
+                  return (
+                    <div key={mid} className="flex w-full flex-col items-start">
+                      <div className="w-full text-sm leading-relaxed text-[var(--aura-chat-ink)]">
+                        <div className="prose max-w-none text-left">
+                          {p.text ? (
+                            <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                              {p.text}
+                            </ReactMarkdown>
+                          ) : (
+                            <span className="text-[var(--aura-chat-muted)]">…</span>
+                          )}
+                        </div>
+                      </div>
+                      {p.text ? (
+                        <FeedbackBar
+                          text={p.text}
+                          messageId={mid}
+                          vote={feedbackByMessage?.get(mid) ?? null}
+                          onFeedback={onFeedback}
+                        />
+                      ) : null}
+                    </div>
+                  );
+                }
+                if (p.type === 'tool-call') {
+                  return (
+                    <ToolChip
+                      key={p.toolCallId}
+                      toolName={p.toolName}
+                      status={p.status}
+                      argsText={p.argsText}
+                      result={p.result}
+                    />
+                  );
+                }
+                if (p.type === 'a2ui') {
+                  return p.surfaces.map((s) => (
+                    <div
+                      key={`${m.id}-a2ui-${i}-${s.surfaceId}`}
+                      className="mt-1 w-full rounded-xl border border-[var(--aura-chat-border)] bg-white p-3 shadow-[var(--shadow-2)]"
+                    >
+                      <A2uiSurfaceView
+                        surface={s}
+                        onAction={m.restored ? undefined : onA2uiAction}
+                      />
+                    </div>
+                  ));
+                }
+                if (
+                  p.type === 'hitl' &&
+                  p.status !== 'approved' &&
+                  p.status !== 'rejected'
+                ) {
+                  return (
+                    <HitlForm
+                      key={p.interruptId}
+                      interruptId={p.interruptId}
+                      payload={p.payload}
+                      onResume={onHitlResume}
+                    />
+                  );
+                }
+                return null;
+              })}
             </article>
           );
-        }
-
-        const textParts = m.content.filter((p) => p.type === 'text');
-        const hasAnyText = textParts.some(
-          (p) => p.type === 'text' && p.text.length > 0,
-        );
-        const showTyping =
-          busy && !hasAnyText && m.content.every((p) => p.type === 'text');
-
-        return (
-          <article
-            key={m.id}
-            className="msg-enter mr-auto flex w-full max-w-[85%] flex-col items-start gap-2"
-          >
-            <div className="flex items-center gap-2 text-[11px] text-[var(--aura-chat-tertiary)]">
-              <img src={symbolUrl} alt="" className="size-5" />
-              {m.createdAt ? <time>{formatMessageTime(m.createdAt)}</time> : null}
-            </div>
-            {showTyping ? (
-              <div className="tool-dots inline-flex gap-1 py-1 text-sm text-[var(--aura-chat-muted)]" aria-label="응답 대기 중">
-                <span>•</span>
-                <span>•</span>
-                <span>•</span>
-              </div>
-            ) : null}
-            {m.content.map((p, i) => {
-              if (p.type === 'text') {
-                if (!p.text && !busy) return null;
-                const mid = p.messageId || `${m.id}:text:${i}`;
-                return (
-                  <div key={mid} className="flex w-full flex-col items-start">
-                    <div className="w-full text-sm leading-relaxed text-[var(--aura-chat-ink)]">
-                      <div className="prose max-w-none text-left">
-                        {p.text ? (
-                          <ReactMarkdown remarkPlugins={[remarkGfm]}>
-                            {p.text}
-                          </ReactMarkdown>
-                        ) : (
-                          <span className="text-[var(--aura-chat-muted)]">…</span>
-                        )}
-                      </div>
-                    </div>
-                    {p.text ? (
-                      <FeedbackBar
-                        text={p.text}
-                        messageId={mid}
-                        vote={feedbackByMessage?.get(mid) ?? null}
-                        onFeedback={onFeedback}
-                      />
-                    ) : null}
-                  </div>
-                );
-              }
-              if (p.type === 'tool-call') {
-                return (
-                  <ToolChip
-                    key={p.toolCallId}
-                    toolName={p.toolName}
-                    status={p.status}
-                    argsText={p.argsText}
-                    result={p.result}
-                  />
-                );
-              }
-              if (p.type === 'a2ui') {
-                return p.surfaces.map((s) => (
-                  <div
-                    key={`${m.id}-a2ui-${i}-${s.surfaceId}`}
-                    className="mt-1 w-full rounded-xl border border-[var(--aura-chat-border)] bg-white p-3 shadow-[var(--shadow-2)]"
-                  >
-                    <A2uiSurfaceView
-                      surface={s}
-                      onAction={m.restored ? undefined : onA2uiAction}
-                    />
-                  </div>
-                ));
-              }
-              if (
-                p.type === 'hitl' &&
-                p.status !== 'approved' &&
-                p.status !== 'rejected'
-              ) {
-                return (
-                  <HitlForm
-                    key={p.interruptId}
-                    interruptId={p.interruptId}
-                    payload={p.payload}
-                    onResume={onHitlResume}
-                  />
-                );
-              }
-              return null;
-            })}
-          </article>
-        );
-      })}
-      <div ref={bottomRef} />
+        })}
+        <div ref={bottomRef} />
+      </div>
     </section>
   );
 }
