@@ -21,6 +21,7 @@ COPY services/control/admin-entrypoint.js \
      services/control/inputs-schema.js \
      services/control/inputs-admin.js \
      services/control/bundle-identity.js \
+     services/control/retire-dependents.js \
      services/control/quota-rpc.js ./
 COPY services/object-store/get-object.js /app/services/object-store/get-object.js
 USER node
