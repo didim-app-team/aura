@@ -163,158 +163,160 @@ export function Gallery({
   const heroTitle = hero ? agentDisplayName(hero) : 'Aura';
 
   return (
-    <div className="mx-auto flex h-full w-full max-w-5xl flex-col overflow-y-auto">
-      <section className="mb-10 flex flex-col items-center pt-6 text-center">
-        <h2 className="mb-5 text-3xl font-semibold text-[var(--aura-chat-accent)]">
-          {heroTitle}
-        </h2>
-        <div className="w-full max-w-3xl">
-          {heroAttachNote ? (
-            <p className="px-2 pb-1 text-left text-xs text-[var(--aura-chat-muted)]">
-              {heroAttachNote}
-            </p>
-          ) : null}
-          <AttachmentTray
-            names={heroAttachmentNames}
-            onRemove={onHeroRemoveAttachment}
-            onClear={onHeroClearAttachments}
-            className="pb-3"
-          />
-          <Composer
-            value={heroInput}
-            busy={false}
-            disabled={agents.length === 0}
-            compact
-            onChange={onHeroInputChange}
-            onSend={onHeroSend}
-            onStop={() => undefined}
-            attachEnabled={agents.length > 0 && Boolean(onHeroAttachFiles)}
-            onAttachFiles={onHeroAttachFiles}
-            hasAttachments={heroAttachmentNames.length > 0}
-          />
-        </div>
-      </section>
-
-      <section>
-        <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
-          <div>
-            <h3 className="text-lg font-semibold text-[var(--aura-chat-ink)]">
-              에이전트
-            </h3>
-            <p className="mt-1 text-sm text-[var(--aura-chat-muted)]">
-              생산성 향상을 위해 맞춤형 에이전트를 찾고 만들어보세요
-            </p>
-          </div>
-          <Button type="button" onClick={onCreate}>
-            <Plus className="size-3.5" />
-            에이전트 만들기
-          </Button>
-        </div>
-
-        <div className="mb-4 flex flex-wrap items-center gap-2">
-          {FILTERS.map((f) => (
-            <button
-              key={f.id}
-              type="button"
-              className={cn(
-                'rounded-full border px-3 py-1.5 text-xs font-medium transition-colors',
-                filter === f.id
-                  ? 'border-[var(--aura-chat-accent)] bg-[var(--aura-chat-accent)] text-white'
-                  : 'border-[var(--aura-chat-border-strong)] bg-white text-[var(--aura-chat-muted)] hover:border-[var(--aura-chat-accent)]',
-              )}
-              onClick={() => setFilter(f.id)}
-            >
-              {f.label}
-            </button>
-          ))}
-          <SortMenu value={sort} onChange={setSort} />
-        </div>
-
-        {!loaded ? (
-          <p className="text-sm text-[var(--aura-chat-muted)]">
-            에이전트를 불러오는 중…
-          </p>
-        ) : filtered.length === 0 ? (
-          <div className="flex flex-col items-center gap-3 py-16 text-center">
-            <img src={defaultCardUrl} alt="" className="size-12 opacity-70" />
-            <p className="text-sm text-[var(--aura-chat-muted)]">
-              {agents.length === 0
-                ? '게시된 에이전트가 없습니다. 새 에이전트를 만들어 보세요.'
-                : '검색 결과가 없습니다. 다른 키워드로 검색해보세요'}
-            </p>
-            {agents.length === 0 ? (
-              <Button type="button" onClick={onCreate}>
-                <Plus className="size-3.5" />
-                에이전트 만들기
-              </Button>
+    <div className="h-full w-full overflow-y-auto">
+      <div className="mx-auto flex w-full max-w-5xl flex-col px-4">
+        <section className="mb-10 flex flex-col items-center pt-6 text-center">
+          <h2 className="mb-5 text-3xl font-semibold text-[var(--aura-chat-accent)]">
+            {heroTitle}
+          </h2>
+          <div className="w-full max-w-3xl">
+            {heroAttachNote ? (
+              <p className="px-2 pb-1 text-left text-xs text-[var(--aura-chat-muted)]">
+                {heroAttachNote}
+              </p>
             ) : null}
+            <AttachmentTray
+              names={heroAttachmentNames}
+              onRemove={onHeroRemoveAttachment}
+              onClear={onHeroClearAttachments}
+              className="pb-3"
+            />
+            <Composer
+              value={heroInput}
+              busy={false}
+              disabled={agents.length === 0}
+              compact
+              onChange={onHeroInputChange}
+              onSend={onHeroSend}
+              onStop={() => undefined}
+              attachEnabled={agents.length > 0 && Boolean(onHeroAttachFiles)}
+              onAttachFiles={onHeroAttachFiles}
+              hasAttachments={heroAttachmentNames.length > 0}
+            />
           </div>
-        ) : (
-          <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {filtered.map((a) => (
-              <li key={a.id}>
-                <div className="relative flex h-full min-h-[150px] w-full flex-col gap-2 rounded-xl border border-transparent bg-white p-4 text-left shadow-[var(--shadow-4)] transition hover:border-[var(--aura-chat-accent)] hover:shadow-[var(--shadow-8)]">
-                  <button
-                    type="button"
-                    className="absolute right-3 top-3 rounded p-0.5"
-                    aria-label="즐겨찾기"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onToggleFavorite(a.id);
-                    }}
-                  >
-                    <Star
-                      className={cn(
-                        'size-4',
-                        favorites.has(a.id)
-                          ? 'fill-[var(--aura-chat-accent)] text-[var(--aura-chat-accent)]'
-                          : 'text-[var(--aura-chat-tertiary)]',
-                      )}
-                    />
-                  </button>
-                  <button
-                    type="button"
-                    className="flex flex-col gap-2 text-left"
-                    onClick={() => {
-                      const src = agents.find((x) => x.id === a.id);
-                      if (src) onSelect(src);
-                    }}
-                  >
-                    <img src={defaultCardUrl} alt="" className="size-10" />
-                    <span className="pr-6 text-base font-semibold text-[var(--aura-chat-ink)]">
-                      {agentDisplayName(a)}
-                    </span>
-                    {a.description || a.goal ? (
-                      <span className="line-clamp-2 text-xs leading-relaxed text-[var(--aura-chat-muted)]">
-                        {a.description || a.goal}
-                      </span>
-                    ) : null}
-                  </button>
-                  {a.ephemeral ||
-                  (a.ownerPrincipalId === principalId &&
-                    a.visibility &&
-                    VISIBILITY_BADGE[a.visibility]) ? (
-                    <div className="mt-auto flex flex-wrap gap-1 pt-1">
-                      {a.ephemeral ? (
-                        <span className="rounded bg-[#FEF3C7] px-1.5 py-0.5 text-[10px] font-medium text-[#92400E]">
-                          초안
-                        </span>
-                      ) : null}
-                      {a.ownerPrincipalId === principalId &&
-                      a.visibility &&
-                      VISIBILITY_BADGE[a.visibility] ? (
-                        <span className="rounded bg-[#EEF1FE] px-1.5 py-0.5 text-[10px] font-medium text-[var(--aura-chat-accent)]">
-                          {VISIBILITY_BADGE[a.visibility]}
-                        </span>
-                      ) : null}
-                    </div>
-                  ) : null}
-                </div>
-              </li>
+        </section>
+
+        <section>
+          <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
+            <div>
+              <h3 className="text-lg font-semibold text-[var(--aura-chat-ink)]">
+                에이전트
+              </h3>
+              <p className="mt-1 text-sm text-[var(--aura-chat-muted)]">
+                생산성 향상을 위해 맞춤형 에이전트를 찾고 만들어보세요
+              </p>
+            </div>
+            <Button type="button" onClick={onCreate}>
+              <Plus className="size-3.5" />
+              에이전트 만들기
+            </Button>
+          </div>
+
+          <div className="mb-4 flex flex-wrap items-center gap-2">
+            {FILTERS.map((f) => (
+              <button
+                key={f.id}
+                type="button"
+                className={cn(
+                  'rounded-full border px-3 py-1.5 text-xs font-medium transition-colors',
+                  filter === f.id
+                    ? 'border-[var(--aura-chat-accent)] bg-[var(--aura-chat-accent)] text-white'
+                    : 'border-[var(--aura-chat-border-strong)] bg-white text-[var(--aura-chat-muted)] hover:border-[var(--aura-chat-accent)]',
+                )}
+                onClick={() => setFilter(f.id)}
+              >
+                {f.label}
+              </button>
             ))}
-          </ul>
-        )}
-      </section>
+            <SortMenu value={sort} onChange={setSort} />
+          </div>
+
+          {!loaded ? (
+            <p className="text-sm text-[var(--aura-chat-muted)]">
+              에이전트를 불러오는 중…
+            </p>
+          ) : filtered.length === 0 ? (
+            <div className="flex flex-col items-center gap-3 py-16 text-center">
+              <img src={defaultCardUrl} alt="" className="size-12 opacity-70" />
+              <p className="text-sm text-[var(--aura-chat-muted)]">
+                {agents.length === 0
+                  ? '게시된 에이전트가 없습니다. 새 에이전트를 만들어 보세요.'
+                  : '검색 결과가 없습니다. 다른 키워드로 검색해보세요'}
+              </p>
+              {agents.length === 0 ? (
+                <Button type="button" onClick={onCreate}>
+                  <Plus className="size-3.5" />
+                  에이전트 만들기
+                </Button>
+              ) : null}
+            </div>
+          ) : (
+            <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {filtered.map((a) => (
+                <li key={a.id}>
+                  <div className="relative flex h-full min-h-[150px] w-full flex-col gap-2 rounded-xl border border-transparent bg-white p-4 text-left shadow-[var(--shadow-4)] transition hover:border-[var(--aura-chat-accent)] hover:shadow-[var(--shadow-8)]">
+                    <button
+                      type="button"
+                      className="absolute right-3 top-3 rounded p-0.5"
+                      aria-label="즐겨찾기"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onToggleFavorite(a.id);
+                      }}
+                    >
+                      <Star
+                        className={cn(
+                          'size-4',
+                          favorites.has(a.id)
+                            ? 'fill-[var(--aura-chat-accent)] text-[var(--aura-chat-accent)]'
+                            : 'text-[var(--aura-chat-tertiary)]',
+                        )}
+                      />
+                    </button>
+                    <button
+                      type="button"
+                      className="flex flex-col gap-2 text-left"
+                      onClick={() => {
+                        const src = agents.find((x) => x.id === a.id);
+                        if (src) onSelect(src);
+                      }}
+                    >
+                      <img src={defaultCardUrl} alt="" className="size-10" />
+                      <span className="pr-6 text-base font-semibold text-[var(--aura-chat-ink)]">
+                        {agentDisplayName(a)}
+                      </span>
+                      {a.description || a.goal ? (
+                        <span className="line-clamp-2 text-xs leading-relaxed text-[var(--aura-chat-muted)]">
+                          {a.description || a.goal}
+                        </span>
+                      ) : null}
+                    </button>
+                    {a.ephemeral ||
+                    (a.ownerPrincipalId === principalId &&
+                      a.visibility &&
+                      VISIBILITY_BADGE[a.visibility]) ? (
+                      <div className="mt-auto flex flex-wrap gap-1 pt-1">
+                        {a.ephemeral ? (
+                          <span className="rounded bg-[#FEF3C7] px-1.5 py-0.5 text-[10px] font-medium text-[#92400E]">
+                            초안
+                          </span>
+                        ) : null}
+                        {a.ownerPrincipalId === principalId &&
+                        a.visibility &&
+                        VISIBILITY_BADGE[a.visibility] ? (
+                          <span className="rounded bg-[#EEF1FE] px-1.5 py-0.5 text-[10px] font-medium text-[var(--aura-chat-accent)]">
+                            {VISIBILITY_BADGE[a.visibility]}
+                          </span>
+                        ) : null}
+                      </div>
+                    ) : null}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      </div>
     </div>
   );
 }
