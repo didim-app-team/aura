@@ -185,6 +185,10 @@ function bindMcpToolLc(toolFn, mcpTool, principal, publish, runId, stream, spec)
       name: toolName,
       description,
       schema: mcpToolSchema(spec),
+      // Input that fails the schema never reaches the MCP (no tool frame); the model only gets
+      // ToolNode's error message. Without the details it cannot tell what to fix and repeats
+      // the same call until the recursion limit.
+      verboseParsingErrors: true,
     },
   );
 }
