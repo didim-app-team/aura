@@ -78,6 +78,30 @@ APPLY="$ROOT/deploy/scripts/apply-admin-ui.sh"
 [[ -f "$UI/nginx.conf" ]] || fail "missing admin-ui nginx.conf"
 grep -q 'aura-control-admin' "$CTRL/Dockerfile" || fail "control image must run aura-control-admin"
 grep -q 'dev.orbstack.icon=' "$CTRL/Dockerfile" || fail "control-admin image must set dev.orbstack.icon"
+# Every local module the entrypoint reaches must be COPY'd (a missing one crash-loops the pod).
+node - "$CTRL" <<'JS' || fail "control-admin Dockerfile COPY list is missing a required module"
+const fs = require('fs');
+const path = require('path');
+const dir = process.argv[2];
+const docker = fs.readFileSync(path.join(dir, 'Dockerfile'), 'utf8');
+const seen = new Set();
+const missing = [];
+const walk = (file) => {
+  if (seen.has(file)) return;
+  seen.add(file);
+  if (!docker.includes(`services/control/${file}`)) missing.push(file);
+  const src = fs.readFileSync(path.join(dir, file), 'utf8');
+  for (const m of src.matchAll(/require\(\s*['"]\.\/([^'"]+)['"]\s*\)/g)) {
+    const name = m[1].endsWith('.js') ? m[1] : `${m[1]}.js`;
+    if (fs.existsSync(path.join(dir, name))) walk(name);
+  }
+};
+walk('admin-entrypoint.js');
+if (missing.length) {
+  console.error(`missing from services/control/Dockerfile COPY: ${missing.join(', ')}`);
+  process.exit(1);
+}
+JS
 if grep -Eq 'COPY .*aura-logo\.jpg' "$CTRL/Dockerfile"; then
   fail "control-admin image must not bake the logo file"
 fi
