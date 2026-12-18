@@ -4,6 +4,8 @@ This file provides guidance to AI coding assistants (Claude Code, Codex, Gemini,
 
 에이전트·기여자가 **무엇을 어디서 읽고 어떻게 실행하는지**만 담는다. 불변 규칙은 [ARCHITECTURE.md](ARCHITECTURE.md), 일정은 [ROADMAP.md](ROADMAP.md).
 
+에이전트 생성, 번들 등록, Overlay·Binding을 설계하거나 변경할 때는 [Aura Admin과 Chat의 에이전트 생성 원칙](ARCHITECTURE.md#aura-admin과-chat의-에이전트-생성-원칙)을 먼저 확인한다.
+
 ## 1. Documentation layout (문서 용도)
 
 각 문서는 하나의 명확한 용도만 가진다. 같은 내용을 여러 문서에 중복하지 않는다. 한쪽을 고칠 때 다른 쪽이 같이 바뀌어야 한다면 잘못 나눈 것이므로 합치거나 한쪽이 다른 쪽을 참조하게 만든다.
