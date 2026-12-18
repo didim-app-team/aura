@@ -114,7 +114,9 @@ Settings=`aura.chat.settings` localStorage — **lab only** (`import.meta.env.DE
 **local Prod:** Login(Tenant **name** 또는 UUID · username/password) → `aura.chat.session`(`token`·`tenant_id` UUID·`principal_id`) · API=`Authorization: Bearer <JWT>`.  
 **oidc:** local Login/비밀번호 UI 비노출 · 미인증 시 `oauth2_path` · 로그아웃=`oauth2_path`.  
 계정 생성·비밀번호 초기화는 Admin ACL([`admin-acl-crud.md`](admin-acl-crud.md)) — Chat 비포함.
-**MCP 입력값:** 헤더 메뉴 **시크릿 관리**(`MySecretsPanel` · `/v1/me/secrets` · 값 write-only) · 빌더에서 고른 MCP 아래 **내 값** 패널(`McpInputsPanel` · `/v1/me/inputs/{source_id}` · 내 바인딩=같은 MCP **버전**을 쓰는 내 에이전트 전체 · 새 버전은 다시 입력) · 채팅 전 점검(`/v1/me/inputs/check` · 빠진 필수 항목 배너) · 도구 카드 `inputs_required`/`secrets_personal_unresolved` 안내 — [`bundle-inputs-user-secrets.md`](bundle-inputs-user-secrets.md) §6.2–6.4.
+**MCP 입력값.** 현행 `McpInputsPanel`은 `/v1/me/inputs/{source_id}`로 같은 MCP 버전에 즉시 저장한다. [목표 설계](context-overlay.md)에서는 기존 화면을 유지하고 생성 중 입력과 Secret ID는 Draft에 둔다. 적용·테스트·배포 시 확보한 Agent 버전에 연결한다. 기존 Agent 상세와 채팅 전 누락 검사도 동일한 Context를 사용한다. 프로필의 Secret 원본은 재사용할 수 있다.
+
+**선택 목록.** 접근 가능한 Active 버전 중 동일 번들의 최신 하나만 표시한다. 기존 Agent의 연결 버전은 그대로 유지한다. 최신 순서 기준은 별도 확정한다.
 
 ---
 

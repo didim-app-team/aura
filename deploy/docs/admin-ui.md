@@ -51,7 +51,7 @@ NATS **subject 자체는 관리 대상이 아님**. 관리하는 것은 subject�
 | Tenant picker | `tenant_meta` ∪ `DISTINCT` ∪ UUID 입력 | PG |
 | `source_meta` | kind/name/version/runtime/entrypoint/bundle/checksum/config · pending→active→retired | PG |
 | Bundles | presign → Garage PUT → activate 서버 sha256 | Garage + PG |
-| `user_meta` overlays | principal `config` + `secrets_ref` only · 사용 실적 0 → 제거 후보([`bundle-inputs-user-secrets.md`](bundle-inputs-user-secrets.md) §9.1) | PG |
+| Overlays | 현행 `user_meta`는 레거시 저장소다. 목록과 New/Edit 화면을 유지하고 [Context별 Binding 관리](context-overlay.md)로 전환한다. | PG |
 | `control_audit` | activate/retire/overlay append · **GET `/v1/audit`** | PG |
 | ACL | principals/groups/members · agent visibility · MCP grants | PG (`control_acl.sql`) · [`admin-acl-crud.md`](admin-acl-crud.md) |
 
@@ -239,7 +239,7 @@ API·세션 값은 그대로 UUID / `bundle_uri` / checksum. UI 첫 줄만 사�
 | Source | 선택·목록 라벨 = `kind / name / version · status` · 값은 `id` |
 | Tenant | tenants DDL 없음 → 표시도 UUID 단축 · 직접 입력 유지 |
 | Bundle | **nodejs/python**: scaffold zip→로컬 개발→**소스 zip 업로드**(멀티파일 · `node_modules` 제외) · 단일 파일 하위호환. **custom**: `function`만 |
-| Overlay | source select · New=source Config **키 시드**(value 빈칸) · 저장 시 빈 value 키 삭제(상속) · `secrets_ref` **combobox**+Create/Rotate write-only · Edit drawer · Sources→`/overlays?source=` |
+| Overlay (현행) | source select · New=source Config **키 시드**(value 빈칸) · 저장 시 빈 value 키 삭제(상속) · `secrets_ref` **combobox**+Create/Rotate write-only · Edit drawer · Sources→`/overlays?source=` |
 | Config | 키·값 행 폼 → 객체 · 빈 행=생략 · `runtime` 키 금지(스키마) |
 | 시크릿 | combobox=`GET /v1/secrets` · Create/Rotate=`PUT /v1/secrets/{name}` · PG 평문 금지 · at-rest=etcd · 값 재조회 금지 · [`secrets-k8s-ref.md`](secrets-k8s-ref.md) |
 
@@ -253,7 +253,7 @@ Chat UI 빌더는 Key를 받지 않는다. Admin **Secrets** 화면에서:
 | 생성/교체 | `PUT /v1/secrets/{name}` write-only |
 | 연결 테스트 | UI: 저장 성공=형식·upsert OK 표시 · **원격 MCP ping RPC는 후속**(없으면 안내 문구만) |
 
-Overlays의 `secrets_ref` combobox는 동일 list/put를 재사용.
+현행 레거시 번들에 한해 Overlays의 `secrets_ref` combobox는 동일 list/put를 재사용.
 
 **후속(비 MVP):** 부서 ACL · 스케줄 · ops KPI 대시보드 · Session History.
 

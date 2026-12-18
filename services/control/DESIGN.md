@@ -70,7 +70,8 @@ ACL 평가: [`src/acl.rs`](src/acl.rs) · DDL [`deploy/sql/control_acl.sql`](../
 | streamableHttp create | `entrypoint=aura:streamableHttp` · mcp only · `config.mcp_endpoint` 필수 · `runtime=nodejs|python` · `function` NULL · `platform://streamable-http/…` 마커 · 업로드 금지 · 호출=공유 `aura-mcp-invoke-rpc` |
 | bundle download | `GET …/sources/{id}/bundle` · s3 only · custom/`platform://` 거부 · base64 ≤8MiB · audit |
 | retire | `active→retired` + `reason` + audit |
-| overlays | PUT upsert · DELETE+reason · audit |
+| overlays (현행) | PUT upsert · DELETE+reason · audit |
+| [Context 전환](../../deploy/docs/context-overlay.md) | 호출자 테넌트·Principal·대상 버전·Agent Context를 검증하고 관리자의 대리 변경과 개인 변경에 동일한 Overlay를 사용한다. |
 | secrets | `GET /v1/secrets` 이름·키 메타 · `PUT /v1/secrets/{name}` write-only · injectable `secretsStore`(live=K8s) · audit `secret.upsert` |
 | audit | `GET /v1/audit` · limit·cursor·`action`(optional) · RLS SELECT |
 | favorites | `GET/PUT/DELETE /v1/favorites` · `control_favorites` · principal 스코프([`chat-favorites.md`](../../deploy/docs/chat-favorites.md)) |
