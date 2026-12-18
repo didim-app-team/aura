@@ -138,7 +138,7 @@ CREATE TABLE IF NOT EXISTS control_input_bindings (
 - platform 카탈로그 MCP id와 테넌트 MCP id는 다르므로, 같은 이름이어도 바인딩이 섞이지 않는다.
 - **과거 이름 키 이관 기록 · Context 전환에 재사용 금지:** 이름 키 시절 행은 같은 이름의 **active 버전 전부**(자기 테넌트 · 없으면 `global` ACL인 platform 행)에 복사한 뒤 지운다. 대상 active 행이 없으면 버린다.
 - retire된 id의 바인딩 GC는 후속(N일 뒤).
-- `ON DELETE RESTRICT`: 바인딩에 쓰이는 시크릿은 바로 지우지 못한다 — 삭제 API가 사용처를 보여 주고 `force=true`일 때 바인딩도 함께 지운다(§5.1).
+- [목표 설계](context-overlay.md)에서 참조 중인 Secret은 일반 삭제를 차단한다. 아래 §5.1의 강제 해제는 현행 API 설명이다.
 
 ---
 
@@ -226,7 +226,7 @@ factory(cfg, secrets)
 | `GET` | `/v1/me/secrets` | `{ items: [{ id, name, description, updated_at, used_by: [{ source_meta_id, kind, source_name, input_name }] }] }` · 값 없음 · Chat은 이름별로 묶어 표시 |
 | `POST` | `/v1/me/secrets` | `{ name, description?, value }` → K8s Secret 생성 + 메타 행 · audit `secret.personal.create` |
 | `PUT` | `/v1/me/secrets/{id}` | `{ name?, description?, value? }` · `value` 있으면 rotate(반영은 mcp-invoke 캐시 TTL ≤ 60s) |
-| `DELETE` | `/v1/me/secrets/{id}?force=` | 바인딩에 쓰이면 `409 secret_in_use { used_by }` · `force=true`면 바인딩 함께 삭제 |
+| `DELETE` | `/v1/me/secrets/{id}?force=` | 바인딩에 쓰이면 `409 secret_in_use { used_by }` · 현행 `force=true` 동작은 전환 후 일반 사용자에게 허용하지 않는다 |
 | `GET` | `/v1/me/inputs/{source_id}` | 그 버전(`source_meta.id` · 자기 테넌트 또는 platform `global` · active)의 `user_editable` 항목별 `{ item, admin_value_set, binding: { user_secret_id \| value } \| null }` (관리자 시크릿 값 없음 · 있음/없음만) |
 | `PUT` | `/v1/me/inputs/{source_id}` | `{ bindings: { "<input>": { user_secret_id } \| { value } \| null } }` · null=해제 · 검사 아래 |
 | `GET` | `/v1/me/inputs/check?agent=<name>&version=<v>` | 에이전트 `cfg`의 MCP 목록 기준 **채팅 전 점검** → `{ missing: [{ server, version, source_id, input, label }] }` · 바인딩은 고정된 MCP 버전 id 기준 |
@@ -260,12 +260,12 @@ RBAC: control-admin SA → `aura-mcp-secrets` secrets get/create/update/patch/de
   - type `auto`(기본)는 값에서 추론(number/boolean/string). JSON 값(객체·배열)은 항목으로 만들 수 없다.
   - 시크릿 · 사용자 입력 허용 체크는 §1.2 ✘ 조합에서 비활성 + 이유 표시.
 - zip 업로드 시 `config.schema.json`으로 항목을, `config.defaults.json`으로 값을 미리 채운다.
-- 현행 활성화 검사에서 표시하는 관리자 필수 항목은 [목표 설계](context-overlay.md)에서 등록 시 공급 경로를 검증한다.
+- 관리자 전용 필수값이 없으면 사후 할당 대상으로 표시하고 등록을 허용한다. 사용자 목록 노출 기준은 [목표 설계](context-overlay.md)를 따른다.
 
 ### 6.2 Chat — 프로필 "시크릿 관리"
 
 - 목록: 이름 · 설명 · 수정 시각 · **사용처**(MCP·항목). 값은 보이지 않는다.
-- 추가 · 값 교체(rotate) · 이름 변경 · 삭제(사용처가 있으면 확인 후 바인딩 함께 해제).
+- 개인 Secret은 추가·교체·이름 변경이 가능하다. 참조 중이면 삭제를 차단하고 허용된 사용처를 표시한다.
 
 ### 6.3 Chat — 에이전트 빌더 MCP 선택
 
