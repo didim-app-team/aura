@@ -53,8 +53,8 @@ export type CreateAgentModalProps = {
     agent: AgentSource,
     visibility: OwnerVisibility,
   ) => Promise<boolean>;
-  /** Owner retire — resolves true when deleted. */
-  onDelete?: (agent: AgentSource) => Promise<boolean>;
+  /** Owner retire — resolves null when deleted, else the message to show. */
+  onDelete?: (agent: AgentSource) => Promise<string | null>;
 };
 
 function RequiredBadge() {
@@ -466,10 +466,10 @@ export function CreateAgentModal({
     setSaving(true);
     setError(null);
     try {
-      const ok = await onDelete(editAgent);
+      const err = await onDelete(editAgent);
       setConfirm(null);
-      if (ok) onClose();
-      else setError('에이전트를 삭제하지 못했습니다.');
+      if (!err) onClose();
+      else setError(err);
     } finally {
       setSaving(false);
     }

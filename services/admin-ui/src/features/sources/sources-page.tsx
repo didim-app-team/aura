@@ -14,6 +14,11 @@ import {
 import { formatSourceLabel } from '@/lib/display';
 import { formatApiError } from '@/lib/errors';
 import { reasonSchema } from '@/lib/schemas';
+import {
+  formatRetireDependent,
+  parseSourceInUse,
+  type RetireDependent,
+} from '@/lib/retire-dependents';
 import { cn } from '@/lib/utils';
 import { useSession } from '@/stores/session';
 import { useToast } from '@/stores/toast';
@@ -31,7 +36,7 @@ type SourceRow = {
 
 type PendingAction =
   | { type: 'activate'; source: SourceRow }
-  | { type: 'retire'; source: SourceRow }
+  | { type: 'retire'; source: SourceRow; dependents?: RetireDependent[] }
   | null;
 
 type TimelineKey = { kind: string; name: string } | null;
@@ -109,13 +114,32 @@ export function SourcesPage() {
   });
 
   const retire = useMutation({
-    mutationFn: async ({ id, reason }: { id: string; reason: string }) => {
+    mutationFn: async ({
+      source,
+      reason,
+      force,
+    }: {
+      source: SourceRow;
+      reason: string;
+      force?: boolean;
+    }) => {
       const parsed = reasonSchema.parse({ reason });
-      const r = await api.post(`/v1/sources/${id}/retire`, parsed);
+      const r = await api.post(`/v1/sources/${source.id}/retire`, {
+        ...parsed,
+        ...(force ? { force: true } : {}),
+      });
+      // Agents still pin this version: keep the dialog open, list them, offer "Retire anyway".
+      const dependents = r.status === 409 ? parseSourceInUse(r.body) : null;
+      if (dependents) return { source, dependents };
       if (r.status >= 400) throw new Error(formatApiError(r));
-      return r.body;
+      return { source, dependents: null };
     },
-    onSuccess: () => {
+    onSuccess: ({ source, dependents }) => {
+      if (dependents) {
+        pushToast(`In use by ${dependents.length} agent(s)`, 'error');
+        setPending({ type: 'retire', source, dependents });
+        return;
+      }
       pushToast('Source retired', 'success');
       setPending(null);
       qc.invalidateQueries({ queryKey: ['sources', tenantId] });
@@ -356,21 +380,41 @@ export function SourcesPage() {
         title="Retire source?"
         description={
           pending?.type === 'retire' ? (
-            <p>
-              Resolve will stop serving{' '}
-              <span className="font-medium">{formatSourceLabel(pending.source)}</span>.
-              Status becomes retired (no hard delete).
-            </p>
+            <>
+              <p>
+                Resolve will stop serving{' '}
+                <span className="font-medium">{formatSourceLabel(pending.source)}</span>.
+                Status becomes retired (no hard delete).
+              </p>
+              {pending.dependents?.length ? (
+                <div className="mt-3 rounded-md border border-red-200 bg-red-50 p-2 text-red-800" role="alert">
+                  <p className="font-medium">
+                    Still pinned by {pending.dependents.length} active agent(s) — they will fail when they call it:
+                  </p>
+                  <ul className="mt-1 list-disc pl-5">
+                    {pending.dependents.map((d) => (
+                      <li key={d.id}>{formatRetireDependent(d, tenantId ?? undefined)}</li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
+            </>
           ) : null
         }
-        confirmLabel="Retire"
+        confirmLabel={
+          pending?.type === 'retire' && pending.dependents?.length ? 'Retire anyway' : 'Retire'
+        }
         requireReason
         destructive
         confirming={confirming}
         onCancel={() => !confirming && setPending(null)}
         onConfirm={(reason) => {
           if (pending?.type === 'retire' && reason) {
-            retire.mutate({ id: pending.source.id, reason });
+            retire.mutate({
+              source: pending.source,
+              reason,
+              force: Boolean(pending.dependents?.length),
+            });
           }
         }}
       />

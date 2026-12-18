@@ -3,7 +3,7 @@
 계약: [ARCHITECTURE.md](../../ARCHITECTURE.md) §1 #11 · #19 · #20 · §6.1.1.  
 관련: [`bundle-inputs-user-secrets.md`](bundle-inputs-user-secrets.md)(바인딩은 MCP **이름** 기준) · [`chat-ui.md`](chat-ui.md)(빌더 · MCP 버전 고정).
 
-**이 문서 범위:** 같은 이름의 `source_meta` 행들이 **같은 번들의 버전**이라는 것을 무엇으로 보장하는지, 그리고 새 버전이 이전 버전과 **입력 항목 계약**을 지키는지 등록 시 검사하는 규칙.  
+**이 문서 범위:** 같은 이름의 `source_meta` 행들이 **같은 번들의 버전**이라는 것을 무엇으로 보장하는지, 새 버전이 이전 버전과 **입력 항목 계약**을 지키는지 등록 시 검사하는 규칙, 그리고 고정된 버전의 **retire를 막는** 규칙(§6).  
 **Non-goals:** 별도 `bundle_id`(계보 id) 컬럼 · 번들 rename · 테넌트↔platform 카탈로그 이름 가리기(§5 남은 과제).
 
 ---
@@ -63,6 +63,10 @@
 | `services/chat-ui/src/lib/agent-name.ts` | `agentSlug(displayName)` · `agentDisplayName(source)` · `agentLabelByName(sources)` |
 | `services/chat-ui` 빌더 (`CreateAgentModal`) | 첫 저장 시 slug 생성 · 같은 초안의 다음 버전은 같은 slug · `displayName` → `config.display_name` |
 | `services/chat-ui` 표시 | Gallery 카드·히어로·검색·이름순 정렬(`acl-filters`) · 채팅 헤더 · History 사이드바 = 표시 이름 |
+| `services/control/retire-dependents.js` | `dependsOn(config, target)` · `findRetireDependents({ target, agents, selfId })` · `retireBlocked({ dependents, force })` — 순수 함수 (§6) |
+| `services/control/admin-http.js` `retireSource` | 대상 행 + 같은 테넌트 active 에이전트 조회 → (platform 행이면) 테넌트마다 TX로 조회 → `source_in_use` 또는 retire+audit |
+| `services/admin-ui` Sources | `409 source_in_use` → 대화상자에 의존 에이전트 목록 · **Retire anyway**(`force: true`) |
+| `services/chat-ui` 빌더 삭제 | `source_in_use` → "다른 에이전트가 서브에이전트로 쓰고 있어서 삭제할 수 없어요: …" (force 없음) |
 
 동시성: 두 요청이 같은 새 이름으로 동시에 들어오면 둘 다 기존 행 없음으로 통과할 수 있다. 빌더 slug는 무작위 접미사라 실질적으로 겹치지 않고, 직접 등록은 관리자 경로라 lab 기준 허용(필요 시 `pg_advisory_xact_lock(hashtext(tenant||kind||name))`).
 
@@ -73,6 +77,7 @@
 | 코드 | HTTP | 위치 |
 |------|------|------|
 | `name_taken` | 409 | `/v1/sources` · 같은 이름 agent의 소유자가 다름 (`owner` 비노출) |
+| `source_in_use` | 409 | `/v1/sources/:id/retire` · active 에이전트가 그 버전을 고정 · body `dependents: [{ id, tenant_id, name, version, display_name }]` (§6) |
 
 ---
 
@@ -84,4 +89,23 @@
 | 소유자 이관 | 에이전트 소유자가 떠나면 새 버전을 못 올린다 — Admin이 `owner_principal_id`를 바꾼 새 버전을 올리는 경로 |
 | 기존 데이터 점검 | 규칙 이전에 생긴 "같은 이름 · 다른 소유자" agent 행 — 랩에서 찾아 rename(새 slug로 재등록) |
 | 랩 `research-agent@1-python` | 규칙 4 이전 등록 — `research-agent-py@1`로 재등록 후 retire |
-| 고정 버전 retire 시 점검 | `/v1/me/inputs/check`가 retired 고정 버전을 조용히 건너뜀(`selectActive`=active만) → `unavailable` 신호 필요 (#19) |
+| retired 고정 버전 신호 | retire는 §6이 막지만 `force`·이전 데이터로 retired 버전을 고정한 에이전트는 남는다. `/v1/me/inputs/check`가 그 버전을 조용히 건너뜀(`selectActive`=active만) → `unavailable` 신호 필요 (#19) |
+| retire 검사 동시성 | platform 행은 테넌트별 TX로 의존을 본 뒤 별도 TX로 retire한다 — 그 사이 새로 고정한 에이전트는 못 막는다(관리자 경로 · lab 허용) |
+
+---
+
+## 6. retire — 고정된 버전은 막는다
+
+에이전트는 다른 번들을 **정확한 버전으로 고정**해 부른다(ARCHITECTURE §1 #19). 고정된 버전을 retire하면 그 에이전트는 실행 중에 깨진다 — MCP는 그 서버 툴 0개(`agent_invoke` list 실패 규칙), 서브에이전트는 `sub_agent_not_active`. 그래서 retire는 먼저 **누가 고정하고 있는지** 본다.
+
+| retire 대상 | 고정으로 보는 참조 | 보는 범위 |
+|---|---|---|
+| `kind=mcp` `(name, version)` | `cfg.tools[]`의 `{ server: name, version }` (툴 단위 `{server, version, name}` 포함) | 같은 테넌트 |
+| `kind=agent` `(name, version)` | `cfg.sub_agents[]`의 `{ name, version }` (자기 자신 제외) | 같은 테넌트 |
+| platform 테넌트의 행 | 위와 같음 | **모든 테넌트** — 단, 그 테넌트에 같은 `(kind, name, version)` 행이 있으면 resolve가 그쪽을 고르므로 제외 |
+
+- 세는 에이전트: `status=active` · `ephemeral=false`. 빌더 초안(ephemeral)은 갤러리에 없고 7일 뒤 GC되므로 막지 않는다. retired 에이전트도 세지 않는다.
+- 버전 없는 옛 참조(`tools: ["notion"]`)는 특정 버전을 고정하지 않으므로 세지 않는다.
+- 고정이 있으면 `409 source_in_use { dependents: [{ id, tenant_id, name, version, display_name }] }` — 아무것도 바꾸지 않는다. 검사 순서: `reason_required`(400) → `source_not_found`(404) → `status_not_active`(409) → `source_in_use`(409).
+- **`force: true`** 는 관리자(principal 헤더 없음)만 쓴다. retire하고 audit `reason` 끝에 `[force: in use by a@1, b@2]`를 붙인다. Chat 셀프서비스(principal 헤더)는 `force`를 보내도 무시된다 — 남의 에이전트가 내 에이전트를 서브에이전트로 쓰면 그 사람(또는 관리자)이 먼저 정리한다.
+- 정리 순서: 의존 에이전트를 새 버전(새 고정)으로 올리고 옛 에이전트 버전을 retire한 뒤, 고정이 풀린 버전을 retire한다.

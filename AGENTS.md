@@ -29,7 +29,7 @@ This file provides guidance to AI coding assistants (Claude Code, Codex, Gemini,
 | `deploy/sql/` | 메모리·컨트롤·런타임 PG DDL (… · **`control_meta.sql` ensure**(+`ephemeral`) · **`control_meta_reset.sql` 랩 wipe** · **memory_*·`agent_checkpoints` ensure**(DROP 금지) · **`memory_partitions_ensure.sql`**(월 창 −1…+3 · 활성 임베딩 리프) · **`memory_reset.sql` 랩 wipe**) | `deploy/sql/` |
 | `deploy/k8s/control-ephemeral-gc/` | ephemeral source **CronJob** (7일 retire · ns `aura`) | `deploy/k8s/control-ephemeral-gc/` |
 | `deploy/docs/source-ephemeral.md` | `source_meta.ephemeral` · publish · GC | `deploy/docs/` |
-| `deploy/docs/bundle-identity.md` | 번들 정체성 = 이름(버전 묶음) · agent 소유자 `name_taken` · 바인딩 키=`source_meta.id`(버전별 · 미리 채우기 없음) · 빌더 slug+`display_name` | `deploy/docs/` |
+| `deploy/docs/bundle-identity.md` | 번들 정체성 = 이름(버전 묶음) · agent 소유자 `name_taken` · 바인딩 키=`source_meta.id`(버전별 · 미리 채우기 없음) · 빌더 slug+`display_name` · retire 고정 검사 `409 source_in_use` | `deploy/docs/` |
 | `deploy/k8s/` | **제품** 매니페스트 (NATS base · PG · memory/agent/mcp/gateway …) — 프로덕션 후보 | `deploy/k8s/` |
 | `deploy/k8s/base/` | NATS JetStream Kustomize | `deploy/k8s/base/` |
 | `deploy/k8s/runtime-envs/` | Fission 런타임×계급 공용 Environment — `aura-nodejs-async|sync` · `aura-python-async|sync` (후속 custom) | `deploy/k8s/runtime-envs/` |
