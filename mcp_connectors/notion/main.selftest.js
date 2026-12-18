@@ -49,6 +49,30 @@ function fakeNotion(reply) {
   return { fetchImpl, calls };
 }
 
+/** Minimal JSON Schema check (type · enum · required · properties · additionalProperties · items · oneOf). */
+function schemaErrors(schema, value, path = '$') {
+  const errs = [];
+  const types = schema.type == null ? [] : [].concat(schema.type);
+  const typeOf = (v) => (v === null ? 'null' : Array.isArray(v) ? 'array' : typeof v);
+  if (types.length && !types.includes(typeOf(value))) return [`${path}: want ${types} got ${typeOf(value)}`];
+  if (schema.enum && !schema.enum.includes(value)) errs.push(`${path}: not in enum`);
+  if (schema.oneOf && schema.oneOf.filter((s) => schemaErrors(s, value, path).length === 0).length !== 1) {
+    errs.push(`${path}: oneOf`);
+  }
+  if (typeOf(value) === 'object') {
+    for (const k of schema.required || []) if (!(k in value)) errs.push(`${path}.${k}: required`);
+    for (const [k, v] of Object.entries(value)) {
+      const sub = schema.properties && schema.properties[k];
+      if (sub) errs.push(...schemaErrors(sub, v, `${path}.${k}`));
+      else if (schema.additionalProperties === false) errs.push(`${path}.${k}: not allowed`);
+    }
+  }
+  if (typeOf(value) === 'array' && schema.items) {
+    value.forEach((v, i) => errs.push(...schemaErrors(schema.items, v, `${path}[${i}]`)));
+  }
+  return errs;
+}
+
 function last(calls) {
   return calls[calls.length - 1];
 }
@@ -78,21 +102,59 @@ async function testListTools() {
     'sort',
     'start_cursor',
   ]);
-  // Search filter/sort constraints are schema, not just prose (models guessed {"object":"page"}).
+  // Search filter/sort: shape + example in the description, never a gate (see page/block note
+  // below). A model sent {"property": {"object": "page"}, ...}; a strict schema turned that into a
+  // silent pre-call reject the model retried until the agent hit its recursion limit.
   const search = byName['API-post-search'].inputSchema.properties;
-  assert.deepStrictEqual(search.filter.required, ['property', 'value']);
-  assert.strictEqual(search.filter.additionalProperties, false);
-  assert.deepStrictEqual(search.filter.properties.property.enum, ['object']);
-  assert.deepStrictEqual(search.filter.properties.value.enum, ['page', 'database']);
-  assert.strictEqual(search.filter.properties.value.type, 'string');
   assert.match(search.filter.description, /"property": "object", "value": "page"/);
-  assert.deepStrictEqual(search.sort.required, ['direction', 'timestamp']);
-  assert.deepStrictEqual(search.sort.properties.direction.enum, ['ascending', 'descending']);
-  assert.deepStrictEqual(search.sort.properties.timestamp.enum, ['last_edited_time']);
+  assert.match(search.sort.description, /"direction": "descending", "timestamp": "last_edited_time"/);
+  for (const bad of [{ property: { object: 'page' }, value: 'page' }, { object: 'page' }, { value: 'pages' }, 'page']) {
+    assert.deepStrictEqual(schemaErrors(byName['API-post-search'].inputSchema, { query: 'x', filter: bad }), [], JSON.stringify(bad));
+  }
+  // Page/block bodies: the schema shows the right shape but never rejects early. The agent runtime
+  // (LangChain) validates tool input against inputSchema before the call and only tells the model
+  // "did not match expected schema" — no detail, no tool frame. So: no format:uuid (32-hex IDs from
+  // URLs are valid for Notion), no additionalProperties:false / nested required in page/block shapes.
+  // Wrong shapes reach the executor, which repairs the common ones (testRequests) or returns
+  // Notion's own detailed 400.
+  const page = byName['API-post-page'].inputSchema;
+  const good = {
+    parent: { page_id: '4300ad3e-b82f-8072-905f-ff3aea489633' },
+    properties: { title: { title: [{ text: { content: '제목' } }] } },
+    children: [
+      { object: 'block', type: 'paragraph', paragraph: { rich_text: [{ type: 'text', text: { content: '본문' } }] } },
+      { type: 'heading_2', heading_2: { rich_text: [{ text: { content: '소제목' } }] } },
+      { type: 'to_do', to_do: { rich_text: [{ text: { content: '할 일' } }], checked: false } },
+      { type: 'divider', divider: {} },
+    ],
+  };
+  assert.deepStrictEqual(schemaErrors(page, good), []);
+  const lenient = [
+    { ...good, parent: { page_id: '4300ad3eb82f8072905fff3aea489633' } },
+    { ...good, properties: { title: { title: [{ type: 'text', content: '제목' }] } } },
+    { ...good, properties: { title: { title: [{ text: { type: 'text', content: '제목' } }] } } },
+    { ...good, children: [{ type: 'paragraph', paragraph: { type: 'paragraph', rich_text: [] } }] },
+    { ...good, properties: { title: { title: [{ type: '"text"', text: { content: 'x', link: null } }] } } },
+    { parent: { database_id: good.parent.page_id }, properties: { 이름: { title: [] } } },
+    { ...good, parent: '4300ad3eb82f8072905fff3aea489633' },
+  ];
+  for (const v of lenient) assert.deepStrictEqual(schemaErrors(page, v), [], JSON.stringify(v));
+  for (const t of listed.tools) {
+    assert.ok(!JSON.stringify(t.inputSchema).includes('"format":"uuid"'), `${t.name} has format:uuid`);
+  }
+  assert.ok(page.properties.children.items.properties.heading_2, 'block shape lists common types');
+  assert.match(page.properties.children.description, /never put "type" inside/);
+  assert.match(page.properties.properties.description, /"title" twice/);
+  const append = byName['API-patch-block-children'].inputSchema;
+  assert.deepStrictEqual(schemaErrors(append, { block_id: 'b1', children: good.children }), []);
+  assert.deepStrictEqual(
+    schemaErrors(byName['API-patch-page'].inputSchema, { page_id: 'p1', properties: good.properties }),
+    [],
+  );
   // Overrides never touch the generated table and reject unknown targets.
   const { TOOL_TABLE: generated } = require('./lib/tools');
   const { applySchemaOverrides } = require('./lib/schema-overrides');
-  assert.strictEqual(generated.find((t) => t.name === 'API-post-search').inputSchema.properties.filter.required, undefined);
+  assert.ok(JSON.stringify(generated).includes('"format":"uuid"'), 'generated table keeps format:uuid; overrides strip it');
   assert.throws(() => applySchemaOverrides(generated, { 'API-nope': { x: {} } }), /unknown tool/);
   assert.throws(() => applySchemaOverrides(generated, { 'API-post-search': { nope: {} } }), /has no nope/);
 
@@ -174,6 +236,120 @@ async function testRequests() {
   assert.strictEqual(c.method, 'PATCH');
   assert.strictEqual(c.url.pathname, '/v1/blocks/b1/children');
   assert.deepStrictEqual(c.body, { children });
+
+  // search filter/sort — wrong shapes repaired; unrepairable ones dropped (search both / default order).
+  const fixes = [
+    [{ property: { object: 'page' }, value: 'page' }, { property: 'object', value: 'page' }],
+    [{ object: 'database' }, { property: 'object', value: 'database' }],
+    [{ property: 'object', value: 'pages' }, { property: 'object', value: 'page' }],
+    [{ value: 'page' }, { property: 'object', value: 'page' }],
+    ['page', { property: 'object', value: 'page' }],
+    [{ property: 'title', value: 'x' }, undefined],
+  ];
+  for (const [filter, want] of fixes) {
+    await mcp.runTool({ tool: 'API-post-search', arguments: { query: 'q', filter, sort: { direction: 'desc', timestamp: 'last_edited_time' } } });
+    const b = last(n.calls).body;
+    assert.deepStrictEqual(b.filter, want, JSON.stringify(filter));
+    assert.deepStrictEqual(b.sort, { direction: 'descending', timestamp: 'last_edited_time' });
+  }
+  await mcp.runTool({ tool: 'API-post-search', arguments: { query: 'q', sort: { timestamp: 'created_time' } } });
+  assert.ok(!('sort' in last(n.calls).body), 'unrepairable sort dropped');
+
+  // post page — common model mistakes (seen live with gemma, 2026-12-18) are repaired before Notion.
+  const pg = await mcp.runTool({
+    tool: 'API-post-page',
+    arguments: {
+      parent: { page_id: '"4300ad3eb82f8072905fff3aea489633"' },
+      properties: { title: { title: [{ type: 'text', content: '제목' }] } },
+      children: [
+        { paragraph: { type: 'paragraph', rich_text: [{ text: { type: 'text', content: '본문' } }] } },
+        { type: 'heading_2', properties: { title: [{ text: { content: '소제목' } }] } },
+        { type: 'to_do', to_do: { rich_text: [{ type: '"text"', text: { content: '할 일', link: null } }], checked: false } },
+        { type: 'bulleted_list_item', bulleted_list_item: { text: '항목' } },
+        { type: 'divider', divider: {} },
+      ],
+    },
+  });
+  assert.strictEqual(pg.ok, true, JSON.stringify(pg));
+  c = last(n.calls);
+  assert.strictEqual(c.url.pathname, '/v1/pages');
+  const rt = (content) => [{ type: 'text', text: { content } }];
+  assert.deepStrictEqual(c.body, {
+    parent: { page_id: '4300ad3eb82f8072905fff3aea489633' },
+    properties: { title: { title: rt('제목') } },
+    children: [
+      { type: 'paragraph', paragraph: { rich_text: rt('본문') } },
+      { type: 'heading_2', heading_2: { rich_text: rt('소제목') } },
+      { type: 'to_do', to_do: { rich_text: [{ type: 'text', text: { content: '할 일', link: null } }], checked: false } },
+      { type: 'bulleted_list_item', bulleted_list_item: { rich_text: rt('항목') } },
+      { type: 'divider', divider: {} },
+    ],
+  });
+  // Block body under properties.rich_text and link "null" (seen live 2026-12-18 — the model repeated
+  // this exact call 5× on Notion's "heading_1.rich_text should be defined").
+  await mcp.runTool({
+    tool: 'API-post-page',
+    arguments: {
+      parent: { page_id: 'p' },
+      properties: { title: { title: [{ text: { content: '메모', link: 'null' } }] } },
+      children: [
+        { type: 'heading_1', properties: { rich_text: [{ text: { content: '안건', link: 'null' }, type: 'text' }] } },
+        { type: 'paragraph', paragraph: { rich_text: [{ text: { content: '링크', link: 'https://example.com' } }] } },
+      ],
+    },
+  });
+  assert.deepStrictEqual(last(n.calls).body, {
+    parent: { page_id: 'p' },
+    properties: { title: { title: rt('메모') } },
+    children: [
+      { type: 'heading_1', heading_1: { rich_text: rt('안건') } },
+      { type: 'paragraph', paragraph: { rich_text: [{ type: 'text', text: { content: '링크', link: { url: 'https://example.com' } } }] } },
+    ],
+  });
+  // Serialization artifact (gemma tool-call parser, nested args): every string wrapped in quotes.
+  // Unwrapped only when all text runs in the request are wrapped — a single quoted run stays.
+  await mcp.runTool({
+    tool: 'API-post-page',
+    arguments: {
+      parent: { page_id: '"4300ad3eb82f8072905fff3aea489633"' },
+      properties: { title: { title: [{ text: { content: '"주간 회의 메모"' } }] } },
+      children: [
+        { bulleted_list_item: { rich_text: [{ text: { content: '"MCP 연결 점검"' } }] } },
+        { paragraph: { rich_text: [{ text: { content: '"다음 회의: 금요일"' } }] } },
+      ],
+    },
+  });
+  assert.deepStrictEqual(last(n.calls).body, {
+    parent: { page_id: '4300ad3eb82f8072905fff3aea489633' },
+    properties: { title: { title: rt('주간 회의 메모') } },
+    children: [
+      { type: 'bulleted_list_item', bulleted_list_item: { rich_text: rt('MCP 연결 점검') } },
+      { type: 'paragraph', paragraph: { rich_text: rt('다음 회의: 금요일') } },
+    ],
+  });
+  await mcp.runTool({
+    tool: 'API-post-page',
+    arguments: {
+      parent: { page_id: 'p' },
+      properties: { title: { title: [{ text: { content: '인용 모음' } }] } },
+      children: [{ quote: { rich_text: [{ text: { content: '"배움에는 끝이 없다"' } }] } }],
+    },
+  });
+  assert.deepStrictEqual(last(n.calls).body.children[0].quote.rich_text, rt('"배움에는 끝이 없다"'));
+  // Correct input is sent as is; unknown shapes are left for Notion's detailed 400.
+  const okBody = {
+    parent: { database_id: '4300ad3e-b82f-8072-905f-ff3aea489633' },
+    properties: { 이름: { title: rt('행') }, 메모: { rich_text: [{ text: { content: 'x' }, annotations: { bold: true } }] }, 점수: { number: 3 } },
+  };
+  await mcp.runTool({ tool: 'API-post-page', arguments: JSON.parse(JSON.stringify(okBody)) });
+  assert.deepStrictEqual(last(n.calls).body, {
+    ...okBody,
+    properties: { ...okBody.properties, 메모: { rich_text: [{ type: 'text', text: { content: 'x' }, annotations: { bold: true } }] } },
+  });
+  await mcp.runTool({ tool: 'API-patch-page', arguments: { page_id: 'p1', properties: { title: { title: [{ plain_text: '새 제목' }] } } } });
+  assert.deepStrictEqual(last(n.calls).body, { properties: { title: { title: rt('새 제목') } } });
+  await mcp.runTool({ tool: 'API-patch-block-children', arguments: { block_id: 'b1', children: [{ quote: { type: 'quote', rich_text: [{ content: '인용' }] } }] } });
+  assert.deepStrictEqual(last(n.calls).body, { children: [{ type: 'quote', quote: { rich_text: rt('인용') } }] });
 
   // database query — path + array query param (repeated) + body; numeric string coerced.
   await mcp.runTool({

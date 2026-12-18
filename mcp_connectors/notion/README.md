@@ -69,7 +69,12 @@ cd mcp_connectors/notion && rm -f /tmp/notion.zip && zip -r /tmp/notion.zip main
 node tools/gen-tools.js <agent-builder>/notion/scripts/notion-openapi.json > lib/tools.js && node main.selftest.js
 ```
 
-생성된 `lib/tools.js`는 손으로 고치지 않는다. 스펙이 산문으로만 적은 제약(예: `API-post-search`의 `filter`는 정확히 `{"property":"object","value":"page"|"database"}`)은 [`lib/schema-overrides.js`](lib/schema-overrides.js)에서 `required`·`enum`·`additionalProperties:false`로 덧씌운다 — 로드 시 적용되므로 표를 다시 만들어도 유지된다. 모델이 `{"object":"page"}`처럼 형태를 지어내 Notion 400이 나던 문제의 대책.
+생성된 `lib/tools.js`는 손으로 고치지 않는다. 스펙이 산문으로만 적은 형태(예: `API-post-search`의 `filter`는 정확히 `{"property":"object","value":"page"|"database"}`)는 [`lib/schema-overrides.js`](lib/schema-overrides.js)에서 예시와 속성 윤곽으로 덧씌운다. 로드 시 적용되므로 표를 다시 만들어도 유지된다.
+
+덧씌우기는 안내일 뿐 **관문이 아니다**. Aura agent 런타임(LangChain)은 호출 전에 인자를 `inputSchema`로 검사한다. 어긋나면 모델에게는 "did not match expected schema"만 가고 도구 프레임도 남지 않는다. 그래서 스키마가 엄격하면 Notion이 상세 400으로 알려 줄 실수가 조용한 실패가 된다. 실제로 하이픈 없는 32자리 ID가 `format: uuid`에 걸려 페이지 생성이 막혔다. `{"property":{"object":"page"}}` 같은 검색 filter도 막혀서, 모델이 같은 호출을 되풀이하다 재귀 한도(25)에 걸렸다. 그래서 이렇게 한다.
+- **스키마**: 검색 `filter`·`sort`, `API-post-page`·`API-patch-page`의 `properties.title`과 `API-post-page`·`API-patch-block-children`의 `children` 블록(paragraph·heading_1~3·목록·to_do·quote·code·divider)에는 모양과 설명만 준다. `parent`는 `oneOf` 대신 세 ID 속성을 나열한다. `required`·`enum`·`additionalProperties:false`는 쓰지 않는다. 모든 도구에서 `format: uuid`를 뺀다.
+- **실행기 정규화**(`normalizeBody`): 모델이 자주 틀리는 형태를 Notion에 보내기 전에 고친다. 대상은 검색 filter(`{"object":"page"}`·`{"property":{"object":…}}`·`"pages"` 등은 고치고, 못 고치면 빼서 페이지·DB를 함께 검색), sort(`asc`/`desc` 보정 · 못 고치면 기본 순서), 문자열 parent, `text` 없는 `content`/`plain_text`, `text` 안의 `type`, 블록 본문 안의 `type`, `type` 없는 블록, `properties.title`이나 `text`로 온 블록 본문, 따옴표에 싸인 `"\"text\""`·parent ID다. 모르는 형태는 그대로 보내서 Notion의 상세 400을 받는다.
+- **통째로 따옴표에 싸인 텍스트**: gemma 도구 호출 파서가 중첩 인자의 문자열을 `"\"주간 회의 메모\""`처럼 한 번 더 싸는 일이 가끔 있다. 한 요청의 텍스트 run이 **전부** 그렇게 싸여 있을 때만 벗긴다. 일부만 따옴표인 입력(인용 블록 등)은 그대로 둔다. 근본 원인은 모델 서빙 쪽이다.
 
 ## 등록 (Admin)
 
