@@ -469,6 +469,15 @@ async function main() {
   // Tool call failure reaches the model as {ok:false,error,inputs} (not an opaque envelope).
   const callOut = JSON.parse(await notionTools[0].invoke({ query: 'x' }));
   assert.deepStrictEqual(callOut, { ok: false, error: 'inputs_required', inputs: ['notion_api_key'] });
+  // Input that fails the MCP's inputSchema is rejected before the call (LangChain). The rejection
+  // must say *what* is wrong so the model can fix its next call — a bare "did not match expected
+  // schema" made gemma retry the same call until the recursion limit (Notion, 2026-12-18).
+  await assert.rejects(
+    () => notionTools[0].invoke({ query: 42 }),
+    (e) => /did not match expected schema/.test(e.message)
+      && /Details:/.test(e.message)
+      && /properties\/query/.test(e.message),
+  );
 
   // cfg.temperature reaches the LLM Gateway request body.
   const tempCalls = [];

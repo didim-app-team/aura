@@ -9,6 +9,7 @@ import {
   type GallerySortId,
 } from '@/lib/acl-filters';
 import { Button } from '@/components/ui/button';
+import { AttachmentTray } from '@/components/AttachmentTray';
 import { Composer } from '@/components/Composer';
 import { agentDisplayName, heroAgent } from '@/lib/agent-name';
 import { cn } from '@/lib/utils';
@@ -29,6 +30,8 @@ export type GalleryProps = {
   heroAttachmentNames?: string[];
   heroAttachNote?: string | null;
   onHeroAttachFiles?: (files: File[]) => void;
+  onHeroRemoveAttachment?: (index: number) => void;
+  onHeroClearAttachments?: () => void;
 };
 
 const FILTERS: { id: GalleryFilterId; label: string }[] = [
@@ -127,6 +130,8 @@ export function Gallery({
   heroAttachmentNames = [],
   heroAttachNote = null,
   onHeroAttachFiles,
+  onHeroRemoveAttachment = () => undefined,
+  onHeroClearAttachments = () => undefined,
 }: GalleryProps) {
   const [filter, setFilter] = useState<GalleryFilterId>('all');
   const [sort, setSort] = useState<GallerySortId>('registered');
@@ -169,18 +174,12 @@ export function Gallery({
               {heroAttachNote}
             </p>
           ) : null}
-          {heroAttachmentNames.length > 0 ? (
-            <ul className="flex flex-wrap gap-1 px-2 pb-1 text-xs text-[var(--aura-chat-ink)]">
-              {heroAttachmentNames.map((n, i) => (
-                <li
-                  key={`${n}-${i}`}
-                  className="rounded border border-[var(--aura-chat-border)] bg-white px-2 py-0.5"
-                >
-                  {n}
-                </li>
-              ))}
-            </ul>
-          ) : null}
+          <AttachmentTray
+            names={heroAttachmentNames}
+            onRemove={onHeroRemoveAttachment}
+            onClear={onHeroClearAttachments}
+            className="pb-3"
+          />
           <Composer
             value={heroInput}
             busy={false}
