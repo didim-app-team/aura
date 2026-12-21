@@ -10,8 +10,9 @@
 // go to the delegated principal P(S, agent). Nothing is fanned out to agents automatically.
 const { withTenantTx } = require('./tenant-tx');
 const { findVisibleSourceById } = require('./inputs-admin');
-const { declaresTool } = require('./pooler-lookup');
 const overlays = require('./overlays');
+
+const { declaresTool } = overlays;
 
 async function inventory(client, tenant) {
   return withTenantTx(

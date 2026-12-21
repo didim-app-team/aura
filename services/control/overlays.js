@@ -34,6 +34,13 @@ async function isDelegatedId(c, id) {
 }
 
 /** P(subject, agent) if issued, without issuing it. */
+/** An agent that declares `cfg.tools` may reach only those MCP versions (overlay.md §2.4). */
+function declaresTool(agent, mcp) {
+  const tools = agent?.config?.tools;
+  if (!Array.isArray(tools)) return true;
+  return tools.some((t) => t && t.server === mcp.name && String(t.version || '1') === mcp.version);
+}
+
 async function delegatedPrincipal(c, tenant, subject, agentId) {
   const { rows } = await c.query(
     `SELECT principal_id FROM control_principal_delegations
@@ -223,4 +230,13 @@ async function save(client, tenant, principal, src, body, adminActor, opts = {})
   });
 }
 
-module.exports = { enabled, findDelegation, isDelegatedId, delegatedPrincipal, ensureDelegation, list, save };
+module.exports = {
+  enabled,
+  declaresTool,
+  findDelegation,
+  isDelegatedId,
+  delegatedPrincipal,
+  ensureDelegation,
+  list,
+  save,
+};
