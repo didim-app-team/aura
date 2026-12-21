@@ -1,6 +1,6 @@
 # 번들 입력 항목 · 개인 시크릿 · 바인딩
 
-> 아래는 1차 설계다. 에이전트별 설정 범위, 기존 `user_meta`와 바인딩 통합, 실행 시 값 선택에 대한 후속 결정은 [Context 기반 Overlay 설계](context-overlay.md)를 따른다.
+> 아래는 1차 설계다. 에이전트별 설정 범위, 기존 `user_meta`와 바인딩 통합, 실행 시 값 선택에 대한 후속 결정은 [Overlay 설계](overlay.md)를 따른다.
 
 계약: [ARCHITECTURE.md](../../ARCHITECTURE.md) §1 #11 · #12 · §6.1 · §9.2.  
 선행: [`secrets-k8s-ref.md`](secrets-k8s-ref.md) (K8s Secret SoR · etcd at-rest · Admin write-only) · [`svc-control-resolve.md`](svc-control-resolve.md) (resolve wire) · [`tenant-bundle-scaffold.md`](tenant-bundle-scaffold.md) (`config.defaults.json`).  
@@ -87,7 +87,7 @@ ACL: [`chat-identity-acl.md`](chat-identity-acl.md) · Chat: [`chat-ui.md`](chat
 - 시크릿 관리자 값은 Secret **값**만 rotate하면 되므로 버전이 필요 없다(`PUT /v1/secrets/{name}` 기존 경로 · rotated 이벤트).
 - 새 버전 등록 시 Admin UI는 이전 버전의 `inputs`·`config`·`secret_refs`를 미리 채운다(기존 Copy-from 흐름 확장).
 - `inputs`는 `config`에 넣지 않는다 — 정의가 `cfg`로 병합돼 factory·Chat에 흘러가지 않게.
-- 입력 명세는 `source_meta.id`별로 독립적이다. 다른 MCP 버전의 값은 자동 승계하지 않는다. 같은 MCP 버전에서도 [목표 설계](context-overlay.md)는 Agent별 Context를 분리한다.
+- 입력 명세는 `source_meta.id`별로 독립적이다. 다른 MCP 버전의 값은 자동 승계하지 않는다. 같은 MCP 버전에서도 [목표 설계](overlay.md)는 Agent를 통한 사용을 위임 Principal별로 분리한다.
 
 ### 1.3 번들 파일 (미리 채우기 전용)
 
@@ -136,9 +136,9 @@ CREATE TABLE IF NOT EXISTS control_input_bindings (
 
 - 현행 Binding은 MCP 버전 ID로 구분한다. 목표 구조에서는 같은 버전에서도 Context를 구분한다. 새 MCP 버전 활성화는 기존 Agent가 고정한 버전과 값을 바꾸지 않는다.
 - platform 카탈로그 MCP id와 테넌트 MCP id는 다르므로, 같은 이름이어도 바인딩이 섞이지 않는다.
-- **과거 이름 키 이관 기록 · Context 전환에 재사용 금지:** 이름 키 시절 행은 같은 이름의 **active 버전 전부**(자기 테넌트 · 없으면 `global` ACL인 platform 행)에 복사한 뒤 지운다. 대상 active 행이 없으면 버린다.
+- **과거 이름 키 이관 기록 · Overlay 전환에 재사용 금지:** 이름 키 시절 행은 같은 이름의 **active 버전 전부**(자기 테넌트 · 없으면 `global` ACL인 platform 행)에 복사한 뒤 지운다. 대상 active 행이 없으면 버린다.
 - retire된 id의 바인딩 GC는 후속(N일 뒤).
-- [목표 설계](context-overlay.md)에서 참조 중인 Secret은 일반 삭제를 차단한다. 아래 §5.1의 강제 해제는 현행 API 설명이다.
+- [목표 설계](overlay.md)에서 참조 중인 Secret은 일반 삭제를 차단한다. 아래 §5.1의 강제 해제는 현행 API 설명이다.
 
 ---
 
@@ -260,7 +260,7 @@ RBAC: control-admin SA → `aura-mcp-secrets` secrets get/create/update/patch/de
   - type `auto`(기본)는 값에서 추론(number/boolean/string). JSON 값(객체·배열)은 항목으로 만들 수 없다.
   - 시크릿 · 사용자 입력 허용 체크는 §1.2 ✘ 조합에서 비활성 + 이유 표시.
 - zip 업로드 시 `config.schema.json`으로 항목을, `config.defaults.json`으로 값을 미리 채운다.
-- 관리자 전용 필수값이 없으면 사후 할당 대상으로 표시하고 등록을 허용한다. 사용자 목록 노출 기준은 [목표 설계](context-overlay.md)를 따른다.
+- 관리자 전용 필수값이 없으면 사후 할당 대상으로 표시하고 등록을 허용한다. 사용자 목록 노출 기준은 [목표 설계](overlay.md)를 따른다.
 
 ### 6.2 Chat — 프로필 "시크릿 관리"
 
@@ -306,13 +306,13 @@ RBAC: control-admin SA → `aura-mcp-secrets` secrets get/create/update/patch/de
 
 ---
 
-## 9. 레거시 Overlay에서 Context 기반 Overlay로 전환
+## 9. 레거시 Overlay에서 Principal × 대상 버전 Overlay로 전환
 
 기존 `user_meta`는 Principal별 JSON과 단일 `secrets_ref`를 관리한다. 입력 항목이 있는 번들은 이 레거시 참조 대신 필드별 참조를 사용한다. Admin의 Overlays 메뉴와 관리자의 계정별 대리 설정 기능은 유지한다.
 
 ### 9.1 이전 제거 검토와 변경 결정
 
-2026-12-17 랩 실측에서 `user_meta` 행과 관련 감사 기록이 모두 0건이라 UI와 API 제거를 검토했다. 이 관측만으로 고객 환경의 미사용을 보장할 수 없다. 이후 Agent별 독립 설정과 서비스 계정 관리 요구에 따라 제거 계획을 [Context 기반 Overlay 통합](context-overlay.md)으로 대체했다.
+2026-12-17 랩 실측에서 `user_meta` 행과 관련 감사 기록이 모두 0건이라 UI와 API 제거를 검토했다. 이 관측만으로 고객 환경의 미사용을 보장할 수 없다. 이후 Agent별 독립 설정과 서비스 계정 관리 요구에 따라 제거 계획을 [Overlay 통합](overlay.md)으로 대체했다.
 
 기존 JSON과 개인 Binding의 충돌 및 Secret 사용처를 먼저 확인한다. 과거 MCP 공통값을 모든 Agent에 복제하지 않는다. 기존 읽기·쓰기 경로의 종료 시점은 이관 결과와 실행 검증을 기준으로 정한다.
 

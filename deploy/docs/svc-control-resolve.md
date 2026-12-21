@@ -1,6 +1,6 @@
 # `svc-control` 최소 resolve API · `source_meta`/`user_meta` 스키마 (M3)
 
-> 이 문서의 M3 요청·응답과 SQL은 현행 경로다. [Context 전환](context-overlay.md) 후에는 플랫폼이 Agent 경유 호출에 `context_agent_id`를 부여한다. 독립 호출과 구분하고 사전 점검과 실행에 같은 조회 조건을 적용한다. 조회 오류를 미설정으로 처리하지 않는다.
+> 이 문서의 M3 요청·응답과 SQL은 현행 경로다. [Overlay 전환](overlay.md) 후에는 요청 `principal`이 실행 Principal이다. Agent 경유 호출에는 플랫폼이 위임 Principal을 부여하고, Agent resolve 응답이 그 값을 `tool_principal`로 돌려준다. 사전 점검과 실행에 같은 Principal을 쓴다. 조회 오류를 미설정으로 처리하지 않는다.
 
 계약: [ARCHITECTURE.md](../../ARCHITECTURE.md) §1 #6 · #11 · §2 · §3.3 · §6.1 · §7 · §9.2.  
 일정: [ROADMAP.md](../../ROADMAP.md) M3 첫 항목.  

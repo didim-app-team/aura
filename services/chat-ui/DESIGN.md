@@ -1,6 +1,6 @@
 # Chat UI (내부 설계)
 
-> [Context 전환 목표](../../deploy/docs/context-overlay.md) — 기존 생성 화면에서 입력한 값과 Secret ID를 Draft에 보관하고, 적용·테스트·배포에 쓰는 Agent 버전을 확보한 뒤 해당 Context에 저장한다.
+> [Overlay 전환 목표](../../deploy/docs/overlay.md) — 기존 생성 화면에서 입력한 값과 Secret ID를 Draft에 보관하고, 적용·테스트·배포에 쓰는 Agent 버전을 확보한 뒤 `?agent=`로 저장한다. Control이 이를 위임 Principal의 Overlay로 바꾼다.
 
 계약·path: [`../../deploy/docs/chat-ui.md`](../../deploy/docs/chat-ui.md).  
 AuthN: [`../../deploy/docs/chat-authn-edge.md`](../../deploy/docs/chat-authn-edge.md).  

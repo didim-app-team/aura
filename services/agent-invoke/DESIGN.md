@@ -1,6 +1,6 @@
 # agent_invoke (내부 설계)
 
-> [Context 전환 목표](../../deploy/docs/context-overlay.md) — 플랫폼이 제공하는 MCP 호출 함수는 실행 중인 Agent 버전 ID를 부여한다. 커스텀 ZIP의 임의 인자로 이 문맥을 변경할 수 없다.
+> [Overlay 전환 목표](../../deploy/docs/overlay.md) — Agent는 최초 주체 Principal로 실행한다. 플랫폼이 제공하는 MCP 호출 함수는 요청의 `principal`을 Agent resolve가 돌려준 `tool_principal`(위임 Principal)로 덮어쓴다. Sub Agent는 자신의 resolve 결과를 쓴다. 커스텀 ZIP은 이 값을 바꿀 수 없다.
 
 계약: [ARCHITECTURE.md](../../ARCHITECTURE.md) §1 #10 · #11 · #13 · §2 · §3.2 · §3.5 · §4.1 · §6.1.2 · §7 · §8.  
 일정: [ROADMAP.md](../../ROADMAP.md) — createAgent · **런 제어 업링크**(cancel/HITL).  

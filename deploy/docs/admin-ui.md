@@ -51,7 +51,7 @@ NATS **subject 자체는 관리 대상이 아님**. 관리하는 것은 subject�
 | Tenant picker | `tenant_meta` ∪ `DISTINCT` ∪ UUID 입력 | PG |
 | `source_meta` | kind/name/version/runtime/entrypoint/bundle/checksum/config · pending→active→retired | PG |
 | Bundles | presign → Garage PUT → activate 서버 sha256 | Garage + PG |
-| Overlays | 현행 `user_meta`는 레거시 저장소다. 목록과 New/Edit 화면을 유지하고 [Context별 Binding 관리](context-overlay.md)로 전환한다. | PG |
+| Overlays | 현행 `user_meta`는 레거시 저장소다. 목록과 New/Edit 화면을 유지하고 [Principal × 대상 버전 Binding 관리](overlay.md)로 전환한다. | PG |
 | `control_audit` | activate/retire/overlay append · **GET `/v1/audit`** | PG |
 | ACL | principals/groups/members · agent visibility · MCP grants | PG (`control_acl.sql`) · [`admin-acl-crud.md`](admin-acl-crud.md) |
 
