@@ -51,6 +51,7 @@ const {
   validateAdminValues,
   adminValueMissing,
 } = require('./inputs-schema');
+const overlays = require('./context-overlays');
 const inputsAdmin = require('./inputs-admin');
 const { checkBundleIdentity } = require('./bundle-identity');
 const { findRetireDependents, retireBlocked } = require('./retire-dependents');
@@ -234,7 +235,7 @@ function createAdminHandlers(opts = {}) {
     if (myInputs && myInputs[1] !== 'check') {
       const sourceId = decodeURIComponent(myInputs[1]);
       if (method === 'GET') {
-        return inputsAdmin.getMyInputs(client, tenantId, selfPrincipal, sourceId);
+        return inputsAdmin.getMyInputs(client, tenantId, selfPrincipal, sourceId, req.query?.context_agent_id);
       }
       if (method === 'PUT') {
         return inputsAdmin.putMyInputs(client, tenantId, selfPrincipal, sourceId, req.body || {});
@@ -377,18 +378,40 @@ function createAdminHandlers(opts = {}) {
 
     const sourceGet = path.match(/^\/v1\/sources\/([^/]+)$/);
     if (method === 'GET' && sourceGet) {
-      return getSource(client, tenantId, decodeURIComponent(sourceGet[1]));
+      const id = decodeURIComponent(sourceGet[1]);
+      const result = await getSource(client, tenantId, id);
+      if (result.status === 404 && role !== 'user' && overlays.enabled(tenantId)) {
+        const global = await inputsAdmin.findVisibleSourceById(client,tenantId,actor,id);
+        if (global) return {status:200,body:{source:global}};
+      }
+      return result;
     }
 
     // Overlays before /:kind/:name — otherwise GET .../:uuid/overlays is stolen as versions list.
     const overlaysList = path.match(/^\/v1\/sources\/([^/]+)\/overlays$/);
     if (method === 'GET' && overlaysList) {
+      if (overlays.enabled(tenantId)) {
+        if (role === 'user') return {status:403,body:{error:'forbidden'}};
+        const rows = await withTenantTx(client,tenantId,c => overlays.list(c,tenantId,overlaysList[1]));
+        return {status:200,body:{context_mode:true,overlays:rows}};
+      }
       return listOverlays(client, tenantId, overlaysList[1]);
     }
     const overlay = path.match(/^\/v1\/sources\/([^/]+)\/overlays\/([^/]+)$/);
     if (overlay) {
       const sourceId = overlay[1];
       const principalId = decodeURIComponent(overlay[2]);
+      if (overlays.enabled(tenantId) && ['PUT','DELETE'].includes(method)) {
+        if (role === 'user') return {status:403,body:{error:'forbidden'}};
+        const body = {...req.query,...req.body};
+        const target = async id => (await getSource(client,tenantId,id)).body.source ||
+          inputsAdmin.findVisibleSourceById(client,tenantId,principalId,id);
+        const src = await target(sourceId);
+        if (!src) return {status:404,body:{error:'source_not_found'}};
+        const ctx = body.context_agent_id ? await target(body.context_agent_id) : null;
+        if (body.context_agent_id && !ctx) return {status:400,body:{error:'invalid_context'}};
+        return overlays.save(client,tenantId,principalId,src,ctx,body,actor,method === 'DELETE');
+      }
       if (method === 'PUT') {
         return upsertOverlay(client, tenantId, actor, sourceId, principalId, req.body || {});
       }
@@ -422,6 +445,10 @@ function createAdminHandlers(opts = {}) {
     }
     const publish = path.match(/^\/v1\/sources\/([^/]+)\/publish$/);
     if (method === 'POST' && publish) {
+      if (overlays.enabled(tenantId) && selfPrincipal) {
+        const gate = await assertOwnerOrSkip(client, tenantId, selfPrincipal, publish[1]);
+        if (!gate.ok) return gate;
+      }
       return publishSource(client, tenantId, actor, publish[1]);
     }
     if (method === 'POST' && path === '/v1/sources/ephemeral/gc') {
@@ -803,7 +830,7 @@ async function createSource(client, tenantId, actor, body, principalId = null, i
   ) {
     return { status: 400, body: { error: 'mcp_endpoint_required' } };
   }
-  if (body.kind === 'agent' && principalId && !config.owner_principal_id) {
+  if (body.kind === 'agent' && principalId && (!config.owner_principal_id || overlays.enabled(tenantId))) {
     config.owner_principal_id = String(principalId);
   }
   if (body.kind === 'agent' && !config.visibility) {
@@ -901,10 +928,10 @@ async function loadTenantSourceList(client, tenantId, includeEphemeral, principa
   return withTenantTx(client, tenantId, async (c) => {
     const res = await c.query(
       includeEphemeral
-        ? `SELECT id, tenant_id, kind, name, version, runtime, status, ephemeral, created_at, config
+        ? `SELECT id, tenant_id, kind, name, version, runtime, status, ephemeral, created_at, config, inputs, secret_refs, entrypoint
              FROM source_meta WHERE tenant_id = $1::uuid
              ORDER BY kind, name, created_at DESC`
-        : `SELECT id, tenant_id, kind, name, version, runtime, status, ephemeral, created_at, config
+        : `SELECT id, tenant_id, kind, name, version, runtime, status, ephemeral, created_at, config, inputs, secret_refs, entrypoint
              FROM source_meta WHERE tenant_id = $1::uuid AND ephemeral = false
              ORDER BY kind, name, created_at DESC`,
       [tenantId]
@@ -952,13 +979,54 @@ async function listSources(client, tenantId, query = {}, principalId = null) {
     principalId,
     enforce
   );
+  async function catalog(rows) {
+    if (!overlays.enabled(tenantId)) return {status:200,body:{sources:rows}};
+    const required = src => adminValueMissing(src.inputs,src.config,src.secret_refs);
+    if (!principalId) return {status:200,body:{sources:rows.map(r => ({
+      ...r, admin_required:required(raw.get(r.id)),
+    }))}};
+    if (query.context_agent_id) {
+      const agent = await inputsAdmin.findVisibleSourceById(client,tenantId,principalId,query.context_agent_id);
+      if (agent?.kind !== 'agent') return {status:403,body:{error:'invalid_context'}};
+      const tools = Array.isArray(agent.config.tools) ? agent.config.tools : [];
+      return {status:200,body:{sources:rows.filter(r => r.kind === 'mcp' && r.status === 'active' &&
+        tools.some(t => t.server === r.name && (t.version || '1') === r.version))}};
+    }
+    const assigned = await withTenantTx(client,tenantId,async c => new Set((await c.query(
+      `SELECT o.source_meta_id,o.context_agent_id,b.input_name FROM control_overlays o
+       JOIN control_overlay_bindings b ON b.overlay_id=o.id WHERE o.tenant_id=$1 AND o.principal_id=$2`,
+      [tenantId,principalId])).rows.map(r=>JSON.stringify([r.source_meta_id,r.context_agent_id,r.input_name]))));
+    const ready = (s,ctx=null) => required(s).every(name=>assigned.has(JSON.stringify([s.id,ctx,name])));
+    const mcps = new Map([...raw.values()].filter(s=>s.kind==='mcp' && s.status==='active')
+      .map(s=>[JSON.stringify([s.name,s.version]),s]));
+    const seen = new Set();
+    const eligible = [];
+    for (const r of rows.filter(s => s.status === 'active').sort((a,b) =>
+      new Date(b.created_at)-new Date(a.created_at) || b.id.localeCompare(a.id))) {
+      if (r.ephemeral) continue;
+      const key = JSON.stringify([r.kind,r.name]);
+      if (seen.has(key)) continue;
+      const src = raw.get(r.id);
+      if (!ready(src)) continue;
+      if (src.kind==='agent' && src.entrypoint==='aura:createAgent' && Array.isArray(src.config?.tools) &&
+          src.config.tools.some(t => {
+            if (!t?.server) return false;
+            const mcp=mcps.get(JSON.stringify([t.server,t.version || '1']));
+            return !mcp || !ready(mcp,src.id);
+          })) continue;
+      seen.add(key);
+      eligible.push(r);
+    }
+    return {status:200,body:{sources:eligible}};
+  }
+  const raw = new Map(ownList.map(r => [r.id,r]));
   const ownMarked = ownList.map((r) => {
-    const s = summarizeSourceForList(r);
+    const {inputs,secret_refs,entrypoint,...s} = summarizeSourceForList(r);
     return { ...s, catalog: 'tenant' };
   });
 
   if (String(tenantId) === String(platformId)) {
-    return { status: 200, body: { sources: ownMarked } };
+    return catalog(ownMarked);
   }
 
   const { list: platList, aclBySourceId: platAcl } = await loadTenantSourceList(
@@ -976,10 +1044,11 @@ async function listSources(client, tenantId, query = {}, principalId = null) {
   for (const r of platGlobal) {
     const k = `${r.kind}|${r.name}|${r.version}`;
     if (keys.has(k)) continue;
-    const s = summarizeSourceForList(r);
+    const {inputs,secret_refs,entrypoint,...s} = summarizeSourceForList(r);
+    raw.set(r.id,r);
     merged.push({ ...s, catalog: 'platform' });
   }
-  return { status: 200, body: { sources: merged } };
+  return catalog(merged);
 }
 
 function stripConfigForList(row) {
@@ -1107,7 +1176,7 @@ async function activateSource(client, objectStore, tenantId, actor, sourceId) {
       jsonField(row.config, {}),
       jsonField(row.secret_refs, null)
     );
-    if (missingAdmin.length) {
+    if (!overlays.enabled(tenantId) && missingAdmin.length) {
       return { status: 422, body: { error: 'inputs_admin_value_missing', inputs: missingAdmin } };
     }
 
@@ -1313,6 +1382,10 @@ async function gcEphemeralSources(client, tenantId, actor, body) {
       [tenantId, Math.floor(maxAgeDays)]
     );
     const ids = (res.rows || []).map((r) => r.id);
+    if (ids.length && overlays.enabled(tenantId)) {
+      await c.query(`DELETE FROM control_overlays WHERE tenant_id=$1 AND
+        (source_meta_id=ANY($2::uuid[]) OR context_agent_id=ANY($2::uuid[]))`,[tenantId,ids]);
+    }
     for (const id of ids) {
       await insertAudit(c, {
         tenantId,

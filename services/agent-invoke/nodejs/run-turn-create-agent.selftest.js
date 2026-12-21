@@ -188,27 +188,34 @@ async function main() {
           const sub = args.tools.find((t) => t.name === 'subagent_researcher');
           return sub.invoke({ text: 'look up' });
         }
+        await args.tools.find(t => t.name === 'fetch').invoke({});
         return { content: 'child-out' };
       },
     };
   };
   const nestedFrames = [];
+  const directCallers = [];
   const nestedOut = await createAgentRunTurn(
     baseCtx({
       cfg: specs.support,
       agent: 'support',
       version: '1.0.0',
       stream: true,
+      bindMcp: child => async () => {
+        directCallers.push(child.source.id);
+        return {ok:true,result:'S2'};
+      },
       publishStream: async (_id, frame) => nestedFrames.push(frame),
       resolve: async (req) => {
         resolves.push(req);
         assert.strictEqual(req.kind, 'agent');
         assert.strictEqual(req.tenant_id, 't');
-        return { type: 'control.resolve.done', cfg: specs.researcher };
+        return { type: 'control.resolve.done', source:{id:'B'}, cfg: specs.researcher };
       },
     }),
     { createAgent: nestedAgent },
   );
+  assert.deepEqual(directCallers,['B']);
   assert.strictEqual(nestedOut.text, 'child-out');
   assert.strictEqual(resolves.length, 1);
   assert.strictEqual(resolves[0].name, 'researcher');

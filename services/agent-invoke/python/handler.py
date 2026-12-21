@@ -263,33 +263,39 @@ async def _publish_capture(
         pass
 
 
-def _bind_mcp_runtime(mcp_tool, resolve, task: dict[str, Any]):
+def _bind_mcp_runtime(mcp_tool, resolve, task: dict[str, Any], agent_id=None, scoped=False):
     """Inject principal + MCP server runtime (parity with Node handler).
 
     aura-nats-rpc-bridge routes aura.rpc.mcp.tool by req.runtime (default nodejs),
     so a python MCP bundle without it lands on the Node function → bundle_entry_missing.
     """
-    principal = task["principal"]
+    principal = dict(task["principal"])
 
     async def bound(req: dict[str, Any] | None = None) -> Any:
         r = dict(req or {})
-        if not r.get("principal"):
-            r["principal"] = principal
+        r.update(principal=dict(principal), tenant_id=principal["tenant_id"], via_agent=True, context_agent_id=agent_id)
+        if scoped:
+            if not agent_id:
+                raise ValueError("invalid_context")
+            r.pop("runtime", None)
         if not r.get("runtime") and r.get("server") and callable(resolve):
             try:
                 rs = await resolve(
                     {
                         "tenant_id": principal["tenant_id"],
-                        "kind": "mcp",
+                        "kind": "mcp", "via_agent": True, "context_agent_id": agent_id,
                         "name": r["server"],
                         "version": r.get("version") or "1",
                         "principal": principal,
                     }
                 )
+                if scoped and (not rs or rs.get("type") == "control.resolve.error"):
+                    raise ValueError((rs or {}).get("error", "resolve_failed"))
                 if isinstance(rs, dict) and isinstance(rs.get("runtime"), str) and rs["runtime"]:
                     r["runtime"] = rs["runtime"]
             except Exception:
-                pass  # keep bridge default runtime
+                if scoped:
+                    raise
         from run_turn import mcp_reply
 
         # Unwrap the mcp-invoke envelope once for list expansion, tool results and frames.
@@ -320,6 +326,8 @@ async def invoke_once(task: dict[str, Any], deps: dict[str, Any] | None = None) 
                 "principal": task["principal"],
             }
         )
+        if isinstance(resolved, dict) and resolved.get("type") == "control.resolve.error":
+            return {"type": "agent.invoke.error", "ok": False, "error": resolved.get("error", "resolve_failed")}
         if isinstance(resolved, dict) and resolved.get("runtime"):
             resolved_runtime = resolved["runtime"]
         if isinstance(resolved, dict) and resolved.get("secrets"):
@@ -340,7 +348,7 @@ async def invoke_once(task: dict[str, Any], deps: dict[str, Any] | None = None) 
 
     raw_mcp = d.get("mcp_tool") or d.get("mcpTool")
     if callable(raw_mcp):
-        bound = _bind_mcp_runtime(raw_mcp, resolve, task)
+        bound = _bind_mcp_runtime(raw_mcp, resolve, task, ((resolved or {}).get("source") or {}).get("id"), (resolved or {}).get("context_mode"))
         d = {**d, "mcp_tool": bound, "mcpTool": bound}
 
     control = d.get("run_control")
@@ -513,6 +521,9 @@ async def invoke_once(task: dict[str, Any], deps: dict[str, Any] | None = None) 
                 "stream": stream,
                 "publish_stream": publish,
                 "mcp_tool": mcp_tool,
+                "bind_mcp": lambda child: _bind_mcp_runtime(
+                    raw_mcp, resolve, task, (child.get("source") or {}).get("id"), child.get("context_mode")
+                ) if callable(raw_mcp) else None,
                 "resolve": resolve,
                 "depth": 1,
                 "agent_stack": [],

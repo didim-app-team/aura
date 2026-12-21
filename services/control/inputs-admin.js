@@ -6,6 +6,7 @@
  * Values live only in K8s Secrets (ns aura-mcp-secrets); PG keeps metadata + refs.
  */
 
+const overlays = require('./context-overlays');
 const crypto = require('crypto');
 const { withTenantTx } = require('./tenant-tx');
 const {
@@ -109,7 +110,7 @@ function mapSourceRow(row) {
 
 async function selectActiveById(c, tenantId, id) {
   const res = await c.query(
-    `SELECT id, tenant_id, kind, name, version, status, config, inputs, secret_refs, created_at
+    `SELECT id, tenant_id, kind, name, version, status, config, inputs, secret_refs, created_at, entrypoint, ephemeral, runtime, function, bundle_uri, checksum, sig_uri
        FROM source_meta
       WHERE tenant_id = $1::uuid AND id = $2::uuid AND status = 'active'
       LIMIT 1`,
@@ -120,7 +121,7 @@ async function selectActiveById(c, tenantId, id) {
 
 async function selectActive(c, tenantId, kind, name, version) {
   const res = await c.query(
-    `SELECT id, tenant_id, kind, name, version, status, config, inputs, secret_refs, created_at
+    `SELECT id, tenant_id, kind, name, version, status, config, inputs, secret_refs, created_at, entrypoint, ephemeral, runtime, function, bundle_uri, checksum, sig_uri
        FROM source_meta
       WHERE tenant_id = $1::uuid AND kind = $2 AND name = $3 AND status = 'active'
         AND ($4::text IS NULL OR version = $4)
@@ -208,6 +209,12 @@ async function listMySecrets(client, tenantId, principalId) {
         WHERE tenant_id = $1::uuid AND principal_id = $2 AND user_secret_id IS NOT NULL`,
       [tenantId, principalId]
     );
+    if (overlays.enabled(tenantId)) {
+      const refs = await c.query(`SELECT b.user_secret_id,o.source_meta_id,o.kind,coalesce(s.name,o.source_meta_id::text) source_name,b.input_name,o.context_agent_id
+        FROM control_overlay_bindings b JOIN control_overlays o ON o.id=b.overlay_id
+        LEFT JOIN source_meta s ON s.id=o.source_meta_id WHERE b.tenant_id=$1 AND b.principal_id=$2 AND b.user_secret_id IS NOT NULL`,[tenantId,principalId]);
+      used.rows = refs.rows;
+    }
     const byId = {};
     for (const u of used.rows || []) {
       (byId[u.user_secret_id] = byId[u.user_secret_id] || []).push({
@@ -219,7 +226,7 @@ async function listMySecrets(client, tenantId, principalId) {
     }
     return (res.rows || []).map((r) => ({ ...r, used_by: byId[r.id] || [] }));
   });
-  return { status: 200, body: { items } };
+  return { status: 200, body: { items: overlays.enabled(tenantId) ? items.map(s => ({...s,context_mode:true})) : items } };
 }
 
 async function createMySecret(client, store, tenantId, principalId, body) {
@@ -342,6 +349,11 @@ async function deleteMySecret(client, store, tenantId, principalId, id, force) {
       [tenantId, principalId, id]
     );
     const usedBy = used.rows || [];
+    if (overlays.enabled(tenantId)) {
+      force = false;
+      const refs = await c.query('SELECT overlay_id,input_name FROM control_overlay_bindings WHERE user_secret_id=$1 AND tenant_id=$2 AND principal_id=$3',[id,tenantId,principalId]);
+      usedBy.push(...refs.rows);
+    }
     if (usedBy.length && !force) {
       return { res: bad(409, 'secret_in_use', { used_by: usedBy }) };
     }
@@ -410,10 +422,21 @@ function sourceSummary(src) {
   };
 }
 
-async function getMyInputs(client, tenantId, principalId, sourceId) {
+async function getMyInputs(client, tenantId, principalId, sourceId, contextId) {
   if (!requirePrincipal(principalId)) return bad(400, 'principal_required');
   const src = await findVisibleSourceById(client, tenantId, principalId, sourceId);
   if (!src || !KINDS.has(src.kind)) return bad(404, 'source_not_found');
+  if (overlays.enabled(tenantId)) {
+    if (contextId && (src.kind !== 'mcp' ||
+        (await findVisibleSourceById(client,tenantId,principalId,contextId))?.kind !== 'agent'))
+      return bad(403,'invalid_context');
+    // Before creation only return input definitions, never another draft's bindings.
+    const [row] = contextId || src.kind === 'agent'
+      ? await withTenantTx(client,tenantId,c => overlays.list(c,tenantId,sourceId,principalId,contextId))
+      : [];
+    return { status:200, body:{context_mode:true,revision:row?.revision ?? '0',
+      source:sourceSummary(src), items:editableView(src,row?.bindings || {})} };
+  }
   const bindings = await withTenantTx(client, tenantId, (c) =>
     loadBindings(c, tenantId, principalId, src.id)
   );
@@ -430,6 +453,17 @@ async function putMyInputs(client, tenantId, principalId, sourceId, body) {
   const src = await findVisibleSourceById(client, tenantId, principalId, sourceId);
   if (!src || !KINDS.has(src.kind)) return bad(404, 'source_not_found');
   if (!Array.isArray(src.inputs)) return bad(400, 'inputs_not_declared');
+  if (overlays.enabled(tenantId)) {
+    const ctx = await findVisibleSourceById(client,tenantId,principalId,body.context_agent_id);
+    if (src.kind !== 'mcp' || ctx?.kind !== 'agent') return bad(403,'invalid_context');
+    const tools = ctx.config.tools;
+    if (ctx.entrypoint === 'aura:createAgent' && (!Array.isArray(tools) ||
+        !tools.some(t => t.server === src.name && (t.version || '1') === src.version)))
+      return bad(403,'tool_not_selected');
+    const result = await overlays.save(client,tenantId,principalId,src,ctx,body);
+    if (result.status !== 200) return result;
+    return getMyInputs(client,tenantId,principalId,sourceId,ctx.id);
+  }
   const items = new Map(src.inputs.map((it) => [it.name, it]));
 
   // Validate everything before writing anything.
@@ -517,22 +551,32 @@ async function checkMyInputs(client, tenantId, principalId, agentName, agentVers
   const tools = Array.isArray(agent.config.tools) ? agent.config.tools : [];
   const servers = new Map();
   for (const t of tools) {
-    if (t && typeof t.server === 'string' && t.server) servers.set(t.server, t.version || null);
+    if (t && typeof t.server === 'string' && t.server) servers.set(
+      overlays.enabled(tenantId) ? JSON.stringify([t.server,t.version || '1']) : t.server,
+      [t.server,t.version || (overlays.enabled(tenantId) ? '1' : null)]
+    );
   }
   const missing = [];
-  for (const [server, version] of servers) {
+  for (const [server, version] of servers.values()) {
     const src = await findVisibleSource(client, tenantId, principalId, 'mcp', server, version);
+    if (!src && overlays.enabled(tenantId)) return bad(403,'mcp_unavailable');
     if (!src || !Array.isArray(src.inputs)) continue;
     const bindings = await withTenantTx(client, tenantId, (c) =>
-      loadBindings(c, tenantId, principalId, src.id)
+      overlays.enabled(tenantId) ? overlays.list(c,tenantId,src.id,principalId,agent.id).then(([o]) => o?.bindings || {}) : loadBindings(c, tenantId, principalId, src.id)
     );
     for (const it of src.inputs) {
-      if (!it.required || it.user_editable !== true) continue;
+      if (!it.required) continue;
+      if (it.user_editable !== true) {
+        if (overlays.enabled(tenantId) && !bindings[it.name] && !hasAdminValue(it,src.config,src.secret_refs))
+          return bad(403,'admin_setup_required');
+        continue;
+      }
       if (bindings[it.name] || hasAdminValue(it, src.config, src.secret_refs)) continue;
       missing.push({
         server,
         version: src.version,
         source_id: src.id,
+        ...(overlays.enabled(tenantId) ? { context_agent_id: agent.id } : {}),
         input: it.name,
         label: it.label || it.name,
       });

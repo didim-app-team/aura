@@ -154,6 +154,7 @@ async function invokeToolOnce(req, deps) {
   const resolved = await resolve({
     tenant_id: tenantId,
     kind: 'mcp',
+    via_agent: req.via_agent === true, context_agent_id: req.context_agent_id ?? null,
     name: req.server,
     version: req.version,
     principal: req.principal,
@@ -167,7 +168,8 @@ async function invokeToolOnce(req, deps) {
     err.status = 403;
     throw err;
   }
-  if (resolved && resolved.type === 'control.resolve.error') {
+  if (!resolved) throw new Error('resolve_failed');
+  if (resolved.type === 'control.resolve.error') {
     const err = new Error(resolved.error || 'resolve_failed');
     err.status = 404;
     throw err;

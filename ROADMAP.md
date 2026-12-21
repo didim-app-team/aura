@@ -488,18 +488,24 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 
 설계 기준은 [Context 기반 Overlay](deploy/docs/context-overlay.md)다. 아래는 권장 PR 순서다. 각 PR을 병합해도 전환 전까지 기존 테넌트의 읽기·쓰기 경로는 유지한다.
 
+### 구현 및 검증 현황
+
+- Phase 1–6을 구현했다. Chrome에서 모의 API로 생성 취소, 저장 실패 후 재시도, 입력만 변경, 새 버전 배포, Admin의 Context 필수 입력을 확인했다. PostgreSQL의 격리 스키마에서 RLS, 동시 등록, Secret 참조, 공유 최초 입력, 최신 버전 필터, 임시 GC 및 Rust SQLx 호출을 검증했다.
+- Phase 7은 로컬 DB에서 이관 전후 참조 대조와 구형 조회 복귀까지 확인했다. 실환경 이관은 남아 있다. [전환 절차](deploy/docs/context-overlay.md#7-전환과-운영)에 따라 대상 테넌트의 인벤토리와 매핑을 검토한 뒤 랩 검증과 복구 훈련을 진행한다. 기본 설정으로는 기존 테넌트를 전환하지 않는다.
+- 격리 DB 검사는 `AURA_TEST_PG`와 `AURA_SQLX_TEST=1`을 설정한 뒤 `node services/control/context-postgres.selftest.cjs`로 실행한다. 이관 모의 실행은 검증 후 쓰지 않는다.
+
 ### 첫 검증 목표
 
 같은 Bob이 같은 Notion 버전을 Agent A와 B에서 각각 S1과 S2로 실행한다. A → B → Notion에서도 S2를 선택한다. B의 조회 오류·권한 회수·Context 누락 시 S1이나 공용 Key로 실행하지 않는다. 실제 비밀값 대신 테스트용 참조와 가짜 Secret 리더의 호출 기록으로 검증한다.
 
 ### 구현 순서
 
-1. [ ] **호출 계약과 테스트 데이터.** [Agent 호출](services/agent-invoke/nodejs/handler.js)부터 MCP 전송·Resolve까지 실제 ID 전달 경로를 추적한다. Agent 자체, 직접 MCP 호출, Agent 경유 MCP 호출을 구분하고 허용된 Context 조합과 오류 응답을 공통 테스트 사례로 고정한다. [Sub Agent 호출](services/agent-invoke/nodejs/run-turn-create-agent.js)은 부모의 `mcpTool`을 그대로 전달하므로 직접 호출자 전환을 별도 검증한다. 기존 데이터는 값 없이 테넌트별 건수·참조·충돌만 조사한다.
-2. [ ] **DB와 저장 계층.** [기존 DDL](deploy/sql/control_user_secrets.sql)을 보존하고 Overlay와 하위 Binding을 추가한다. 대상 종류·Context·유일성·RLS·Secret 소유권과 참조 제약을 검증한다. 첫 저장과 다중 필드 변경은 트랜잭션으로 처리한다. 동시 최초 등록, Revision 충돌, NULL 중복, 타 테넌트 접근, 플랫폼 공용 MCP 참조를 실제 PostgreSQL에서 시험한다.
-3. [ ] **Control 쓰기 API.** [관리 API](services/control/admin-http.js)와 [개인 입력 API](services/control/inputs-admin.js)를 같은 저장 계층에 연결한다. 관리자 편집, 본인 임시 Draft 수정, 공유 Agent의 누락 필수값 최초 등록을 구분한다. 기존 PUT·강제 삭제 경로로 제한을 우회하지 못하게 한다. 관리자 사후 할당과 활성화 검사를 분리한다. 배포 직후의 중복 저장도 기존값을 변경하지 않아야 한다.
-4. [ ] **실행 경로 연결.** Control의 [실제 Rust 조회](services/control/src/sqlx_pooler.rs), 테스트용 조회와 Node 참조 구현, Agent·MCP의 Node.js/Python 호출 및 Secret 선택을 함께 검증한다. 호출 Principal과 직접 호출 Agent ID는 플랫폼이 부여한다. 입력값 부재와 조회 실패를 구분하고, 관리자 지정값도 적용한다. 첫 검증 목표와 동적 ZIP 호출이 통과해야 다음 단계로 진행한다.
-5. [ ] **Admin과 목록 조회.** 기존 Overlays 목록과 New/Edit 화면에 대상별 Context 검증을 연결한다. [Chat 목록](deploy/docs/chat-ui.md)은 ACL과 관리자 필수값을 먼저 검사하고 최신 버전을 고른다. 신규 선택과 기존 고정 버전 조회를 분리한다. v2가 준비되지 않으면 v1이 보이고, 기존 Agent에만 있는 v2 설정이 신규 선택에 영향을 주지 않는지 확인한다.
-6. [ ] **Chat 생성·공유 흐름.** [McpInputsPanel](services/chat-ui/src/components/McpInputsPanel.tsx)의 즉시 저장을 생성 중 Draft로 전환한다. [CreateAgentModal](services/chat-ui/src/components/CreateAgentModal.tsx)의 적용·테스트·배포가 같은 저장 절차를 거치도록 한다. Source ID 확보 후 저장이 완료돼야 실행·발행한다. 취소, 입력만 변경, 임시 버전 재생성, 일부 저장 실패 후 재시도, 공유받은 사용자 최초 입력을 기존 화면에서 검증한다.
+1. [x] **호출 계약과 테스트 데이터.** [Agent 호출](services/agent-invoke/nodejs/handler.js)부터 MCP 전송·Resolve까지 실제 ID 전달 경로를 추적한다. Agent 자체, 직접 MCP 호출, Agent 경유 MCP 호출을 구분하고 허용된 Context 조합과 오류 응답을 공통 테스트 사례로 고정한다. [Sub Agent 호출](services/agent-invoke/nodejs/run-turn-create-agent.js)은 부모의 `mcpTool`을 그대로 전달하므로 직접 호출자 전환을 별도 검증한다. 실데이터 조사는 Phase 7에서 수행할 수 있도록 값 없이 테넌트별 건수·참조·충돌만 집계하는 도구를 제공한다.
+2. [x] **DB와 저장 계층.** [기존 DDL](deploy/sql/control_user_secrets.sql)을 보존하고 Overlay와 하위 Binding을 추가한다. 대상 종류·Context·유일성·RLS·Secret 소유권과 참조 제약을 검증한다. 첫 저장과 다중 필드 변경은 트랜잭션으로 처리한다. 동시 최초 등록, Revision 충돌, NULL 중복, 타 테넌트 접근, 플랫폼 공용 MCP 참조를 실제 PostgreSQL에서 시험한다.
+3. [x] **Control 쓰기 API.** [관리 API](services/control/admin-http.js)와 [개인 입력 API](services/control/inputs-admin.js)를 같은 저장 계층에 연결한다. 관리자 편집, 본인 임시 Draft 수정, 공유 Agent의 누락 필수값 최초 등록을 구분한다. 기존 PUT·강제 삭제 경로로 제한을 우회하지 못하게 한다. 관리자 사후 할당과 활성화 검사를 분리한다. 배포 직후의 중복 저장도 기존값을 변경하지 않아야 한다.
+4. [x] **실행 경로 연결.** Control의 [실제 Rust 조회](services/control/src/sqlx_pooler.rs), 테스트용 조회와 Node 참조 구현, Agent·MCP의 Node.js/Python 호출 및 Secret 선택을 함께 검증한다. 호출 Principal과 직접 호출 Agent ID는 플랫폼이 부여한다. 입력값 부재와 조회 실패를 구분하고, 관리자 지정값도 적용한다. 첫 검증 목표와 동적 ZIP 호출이 통과해야 다음 단계로 진행한다.
+5. [x] **Admin과 목록 조회.** 기존 Overlays 목록과 New/Edit 화면에 대상별 Context 검증을 연결한다. [Chat 목록](deploy/docs/chat-ui.md)은 ACL과 관리자 필수값을 먼저 검사하고 최신 버전을 고른다. 신규 선택과 기존 고정 버전 조회를 분리한다. v2가 준비되지 않으면 v1이 보이고, 기존 Agent에만 있는 v2 설정이 신규 선택에 영향을 주지 않는지 확인한다.
+6. [x] **Chat 생성·공유 흐름.** [McpInputsPanel](services/chat-ui/src/components/McpInputsPanel.tsx)의 즉시 저장을 생성 중 Draft로 전환한다. [CreateAgentModal](services/chat-ui/src/components/CreateAgentModal.tsx)의 적용·테스트·배포가 같은 저장 절차를 거치도록 한다. Source ID 확보 후 저장이 완료돼야 실행·발행한다. 취소, 입력만 변경, 임시 버전 재생성, 일부 저장 실패 후 재시도, 공유받은 사용자 최초 입력을 기존 화면에서 검증한다.
 7. [ ] **이관·배포.** [설계 §7](deploy/docs/context-overlay.md)의 미결 항목을 확정하고 이관을 모의 실행한다. 기존 MCP 버전별 행에서 Agent를 추정해 Secret을 일괄 복제하지 않는다. 불명확한 건은 이관 대상 확인 또는 재입력으로 분류한다. Retire·임시 Source GC 이후 다른 Context와 원본 Secret이 보존되는지 확인한다.
 
 ### 전환과 복구

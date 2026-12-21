@@ -60,6 +60,8 @@ if [[ -f "$USER_SECRETS_SQL" ]]; then
   kubectl -n aura cp "$USER_SECRETS_SQL" aura-admin-ddl:/tmp/control_user_secrets.sql
   kubectl -n aura exec aura-admin-ddl -- \
     psql -h "$HOST" -U "$USER" -d "$DB" -v ON_ERROR_STOP=1 -f /tmp/control_user_secrets.sql
+  kubectl -n aura cp "$ROOT/deploy/sql/control_context_overlays.sql" aura-admin-ddl:/tmp/context.sql
+  kubectl -n aura exec aura-admin-ddl -- psql -h "$HOST" -U "$USER" -d "$DB" -v ON_ERROR_STOP=1 -f /tmp/context.sql
   echo "OK: control_user_secrets DDL ensured"
 fi
 kubectl -n aura delete pod aura-admin-ddl --wait=false >/dev/null 2>&1 || true

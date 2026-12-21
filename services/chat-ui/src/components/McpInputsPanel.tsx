@@ -21,6 +21,9 @@ export type McpInputsPanelProps = {
   server: string;
   /** MCP version id (`source_meta.id`) — bindings are per version. */
   sourceId: string;
+  contextId?: string;
+  draft?: Record<string, InputBinding | null>;
+  onDraft?: (name: string, value: InputBinding | null) => void;
   /** Called after any binding change (e.g. to re-run the pre-chat check). */
   onChanged?: () => void;
   /** Show only items that still block (pre-chat check). */
@@ -36,10 +39,11 @@ const STATUS_TEXT = {
 
 /**
  * Per-MCP user inputs (bundle-inputs-user-secrets.md §6.3 · §6.4).
- * Saves to *my bindings* for this MCP version — every agent of mine pinned to it.
+ * New drafts stay in the modal until the Agent version exists.
  */
 export function McpInputsPanel(props: McpInputsPanelProps) {
   const { tenantId, principalId, adminBearer, server, sourceId, onChanged, onlyNeeded } = props;
+  const [contextMode, setContextMode] = useState(false);
   const [items, setItems] = useState<EditableInput[] | null>(null);
   const [secrets, setSecrets] = useState<MySecret[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -47,14 +51,14 @@ export function McpInputsPanel(props: McpInputsPanelProps) {
   const load = useCallback(async () => {
     const opts = { tenantId, principalId, adminBearer };
     try {
-      const its = await getMyInputs({ ...opts, sourceId });
+      const its = await getMyInputs({ ...opts, sourceId, contextId: props.contextId, onMode:setContextMode });
       setItems(its);
       if (its.some((i) => i.secret)) setSecrets(await listMySecrets(opts));
     } catch (e) {
       setItems([]);
       setError(e instanceof Error ? e.message : String(e));
     }
-  }, [tenantId, principalId, adminBearer, sourceId]);
+  }, [tenantId, principalId, adminBearer, sourceId, props.contextId]);
 
   useEffect(() => {
     void load();
@@ -63,7 +67,12 @@ export function McpInputsPanel(props: McpInputsPanelProps) {
   async function save(name: string, binding: InputBinding | null) {
     setError(null);
     try {
+      if (contextMode && props.onDraft) {
+        props.onDraft(name,binding);
+        return;
+      }
       const next = await putMyInputs({
+        contextId: props.contextId,
         tenantId,
         principalId,
         adminBearer,
@@ -89,13 +98,15 @@ export function McpInputsPanel(props: McpInputsPanelProps) {
   }
 
   if (!items || items.length === 0) return null;
-  const shown = onlyNeeded ? items.filter((i) => inputStatus(i) === 'needed') : items;
+  const visible = contextMode && props.draft ? items.map(i =>
+    Object.hasOwn(props.draft!,i.name) ? {...i,binding:props.draft![i.name]} : i) : items;
+  const shown = onlyNeeded || (contextMode && props.contextId) ? items.filter((i) => inputStatus(i) === 'needed') : visible;
   if (shown.length === 0) return null;
 
   return (
     <div className="mt-2 grid gap-2 rounded-lg border border-[var(--aura-chat-border)] bg-white p-3" data-mcp-inputs={server}>
       <p className="text-[11px] text-[var(--aura-chat-muted)]">
-        {server}에 넣을 내 값 — 이 MCP 같은 버전을 쓰는 내 다른 에이전트에도 적용돼요. 새 버전은 다시 입력해요.
+        {contextMode ? `${server} 설정은 이 에이전트에서만 사용해요.` : `${server}의 같은 버전을 쓰는 내 다른 에이전트에도 적용돼요.`}
       </p>
       {shown.map((item) => (
         <InputRow

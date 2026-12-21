@@ -323,6 +323,7 @@ async function invokeOnce(task, deps) {
     version: task.version,
     principal: task.principal,
   });
+  if (resolved?.type === 'control.resolve.error') throw new Error(resolved.error || 'resolve_failed');
   if (resolved && resolved.secrets && typeof resolved.secrets === 'object') {
     const err = new Error('secrets_plaintext_forbidden');
     err.status = 500;
@@ -432,26 +433,36 @@ async function invokeOnce(task, deps) {
     }
 
     // Inject principal + resolve MCP runtime so task-bridge routes nodejs/python correctly.
-    const mcpToolBound =
+    const caller = { ...task.principal };
+    const bindMcp = ({ source: { id: agentId } = {}, context_mode: scoped } = {}) =>
       typeof mcpTool === 'function'
         ? async (req) => {
             if (runControl) runControl.raiseIfCancelled();
             const r = { ...(req || {}) };
-            if (!r.principal) r.principal = task.principal;
+            Object.assign(r, {
+              principal: { ...caller }, tenant_id: tenantId,
+              via_agent: true, context_agent_id: agentId || null,
+            });
+            if (scoped && !agentId) throw new Error('invalid_context');
+            if (scoped) delete r.runtime;
             if (!r.runtime && r.server) {
               try {
                 const rs = await resolve({
                   tenant_id: tenantId,
-                  kind: 'mcp',
+                  kind: 'mcp', via_agent: true, context_agent_id: r.context_agent_id,
                   name: r.server,
                   version: r.version || '1',
-                  principal: task.principal,
+                  principal: { ...caller },
                 });
+                if (scoped && (!rs || rs.type === 'control.resolve.error')) {
+                  throw new Error(rs?.error || 'resolve_failed');
+                }
                 if (rs && typeof rs.runtime === 'string' && rs.runtime) {
                   r.runtime = rs.runtime;
                 }
-              } catch (_) {
-                /* keep default runtime */
+              } catch (err) {
+                if (scoped) throw err;
+                /* legacy default runtime */
               }
             }
             // Unwrap the mcp-invoke envelope once for list expansion, tool results and frames.
@@ -468,11 +479,11 @@ async function invokeOnce(task, deps) {
         version: task.version,
         session_id: task.session_id,
         input: task.input || {},
-        principal: task.principal,
+        principal: { ...task.principal },
         cfg: (resolved && resolved.cfg) || {},
         secrets_ref: (resolved && resolved.secrets_ref) || null,
         source,
-        resolve,
+        resolve: selectedTurn ? undefined : resolve,
         depth: 1,
         agentStack: [],
         packed,
@@ -486,7 +497,8 @@ async function invokeOnce(task, deps) {
         ),
         stream,
         publishStream,
-        mcpTool: mcpToolBound,
+        mcpTool: bindMcp(resolved),
+        bindMcp: selectedTurn ? undefined : bindMcp,
         resumeState,
         llmGatewayBaseUrl: resolveLlmGatewayBaseUrl(d),
         llmTransport: d.llmTransport,

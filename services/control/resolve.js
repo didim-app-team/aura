@@ -133,17 +133,22 @@ function bindingsFromRows(inputs, rows, namespace) {
   return out;
 }
 
-function buildResolveResponse({ source, user, bindings }) {
+function buildResolveResponse({ source, user, bindings, context_mode }) {
   if (!source || source.status !== 'active') {
     return {
       type: 'control.resolve.error',
       error: 'source_not_active',
     };
   }
+  if (context_mode && source.kind === 'agent') {
+    const missing = (source.inputs || []).filter(i => i.required && source.config?.[i.name] == null);
+    if (missing.length) return {type:'control.resolve.error',error:'inputs_required',inputs:missing.map(i=>i.name)};
+  }
   const src = publicSource(source);
   const usr = publicUser(user);
   return {
     type: 'control.resolve.done',
+    ...(context_mode ? {context_mode:true} : {}),
     source: src,
     user: usr,
     cfg: mergeConfigs(src.config, usr ? usr.config : null),
