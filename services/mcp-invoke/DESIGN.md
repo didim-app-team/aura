@@ -53,6 +53,23 @@ resolve 한 번에 `source`(`entrypoint`·`bundle_uri`·`checksum`·`sig_uri`)�
 
 ---
 
+## 승인 증명 검증 (HITL 2차 · 계획 1단계)
+
+설계 정본: [`deploy/docs/hitl-approval.md`](../../deploy/docs/hitl-approval.md) §5 · 계약 §1 #22.
+
+`action=call`에서 자신의 resolve 응답 `tool_policies`로 유효 모드를 판정한다(에이전트 조임은 모름 — 1차 게이트 몫).
+
+| 모드 | 동작 |
+|------|------|
+| `auto` | 기존 경로 |
+| `deny` | `tool_denied_by_policy` |
+| `required` | 요청 `approval` 검증: Ed25519 서명·`kid`(공개키 ConfigMap) · `exp` · `tid`/`server`/`version`/`tool` 일치 · **실제 `args`의 JCS SHA-256 = `args_sha256`** · `jti` 파드 로컬 미사용. 실패 시 `approval_required`/`approval_invalid` + `aura.events.mcp.tool.approval_denied` |
+| 정책 `unavailable` | `approval_policy_unavailable` (fail-closed) |
+
+검증은 factory·Streamable HTTP 호출 **이전**에 한다. 비밀키를 두지 않는다(테넌트 factory가 같은 프로세스). PG 금지는 그대로다.
+
+---
+
 ## Commands
 
 ```bash

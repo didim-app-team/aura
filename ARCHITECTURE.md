@@ -33,6 +33,7 @@ Aura의 **컴포넌트 간 계약**과 그 계약을 구현하는 **인터페이
 19. **에이전트의 MCP 버전은 생성 시 고정(pinned).** `cfg.tools[]`는 `{server, version}`을 **정확한 버전**으로 담고, `source_meta.config` 불변(§6.1.1)에 따라 그 에이전트 version이 사는 동안 바뀌지 않는다. `latest`·범위 지정 같은 floating 참조는 두지 않는다 — 같은 agent `(name, version)`은 언제 실행해도 같은 도구 코드를 부른다(재현성·감사). **대가:** 사용자는 버전을 모른 채 MCP를 이름으로 고르므로, 같은 구성으로 보이는 두 에이전트가 서로 다른 MCP 버전에 묶여 다르게 동작할 수 있다. 새 MCP 버전은 기존 에이전트에 반영되지 않는다(새 agent version 필요). **고정된 버전은 retire를 막는다** — active·non-ephemeral 에이전트가 `cfg.tools`(MCP)나 `cfg.sub_agents`(agent)로 그 `(name, version)`을 고정하고 있으면 retire는 `409 source_in_use { dependents }`다(platform 행은 전 테넌트를 본다). 관리자만 `force`로 넘길 수 있고, 그때 MCP는 그 서버의 툴이 0개가 된 채 턴이 진행되며(`agent_invoke` list 실패 규칙) 서브에이전트는 `sub_agent_not_active`다 — [`deploy/docs/bundle-identity.md`](deploy/docs/bundle-identity.md) §6. 이 차이를 사용자에게 드러내는 것은 Chat 쪽 책임이다 — [`deploy/docs/chat-ui.md`](deploy/docs/chat-ui.md) §MCP 버전 고정.
 20. **번들 정체성 = 이름.** `(tenant_id, kind, name)`은 번들 하나의 버전 묶음이다(별도 계보 id 없음). 같은 이름의 새 행은 그 번들의 새 버전뿐이며 **소유자만** 올린다 — agent=`config.owner_principal_id`(다르면 `409 name_taken`) · mcp=테넌트. **설정은 Principal에 귀속한다.** Principal은 사람·서비스 계정 등을 구분하지 않는 행위 주체 식별자이며 구분 필드를 두지 않는다. [Overlay](deploy/docs/overlay.md)는 `(테넌트, Principal, 대상 Bundle 버전)`마다 하나이고 그 아래에 필드별 Binding을 둔다. 실행 시에는 실행 Principal과 정확히 일치하는 Overlay만 쓰며 다른 Principal의 값으로 대체하지 않는다. 최초 주체 S가 Agent 버전 A를 통해 MCP를 실행하면 실행 Principal은 **위임 Principal `P(S, A)`**다(A=MCP를 직접 호출한 Agent 버전 · 위임 중첩 없음). Agent 실행 자체와 run 소유는 S다. 위임 Principal은 `svc-control`만 발급하고, 권한은 S의 권한 ∩ A의 유효성·도구 선언으로 계산하며 ACL을 따로 받지 않는다. 공통 Overlay는 두지 않는다. 새 MCP·Agent 버전에 이전 값을 자동 연결하지 않는다. 빌더는 표시 이름(`config.display_name`)과 식별자(slug `name`)를 분리한다 — [`deploy/docs/bundle-identity.md`](deploy/docs/bundle-identity.md).
 21. **A2A 대칭.** Aura 에이전트끼리(서브에이전트 포함)는 #18의 같은 Function·NATS다 — Aura 컴포넌트 사이에 A2A를 두지 않는다. 제3자 에이전트는 **A2A v1.0 JSON-RPC**로만 붙이며 HTTP는 `agent_invoke` Function 안에서만 연다. 등록은 `entrypoint=aura:a2a` + `cfg.a2a_endpoint`(agent only · 업로드 없음)이고 루트 또는 `cfg.sub_agents` 참조로 실행한다(깊이·순환 규칙 동일). 원격 이벤트는 `aura.stream`의 AG-UI로 번역하고 완료 정본은 `aura.events.agent.invoke.*` 그대로다. cancel은 `CancelTask`로 전달한다. 원격 에이전트는 자기 LLM을 쓰며 LLM Gateway에 A2A를 흡수하지 않는다. 브리지에 A2A 로직을 두지 않는다. Aura 에이전트를 A2A 서버로 노출(inbound)하는 것은 미결정이다([`deploy/docs/agent-a2a.md`](deploy/docs/agent-a2a.md)).
+22. **도구 실행 승인(HITL)은 플랫폼이 강제한다.** MCP 도구별 실행 모드(`auto` / `required` / `deny`)는 에이전트 밖의 정책(`control_tool_policies` — 플랫폼·테넌트, `svc-control`만 쓰기)이 정하고, 에이전트 `cfg`는 **조이기만** 한다. 유효 모드는 가장 엄격한 값이며 미등록 도구는 `auto`, 정책 **조회 실패는 거부**다. 게이트는 `agent_invoke`의 플랫폼 MCP 호출 경로(1차)와 `mcp_invoke`(2차)에 둔다. 사람의 결정은 Gateway가 받아 **인자 해시에 결속된 단기 서명 증명**(Ed25519 · 비밀키=Gateway만)으로 만들고, `mcp_invoke`는 실제 인자로 이를 검증한다. 거부·타임아웃은 런 오류가 아니라 도구 결과다. 요청·결정·만료는 `aura.events.agent.hitl.*`로 발행하고 `svc-control`이 `control_audit`에 남긴다 — [`deploy/docs/hitl-approval.md`](deploy/docs/hitl-approval.md).
 
 ### 이것만은 하지 말 것
 
@@ -61,6 +62,8 @@ Aura의 **컴포넌트 간 계약**과 그 계약을 구현하는 **인터페이
 - **`cfg.tools[].version`에 `latest`·범위 같은 floating 참조를 두거나, 게시된 에이전트의 MCP 버전을 조용히 갈아끼우지 말 것** — 갱신은 새 agent version으로만(§1 #19).
 - **사용자 입력 바인딩을 MCP 이름으로 키잉하지 말 것** — 버전마다 입력 정의가 달라 옛 값이 바뀐 정의로 들어가고, platform·테넌트 같은 이름이 섞인다. §1 #20대로 실행 Principal과 대상 버전으로 조회하며, Agent 경유 호출에 사람 Principal의 설정을 대신 쓰지 않는다. **MCP 요청의 principal을 번들·요청 본문이 정하게 두지 말 것** — 플랫폼이 부여한 실행 Principal로 덮어쓴다.
 - **에이전트마다 Fission Function을 두지 말 것** — 플랫폼 경로는 공유 `createAgent`와 resolve `cfg`다. 서브에이전트 프롬프트·툴을 부모 cfg에 인라인하지 말 것.
+- **도구 승인 여부를 번들 코드·MCP `annotations`·LLM 판단에 맡기지 말 것** — 정책은 §1 #22대로 에이전트 밖에서 정하고 플랫폼이 강제한다. 에이전트 `cfg`로 `required`·`deny`를 낮추지 말 것.
+- **승인 서명 키를 `agent_invoke`·`mcp_invoke`에 두지 말 것** — 번들이 같은 프로세스에서 실행된다. 검증은 공개키만. 승인 증명 없이 `required` 도구를 실행하거나, 에이전트가 보낸 인자 해시를 그대로 믿지 말 것.
 
 ### Aura Admin과 Chat의 에이전트 생성 원칙
 
@@ -119,7 +122,7 @@ Aura의 **컴포넌트 간 계약**과 그 계약을 구현하는 **인터페이
 | `svc-memory` recall | hybrid Top-K → Service `aura-memory-recall` | **sync** Deployment (lab replicas=1 · 목표≥2) | 메모리 SELECT → **Pooler** |
 | `svc-control` + resolve | 메타 쓰기(HTTP); `aura.rpc.control.resolve` → Service `aura-control-resolve` | 관리 HTTP + **sync** Deployment (lab replicas=1 · 목표≥2) | 컨트롤 메타 **유일 쓰기** → **Pooler** |
 | `compliance.erase` | crypto-shred + redact | **async** **별도** Deployment (memory 파드 금지) | OpenBao · Pooler redact |
-| **`aura-control-admin`** | ops 관리 HTTP (`/v1/sources`·bundles·overlays·`/v1/audit`) · **ns `aura`** · Admin UI 전용 · Phase 2 quota는 NATS RR로 Gateway만 호출(KV 직접 금지) | 상시 ≥2 | 컨트롤 메타 쓰기 + `control_audit` → **Pooler**; RustFS GetObject(activate checksum) |
+| **`aura-control-admin`** | ops 관리 HTTP (`/v1/sources`·bundles·overlays·`/v1/audit`) · **ns `aura`** · Admin UI 전용 · Phase 2 quota는 NATS RR로 Gateway만 호출(KV 직접 금지) · `aura.events.agent.hitl.*` durable `aura_control_hitl_audit` → `control_audit`(§9.8) | 상시 ≥2 | 컨트롤 메타 쓰기 + `control_audit` → **Pooler**; RustFS GetObject(activate checksum) |
 | **Admin UI** | 플랫폼 ops 콘솔(소스·번들·overlay·audit). Chat **기능/탭**·테넌트 self-serve **비범위** · ops→Gateway HTTP 금지 | Vite SPA → `aura-control-admin`만 | 없음(API 경유) |
 | **Chat UI** | Aura Chat · **갤러리+CreateAgent 빌더**+대화 · Gateway **AG-UI**(+A2UI) · nginx `/chat/` bake · AuthN=엣지 · AuthZ=control ACL · History=`memory_chat_sessions` · secrets=**프로필 개인 시크릿(write-only)+MCP 입력 바인딩**만(번들 입력 항목·공통 시크릿=Admin) | Vite SPA → Gateway + control-admin `/v1` (+엣지 AuthN) | 없음 |
 | **Connection Pooler** | FaaS fan-out ↔ PG `max_connections` 완충 | 상시 | **CloudNativePG `Pooler`**, **transaction** 모드 |
@@ -237,6 +240,10 @@ RPC 타임아웃·페이로드 상한(기본 256KB)은 구현 시 `DESIGN.md`에
 | `aura.events.memory.embedded` | `svc-memory` | 인덱스 갱신 완료 (capture 내부) |
 | `aura.events.memory.consolidated` | — | **deprecated** (승격 CronJob 퇴역) |
 | `aura.events.agent.invoke.done` | `agent_invoke` | 턴 완료 감사(정본) |
+| `aura.events.agent.hitl.requested` | `agent_invoke` | 도구 승인 요청 (인자 원문 없이 `args_sha256`) |
+| `aura.events.agent.hitl.decided` | Gateway | 승인·편집·거부 결정 + 결정자 |
+| `aura.events.agent.hitl.expired` | `agent_invoke` | 타임아웃·cancel |
+| `aura.events.mcp.tool.approval_denied` | `mcp_invoke` | 승인 증명 2차 검증 거부 (우회 신호) |
 
 ### 3.5 실시간 스트림 · 제어 · AG-UI 풀스택 (Core — UX, B+)
 
@@ -263,7 +270,7 @@ RPC 타임아웃·페이로드 상한(기본 256KB)은 구현 시 `DESIGN.md`에
 | `type` | 의미 |
 |--------|------|
 | `cancel` | 턴 중단 · inflight `release`와 정합 |
-| `hitl.resume` | `interrupt_id` + 승인/편집 payload → agent 재개 |
+| `hitl.resume` | `interrupt_id` + `payload.decision`(`approve`\|`edit`\|`reject`) → agent 재개. Gateway가 `approve`/`edit`에 승인 증명 `approval`을 붙인다(§1 #22) |
 | `tool_result` | frontend tool `toolCallId` + `result` |
 | `a2ui.action` | A2UI surface action → agent |
 
@@ -271,7 +278,8 @@ RPC 타임아웃·페이로드 상한(기본 256KB)은 구현 시 `DESIGN.md`에
 
 - JetStream/`AURA_EVENTS`에 토큰·제어를 쌓지 않는다. Core 유실 가능 — Gateway ring buffer + `after_seq`(SSE query/`RunAgentInput`)로 **최선** replay; 버퍼 밖은 `STATE_SNAPSHOT` 힌트만(완벽 재현 비보장). 완료·최종 문구는 done 이벤트·체크포인트.
 - Gateway는 `run_id` 소유 principal만 AG-UI 구독·업링크를 인가한다. `aura.stream.*` / `aura.control.*` 와일드카드 **금지**.
-- `agent_invoke`는 턴 시작 시 exact `aura.control.<run_id>`를 구독하고, cancel·HITL·tool_result·a2ui.action을 협력 처리한다. 타임아웃·거부 시 `RUN_ERROR` + `aura.events.agent.invoke.error`.
+- `agent_invoke`는 턴 시작 시 exact `aura.control.<run_id>`를 구독하고, cancel·HITL·tool_result·a2ui.action을 협력 처리한다. 타임아웃·거부 시 `RUN_ERROR` + `aura.events.agent.invoke.error`. 단, **도구 승인(HITL) 거부·타임아웃은 런 오류가 아니라 `TOOL_CALL_RESULT` 오류**다(§1 #22).
+- `hitl.request` value는 AG-UI `Interrupt` 필드명(`id`·`reason`·`toolCallId`·`message`·`expiresAt`·`responseSchema`·`metadata`)을 쓴다. Gateway는 pass-through 중 대기 interrupt를 per-run 상태에 기록하고, 없는·만료된 interrupt의 `hitl.resume`은 `409`로 거부한다 — [`deploy/docs/hitl-approval.md`](deploy/docs/hitl-approval.md).
 - 비대화형·배치 전용 invoke는 스트림을 생략할 수 있으나, **대화형 기본 경로는 스트림+AG-UI 필수**.
 - Gateway wire: [`deploy/docs/gateway-sse-ws.md`](deploy/docs/gateway-sse-ws.md) · [`services/gateway/`](services/gateway/). task-bridge: [`deploy/docs/nats-task-bridge.md`](deploy/docs/nats-task-bridge.md) · [`services/agent-invoke/`](services/agent-invoke/).
 
@@ -423,9 +431,12 @@ CREATE TABLE control_audit (
   resource_type TEXT NOT NULL,
   resource_id TEXT NOT NULL,
   reason TEXT,
+  detail JSONB,                -- 식별자·해시·등급만 (원문·시크릿 금지) · HITL 감사(§9.8)
   at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 ```
+
+도구 실행 정책 `control_tool_policies`(`(tenant_id, server, version NULL=전 버전, tool '*'=서버 전체)` → `mode`·`risk`·`timeout_s`·`approver`) DDL·합성 규칙: [`deploy/docs/hitl-approval.md`](deploy/docs/hitl-approval.md) §3. `kind=mcp` resolve 응답은 합성된 `tool_policies`를 담는다(조회 실패=`status: unavailable`).
 
 resolve 성공 응답 `type=control.resolve.done` 은 `source`(incl. `runtime`) + `user`(nullable) + `cfg`(1-depth merge, user wins) + `secrets_ref`(`user_meta` · 레거시) + `inputs`·`secret_refs`·`bindings`(현행 호출 principal · 대상 버전) + top-level **`runtime`**(=`source.runtime`) 을 담는다. [Overlay 전환](deploy/docs/overlay.md#72-api-형태) 테넌트의 Agent resolve는 도구 실행용 위임 Principal `tool_principal`을 함께 돌려준다. `aura.rpc.control.resolve` 브리지 Warm(minReplicas ≥ 2): [`deploy/docs/control-resolve-bridge.md`](deploy/docs/control-resolve-bridge.md) · `deploy/k8s/control-resolve/`. Pooler SELECT: [`services/control/src/pooler_select.rs`](services/control/src/pooler_select.rs) (Rust · RecordingClient) · live [`sqlx_pooler`](services/control/src/sqlx_pooler.rs)/[`pg_dsn`](services/control/src/pg_dsn.rs) · Node 참고 [`services/control/pooler-lookup.js`](services/control/pooler-lookup.js).
 
@@ -444,7 +455,7 @@ CREATE TABLE agent_checkpoints (
   principal_id         TEXT NOT NULL,
   seq                  BIGINT NOT NULL,   -- UNIQUE (tenant_id, run_id, seq)
   parent_id            UUID,
-  kind                 TEXT NOT NULL,     -- 'turn' | 'tool' | 'final'
+  kind                 TEXT NOT NULL,     -- 'turn' | 'tool' | 'final' | 'interrupt'(HITL · 인자 해시만)
   state_schema_version INTEGER NOT NULL DEFAULT 1,
   state                JSONB NOT NULL DEFAULT '{}',  -- 작은 재개 스냅샷; 시크릿 plaintext 금지
   content_ref          TEXT,              -- 대용량/PII → Object Store (§8)
@@ -879,6 +890,21 @@ M5 테넌트 하드 $ budget: [`deploy/docs/llm-gateway-budget.md`](deploy/docs/
 ### 9.7 DLQ · Poison Pill
 
 §3.2 MaxDeliver + `AURA_DLQ`(적재=**① Term**) + Replay 도구([`deploy/docs/dlq-replay.md`](deploy/docs/dlq-replay.md) · `check-dlq-replay.sh`). 모니터링: DLQ depth 알림. 자동 replay 루프·Advisory 이관 금지.
+
+### 9.8 도구 실행 승인 (HITL) · 거버넌스
+
+| 규칙 | 내용 |
+|------|------|
+| 정책 | `control_tool_policies`(플랫폼·테넌트) · 모드 `auto`/`required`/`deny` · 등급 `low`~`critical`(표시·감사용) · 에이전트 `cfg.tools[].approval_required`는 조임만 · 미등록=`auto` · 조회 실패=거부 |
+| 게이트 | 1차 `agent_invoke` 플랫폼 MCP 호출 경로(서브에이전트 포함) · 2차 `mcp_invoke` 승인 증명 검증 · `deny`는 LLM 도구 목록에서 제거 |
+| 증명 | Gateway가 Ed25519 서명 · `run_id`·`tool_call_id`·서버 버전·도구·**JCS 인자 해시**·결정자·`exp ≤ 120s`·`jti` · 검증=공개키만 |
+| 대기 | 1단계 in-process(`timeout_s` 기본 60s · Function `functionTimeout` 내) · 2단계 AG-UI interrupt·resume(`agent_checkpoints`) |
+| 비대화형 | `required` 도구는 `approval_required_noninteractive`로 거부 |
+| 감사 | `aura.events.agent.hitl.{requested,decided,expired}` → `svc-control` consumer → `control_audit`(`detail` = 해시·식별자만) |
+| 롤아웃 | `AURA_HITL_ENFORCE` = `off` → `shadow` → `on` (테넌트 단계) |
+| 투명성 | AG-UI `REASONING_*` 이벤트(3단계 · 공급자 요약 제공 시 · 테넌트 표시 옵션) |
+
+설계 정본: [`deploy/docs/hitl-approval.md`](deploy/docs/hitl-approval.md).
 
 ---
 

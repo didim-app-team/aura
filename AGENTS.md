@@ -90,6 +90,7 @@ This file provides guidance to AI coding assistants (Claude Code, Codex, Gemini,
 | `deploy/k8s/control-admin/` | `aura-control-admin` Deployment+Service (관리 HTTP · 이미지 `aura/control-admin` · Pooler · replicas≥2 · **ns `aura`**) | `deploy/k8s/control-admin/` |
 | `deploy/k8s/admin-ui/` | Admin UI 이미지 `aura/admin-ui` (nginx · `/` ops · `/chat/` Chat · `/v1`→control-admin · `/agent/`→gateway · replicas≥2 · **ns `aura`**) | `deploy/k8s/admin-ui/` |
 | `deploy/k8s/cloudflared/` | lab **opt-in** Cloudflare Tunnel (`aura-cloudflared` · remotely-managed token · origin=`aura-admin-ui` · **ns `aura`**) | `deploy/k8s/cloudflared/` |
+| `deploy/docs/hitl-approval.md` | 도구 실행 승인(HITL) 거버넌스 — 정책 `control_tool_policies`(조임만 · 미등록=`auto` · 조회 실패=거부) · `agent_invoke` 1차/`mcp_invoke` 2차 게이트 · Gateway Ed25519 승인 증명 · `aura.events.agent.hitl.*` → `control_audit` · 단계(in-process → interrupt·resume → `REASONING_*`) | `deploy/docs/` |
 | `deploy/docs/agent-a2a.md` | 제3자 **A2A v1.0** 에이전트 어댑터 (`aura:a2a` · `agent_invoke` 경계 · 이벤트→AG-UI · sub_agents) | `deploy/docs/` |
 | `services/agent-invoke/` | `agent_invoke` DESIGN + `nodejs/` · `python/` · testdata · checkpoints · archive | `services/agent-invoke/` |
 | `services/llm-gateway/` | LLM Gateway 내부 DESIGN + client egress 가드 + Fallback/과금 집계 + **`aura-auto` 휴리스틱 라우터** + **exact-match `ResponseCache`**([`llm-gateway-cache.md`](deploy/docs/llm-gateway-cache.md)) + **하드 $ budget**([`llm-gateway-budget.md`](deploy/docs/llm-gateway-budget.md)) (`aura-llm-gateway`만) | `services/llm-gateway/` |

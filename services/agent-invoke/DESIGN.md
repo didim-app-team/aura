@@ -77,6 +77,24 @@ payload의 `cfg` / `config` / `system_prompt` / `tools` / `sub_agents` / `bundle
 
 ---
 
+## 도구 승인 게이트 (HITL · 계획 1단계)
+
+설계 정본: [`deploy/docs/hitl-approval.md`](../../deploy/docs/hitl-approval.md) · 계약 §1 #22 · §9.8.
+
+| 항목 | 설계 |
+|------|------|
+| 위치 | 핸들러 `bindMcp`(Node `handler.js` · Python 대칭) — 번들·서브에이전트가 받는 `mcpTool`은 모두 이 함수다. 번들은 게이트를 끄거나 우회 인자를 넣을 수 없다(`approval`은 게이트만 채운다 · 번들 값은 덮어씀) |
+| 정책 입력 | 같은 경로의 `kind=mcp` resolve 응답 `tool_policies` + 에이전트 `cfg.tools[].approval_required`(조임만) → 유효 모드. resolve 실패 시 `AURA_HITL_ENFORCE=on`이면 `approval_policy_unavailable`(기존 "레거시 기본 runtime" 폴백은 정책에 적용하지 않음) |
+| list | `deny` 도구는 LLM 도구 목록에서 제외 |
+| call `required` | `hitl.request`(AG-UI `Interrupt` 필드) emit · `hitl.requested` 이벤트 · 체크포인트 `kind='interrupt'` → `runControl.waitHitl(id, 실효 timeout)` → 결정별 처리(승인=`approval` 첨부 호출 · 편집=스키마 검증 후 호출 · 거부/타임아웃=`TOOL_CALL_RESULT` 오류 + `hitl.expired`) |
+| 실효 대기 | `min(timeout_s, 남은 functionTimeout − 15s)` · 기본 60s |
+| 비대화형 | `stream=false`면 `approval_required_noninteractive` |
+| 인자 | JCS 해시 계산은 이벤트·체크포인트 기록용 — 결속 검증의 권위는 Gateway(서명)와 `mcp_invoke`(대조) |
+| 키 | 서명·검증 키를 갖지 않는다 |
+| 롤아웃 | `AURA_HITL_ENFORCE` `off`(기본) · `shadow`(판정·이벤트만) · `on` |
+
+---
+
 ## Commands
 
 ```bash

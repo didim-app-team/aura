@@ -10,6 +10,7 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 
 | 날짜 | 결정 | 근거 |
 |------|------|------|
+| 2026-12-21 | **도구 실행 승인(HITL) = 플랫폼 강제** — 정책 `control_tool_policies`(플랫폼·테넌트 · `auto`/`required`/`deny` · 등급 4단계) · 에이전트 cfg는 조임만 · **미등록=`auto`**(명시 등록만 승인) · 조회 실패=거부 · 게이트 1차 `agent_invoke` `bindMcp` + 2차 `mcp_invoke` · 결정 증인=Gateway Ed25519 증명(인자 JCS 해시 결속 · 비밀키 Gateway만) · 거부/타임아웃=도구 결과 · 감사=`aura.events.agent.hitl.*` → `svc-control` consumer → `control_audit`. **대기=1단계 in-process**(`functionTimeout` 120s 내 · 기본 60s) → 2단계 AG-UI interrupt·resume. MCP `annotations`는 표시 힌트만 | §1 #22 · §9.8 · [`hitl-approval.md`](deploy/docs/hitl-approval.md) · 아래 «HITL 거버넌스» |
 | 2026-12-21 | **멀티에이전트 외부 연동 = A2A v1.0 (경계 전용)** — 내부 에이전트끼리는 기존 `sub_agents`(NATS·같은 Function) 유지, 제3자 에이전트만 `agent_invoke` 안 A2A JSON-RPC 클라이언트(`aura:a2a`)로 호출. MCP 대칭(#12)과 같은 모양. 공식 SDK(`a2a-sdk`/`@a2a-js/sdk` 1.0)는 도입하지 않고 최소 JSON-RPC만 직접 구현(Function deps 증가 회피). inbound(Aura를 A2A 서버로 노출)=P3 미결정 | §1 #21 · [`agent-a2a.md`](deploy/docs/agent-a2a.md) |
 | 2026-12-21 | **Overlay 키 = Principal × 대상 버전** — PR 55의 Agent 구분 컬럼(`context_agent_id`·`via_agent`) 대신, 사람이 Agent를 통해 MCP를 쓰는 주체를 위임 Principal `P(S, A)`로 둔다. Principal에 종류 구분 필드를 두지 않는다. 직접 실행과 Agent 경유 실행이 "실행 Principal과 정확히 일치하는 Overlay" 한 규칙을 쓴다 | [Overlay](deploy/docs/overlay.md) §1.4 · §2 |
 | 2026-12-17 | **이전 검토 기록** — 랩에서 `user_meta` 행과 관련 감사 기록이 없어 제거를 검토했다. UI 제거안은 이후 Overlay 통합 결정으로 대체됐다. | [Overlay](deploy/docs/overlay.md) |
@@ -519,6 +520,35 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 - [ ] 기존 회귀 검사 `check-bundle-inputs.sh`, `check-chat-self-service.sh`, `check-source-ephemeral.sh`와 `smoke-bundle-inputs-e2e.sh`, `smoke-chat-self-service.sh`에 새 수용 사례를 추가한다. 랩에서 기존·신규 경로를 각각 실행한다.
 - [ ] 테넌트 단위로 전환을 제어한다. 전환 전에는 신규 조회 결과를 참조 ID와 상태만으로 비교하고, 전환 시 쓰기를 잠시 중지해 변경분을 반영한다. 신규 읽기와 쓰기를 함께 전환하며 요청별로 구형 조회에 재시도하지 않는다.
 - [ ] 복구 훈련에서 신규 쓰기 전에는 기존 경로로 복귀한다. 신규 쓰기 이후에는 Agent별 값을 구형 공통 행으로 합칠 수 없으므로 영향 범위의 쓰기와 잘못된 실행을 차단하고 신규 데이터를 보존한 채 호환되는 버전으로 복구한다. 이관 확인 후에만 레거시 코드와 데이터 정리를 별도 PR로 진행한다.
+
+---
+
+## HITL 거버넌스 — 도구 실행 승인
+
+설계 기준은 [도구 실행 승인](deploy/docs/hitl-approval.md)이다(§1 #22 · §9.8). 각 단계는 테스트 실패 → 구현 → 통과 순서이며, `AURA_HITL_ENFORCE=off` 기본이라 병합해도 기존 동작은 바뀌지 않는다.
+
+### 1단계 — 강제 게이트 (in-process 대기)
+
+1. [x] **설계 문서** — 계약 #22 · §3.4/§3.5/§6.1/§9.8 · `hitl-approval.md` · 컴포넌트 DESIGN · Chat/Gateway wire.
+2. [ ] **정책 DDL·resolve** — `deploy/sql/control_tool_policies.sql`(ensure · FORCE RLS) · `control_audit.detail` · `kind=mcp` resolve `tool_policies` 합성(가장 엄격 · 버전 NULL 상속 · `*` · `unavailable`) — Rust `pooler_select`·Node `pooler-lookup` 패리티 테스트 먼저.
+3. [ ] **Admin 정책 CRUD** — `/v1/tool-policies` + audit · Admin UI «Tool policies»(annotations 힌트 · 유효 모드 미리보기).
+4. [ ] **`agent_invoke` 게이트(Node·Python)** — `bindMcp` 판정 · `deny` 목록 제외 · interrupt emit · `waitHitl` 실효 타임아웃 · 결정별 도구 결과 · 비대화형 거부 · 서브에이전트 동일 · `shadow` 모드.
+5. [ ] **Gateway 증인** — 대기 interrupt 기록 · 409 · JCS 해시 재계산 · Ed25519 증명 · `hitl.decided` · 키 Secret/ConfigMap 매니페스트.
+6. [ ] **`mcp_invoke` 2차 검증(Node·Python)** — 증명 검증 · 인자 해시 대조 · `jti` 파드 캐시 · `approval_denied` 이벤트 · 번들 직접 `aura.rpc.mcp.tool` 발행 차단 사례.
+7. [ ] **감사 consumer** — `aura_control_hitl_audit` durable · 멱등 INSERT · Admin Audit `hitl.*` 필터.
+8. [ ] **Chat 승인 카드·빌더 배지/토글** — `HitlForm` 확장 · 재연결 409 처리 · History `hitl` 조각.
+9. [ ] **게이트·랩** — `check-hitl-approval.sh` · `smoke-hitl-approval-e2e.sh`(승인·편집·거부·타임아웃·우회) · 랩 테넌트 `shadow` → `on`.
+
+### 2단계 — 장시간 승인 · 승인자 분리
+
+- [ ] AG-UI 1.1 `RUN_FINISHED outcome=interrupt` + `resume[]` 새 run · `agent_checkpoints` 재개(LangGraph 상태 복원 · Node/Python).
+- [ ] `approver=group:<id>|tenant_admin` · 승인 대기함(Chat) · `critical` 본인 승인 금지.
+- [ ] 클러스터 단위 `jti`(NATS KV) · Gateway 대기 interrupt·`RunRegistry` 공유(Fair Queue JetStream KV와 함께).
+- [ ] A2A `TASK_STATE_INPUT_REQUIRED` → `hitl.request` 연결.
+
+### 3단계 — 추론 투명성
+
+- [ ] AG-UI `REASONING_*` · LLM Gateway 추론 요약 채널 · Gateway 허용 목록 · History `reasoning` 조각 · 테넌트 표시 옵션 · 승인 카드에 직전 추론 요약.
 
 ---
 
