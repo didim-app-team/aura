@@ -10,6 +10,7 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 
 | 날짜 | 결정 | 근거 |
 |------|------|------|
+| 2026-12-21 | **멀티에이전트 외부 연동 = A2A v1.0 (경계 전용)** — 내부 에이전트끼리는 기존 `sub_agents`(NATS·같은 Function) 유지, 제3자 에이전트만 `agent_invoke` 안 A2A JSON-RPC 클라이언트(`aura:a2a`)로 호출. MCP 대칭(#12)과 같은 모양. 공식 SDK(`a2a-sdk`/`@a2a-js/sdk` 1.0)는 도입하지 않고 최소 JSON-RPC만 직접 구현(Function deps 증가 회피). inbound(Aura를 A2A 서버로 노출)=P3 미결정 | §1 #21 · [`agent-a2a.md`](deploy/docs/agent-a2a.md) |
 | 2026-12-21 | **Overlay 키 = Principal × 대상 버전** — PR 55의 Agent 구분 컬럼(`context_agent_id`·`via_agent`) 대신, 사람이 Agent를 통해 MCP를 쓰는 주체를 위임 Principal `P(S, A)`로 둔다. Principal에 종류 구분 필드를 두지 않는다. 직접 실행과 Agent 경유 실행이 "실행 Principal과 정확히 일치하는 Overlay" 한 규칙을 쓴다 | [Overlay](deploy/docs/overlay.md) §1.4 · §2 |
 | 2026-12-17 | **이전 검토 기록** — 랩에서 `user_meta` 행과 관련 감사 기록이 없어 제거를 검토했다. UI 제거안은 이후 Overlay 통합 결정으로 대체됐다. | [Overlay](deploy/docs/overlay.md) |
 | 2026-12-16 | **번들 입력 항목 + 개인 시크릿 + 바인딩 (1차 설계 이력)** — 번들=`source_meta.inputs`(이름·설명·type·secret·required·`user_editable` 기본 false) + 관리자 값(`config`·`secret_refs`) · zip `config.schema.json`=미리 채우기만 · 사용자=프로필 "시크릿 관리"(시크릿 1개=값 1개) + 빌더 MCP 선택 시 **바인딩**(사용자×MCP 이름×항목 · 에이전트 cfg에 값 없음) · 실행=호출 principal 바인딩 → 관리자 값 · 끊긴 개인 ref=오류(폴백 없음) · 저장=ns `aura-mcp-secrets` K8s Secret + mcp-invoke K8s API `get`(동적 Secret은 마운트 불가) · 오버레이=Admin 운영 도구로 축소·`secrets_ref` 레거시 | §1 #12 · [`bundle-inputs-user-secrets.md`](deploy/docs/bundle-inputs-user-secrets.md) · 아래 M6.2 |
@@ -340,7 +341,9 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 - [x] 번들 GetObject + Pod LRU — `aura-content` · agent/mcp 기본 `loadBundle` · **RustFS 단독** (`deploy/k8s/rustfs/` · `rustfs/rustfs:1.0.7`) · `check-object-store-rustfs.sh` ([`services/object-store/DESIGN.md`](services/object-store/DESIGN.md))
 - [x] createAgent → **LLM Gateway(ollama lab)** + MCP tool 스트림(Node/Python 패리티 · archive 재빌드)
 - [~] (후속) — `rust-env` 핫패스 PoC · `custom-env`
-- [~] (후속) **BYO Agent 표준 프로토콜 어댑터** — BYO 이미지는 Aura 계약 불요·업계 표준만. 후보 **1개 또는 N개**(A2A · OpenAI-compat 등) 선정 후 공유 `agent_invoke`(nodejs/python)에서 Aura task/`aura.stream` ↔ 표준 중계. MCP 대칭=`mcp_invoke` Streamable HTTP(**완료**). **비범위:** 브리지 handler · BYO sidecar 기본 · LLM Gateway에 A2A/MCP 흡수 · AG-UI를 BYO 백엔드 표준으로 오인(AG-UI=Gateway↔Chat). 프로토콜 확정·Admin 등록·마일스톤=미결정
+- [x] **BYO Agent 표준 프로토콜 어댑터 = A2A v1.0 (P1 outbound + P2 sub_agents)** — `entrypoint=aura:a2a` + `cfg.a2a_endpoint` · 공유 `agent_invoke`(nodejs/python) JSON-RPC 클라이언트 · A2A 이벤트→`aura.stream` AG-UI · cancel→`CancelTask` · `cfg.sub_agents`로 원격 A2A 에이전트 조합 · `svc-control` 등록 마커 (§1 #21 · [`agent-a2a.md`](deploy/docs/agent-a2a.md)). **비범위:** 브리지 handler · BYO sidecar 기본 · LLM Gateway에 A2A/MCP 흡수 · AG-UI를 BYO 백엔드 표준으로 오인(AG-UI=Gateway↔Chat)
+- [ ] A2A 후속 — Admin UI `aura:a2a` 프리셋 · Agent Card 디스커버리 · 턴 간 `contextId` 연속성(INPUT_REQUIRED 재개) · 인증 헤더(`secrets_ref`) · lab 라이브 스모크
+- [ ] A2A P3 (미결정) — Gateway inbound A2A 서버(Agent Card 발행 · `SendStreamingMessage`→Fair Queue→`aura.tasks.agent.invoke`) · `verify_principal`·가시성 ACL 선행
 
 **성공 기준**
 
@@ -757,7 +760,7 @@ Strangler lab: [`deploy/docs/service-rust-strangler-lab.md`](deploy/docs/service
 - ~~외부 RAG를 플랫폼 엔진으로 내장할지~~ — **고정(2026-11-29):** 외부 RAG=제3자 MCP 다수 옵트인 · 카탈로그 [`external_rags/`](external_rags/) · 계약 [`deploy/docs/external-rag-mcp.md`](deploy/docs/external-rag-mcp.md) · recall 비대체
 - **Opik (LLM Agent 관측)** — **self-hosted/self-service in-cluster K8s** 후보(2026-11-27). OTLP sink · `services/otel` attribute 정책과 분리 · 스팬=LLM Gateway/`agent_invoke` · prompt/PII redaction·Egress·테넌트 매핑·Collector live·마일스톤=미정. Comet Cloud SaaS 비채택(현 시점)
 - **LLM 추론 런타임 KEDA 스케일** — **방향 고정(2026-12-02):** vLLM · SGLang · ollama 등 엔진의 **대기 요청수**(waiting/queued request count · 예: vLLM `num_requests_waiting`)를 KEDA 트리거로 상한 스케일. 노출은 엔진 메트릭/HTTP → KEDA `prometheus` 또는 `metrics-api`(엔진별). **비채택:** CPU-only를 1순위 · JetStream lag로 추론 파드 깨우기. Aura가 가중치 서빙을 제품으로 가져오지는 않음(「범위 밖」) — 랩·인접 추론 Deployment를 둘 때의 **스케일 계약**만 ROADMAP에 고정. 마일스톤·매니페스트·체크=후속 착수 시.
-- **BYO Agent 백엔드 프로토콜** — **방향 고정(2026-12-14):** BYO=업계 표준만(Aura SDK 금지) · 플랫폼 공용 `agent_invoke` 어댑터로 중계(MCP=`mcp_invoke` Streamable HTTP와 대칭·완료). **미정:** 채택 집합(A2A 단독 vs +OpenAI-compat 등 N개) · Admin entrypoint/cfg 모양 · 마일스톤. AG-UI는 Chat↔Gateway 유지(BYO 백엔드 후보 아님). 브리지 직행·sidecar 기본·LLM Gateway 흡수=비채택.
+- **BYO Agent 백엔드 프로토콜** — **방향 고정(2026-12-14):** BYO=업계 표준만(Aura SDK 금지) · 플랫폼 공용 `agent_invoke` 어댑터로 중계(MCP=`mcp_invoke` Streamable HTTP와 대칭·완료). **확정(2026-12-21):** A2A v1.0 JSON-RPC · `aura:a2a` + `cfg.a2a_endpoint`. **미정:** OpenAI-compat 등 추가 채택 · inbound A2A 서버(P3). AG-UI는 Chat↔Gateway 유지(BYO 백엔드 후보 아님). 브리지 직행·sidecar 기본·LLM Gateway 흡수=비채택.
 
 ---
 

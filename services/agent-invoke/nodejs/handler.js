@@ -14,6 +14,7 @@ const { mcpReply, toolCallFrames } = require('./tool-frames');
 const { createCheckpointStore } = require('./checkpoints');
 const { createTranscriptCollector } = require('./transcript-parts');
 const { resolveAgentRunTurn } = require('./bundle-turn');
+const { isA2aEntrypoint, a2aRunTurn } = require('./a2a-client');
 const { RunControl, pumpControl } = require('./run-control');
 
 const SHORT_TERM_ITEM_CAP = 4;
@@ -346,7 +347,9 @@ async function invokeOnce(task, deps) {
   }
 
   const source = (resolved && resolved.source) || {};
-  const selectedTurn = await resolveAgentRunTurn(resolved, d, tenantId);
+  const selectedTurn = isA2aEntrypoint(source.entrypoint)
+    ? a2aRunTurn
+    : await resolveAgentRunTurn(resolved, d, tenantId);
   const turnFn = selectedTurn || runTurn;
 
   let runControl = d.runControl || null;
@@ -505,6 +508,7 @@ async function invokeOnce(task, deps) {
         createAgent: d.createAgent,
         chatModel: d.chatModel,
         runControl,
+        a2aFetch: d.a2aFetch,
       });
       if (runControl) runControl.raiseIfCancelled();
     } catch (turnErr) {

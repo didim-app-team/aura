@@ -67,6 +67,7 @@ ACL 평가: [`src/acl.rs`](src/acl.rs) · DDL [`deploy/sql/control_acl.sql`](../
 | activate | nodejs/python zip: Garage GetObject → sha256 == row.checksum → `pending→active`. **custom** / **`aura:createAgent`** / **`aura:streamableHttp`**: Garage 스킵 · 마커만 확인 → `pending→active` + audit |
 | custom create | `function`=Router 이름(접두사 allowlist) · `entrypoint` NULL · `bundle_uri`/`checksum` 서버 마커 · 업로드 금지 · **외부 RAG Deployment에 쓰지 말 것** |
 | createAgent create | `entrypoint=aura:createAgent` · agent only · `platform://createAgent/…` 마커 · 업로드 금지 |
+| a2a create | `entrypoint=aura:a2a` · agent only · `config.a2a_endpoint` 필수 · `function` NULL · `platform://a2a/…` 마커 · 업로드 금지 · 호출=공유 `agent_invoke` ([`agent-a2a.md`](../../deploy/docs/agent-a2a.md)) |
 | streamableHttp create | `entrypoint=aura:streamableHttp` · mcp only · `config.mcp_endpoint` 필수 · `runtime=nodejs|python` · `function` NULL · `platform://streamable-http/…` 마커 · 업로드 금지 · 호출=공유 `aura-mcp-invoke-rpc` |
 | bundle download | `GET …/sources/{id}/bundle` · s3 only · custom/`platform://` 거부 · base64 ≤8MiB · audit |
 | retire | `active→retired` + `reason` + audit |

@@ -23,6 +23,7 @@ cp "$SRC/a2ui.py" "$STAGE/" 2>/dev/null || true
 cp "$SRC/ag_ui_emit.py" "$STAGE/" 2>/dev/null || true
 cp "$SRC/transcript_parts.py" "$STAGE/"
 cp "$SRC/attachments.py" "$STAGE/"
+cp "$SRC/a2a_client.py" "$STAGE/"
 # LLM egress client (archive layout: llm_gateway_client.py next to llm_gateway_model.py)
 cp "$ROOT/services/llm-gateway/clients/client.py" "$STAGE/llm_gateway_client.py"
 cp "$ROOT/services/object-store/get_object.py" "$STAGE/"

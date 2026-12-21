@@ -720,6 +720,22 @@ function customChecksum(functionName) {
 
 const PLATFORM_CREATE_AGENT = 'aura:createAgent';
 const PLATFORM_STREAMABLE_HTTP = 'aura:streamableHttp';
+const PLATFORM_A2A = 'aura:a2a';
+
+function isPlatformA2a(entrypoint) {
+  return String(entrypoint || '') === PLATFORM_A2A;
+}
+
+/** Marker URI — no Garage object (shared agent-invoke → cfg.a2a_endpoint). */
+function a2aBundleUri(name, version) {
+  return `platform://a2a/${name}@${version}`;
+}
+
+function a2aChecksum(name, version) {
+  return (
+    'sha256:' + crypto.createHash('sha256').update(`a2a:${name}@${version}`, 'utf8').digest('hex')
+  );
+}
 
 function isPlatformCreateAgent(entrypoint) {
   return String(entrypoint || '') === PLATFORM_CREATE_AGENT;
@@ -828,11 +844,15 @@ async function createSource(client, tenantId, actor, body, principalId = null, i
   if (streamableHttp && body.kind !== 'mcp') {
     return { status: 400, body: { error: 'streamableHttp_mcp_only' } };
   }
+  const a2a = runtime !== 'custom' && isPlatformA2a(body.entrypoint);
+  if (a2a && body.kind !== 'agent') {
+    return { status: 400, body: { error: 'a2a_agent_only' } };
+  }
 
   const required =
     runtime === 'custom'
       ? ['kind', 'name', 'version', 'function']
-      : createAgent || streamableHttp
+      : createAgent || streamableHttp || a2a
         ? ['kind', 'name', 'version', 'entrypoint']
         : ['kind', 'name', 'version', 'entrypoint', 'bundle_uri', 'checksum'];
   for (const k of required) {
@@ -848,6 +868,9 @@ async function createSource(client, tenantId, actor, body, principalId = null, i
     !(typeof config.mcp_endpoint === 'string' && Boolean(config.mcp_endpoint))
   ) {
     return { status: 400, body: { error: 'mcp_endpoint_required' } };
+  }
+  if (a2a && !(typeof config.a2a_endpoint === 'string' && Boolean(config.a2a_endpoint))) {
+    return { status: 400, body: { error: 'a2a_endpoint_required' } };
   }
   if (body.kind === 'agent' && principalId && (!config.owner_principal_id || overlays.enabled(tenantId))) {
     config.owner_principal_id = String(principalId);
@@ -877,6 +900,11 @@ async function createSource(client, tenantId, actor, body, principalId = null, i
     entrypoint = PLATFORM_STREAMABLE_HTTP;
     bundle_uri = streamableHttpBundleUri(body.name, body.version);
     checksum = streamableHttpChecksum(body.name, body.version);
+  } else if (a2a) {
+    functionName = null;
+    entrypoint = PLATFORM_A2A;
+    bundle_uri = a2aBundleUri(body.name, body.version);
+    checksum = a2aChecksum(body.name, body.version);
   } else {
     functionName = null;
     if (!String(checksum).startsWith('sha256:')) {
@@ -1219,6 +1247,10 @@ async function activateSource(client, objectStore, tenantId, actor, sourceId) {
       const expectSum = streamableHttpChecksum(row.name, row.version);
       if (row.bundle_uri !== expectUri || row.checksum !== expectSum) {
         return { status: 422, body: { error: 'streamableHttp_marker_mismatch' } };
+      }
+    } else if (isPlatformA2a(row.entrypoint)) {
+      if (row.bundle_uri !== a2aBundleUri(row.name, row.version) || row.checksum !== a2aChecksum(row.name, row.version)) {
+        return { status: 422, body: { error: 'a2a_marker_mismatch' } };
       }
     } else {
       let buf;
@@ -1681,4 +1713,8 @@ module.exports = {
   createAgentChecksum,
   streamableHttpBundleUri,
   streamableHttpChecksum,
+  PLATFORM_A2A,
+  isPlatformA2a,
+  a2aBundleUri,
+  a2aChecksum,
 };
