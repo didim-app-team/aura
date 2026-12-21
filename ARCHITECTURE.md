@@ -773,7 +773,7 @@ AND (valid_until IS NULL OR valid_until > now())
 
 MCP 요청의 `principal`은 **실행 Principal**이다. 직접 실행이면 인증된 Principal, Agent 경유면 플랫폼이 부여한 위임 Principal이며 Agent를 구분하는 별도 필드는 없다([Overlay](deploy/docs/overlay.md) §2.3).
 
-현행 구현: Function은 `aura.rpc.control.resolve` 브리지로 `source_meta`+`user_meta`를 받고 `factory(cfg, secrets)`를 호출한다. 메타 쓰기는 `svc-control`만. 시크릿 취급은 §9.2. wire·DDL: [`deploy/docs/svc-control-resolve.md`](deploy/docs/svc-control-resolve.md). 브리지 Warm: [`deploy/docs/control-resolve-bridge.md`](deploy/docs/control-resolve-bridge.md). MCP MQT·RPC: [`deploy/docs/mcp-invoke-dual.md`](deploy/docs/mcp-invoke-dual.md) · 외부 Streamable HTTP: [`deploy/docs/mcp-streamable-http.md`](deploy/docs/mcp-streamable-http.md) · [`services/mcp-invoke/`](services/mcp-invoke/).
+현행 구현: Function은 `aura.rpc.control.resolve` 브리지로 `source_meta`+`user_meta`를 받고 `factory(cfg, secrets)`를 호출한다. 메타 쓰기는 `svc-control`만. 시크릿 취급은 §9.2. wire·DDL: [`deploy/docs/svc-control-resolve.md`](deploy/docs/svc-control-resolve.md). 브리지 Warm: [`deploy/docs/control-resolve-bridge.md`](deploy/docs/control-resolve-bridge.md). agent invoke 태스크·스트림 프레임: [`deploy/docs/agent-invoke-mqt.md`](deploy/docs/agent-invoke-mqt.md) · 외부 A2A 에이전트: [`deploy/docs/agent-a2a.md`](deploy/docs/agent-a2a.md). MCP MQT·RPC: [`deploy/docs/mcp-invoke-dual.md`](deploy/docs/mcp-invoke-dual.md) · 외부 Streamable HTTP: [`deploy/docs/mcp-streamable-http.md`](deploy/docs/mcp-streamable-http.md) · [`services/mcp-invoke/`](services/mcp-invoke/).
 
 **테넌트 번들 바이트:** checksum은 **객체 전체**(zip이면 zip 파일). 로드 시 PK zip이면 해제 후 `entrypoint` 모듈을 엔트리로 하고, 아니면 단일 소스 파일로 `attr`만 사용(하위호환). zip slip(`..`) 거부. 플랫폼 Function archive(`build-*-archive.sh`)와 별개.
 
