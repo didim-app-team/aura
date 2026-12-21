@@ -1,6 +1,6 @@
 # mcp_invoke (내부 설계)
 
-> [Context 전환 목표](../../deploy/docs/context-overlay.md) — Agent 경유 요청은 플랫폼이 부여한 Agent 버전 ID를 Resolve에 전달한다. 누락 시 독립 실행으로 간주하지 않는다. 아래 실행 경로는 현행 기준이다.
+> [Overlay 전환 목표](../../deploy/docs/overlay.md) — 요청 `principal`이 실행 Principal이며 그대로 Resolve에 전달한다. Agent 구분 필드는 없다. 아래 실행 경로는 현행 기준이다.
 
 계약: [ARCHITECTURE.md](../../ARCHITECTURE.md) §1 #2 · #10 · #11 · #12 · §3.2 · §3.3 · §4 · §7 · §8.  
 일정: [ROADMAP.md](../../ROADMAP.md) **M3.5–M3.6**.  

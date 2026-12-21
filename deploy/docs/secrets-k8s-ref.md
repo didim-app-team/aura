@@ -19,7 +19,7 @@ Resolve wire: [`svc-control-resolve.md`](svc-control-resolve.md).
 | SoR | K8s Secret (`default` ns · Fission Function과 동일) · label `aura.secret/managed=true` |
 | at-rest | **etcd encryption** (클러스터 체크리스트 · 제품 YAML 비포함) — 앱 계층 encrypt/decrypt **안 함** |
 | 레거시 Overlay | `user_meta.secrets_ref` **문자열만** · PG에 평문 금지 |
-| [Context 기반 Overlay](context-overlay.md) (목표) | 각 Binding에서 권한이 확인된 Secret을 참조한다. 참조 해석 실패 시 다른 계정의 값으로 전환하지 않는다. |
+| [Overlay](overlay.md) (목표) | 각 Binding에서 권한이 확인된 Secret을 참조한다. 참조 해석 실패 시 다른 계정의 값으로 전환하지 않는다. |
 | resolve | `secrets_ref` only · 평문 secrets 키 금지 |
 | Materialize | `secrets-resolver` · `mcp_invoke` `factory` **직전** (마운트 파일 → map) |
 | 배송 | Function `spec.secrets` 파일 마운트 (`/secrets/<ns>/<name>/<key>`) |

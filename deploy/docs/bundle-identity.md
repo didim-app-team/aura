@@ -1,7 +1,7 @@
 # 번들 정체성 — 이름 = 버전 묶음
 
 계약: [ARCHITECTURE.md](../../ARCHITECTURE.md) §1 #11 · #19 · #20 · §6.1.1.  
-관련: [`bundle-inputs-user-secrets.md`](bundle-inputs-user-secrets.md)(기존 입력 계약) · [Context 기반 Overlay](context-overlay.md) · [`chat-ui.md`](chat-ui.md)(빌더 · MCP 버전 고정).
+관련: [`bundle-inputs-user-secrets.md`](bundle-inputs-user-secrets.md)(기존 입력 계약) · [Overlay](overlay.md) · [`chat-ui.md`](chat-ui.md)(빌더 · MCP 버전 고정).
 
 **이 문서 범위:** 같은 이름의 `source_meta` 행들이 **같은 번들의 버전**이라는 것을 무엇으로 보장하는지, 새 버전이 이전 버전과 **입력 항목 계약**을 지키는지 등록 시 검사하는 규칙, 그리고 고정된 버전의 **retire를 막는** 규칙(§6).  
 **Non-goals:** 별도 `bundle_id`(계보 id) 컬럼 · 번들 rename · 테넌트↔platform 카탈로그 이름 가리기(§5 남은 과제).
@@ -28,7 +28,7 @@
    - `kind=agent`: 소유자 = `config.owner_principal_id`(없으면 테넌트 소유 = `null`). 같은 이름의 기존 행과 소유자가 다르면 **`409 name_taken`**.
    - `kind=mcp`: 소유자 = **테넌트**. 테넌트 관리자는 누구나 같은 MCP의 새 버전을 올린다(검사 없음).
    - retired · ephemeral 행도 묶음에 포함한다(이름은 회수하지 않는다).
-3. **입력 명세는 대상 버전별로 고정한다.** 같은 이름의 다른 MCP 버전에 이전 값을 자동 연결하지 않는다. 동일 버전도 호출한 Agent 버전별로 설정을 분리한다. 같은 Chat Draft에서 임시 Agent만 재생성되면 호환되는 입력과 권한을 재검증해 연결한다. [Context 기반 Overlay](context-overlay.md)를 따른다.
+3. **입력 명세는 대상 버전별로 고정한다.** 같은 이름의 다른 MCP 버전에 이전 값을 자동 연결하지 않는다. 동일 버전도 Agent를 통한 사용은 위임 Principal별로 설정이 분리된다. 같은 Chat Draft에서 임시 Agent만 재생성되면 호환되는 입력과 권한을 새 위임 Principal에 재검증해 연결한다. [Overlay](overlay.md)를 따른다.
 4. **runtime 변경은 허용한다 — 옮겨 가는 경우(port)만.** 같은 MCP를 python→nodejs로 옮기는 것은 같은 번들이다. resolve는 행마다 `runtime`을 읽으므로 실행은 깨지지 않는다. 런타임 변형을 **동시에** 유지할 거면 이름을 나눈다 — version 접미사(`1-nodejs`/`1-python`)로 런타임을 가르지 않는다. 플랫폼 스캐폴드 관례: python 변형은 이름 뒤 **`-py`**(`research-agent` ↔ `research-agent-py`).
 
 ### 2.1 빌더 — 표시 이름과 식별자 분리

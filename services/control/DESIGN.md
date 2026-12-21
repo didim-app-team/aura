@@ -71,7 +71,7 @@ ACL 평가: [`src/acl.rs`](src/acl.rs) · DDL [`deploy/sql/control_acl.sql`](../
 | bundle download | `GET …/sources/{id}/bundle` · s3 only · custom/`platform://` 거부 · base64 ≤8MiB · audit |
 | retire | `active→retired` + `reason` + audit |
 | overlays (현행) | PUT upsert · DELETE+reason · audit |
-| [Context 전환](../../deploy/docs/context-overlay.md) | 호출자 테넌트·Principal·대상 버전·Agent Context를 검증하고 관리자의 대리 변경과 사용자 최초 등록에 동일한 Overlay를 사용한다. |
+| [Overlay 전환](../../deploy/docs/overlay.md) | 위임 Principal의 유일한 발급자다(Agent resolve의 `tool_principal` · 설정 저장). 실행 Principal과 대상 버전으로 Overlay를 찾고, 위임 Principal의 권한은 위임자 권한 ∩ Agent 유효성·도구 선언으로 계산한다. 관리자 대리 변경과 사용자 최초 등록에 같은 Overlay를 사용한다. |
 | secrets | `GET /v1/secrets` 이름·키 메타 · `PUT /v1/secrets/{name}` write-only · injectable `secretsStore`(live=K8s) · audit `secret.upsert` |
 | audit | `GET /v1/audit` · limit·cursor·`action`(optional) · RLS SELECT |
 | favorites | `GET/PUT/DELETE /v1/favorites` · `control_favorites` · principal 스코프([`chat-favorites.md`](../../deploy/docs/chat-favorites.md)) |
