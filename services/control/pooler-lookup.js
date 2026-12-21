@@ -27,6 +27,45 @@ function createPoolerLookup(client) {
 
   return async function lookup(req) {
     const tenantId = req.tenant_id;
+    if (require('./context-overlays').enabled(tenantId)) {
+      const { findVisibleSource, findVisibleSourceById } = require('./inputs-admin');
+      const principalId = req.principal?.id;
+      if (!principalId) throw new Error('principal_required');
+      const row = await findVisibleSource(client, tenantId, principalId, req.kind, req.name, req.version);
+      if (!row) return { source: null, user: null, bindings: null };
+      const source = mapSource(row);
+      const ctx = req.context_agent_id ?? null;
+      if (req.via_agent === true ? !ctx || req.kind !== 'mcp' : ctx !== null)
+        throw new Error('invalid_context');
+      if (!ctx && req.kind === 'mcp') return { source, user: null, bindings: {}, context_mode: true };
+      if (ctx && (await findVisibleSourceById(client, tenantId, principalId, ctx))?.kind !== 'agent')
+        throw new Error('context_denied');
+      const { rows } = await withTenantTx(client, tenantId, (c) =>
+        c.query(
+          `SELECT b.input_name,b.value,s.k8s_name
+ FROM control_overlays o JOIN control_overlay_bindings b ON b.overlay_id=o.id
+ LEFT JOIN control_user_secrets s ON s.id=b.user_secret_id
+ AND s.tenant_id=b.tenant_id AND s.principal_id=b.principal_id
+ WHERE o.tenant_id=$1::uuid AND o.principal_id=$2 AND o.source_meta_id=$3::uuid
+ AND o.context_agent_id IS NOT DISTINCT FROM $4::uuid`,
+          [tenantId, principalId, source.id, ctx],
+        ),
+      );
+      const bindings = Object.create(null);
+      for (const row of rows) {
+        const name = row.input_name;
+        if (source.inputs?.find((i) => i.name === name)?.secret) {
+          if (!row.k8s_name) throw new Error('secret_forbidden');
+          const ref = bindingsFromRows([{ name, secret: true, user_editable: true }], [row])[name];
+          bindings[name] = { ...ref, overlay: true };
+        } else {
+          if (row.value == null) throw new Error('invalid_binding');
+          bindings[name] = { value: row.value, overlay: true };
+          source.config = { ...source.config, [name]: row.value };
+        }
+      }
+      return { source, user: null, bindings, context_mode: true };
+    }
     return withTenantTx(client, tenantId, async (c) => {
       const srcRes = await c.query(
         `SELECT id, tenant_id, kind, name, version, entrypoint, function, bundle_uri,
@@ -36,7 +75,7 @@ function createPoolerLookup(client) {
             AND kind = $2 AND name = $3 AND version = $4
             AND status = 'active'
           LIMIT 1`,
-        [tenantId, req.kind, req.name, req.version]
+        [tenantId, req.kind, req.name, req.version],
       );
       const source = srcRes.rows && srcRes.rows[0] ? mapSource(srcRes.rows[0]) : null;
       if (!source) {
@@ -50,11 +89,7 @@ function createPoolerLookup(client) {
 
       let bindings = null;
       if (Array.isArray(source.inputs)) {
-        const bRes = await c.query(SELECT_INPUT_BINDINGS_SQL, [
-          tenantId,
-          principalId,
-          source.id,
-        ]);
+        const bRes = await c.query(SELECT_INPUT_BINDINGS_SQL, [tenantId, principalId, source.id]);
         bindings = bindingsFromRows(source.inputs, bRes.rows || []);
       }
 
@@ -65,7 +100,7 @@ function createPoolerLookup(client) {
             AND source_meta_id = $2::uuid
             AND principal_id = $3
           LIMIT 1`,
-        [tenantId, source.id, principalId]
+        [tenantId, source.id, principalId],
       );
       const user = userRes.rows && userRes.rows[0] ? mapUser(userRes.rows[0]) : null;
       return { source, user, bindings };
@@ -90,10 +125,7 @@ function mapSource(row) {
     status: row.status,
     inputs: Array.isArray(row.inputs) ? row.inputs : null,
     secret_refs: row.secret_refs && typeof row.secret_refs === 'object' ? row.secret_refs : null,
-    created_at:
-      row.created_at instanceof Date
-        ? row.created_at.toISOString()
-        : String(row.created_at),
+    created_at: row.created_at instanceof Date ? row.created_at.toISOString() : String(row.created_at),
   };
 }
 
@@ -105,10 +137,7 @@ function mapUser(row) {
     principal_id: row.principal_id,
     config: row.config || {},
     secrets_ref: row.secrets_ref == null ? null : row.secrets_ref,
-    updated_at:
-      row.updated_at instanceof Date
-        ? row.updated_at.toISOString()
-        : String(row.updated_at),
+    updated_at: row.updated_at instanceof Date ? row.updated_at.toISOString() : String(row.updated_at),
   };
 }
 

@@ -35,6 +35,9 @@ type OverlayRow = {
   id: string;
   principal_id: string;
   secrets_ref: string | null;
+  context_agent_id?: string;
+  revision?: string;
+  bindings?: Record<string, { user_secret_id?: string; value?: unknown }>;
   updated_at?: string;
   config?: Record<string, unknown>;
 };
@@ -48,6 +51,8 @@ export function OverlaysPage() {
   const pushToast = useToast((s) => s.push);
   const [searchParams, setSearchParams] = useSearchParams();
   const [sourceId, setSourceId] = useState('');
+  const [contextId, setContextId] = useState('');
+  const [current, setCurrent] = useState<OverlayRow>();
   const [drawer, setDrawer] = useState<DrawerMode>(null);
   const [principalId, setPrincipalId] = useState('');
   const [secretsRef, setSecretsRef] = useState('');
@@ -82,9 +87,7 @@ export function OverlaysPage() {
     queryKey: ['source', tenantId, sourceId],
     enabled: !!tenantId && !!sourceId,
     queryFn: async () => {
-      const r = await api.get<{ source: SourceDetail }>(
-        `/v1/sources/${encodeURIComponent(sourceId)}`
-      );
+      const r = await api.get<{ source: SourceDetail }>(`/v1/sources/${encodeURIComponent(sourceId)}`);
       if (r.status >= 400) throw new Error(formatApiError(r));
       return r.body.source;
     },
@@ -94,24 +97,41 @@ export function OverlaysPage() {
     queryKey: ['overlays', tenantId, sourceId],
     enabled: !!tenantId && !!sourceId,
     queryFn: async () => {
-      const r = await api.get<{ overlays: OverlayRow[] }>(
-        `/v1/sources/${sourceId}/overlays`
+      const r = await api.get<{ overlays: OverlayRow[]; context_mode?: boolean }>(
+        `/v1/sources/${sourceId}/overlays`,
       );
       if (r.status >= 400) throw new Error(formatApiError(r));
-      return r.body.overlays || [];
+      return r.body;
     },
   });
 
+  const scoped = list.data?.context_mode;
+  const fields = sourceDetail.data?.inputs || [];
   async function openCreate() {
+    setCurrent(undefined);
+    setContextId('');
+    if (scoped) {
+      setPrincipalId('');
+      setEntries(
+        overlayEntriesFromSourceConfig(
+          Object.fromEntries([
+            ...Object.keys(sourceDetail.data?.config || {})
+              .filter((k) => !['owner_principal_id', 'visibility', 'runtime', 'tools'].includes(k))
+              .map((k) => [k, '']),
+            ...fields.map((i) => [i.name, '']),
+          ]),
+        ),
+      );
+      setDrawer('create');
+      return;
+    }
     setPrincipalId('');
     setSecretsRef('');
     setDrawer('create');
     try {
       let config = sourceDetail.data?.config;
       if ((!config || Object.keys(config).length === 0) && sourceId) {
-        const r = await api.get<{ source: SourceDetail }>(
-          `/v1/sources/${encodeURIComponent(sourceId)}`
-        );
+        const r = await api.get<{ source: SourceDetail }>(`/v1/sources/${encodeURIComponent(sourceId)}`);
         if (r.status < 400) config = r.body.source?.config || {};
       }
       setEntries(overlayEntriesFromSourceConfig(config || {}));
@@ -123,7 +143,17 @@ export function OverlaysPage() {
   function openEdit(row: OverlayRow) {
     setPrincipalId(row.principal_id);
     setSecretsRef(row.secrets_ref || '');
-    setEntries(entriesFromConfig(row.config || {}));
+    setCurrent(row);
+    setContextId(row.context_agent_id || '');
+    setEntries(
+      entriesFromConfig(
+        scoped
+          ? Object.fromEntries(
+              Object.entries(row.bindings || {}).map(([key, b]) => [key, b.user_secret_id ?? b.value]),
+            )
+          : row.config || {},
+      ),
+    );
     setDrawer('edit');
   }
 
@@ -136,15 +166,34 @@ export function OverlaysPage() {
     mutationFn: async () => {
       uuidSchema.parse(sourceId);
       const config = configFromEntries(entries, { omitBlankValues: true });
-      const body = overlaySchema.parse({
-        principal_id: principalId,
-        config,
-        secrets_ref: secretsRef || null,
-      });
-      const r = await api.put(
-        `/v1/sources/${sourceId}/overlays/${encodeURIComponent(principalId)}`,
-        body
+      if (scoped) {
+        for (const field of fields) {
+          if (field.type === 'number' || field.type === 'boolean' || !Object.hasOwn(config, field.name))
+            continue;
+          config[field.name] = entries.find((e) => e.key.trim() === field.name)?.value;
+        }
+      }
+      const bindings = Object.fromEntries(
+        [...new Set([...Object.keys(current?.bindings || {}), ...Object.keys(config)])].map((key) => [
+          key,
+          !Object.hasOwn(config, key)
+            ? null
+            : fields.find((i) => i.name === key)?.secret
+              ? { user_secret_id: uuidSchema.parse(config[key]) }
+              : { value: config[key] },
+        ]),
       );
+      for (const [name, binding] of Object.entries(bindings)) {
+        if (JSON.stringify(current?.bindings?.[name]) === JSON.stringify(binding)) delete bindings[name];
+      }
+      const body = scoped
+        ? { bindings, context_agent_id: contextId || null, revision: current?.revision || '0' }
+        : overlaySchema.parse({
+            principal_id: principalId,
+            config,
+            secrets_ref: secretsRef || null,
+          });
+      const r = await api.put(`/v1/sources/${sourceId}/overlays/${encodeURIComponent(principalId)}`, body);
       if (r.status >= 400) throw new Error(formatApiError(r));
       return r.body;
     },
@@ -162,7 +211,9 @@ export function OverlaysPage() {
       const parsed = reasonSchema.parse({ reason });
       const r = await api.delete(
         `/v1/sources/${sourceId}/overlays/${encodeURIComponent(deletePrincipal)}`,
-        parsed
+        scoped
+          ? { ...parsed, revision: current?.revision, context_agent_id: current?.context_agent_id }
+          : parsed,
       );
       if (r.status >= 400) throw new Error(formatApiError(r));
       return r.body;
@@ -189,7 +240,7 @@ export function OverlaysPage() {
         <Button
           type="button"
           size="sm"
-          disabled={!sourceId}
+          disabled={!sourceId || !list.data || !sourceDetail.data}
           onClick={openCreate}
         >
           New overlay
@@ -217,26 +268,25 @@ export function OverlaysPage() {
             <thead>
               <tr className="border-b">
                 <th className="py-2">principal</th>
-                <th>secrets_ref</th>
+                <th>{scoped ? 'Agent context' : 'secrets_ref'}</th>
                 <th>updated</th>
                 <th />
               </tr>
             </thead>
             <tbody>
-              {(list.data || []).map((row) => (
+              {(list.data?.overlays || []).map((row) => (
                 <tr key={row.id || row.principal_id} className="border-b">
                   <td className="py-2">{row.principal_id}</td>
-                  <td className="font-mono text-xs">{row.secrets_ref || '—'}</td>
-                  <td className="whitespace-nowrap text-xs text-neutral-600">
-                    {row.updated_at || '—'}
+                  <td className="font-mono text-xs">
+                    {scoped
+                      ? sources.data?.find((s) => s.id === row.context_agent_id)?.name ||
+                        row.context_agent_id ||
+                        '—'
+                      : row.secrets_ref || '—'}
                   </td>
+                  <td className="whitespace-nowrap text-xs text-neutral-600">{row.updated_at || '—'}</td>
                   <td className="space-x-2 text-right">
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      onClick={() => openEdit(row)}
-                    >
+                    <Button type="button" size="sm" variant="outline" onClick={() => openEdit(row)}>
                       Edit
                     </Button>
                     <Button
@@ -244,6 +294,7 @@ export function OverlaysPage() {
                       size="sm"
                       variant="destructive"
                       onClick={() => {
+                        setCurrent(row);
                         setDeletePrincipal(row.principal_id);
                         setDeleteOpen(true);
                       }}
@@ -253,7 +304,7 @@ export function OverlaysPage() {
                   </td>
                 </tr>
               ))}
-              {sourceId && (list.data || []).length === 0 && !list.isLoading && (
+              {sourceId && (list.data?.overlays || []).length === 0 && !list.isLoading && (
                 <tr>
                   <td colSpan={4} className="py-3 text-neutral-500">
                     No overlays for this source.
@@ -264,8 +315,8 @@ export function OverlaysPage() {
           </table>
         </div>
         <p className="text-xs text-neutral-500">
-          New overlay seeds Config keys from the source. Blank values are omitted on
-          save (inherit). Edit opens the drawer; Delete asks for a reason.
+          New overlay seeds Config keys from the source. Blank values are omitted on save (inherit). Edit
+          opens the drawer; Delete asks for a reason.
         </p>
 
         <Drawer
@@ -280,7 +331,11 @@ export function OverlaysPage() {
               </Button>
               <Button
                 type="button"
-                disabled={upsert.isPending || !principalId}
+                disabled={
+                  upsert.isPending ||
+                  !principalId ||
+                  (!!scoped && selectedSource?.kind === 'mcp' && !contextId)
+                }
                 onClick={() => upsert.mutate()}
               >
                 {upsert.isPending ? 'Saving…' : 'Save'}
@@ -298,20 +353,56 @@ export function OverlaysPage() {
                 onChange={(e) => setPrincipalId(e.target.value)}
               />
             </div>
-            {Array.isArray(sourceDetail.data?.inputs) ? (
-              <p id="ov-secrets-inputs" className="rounded-md border border-neutral-200 bg-neutral-50 px-3 py-2 text-xs text-neutral-600">
-                This bundle declares input items — secrets come from the admin value or the user&apos;s
-                own binding, not from overlays (secrets_ref hidden).
+            {scoped ? (
+              <>
+                {selectedSource?.kind === 'mcp' && (
+                  <div className="space-y-1">
+                    <Label htmlFor="ov-context">Agent context</Label>
+                    <select
+                      id="ov-context"
+                      className="h-9 w-full rounded-md border bg-white px-2 text-sm"
+                      disabled={drawer === 'edit'}
+                      value={contextId}
+                      onChange={(e) => setContextId(e.target.value)}
+                    >
+                      <option value="">(select agent version)</option>
+                      {sources.data
+                        ?.filter((s) => s.kind === 'agent' && s.status !== 'retired')
+                        .map((s) => (
+                          <option key={s.id} value={s.id}>
+                            {formatSourceLabel(s)}
+                          </option>
+                        ))}
+                    </select>
+                  </div>
+                )}
+                {fields.map((f) => (
+                  <p key={f.name} className="text-xs">
+                    {f.name} · {f.secret ? 'Personal Secret ID (UUID)' : f.type}
+                  </p>
+                ))}
+              </>
+            ) : Array.isArray(sourceDetail.data?.inputs) ? (
+              <p
+                id="ov-secrets-inputs"
+                className="rounded-md border border-neutral-200 bg-neutral-50 px-3 py-2 text-xs text-neutral-600"
+              >
+                This bundle declares input items — secrets come from the admin value or the user&apos;s own
+                binding, not from overlays (secrets_ref hidden).
               </p>
             ) : (
               <SecretsRefField value={secretsRef} onChange={setSecretsRef} />
             )}
             <ConfigEntriesEditor
               id="ov-config"
-              label="Config overrides"
+              label={scoped ? 'Bindings' : 'Config overrides'}
               entries={entries}
               onChange={setEntries}
-              hint="Keys prefilled from source Config. Leave value blank to drop the key on save (inherit source). Fill only keys to override. No runtime key. secrets_ref is separate."
+              hint={
+                scoped
+                  ? 'Blank values inherit bundle defaults. Enter secret IDs only.'
+                  : 'Keys prefilled from source Config. Leave value blank to drop the key on save (inherit source). Fill only keys to override. No runtime key. secrets_ref is separate.'
+              }
             />
           </div>
         </Drawer>

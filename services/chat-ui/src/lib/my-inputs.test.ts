@@ -4,6 +4,7 @@ import {
   createMySecret,
   deleteMySecret,
   getMyInputs,
+  flushInputDrafts,
   inputErrorFromResult,
   inputErrorText,
   inputStatus,
@@ -33,6 +34,23 @@ function recorder(responses: Array<[number, unknown]>) {
 }
 
 describe('my-inputs client', () => {
+  it('retries a partial draft, skips removed tools and rebinds only to the new version', async () => {
+    const { calls, opts } = recorder([[200, {}], [403, { error: 'secret_forbidden' }]]);
+    const drafts = { m: { token: { user_secret_id: 'S1' } }, n: { limit: { value: 0 } } };
+    await expect(flushInputDrafts(opts, 'A1', ['m', 'n'], drafts)).rejects.toMatchObject({status: 403});
+    await flushInputDrafts(opts, 'A1', ['m', 'n'], drafts);
+    await flushInputDrafts(opts, 'A2', ['m', 'm'], drafts);
+    expect(calls).toHaveLength(5);
+    expect(calls[0].body).toEqual(calls[2].body);
+    expect(calls[4].body).toEqual({context_agent_id: 'A2', bindings: drafts.m});
+  });
+  it('keeps the agent context on shared setup and sends only the secret id', async () => {
+    const {calls,opts}=recorder([[200,{context_mode:true,items:[]}]]);
+    await getMyInputs({...opts,sourceId:'mcp',contextId:'B'});
+    await putMyInputs({...opts,sourceId:'mcp',contextId:'B',bindings:{token:{user_secret_id:'S2'}}});
+    expect(calls[0].url).toBe('/v1/me/inputs/mcp?context_agent_id=B');
+    expect(calls[1].body).toEqual({context_agent_id:'B',bindings:{token:{user_secret_id:'S2'}}});
+  });
   it('lists, creates, rotates and deletes personal secrets', async () => {
     const r = recorder([
       [200, { items: [{ id: 's1', name: 'n', used_by: [] }] }],

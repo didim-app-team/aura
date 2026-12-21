@@ -13,6 +13,7 @@ type Opts = {
 };
 
 export type MySecret = {
+  context_mode?: boolean;
   id: string;
   name: string;
   description?: string | null;
@@ -45,6 +46,7 @@ export type MissingInput = {
   version?: string;
   /** MCP version id the agent pins — the binding key. */
   source_id?: string;
+  context_agent_id?: string;
   input: string;
   label: string;
 };
@@ -120,25 +122,39 @@ export async function deleteMySecret(opts: Opts & { id: string; force?: boolean 
 }
 
 /** Bindings are per bundle version (`source_meta.id`) — no carry-over between versions. */
-export async function getMyInputs(opts: Opts & { sourceId: string }): Promise<EditableInput[]> {
-  const body = await call<{ items?: EditableInput[] }>(
+export async function getMyInputs(opts: Opts & { sourceId: string; contextId?: string; onMode?: (enabled:boolean) => void }): Promise<EditableInput[]> {
+  const body = await call<{ items?: EditableInput[]; context_mode?: boolean }>(
     opts,
     'GET',
-    `/me/inputs/${encodeURIComponent(opts.sourceId)}`,
+    `/me/inputs/${encodeURIComponent(opts.sourceId)}${opts.contextId ? `?context_agent_id=${encodeURIComponent(opts.contextId)}` : ''}`,
   );
+  opts.onMode?.(!!body.context_mode);
   return body.items ?? [];
 }
 
 export async function putMyInputs(
-  opts: Opts & { sourceId: string; bindings: Record<string, InputBinding | null> },
+  opts: Opts & { sourceId: string; contextId?: string; bindings: Record<string, InputBinding | null> },
 ): Promise<EditableInput[]> {
   const body = await call<{ items?: EditableInput[] }>(
     opts,
     'PUT',
     `/me/inputs/${encodeURIComponent(opts.sourceId)}`,
-    { bindings: opts.bindings },
+    { bindings: opts.bindings, context_agent_id: opts.contextId },
   );
   return body.items ?? [];
+}
+
+/** Re-run for each acquired Agent version. Each PUT is idempotent on retry. */
+export async function flushInputDrafts(
+  opts: Opts,
+  contextId: string,
+  selected: string[],
+  drafts: Record<string, Record<string, InputBinding | null>>,
+) {
+  for (const sourceId of new Set(selected)) {
+    const bindings = drafts[sourceId];
+    if (bindings) await putMyInputs({ ...opts, sourceId, contextId, bindings });
+  }
 }
 
 /** Distinct "name · input" labels of a secret's uses (one line per name, not per version). */

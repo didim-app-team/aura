@@ -3,12 +3,13 @@
 
 use crate::acl::{enforce_from_env, platform_tenant_id_from_env};
 use crate::acl_gate::{
-    gate_source_access, granted_mcp_names, member_group_set, SELECT_MEMBER_GROUPS_SQL,
-    SELECT_MCP_ACL_WITH_NAME_SQL, SELECT_SOURCE_ACL_SQL,
+    gate_source_access, granted_mcp_names, member_group_set, SELECT_MCP_ACL_WITH_NAME_SQL,
+    SELECT_MEMBER_GROUPS_SQL, SELECT_SOURCE_ACL_SQL,
 };
 use crate::pooler_select::{
-    bindings_from_rows, platform_catalog_eligible, user_secrets_namespace, PoolerSelectError,
-    SELECT_INPUT_BINDINGS_SQL, SELECT_SOURCE_META_SQL, SELECT_USER_META_SQL,
+    bindings_from_rows, context_enabled, context_key, context_response, platform_catalog_eligible,
+    user_secrets_namespace, PoolerSelectError, CONTEXT_SQL, SELECT_INPUT_BINDINGS_SQL,
+    SELECT_SOURCE_META_SQL, SELECT_USER_META_SQL,
 };
 use crate::{build_resolve_response_with_bindings, validate_resolve_request};
 use aura_tenant_tx::SET_TENANT_GUC_SQL;
@@ -166,28 +167,37 @@ pub async fn resolve_with_sqlx_pool(
     let version = req.get("version").and_then(|v| v.as_str()).unwrap();
     let principal_id = req["principal"]["id"].as_str();
 
-    let (source, user, from_platform) =
-        match lookup_in_tenant(pool, tenant_id, kind, name, version, principal_id).await? {
-            Some((s, u)) => (s, u, false),
-            None => {
-                let platform_id = platform_tenant_id_from_env();
-                if platform_id == tenant_id {
+    let scoped = context_enabled(tenant_id);
+    let (source, user, from_platform) = match lookup_in_tenant(
+        pool,
+        tenant_id,
+        kind,
+        name,
+        version,
+        principal_id.filter(|_| !scoped),
+    )
+    .await?
+    {
+        Some((s, u)) => (s, u, false),
+        None => {
+            let platform_id = platform_tenant_id_from_env();
+            if platform_id == tenant_id {
+                return Ok(json!({
+                    "type": "control.resolve.error",
+                    "error": "source_not_found",
+                }));
+            }
+            match lookup_in_tenant(pool, &platform_id, kind, name, version, None).await? {
+                Some((s, _)) => (s, None, true),
+                None => {
                     return Ok(json!({
                         "type": "control.resolve.error",
                         "error": "source_not_found",
                     }));
                 }
-                match lookup_in_tenant(pool, &platform_id, kind, name, version, None).await? {
-                    Some((s, _)) => (s, None, true),
-                    None => {
-                        return Ok(json!({
-                            "type": "control.resolve.error",
-                            "error": "source_not_found",
-                        }));
-                    }
-                }
             }
-        };
+        }
+    };
 
     let source_id = source
         .get("id")
@@ -266,8 +276,70 @@ pub async fn resolve_with_sqlx_pool(
         .await
         .map_err(|e| PoolerSelectError::Query(e.to_string()))?;
 
+    if scoped {
+        let ctx = context_key(req)?;
+        if kind == "mcp" && ctx.is_none() {
+            return context_response(&source, &[]);
+        }
+        let pid = principal_id
+            .filter(|id| !id.is_empty())
+            .ok_or_else(|| PoolerSelectError::Validate("principal_required".into()))?;
+        let db = |e: sqlx::Error| PoolerSelectError::Query(e.to_string());
+        let mut tx = pool.begin().await.map_err(db)?;
+        if let Some(id) = ctx {
+            let mut allowed = false;
+            let platform = platform_tenant_id_from_env();
+            for scope in [tenant_id, platform.as_str()] {
+                sqlx::query(SET_TENANT_GUC_SQL)
+                    .bind(scope)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(db)?;
+                if let Some(row) = sqlx::query("SELECT * FROM source_meta WHERE id=$1::uuid AND tenant_id=$2::uuid AND kind='agent' AND status='active'")
+                    .bind(id).bind(scope).fetch_optional(&mut *tx).await.map_err(db)? {
+                    let agent = row_to_source(&row)?;
+                    let acl = load_acl_json_rows(&mut tx,id).await?;
+                    let groups = member_group_set(&load_member_group_rows(&mut tx,pid).await?);
+                    allowed = (scope == tenant_id || platform_catalog_eligible("agent",&agent,&acl))
+                        && gate_source_access(enforce,"agent",Some(pid),&agent,&acl,&groups,&HashSet::new()).is_ok();
+                    break;
+                }
+            }
+            if !allowed {
+                return Ok(json!({"type":"control.resolve.error","error":"context_denied"}));
+            }
+        }
+        sqlx::query(SET_TENANT_GUC_SQL)
+            .bind(tenant_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(db)?;
+        let rows = sqlx::query(CONTEXT_SQL)
+            .bind(tenant_id)
+            .bind(pid)
+            .bind(&source_id)
+            .bind(ctx)
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(db)?;
+        let values = rows
+            .iter()
+            .map(|r| {
+                json!({
+                    "input_name":row_opt_str(r,"input_name"),"value":row_opt_json(r,"value"),
+                    "k8s_name":row_opt_str(r,"k8s_name")
+                })
+            })
+            .collect::<Vec<_>>();
+        tx.commit().await.map_err(db)?;
+        return context_response(&source, &values);
+    }
     let bindings = load_bindings(pool, tenant_id, principal_id, &source).await;
-    Ok(build_resolve_response_with_bindings(&source, user.as_ref(), &bindings))
+    Ok(build_resolve_response_with_bindings(
+        &source,
+        user.as_ref(),
+        &bindings,
+    ))
 }
 
 async fn lookup_in_tenant(
@@ -394,6 +466,51 @@ async fn load_mcp_acl_name_rows(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Launched by context-postgres.selftest.cjs with an isolated role and schema.
+    #[tokio::test]
+    #[ignore = "requires the PostgreSQL fixture"]
+    async fn live_context_fixture() {
+        let env = |name| std::env::var(name).unwrap();
+        let scope = env("TEST_SCOPE");
+        assert!(
+            scope.starts_with("test_")
+                && scope.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        );
+        let pool = sqlx::postgres::PgPoolOptions::new()
+            .max_connections(1)
+            .connect(&env("AURA_TEST_PG"))
+            .await
+            .unwrap();
+        sqlx::query(&format!("SET ROLE {scope}"))
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query(&format!("SET search_path={scope}"))
+            .execute(&pool)
+            .await
+            .unwrap();
+        let tenant = env("AURA_CONTEXT_OVERLAY_TENANTS");
+        let mut req = json!({"tenant_id":tenant,"kind":"mcp","name":"Notion","version":"1",
+            "principal":{"id":"Bob","tenant_id":tenant},"via_agent":true});
+        assert!(resolve_with_sqlx_pool(&pool, &req).await.is_err());
+        for (agent, secret) in [("TEST_A", "TEST_S1"), ("TEST_B", "TEST_S2")] {
+            req["context_agent_id"] = json!(env(agent));
+            let out = resolve_with_sqlx_pool(&pool, &req).await.unwrap();
+            assert!(
+                out["bindings"]["token"]["secret_ref"]
+                    .as_str()
+                    .unwrap()
+                    .contains(&env(secret)),
+                "{}",
+                out["error"]
+            );
+        }
+        req["principal"]["id"] = json!("Alice");
+        let denied = resolve_with_sqlx_pool(&pool, &req).await.unwrap();
+        assert_eq!(denied["error"], "context_denied");
+        pool.close().await;
+    }
 
     #[test]
     fn sql_constants_stay_transaction_local() {

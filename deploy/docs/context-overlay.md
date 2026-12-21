@@ -1,6 +1,6 @@
 # AURA Context 기반 Overlay 설계
 
-**상태** A안 확정 · 공통 Overlay 없음 · 구현 전. [Admin과 Chat의 에이전트 생성 원칙](../../ARCHITECTURE.md#aura-admin과-chat의-에이전트-생성-원칙)을 적용한다. 아래의 현행 동작과 목표 동작을 구분한다.
+**상태** A안 확정 · 공통 Overlay 없음 · 테넌트별 전환 지원. [Admin과 Chat의 에이전트 생성 원칙](../../ARCHITECTURE.md#aura-admin과-chat의-에이전트-생성-원칙)을 적용한다. 아래의 현행 동작과 목표 동작을 구분한다.
 
 **결정** 같은 사람이 같은 MCP 버전을 쓰더라도 Agent마다 다른 계정과 설정을 선택할 수 있다. MCP 입력 명세는 MCP 버전에 두고, 실제 값은 실행 주체와 호출한 Agent 버전에 따라 구분한다. 하나의 Overlay에 여러 Binding을 저장한다. 사용자는 허용된 항목을 최초 등록하고, 이후 Binding 변경은 관리자가 담당한다.
 
@@ -85,7 +85,7 @@ Context에는 이름, 채팅 세션 ID, run ID를 사용하지 않는다.
 
 ### Chat
 
-현재 [McpInputsPanel](../../services/chat-ui/src/components/McpInputsPanel.tsx)은 MCP ID로 개인 설정을 즉시 저장한다. [CreateAgentModal](../../services/chat-ui/src/components/CreateAgentModal.tsx)은 적용·테스트·배포 시 임시 Agent를 확보한다. 따라서 최초 입력 시 Agent ID가 없고 프롬프트 수정 후에는 ID가 바뀔 수 있다.
+전환 전 [McpInputsPanel](../../services/chat-ui/src/components/McpInputsPanel.tsx)은 MCP ID로 개인 설정을 즉시 저장한다. [CreateAgentModal](../../services/chat-ui/src/components/CreateAgentModal.tsx)은 적용·테스트·배포 시 임시 Agent를 확보한다. 따라서 최초 입력 시 Agent ID가 없고 프롬프트 수정 후에는 ID가 바뀔 수 있다.
 
 1. 기존 화면에서 선택한 MCP별 입력값과 Secret ID를 Draft에 보관한다. 생성 중 기존 개인 Binding을 변경하지 않는다. 새 Secret 원본 등록은 별도 작업이다.
 2. 적용·테스트·배포 시 임시 Agent 버전을 확보하고, 선택된 MCP 버전별로 해당 Context에 Binding을 저장한다. 저장에 실패하면 잘못된 설정으로 테스트나 배포를 진행하지 않는다.
@@ -140,8 +140,25 @@ Agent별 Binding이 같은 필드를 두고 충돌하거나, 관리자가 한 �
 - **기존 Agent와 서비스 계정** — 관리자가 대상 Agent 버전을 지정해 필요한 필드만 등록한다. 예를 들어 회사 Notion Key를 연결한 뒤 사용자가 공유 Agent의 누락된 필수 페이지 ID를 최초 입력할 수 있다. 다른 Agent에는 별도의 연결이 필요하다.
 - **기존 데이터** — Context가 없는 과거 MCP Binding은 이관 대상이다. 독립 실행이나 새 Agent의 기본값으로 사용하지 않는다.
 
-## 7. 구현 전 남은 사항
+## 7. 전환과 운영
 
-- 기존 MCP 버전별 Binding의 사용처 확인, 이관 대상과 전환 시점
-- 배포된 Agent의 신규 버전에 기존 설정을 이관하는 절차와 Secret 사용 권한 재검증 기준
-- 임시 Source 정리 작업과 Context 정리의 연동 시점, 등록일 동률 시 사용할 보조 정렬 키
+### 적용 범위
+
+- 전환 단위는 테넌트다. Control Admin과 Resolve가 같은 ConfigMap `aura-context-overlays`의 `tenants` 값을 환경 변수 `AURA_CONTEXT_OVERLAY_TENANTS`로 읽는다. 쉼표로 구분한 테넌트 UUID 목록이며 최초 설치 기본값은 비어 있다. 설정 변경은 두 Deployment를 모두 재시작해야 반영된다.
+- 전환한 테넌트는 Agent 호출 시 `via_agent=true`와 `context_agent_id`를 내부 RPC로 전달한다. Agent 실행기가 전달값을 직접 만든다. MCP 및 Resolve 내부 RPC는 플랫폼 서비스만 호출할 수 있어야 한다. 이 필드는 외부 호출자 인증 수단이 아니다.
+- 사용자 입력 GET에서 Context를 생략하면 생성용 명세만 반환한다. PUT은 Agent 버전 ID가 필수다. 관리자 PUT은 생성 시 revision 0, 수정 시 목록의 revision을 사용한다. 새 값은 `bindings`에 보내고 명시적 null은 해당 필드를 제거한다. 삭제는 같은 Context와 revision 및 사유가 필요하다.
+- 최신 버전은 `created_at DESC, id DESC`로 정한다. 기존 Agent의 도구는 목록 요청에 `context_agent_id`를 주어 고정 버전을 조회한다. 배포한 Agent의 새 버전에는 과거 설정을 자동 복제하지 않는다. 생성 중에는 선택을 유지한 MCP 버전의 Draft만 다시 검증해 저장한다.
+- 일반 Retire는 실행을 차단하고 이력을 보존한다. 관리자는 남은 연결을 삭제할 수 있다. 임시 Source GC는 해당 ID를 대상으로 하거나 Context로 쓰는 Overlay를 같은 트랜잭션에서 정리한다. Secret 원본은 남는다.
+
+### 이관 절차
+
+1. 기존 DDL 다음에 [추가 DDL](../sql/control_context_overlays.sql)을 적용한다. Control과 두 언어의 Agent·MCP 실행기, UI를 전환 전 모드로 먼저 배포한다.
+2. Control의 PostgreSQL 연결 환경에서 [이관 도구](../../services/control/context-migration.js)를 실행한다. `node services/control/context-migration.js TENANT_UUID`는 값 없이 건수와 충돌만 출력한다. RLS가 적용되는 계정과 `AURA_ACL_ENFORCE=1`을 사용한다.
+3. 실제 사용처를 확인한 MCP만 JSON 배열로 지정한다. 각 행은 `principal_id`, `source_meta_id`, `context_agent_id`, `input_names`로 구성한다. Overlay 하나의 필드를 한 행에 모은다. `node services/control/context-migration.js TENANT_UUID reviewed.json`으로 검증한다. 기존 `user_meta` 구성, 충돌, 미확인 Context, 권한이 없는 참조는 관리자가 재설정하거나 재입력을 받는다. 모든 사용처에 개인 Secret을 복제하지 않는다.
+4. 대상 테넌트의 쓰기와 실행을 중지하고 변경분을 다시 검증한다. 같은 명령에 `--apply`를 붙이면 검토된 건을 Overlay별로 커밋한다. 일부 실패 시 이미 생성된 행을 확인하고 남은 매핑만 다시 실행한다. 기존 행은 덮어쓰지 않는다. 누락된 기존 설정이 공용 키 사용으로 바뀌는지 확인하기 전에는 전환하지 않는다.
+5. ConfigMap에 대상 UUID를 추가하고 두 Deployment의 모든 Pod가 같은 목록을 읽는지 확인한다. 격리된 검증 호출로 A와 B의 참조 ID와 상태, ACL 회수, 공유 Agent 최초 입력을 비교한 후 트래픽을 재개한다. 이전 경로와 신규 경로를 섞어 실행하지 않는다.
+6. 신규 사용자 쓰기 전에는 목록에서 UUID를 빼고 양쪽을 함께 재시작해 복귀한다. 신규 쓰기 후에는 실행과 쓰기를 차단하고 신규 데이터를 보존한 상태로 호환 버전을 복구한다. 기존 테이블 정리는 별도 작업이다.
+
+### 검증
+
+격리 PostgreSQL에만 `AURA_TEST_PG` 연결 URI를 지정한다. `AURA_SQLX_TEST=1 node services/control/context-postgres.selftest.cjs`는 임시 스키마와 제한된 역할을 만들고 종료 시 정리한다. 테스트 실행 계정은 역할과 스키마 생성 권한이 필요하다. 랩에서는 전환 전후에 `smoke-bundle-inputs-e2e.sh`와 `smoke-chat-self-service.sh`의 live 모드를 실행한다. 실제 이관 대상, 전환 시간과 복구 훈련 결과는 환경별로 기록한다.

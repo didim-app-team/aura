@@ -7,7 +7,8 @@ use serde_json::{json, Value};
 
 /// source_meta active row — matches `pooler-lookup.js` column list.
 /// Space before each `\` — Rust line-cont skips next-line indent (else `created_atFROM`).
-pub const SELECT_SOURCE_META_SQL: &str = "SELECT id, tenant_id, kind, name, version, entrypoint, function, bundle_uri, \
+pub const SELECT_SOURCE_META_SQL: &str =
+    "SELECT id, tenant_id, kind, name, version, entrypoint, function, bundle_uri, \
                 checksum, sig_uri, config, runtime, status, inputs, secret_refs, created_at \
            FROM source_meta \
           WHERE tenant_id = $1::uuid \
@@ -16,7 +17,8 @@ pub const SELECT_SOURCE_META_SQL: &str = "SELECT id, tenant_id, kind, name, vers
           LIMIT 1";
 
 /// user_meta overlay — matches `pooler-lookup.js`.
-pub const SELECT_USER_META_SQL: &str = "SELECT id, tenant_id, source_meta_id, principal_id, config, secrets_ref, updated_at \
+pub const SELECT_USER_META_SQL: &str =
+    "SELECT id, tenant_id, source_meta_id, principal_id, config, secrets_ref, updated_at \
            FROM user_meta \
           WHERE tenant_id = $1::uuid \
             AND source_meta_id = $2::uuid \
@@ -74,6 +76,97 @@ pub fn bindings_from_rows(inputs: &Value, rows: &[Value], namespace: &str) -> Va
         }
     }
     Value::Object(out)
+}
+
+pub const CONTEXT_SQL: &str = "SELECT b.input_name,b.value,s.k8s_name
+ FROM control_overlays o JOIN control_overlay_bindings b ON b.overlay_id=o.id
+ LEFT JOIN control_user_secrets s ON s.id=b.user_secret_id
+ AND s.tenant_id=b.tenant_id AND s.principal_id=b.principal_id
+ WHERE o.tenant_id=$1::uuid AND o.principal_id=$2 AND o.source_meta_id=$3::uuid
+ AND o.context_agent_id IS NOT DISTINCT FROM $4::uuid";
+
+pub fn context_enabled(tenant: &str) -> bool {
+    !tenant.is_empty()
+        && std::env::var("AURA_CONTEXT_OVERLAY_TENANTS")
+            .unwrap_or_default()
+            .split(',')
+            .any(|id| id.trim() == tenant)
+}
+
+pub fn context_key(req: &Value) -> Result<Option<&str>, PoolerSelectError> {
+    let via = req["via_agent"] == true;
+    let ctx = &req["context_agent_id"];
+    if !via && ctx.is_null() {
+        return Ok(None);
+    }
+    if via && req["kind"] == "mcp" {
+        if let Some(id) = ctx.as_str().filter(|s| uuid::Uuid::parse_str(s).is_ok()) {
+            return Ok(Some(id));
+        }
+    }
+    Err(PoolerSelectError::Validate("invalid_context".into()))
+}
+
+pub fn context_response(source: &Value, rows: &[Value]) -> Result<Value, PoolerSelectError> {
+    let mut out = build_resolve_response_with_bindings(source, None, &json!({}));
+    out["context_mode"] = json!(true);
+    for row in rows {
+        let name = row["input_name"]
+            .as_str()
+            .ok_or_else(|| PoolerSelectError::Query("invalid_binding".into()))?;
+        let item = source["inputs"]
+            .as_array()
+            .and_then(|xs| xs.iter().find(|i| i["name"] == name));
+        if item.is_some_and(|i| i["secret"] == true) {
+            let key = row["k8s_name"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| PoolerSelectError::Query("secret_forbidden".into()))?;
+            out["bindings"][name] = json!({"overlay":true,"secret_ref":
+                format!("k8s:secret/{}/{key}#value", user_secrets_namespace())});
+        } else if !row["value"].is_null() {
+            out["cfg"][name] = row["value"].clone();
+            out["bindings"][name] = json!({"overlay":true,"value":row["value"]});
+        } else {
+            return Err(PoolerSelectError::Query("invalid_binding".into()));
+        }
+    }
+    if source["kind"] == "agent" {
+        if let Some(items) = source["inputs"].as_array() {
+            for item in items {
+                if let Some(name) = item["name"].as_str() {
+                    if item["required"] == true && out["cfg"][name].is_null() {
+                        return Ok(
+                            json!({"type":"control.resolve.error","error":"inputs_required","inputs":[name]}),
+                        );
+                    }
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
+fn recording_context(
+    client: &mut dyn PgClient,
+    req: &Value,
+    source: &Value,
+) -> Result<Value, PoolerSelectError> {
+    let ctx = context_key(req)?;
+    if req["kind"] == "mcp" && ctx.is_none() {
+        return context_response(source, &[]);
+    }
+    client.query(SET_TENANT_GUC_SQL, &[req["tenant_id"].clone()])?;
+    let rows = client.query(
+        CONTEXT_SQL,
+        &[
+            req["tenant_id"].clone(),
+            req["principal"]["id"].clone(),
+            source["id"].clone(),
+            json!(ctx),
+        ],
+    )?;
+    context_response(source, &rows)
 }
 
 fn source_has_inputs(source: &Value) -> bool {
@@ -136,7 +229,7 @@ impl PgClient for RecordingClient {
         if sql.contains("FROM source_meta") {
             return Ok(self.source_row.clone().into_iter().collect());
         }
-        if sql.contains("FROM control_input_bindings") {
+        if sql == CONTEXT_SQL || sql.contains("FROM control_input_bindings") {
             return Ok(self.binding_rows.clone());
         }
         if sql.contains("FROM user_meta") {
@@ -185,7 +278,10 @@ fn load_bindings(
     if source_id.is_empty() {
         return bindings_from_rows(&inputs, &[], &user_secrets_namespace());
     }
-    if client.query(SET_TENANT_GUC_SQL, &[json!(tenant_id)]).is_err() {
+    if client
+        .query(SET_TENANT_GUC_SQL, &[json!(tenant_id)])
+        .is_err()
+    {
         return bindings_from_rows(&inputs, &[], &user_secrets_namespace());
     }
     let rows = client
@@ -224,12 +320,7 @@ pub fn lookup_source_user(
     client.query(SET_TENANT_GUC_SQL, &[json!(tenant_id)])?;
     let src_rows = client.query(
         SELECT_SOURCE_META_SQL,
-        &[
-            json!(tenant_id),
-            json!(kind),
-            json!(name),
-            json!(version),
-        ],
+        &[json!(tenant_id), json!(kind), json!(name), json!(version)],
     )?;
     let Some(src_row) = src_rows.first() else {
         return Ok((None, None));
@@ -269,8 +360,8 @@ pub fn resolve_with_pg_client(
 ) -> Result<Value, PoolerSelectError> {
     use crate::acl::{enforce_from_env, platform_tenant_id_from_env};
     use crate::acl_gate::{
-        gate_source_access, granted_mcp_names, member_group_set, SELECT_MEMBER_GROUPS_SQL,
-        SELECT_MCP_ACL_WITH_NAME_SQL, SELECT_SOURCE_ACL_SQL,
+        gate_source_access, granted_mcp_names, member_group_set, SELECT_MCP_ACL_WITH_NAME_SQL,
+        SELECT_MEMBER_GROUPS_SQL, SELECT_SOURCE_ACL_SQL,
     };
     use std::collections::HashSet;
 
@@ -281,8 +372,14 @@ pub fn resolve_with_pg_client(
     let version = req.get("version").and_then(|v| v.as_str()).unwrap();
     let principal_id = req["principal"]["id"].as_str();
 
-    let (mut source, mut user) =
-        lookup_source_user(client, tenant_id, kind, name, version, principal_id)?;
+    let (mut source, mut user) = lookup_source_user(
+        client,
+        tenant_id,
+        kind,
+        name,
+        version,
+        principal_id.filter(|_| !context_enabled(tenant_id)),
+    )?;
     let mut from_platform = false;
     if source.is_none() {
         let platform_id = platform_tenant_id_from_env();
@@ -321,8 +418,15 @@ pub fn resolve_with_pg_client(
     }
 
     if !enforce_from_env() {
+        if context_enabled(tenant_id) {
+            return recording_context(client, req, &source);
+        }
         let bindings = load_bindings(client, tenant_id, principal_id, &source);
-        return Ok(build_resolve_response_with_bindings(&source, user.as_ref(), &bindings));
+        return Ok(build_resolve_response_with_bindings(
+            &source,
+            user.as_ref(),
+            &bindings,
+        ));
     }
 
     let pid = principal_id.unwrap_or("");
@@ -342,15 +446,54 @@ pub fn resolve_with_pg_client(
     } else {
         granted_mcp_names(pid, &groups, &mcp_rows)
     };
-    match gate_source_access(true, kind, principal_id, &source, &acl_rows, &groups, &granted) {
+    match gate_source_access(
+        true,
+        kind,
+        principal_id,
+        &source,
+        &acl_rows,
+        &groups,
+        &granted,
+    ) {
         Ok(gated) => {
+            if context_enabled(tenant_id) {
+                return recording_context(client, req, &gated);
+            }
             let bindings = load_bindings(client, tenant_id, principal_id, &gated);
-            Ok(build_resolve_response_with_bindings(&gated, user.as_ref(), &bindings))
+            Ok(build_resolve_response_with_bindings(
+                &gated,
+                user.as_ref(),
+                &bindings,
+            ))
         }
         Err(deny) => Ok(json!({
             "type": "control.resolve.error",
             "error": deny.as_error(),
         })),
+    }
+}
+
+#[cfg(test)]
+mod scoped_cases {
+    use super::*;
+
+    #[test]
+    fn distinguish_direct_and_missing_context() {
+        let id = "00000000-0000-4000-a000-000000000001";
+        assert_eq!(context_key(&json!({"kind":"mcp"})).unwrap(), None);
+        assert!(context_key(&json!({"kind":"agent","context_agent_id":id})).is_err());
+        assert!(context_key(&json!({"kind":"mcp","via_agent":true})).is_err());
+        assert!(context_key(&json!({"kind":"mcp","context_agent_id":id})).is_err());
+        let req = json!({"kind":"mcp","via_agent":true,"context_agent_id":id});
+        assert_eq!(context_key(&req).unwrap(), Some(id));
+    }
+
+    #[test]
+    fn admin_fields_and_missing_secret() {
+        let src = json!({"status":"active","inputs":[{"name":"token","secret":true}]});
+        let out = context_response(&src, &[json!({"input_name":"timeout","value":0})]).unwrap();
+        assert_eq!(out["cfg"]["timeout"], 0);
+        assert!(context_response(&src, &[json!({"input_name":"token"})]).is_err());
     }
 }
 
@@ -476,11 +619,15 @@ mod tests {
             "principal": {"id": "user-1", "tenant_id": tenant}
         });
         let mut client = RecordingClient::with_rows(Some(src), None);
-        client.binding_rows = vec![json!({"input_name": "token", "value": null, "k8s_name": "aus-a"})];
+        client.binding_rows =
+            vec![json!({"input_name": "token", "value": null, "k8s_name": "aus-a"})];
         let done = resolve_with_pg_client(&req, &mut client).unwrap();
         assert_eq!(done["type"], "control.resolve.done");
         assert_eq!(done["inputs"][0]["name"], "token");
-        assert_eq!(done["secret_refs"]["token"], "k8s:secret/aura-mcp-secrets/notion-admin#token");
+        assert_eq!(
+            done["secret_refs"]["token"],
+            "k8s:secret/aura-mcp-secrets/notion-admin#token"
+        );
         assert_eq!(
             done["bindings"]["token"]["secret_ref"],
             "k8s:secret/aura-mcp-secrets/aus-a#value"
@@ -492,7 +639,11 @@ mod tests {
             .expect("bindings query");
         assert_eq!(
             bind_call.1,
-            vec![json!(tenant), json!("user-1"), json!("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")]
+            vec![
+                json!(tenant),
+                json!("user-1"),
+                json!("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")
+            ]
         );
         assert!(bind_call.0.contains("b.source_meta_id = $3::uuid"));
         assert!(done.get("secrets").is_none());

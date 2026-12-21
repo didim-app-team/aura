@@ -100,6 +100,13 @@ async def test_sub_agent_reenter_and_depth_cap():
     specs = _specs()
     nested = []
     resolves = []
+    callers = []
+
+    def bind_mcp(child):
+        async def invoke(_request):
+            callers.append(child["source"]["id"])
+            return {"ok": True, "result": "S2"}
+        return invoke
 
     def create_agent(args):
         nested.append(args)
@@ -109,6 +116,8 @@ async def test_sub_agent_reenter_and_depth_cap():
                 if len(nested) == 1:
                     sub = next(t for t in args["tools"] if t["name"] == "subagent_researcher")
                     return await sub["invoke"]({"text": "look up"})
+                tool = next(t for t in args["tools"] if t["name"] == "fetch")
+                await tool["invoke"]({})
                 return {"content": "child-out"}
 
         return Agent()
@@ -120,7 +129,7 @@ async def test_sub_agent_reenter_and_depth_cap():
 
     async def resolve(req):
         resolves.append(req)
-        return {"type": "control.resolve.done", "cfg": specs["researcher"]}
+        return {"type": "control.resolve.done", "cfg": specs["researcher"], "source": {"id": "B"}}
 
     out = await run_agent_turn(
         _ctx(
@@ -129,10 +138,12 @@ async def test_sub_agent_reenter_and_depth_cap():
             version="1.0.0",
             stream=True,
             publish_stream=publish,
+            bind_mcp=bind_mcp,
             resolve=resolve,
         ),
         {"create_agent": create_agent},
     )
+    assert callers == ["B"]
     assert out["text"] == "child-out"
     assert resolves[0]["name"] == "researcher"
     assert resolves[0]["version"] == "1.0.0"

@@ -70,9 +70,10 @@ PYEOF
 ok "archives"
 
 # Scaffold schemas are valid inputs.
+cd "$ROOT"
 node -e "
-const { validateInputs } = require('$ROOT/services/control/inputs-schema');
-for (const s of ['mcp-nodejs', 'mcp-python']) validateInputs(require('$ROOT/scaffolds/' + s + '/config.schema.json'));
+const { validateInputs } = require(process.cwd() + '/services/control/inputs-schema');
+for (const s of ['mcp-nodejs', 'mcp-python']) validateInputs(require(process.cwd() + '/scaffolds/' + s + '/config.schema.json'));
 " || fail "scaffold config.schema.json invalid"
 ok "scaffold config.schema.json"
 

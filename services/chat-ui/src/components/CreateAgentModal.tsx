@@ -5,6 +5,7 @@ import commentsUrl from '@/assets/icons/agent/chat/comments.svg';
 import { Composer } from '@/components/Composer';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { MessageThread, type ChatMessage } from '@/components/MessageThread';
+import { flushInputDrafts, type InputBinding } from '@/lib/my-inputs';
 import { McpInputsPanel } from '@/components/McpInputsPanel';
 import { Button } from '@/components/ui/button';
 import { createAgUiClient } from '@/lib/ag-ui-client';
@@ -171,6 +172,8 @@ export function CreateAgentModal({
   const [confirm, setConfirm] = useState<'deploy' | 'delete' | null>(null);
   const [tools, setTools] = useState<string[]>([]);
   const [mcpOptions, setMcpOptions] = useState<AgentSource[]>([]);
+  const [appliedDrafts,setAppliedDrafts] = useState<object>();
+  const [drafts, setDrafts] = useState<Record<string, Record<string, InputBinding | null>>>({});
   const [sourceId, setSourceId] = useState<string | null>(null);
   const [agentName, setAgentName] = useState('');
   const [agentVersion, setAgentVersion] = useState('');
@@ -207,7 +210,7 @@ export function CreateAgentModal({
     Boolean(goal.trim()) &&
     Boolean(instructions.trim()) &&
     !saving &&
-    dirty;
+    (dirty || appliedDrafts !== drafts);
 
   // Fresh form per open; edit mode prefills from the stored config.
   useEffect(() => {
@@ -217,6 +220,7 @@ export function CreateAgentModal({
     setError(null);
     setConfirm(null);
     setSessionId(`sess-${newId()}`);
+    setDrafts({});
     setSourceId(null);
     setAgentName('');
     setAgentVersion('');
@@ -259,7 +263,7 @@ export function CreateAgentModal({
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
-    listActiveMcpSources({ tenantId, adminBearer })
+    listActiveMcpSources({ tenantId, principalId, adminBearer, contextAgentId:editAgent?.id })
       .then((rows) => {
         if (cancelled) return;
         setMcpOptions(rows);
@@ -272,7 +276,7 @@ export function CreateAgentModal({
     return () => {
       cancelled = true;
     };
-  }, [open, tenantId, adminBearer]);
+  }, [open, tenantId, principalId, adminBearer, editAgent?.id]);
 
   const publicTools = useMemo(
     () => mcpOptions.filter((t) => !isPersonalMcpTool(t)),
@@ -294,7 +298,25 @@ export function CreateAgentModal({
 
   if (!open) return null;
 
-  async function ensureEphemeralActive(): Promise<{
+  async function ensureEphemeralActive() {
+    try {
+      const agent = await ensureSource();
+      if (!agent || editAgent) return agent;
+      await flushInputDrafts(
+        { tenantId, principalId, adminBearer },
+        agent.id,
+        mcpOptions.filter(m => isMcpToolSelected(tools, m)).map(m => m.id),
+        drafts,
+      );
+      setAppliedDrafts(drafts);
+      return agent;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+      return null;
+    }
+  }
+
+  async function ensureSource(): Promise<{
     name: string;
     version: string;
     id: string;
@@ -320,7 +342,7 @@ export function CreateAgentModal({
     const n = agentName || agentSlug(name);
     const v = `0.0.1-${Date.now().toString(36)}`;
     const created = await createCreateAgentSource({
-      tenantId,
+      tenantId, principalId,
       adminBearer,
       body: {
         name: n,
@@ -375,11 +397,13 @@ export function CreateAgentModal({
 
   async function onSend() {
     const text = input.trim();
-    if (!text || busy) return;
+    if (!text || busy || saving) return;
     setError(null);
     setInput('');
+    setSaving(true);
     const agent = await ensureEphemeralActive();
-    if (!agent) return;
+    setSaving(false);
+    if (!agent) { setInput(text); return; }
     // Prior turns of this test thread → AG-UI messages (LLM history), same as the main chat.
     // Without them the agent only sees recalled notes and loses "that file" from the last answer.
     const invokeMessages = buildInvokeMessages(messages, text);
@@ -432,7 +456,7 @@ export function CreateAgentModal({
       const agent = await ensureEphemeralActive();
       if (!agent) return;
       const pub = await publishSource({
-        tenantId,
+        tenantId, principalId,
         adminBearer,
         sourceId: agent.id,
       });
@@ -733,6 +757,11 @@ export function CreateAgentModal({
                                 adminBearer={adminBearer}
                                 server={t.name}
                                 sourceId={t.id}
+                                contextId={editAgent?.id}
+                                draft={drafts[t.id]}
+                                onDraft={editAgent ? undefined : (key,value) => setDrafts(prev => ({
+                                  ...prev, [t.id]: {...prev[t.id], [key]:value},
+                                }))}
                               />
                             ) : null}
                           </div>
@@ -769,6 +798,11 @@ export function CreateAgentModal({
                                 adminBearer={adminBearer}
                                 server={t.name}
                                 sourceId={t.id}
+                                contextId={editAgent?.id}
+                                draft={drafts[t.id]}
+                                onDraft={editAgent ? undefined : (key,value) => setDrafts(prev => ({
+                                  ...prev, [t.id]: {...prev[t.id], [key]:value},
+                                }))}
                               />
                             ) : null}
                           </div>

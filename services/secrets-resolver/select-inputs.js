@@ -212,7 +212,7 @@ async function selectInputs(args, deps = {}) {
   const missing = [];
 
   for (const item of inputs) {
-    const b = item.user_editable ? bindings[item.name] : null;
+    const b = item.user_editable || bindings[item.name]?.overlay === true ? bindings[item.name] : null;
     if (item.secret) {
       let value = null;
       if (b && b.secret_ref) {

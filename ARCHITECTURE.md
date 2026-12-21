@@ -71,6 +71,8 @@ Aura의 **컴포넌트 간 계약**과 그 계약을 구현하는 **인터페이
 
 **설계 검토 예시.** Chat에서 사용자가 MCP를 선택해 시크릿을 연결할 때는 아직 Agent Source ID가 없을 수 있다. 테스트 후 프롬프트를 수정하고 다시 적용하면 새 임시 버전이 생성될 수도 있다. 이때 사용자가 같은 설정을 다시 입력하지 않고 배포할 수 있어야 한다. 동시에 Admin에서는 `cfg.tools[]`가 없는 커스텀 ZIP도 자체 명세로 등록할 수 있어야 한다.
 
+[기존 Bundle 입력과 Secret](deploy/docs/bundle-inputs-user-secrets.md)은 전환 전 테넌트에 적용한다.
+
 **개인 설정의 목표 계약.** 동일한 Principal이 같은 MCP 버전을 여러 Agent에서 사용할 때 각 Agent 버전의 설정을 독립적으로 관리한다. 플랫폼이 MCP 호출에 실행 중인 Agent의 Source ID를 부여하며, 설정 조회와 실행 전 검사에 같은 범위를 적용한다. [Context 기반 Overlay 설계](deploy/docs/context-overlay.md)에 결정 근거와 현행 구현에서의 전환 기준을 정리한다.
 
 ---

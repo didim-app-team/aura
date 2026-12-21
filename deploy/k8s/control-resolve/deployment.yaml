@@ -34,6 +34,12 @@ spec:
           env:
             - name: PORT
               value: "8080"
+            - name: AURA_CONTEXT_OVERLAY_TENANTS
+              valueFrom:
+                configMapKeyRef:
+                  name: aura-context-overlays
+                  key: tenants
+                  optional: true
             - name: AURA_ACL_ENFORCE
               value: "1"
             - name: AURA_PLATFORM_TENANT_ID

@@ -193,7 +193,7 @@ async def select_inputs(
 
     for item in inputs:
         name = item["name"]
-        b = binds.get(name) if item.get("user_editable") else None
+        b = binds.get(name) if item.get("user_editable") or (binds.get(name) or {}).get("overlay") is True else None
         if item.get("secret"):
             value = None
             if b and b.get("secret_ref"):
