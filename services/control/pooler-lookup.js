@@ -8,6 +8,7 @@
 const { withTenantTx } = require('./tenant-tx');
 const { bindingsFromRows } = require('./resolve');
 const overlays = require('./overlays');
+const { declaresTool } = overlays;
 
 /** Bindings of exactly this principal on this version; the secret owner is checked in SQL. */
 const SELECT_OVERLAY_BINDINGS_SQL = `SELECT b.input_name, b.value, s.k8s_name
@@ -16,13 +17,6 @@ const SELECT_OVERLAY_BINDINGS_SQL = `SELECT b.input_name, b.value, s.k8s_name
            LEFT JOIN control_user_secrets s
              ON s.id = b.user_secret_id AND s.tenant_id = b.tenant_id AND s.principal_id = b.secret_owner_id
           WHERE o.tenant_id = $1::uuid AND o.principal_id = $2 AND o.source_meta_id = $3::uuid`;
-
-/** An agent that declares `cfg.tools` may reach only those MCP versions (overlay.md §2.4). */
-function declaresTool(agent, mcp) {
-  const tools = agent?.config?.tools;
-  if (!Array.isArray(tools)) return true;
-  return tools.some((t) => t && t.server === mcp.name && String(t.version || '1') === mcp.version);
-}
 
 /**
  * Overlay-mode lookup (overlay.md §4 Runtime). `req.principal` is the acting principal:

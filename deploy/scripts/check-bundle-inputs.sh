@@ -84,6 +84,7 @@ node "$ROOT/services/control/resolve-bindings.selftest.js" >/dev/null
 node "$ROOT/services/control/secrets-store.selftest.js" >/dev/null
 node "$ROOT/services/control/admin-http.selftest.js" >/dev/null
 node "$ROOT/services/control/principal-hmac.selftest.js" >/dev/null
+node "$ROOT/services/control/dockerfile-files.selftest.js" >/dev/null
 node "$ROOT/services/secrets-resolver/select-inputs.selftest.js" >/dev/null
 node "$ROOT/services/mcp-invoke/nodejs/handler.selftest.js" >/dev/null
 ok "node selftests"
