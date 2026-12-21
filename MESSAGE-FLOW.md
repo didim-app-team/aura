@@ -171,6 +171,12 @@ sequenceDiagram
       LLM-->>AI: completion
       AI->>St: token
       opt tool call
+        opt 정책 required (HITL)
+          AI->>St: CUSTOM hitl.request
+          Client->>GW: hitl.resume
+          GW->>Ctrl: hitl.resume + 승인 증명
+          Ctrl->>AI: apply
+        end
         AI->>RR: aura.rpc.mcp.tool action=call
         RR-->>AI: tool result
         AI->>St: tool.started / tool.finished
@@ -332,3 +338,4 @@ sequenceDiagram
 | mcp MQT+RPC | [`deploy/docs/mcp-invoke-dual.md`](deploy/docs/mcp-invoke-dual.md) |
 | control.resolve | [`deploy/docs/control-resolve-bridge.md`](deploy/docs/control-resolve-bridge.md) |
 | LLM egress | [`deploy/docs/llm-gateway.md`](deploy/docs/llm-gateway.md) |
+| 도구 승인(HITL) 상세 시퀀스 | [`deploy/docs/hitl-approval.md`](deploy/docs/hitl-approval.md) §4 |

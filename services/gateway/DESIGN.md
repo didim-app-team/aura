@@ -50,6 +50,21 @@
 
 ---
 
+## HITL 결정 증인 (계획 1단계)
+
+설계 정본: [`deploy/docs/hitl-approval.md`](../../deploy/docs/hitl-approval.md) §4.3 · §5 · 계약 §1 #22.
+
+| 항목 | 설계 |
+|------|------|
+| 대기 interrupt | pump가 `CUSTOM hitl.request`를 pass-through할 때 per-run 상태에 `{id, toolCallId, server, version, tool, args_sha256, expiresAt}` 기록 — `args_sha256`은 **이벤트의 `metadata.args`로 Gateway가 직접 JCS 해시**(에이전트 값 불신) |
+| 업링크 `hitl.resume` | 소유 principal 인가(1단계 `approver=self`) → 대기·미만료 확인(아니면 `409 interrupt_not_pending`) → `approve`=기록 해시 · `edit`=`payload.args` 해시 → Ed25519 증명 발급 → `approval` 첨부해 `aura.control.<run_id>` publish → 대기 항목 제거 |
+| 이벤트 | `aura.events.agent.hitl.decided` (해시·결정자만 · 인자·comment 원문 없음) |
+| 키 | 비밀키 Secret `aura-hitl-signing`(`kid` 로테이션 · 구키 검증 기간 공존) · 공개키 ConfigMap은 `mcp_invoke`에 배포 |
+| 허용 이벤트 | 3단계 `REASONING_*` 추가 예정 |
+| PG | 여전히 없음 — 대기 interrupt는 `RunRegistry`와 같은 replica 로컬 상태(`after_seq` buffer와 동일 수명). 현행 업링크 인가도 같은 replica를 전제하므로 새 제약은 아니다. 멀티 replica 공유는 Fair Queue JetStream KV 이관 때 registry와 함께 옮긴다 |
+
+---
+
 ## Commands
 
 ```bash

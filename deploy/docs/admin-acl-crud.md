@@ -5,7 +5,7 @@ DDL: [`../sql/control_acl.sql`](../sql/control_acl.sql).
 구현: [`../../services/control/acl-admin.js`](../../services/control/acl-admin.js) · UI [`../../services/admin-ui/src/features/acl/`](../../services/admin-ui/src/features/acl/).
 
 **이 문서 범위:** 테넌트 관리자용 **principals/groups/members CRUD** · **agent visibility ACL** · **MCP grant** · Admin UI ACL 탭 · audit · **`mode=local` 비밀번호 초기화**(Chat 비포함).  
-**Non-goals:** Chat 셀프서비스(→[`chat-self-service.md`](chat-self-service.md)) · oidc IdP 유저 프로비저닝 · 역할(RBAC) 계층 · 벨 알림 · 이메일 forgot/reset.
+**Non-goals:** Chat 셀프서비스(→[`chat-self-service.md`](chat-self-service.md)) · oidc IdP 유저 프로비저닝 · 역할(RBAC) 계층 · 벨 알림 · 이메일 forgot/reset · 도구 실행 정책(승인·차단 → [`hitl-approval.md`](hitl-approval.md) §3.6 · grant는 "쓸 수 있는가", 정책은 "승인 없이 실행되는가").
 
 ---
 
