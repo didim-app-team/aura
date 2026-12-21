@@ -48,19 +48,38 @@ Lab wipe: [`../sql/control_meta_reset.sql`](../sql/control_meta_reset.sql) · `b
 
 UNIQUE `(tenant_id, kind, name, version)`. FORCE RLS + `app.tenant_id` GUC.
 
-### `user_meta` (mutable · per principal)
+### `user_meta` + `user_meta_items` (mutable · 오버레이 헤더 + 하위 키·값)
+
+기존 `user_meta.config`(JSONB 통째 저장) · `user_meta.secrets_ref` · `control_input_bindings`는 제거·통합하고, 헤더(`user_meta`)와 항목별 키·값(`user_meta_items`) 두 테이블로 나눈다(설계 확정 · 코드/DDL 전환 대상).
+
+**`user_meta` (오버레이 헤더 · 공개 범위)**
 
 | 컬럼 | 타입 | 규칙 |
 |------|------|------|
-| `id` | UUID PK | |
-| `tenant_id` | UUID NOT NULL | RLS (source와 동일 테넌트) |
-| `source_meta_id` | UUID FK → `source_meta(id)` ON DELETE CASCADE | |
-| `principal_id` | TEXT | |
-| `config` | JSONB | principal overlay |
-| `secrets_ref` | TEXT NULL | 시크릿 스토어 키/이름 — **값 아님** |
+| `id` | UUID PK | `overlay_id` 참조 대상 |
+| `tenant_id` | UUID NOT NULL | RLS (호출자·소유자 테넌트) |
+| `source_meta_id` | UUID FK → `source_meta(id)` ON DELETE CASCADE | 대상 번들 버전 |
+| `principal_id` | TEXT NOT NULL | 오버레이 구분 키 (사용자·그룹·업체·프리셋 식별자) |
+| `visibility` | TEXT NOT NULL | `'private'`(기본) \| `'group'` \| `'tenant'` |
+| `owner_principal` | TEXT NULL | `visibility='private'` 소유·권한 주체 |
+| `group_id` | UUID NULL FK → `control_groups(id)` ON DELETE CASCADE | `visibility='group'` 허용 그룹 |
 | `updated_at` | TIMESTAMPTZ | |
 
 UNIQUE `(source_meta_id, principal_id)`. FORCE RLS.
+
+**`user_meta_items` (오버레이 하위 키·값 항목)**
+
+| 컬럼 | 타입 | 규칙 |
+|------|------|------|
+| `tenant_id` | UUID NOT NULL | RLS |
+| `overlay_id` | UUID FK → `user_meta(id)` ON DELETE CASCADE | 부모 오버레이 |
+| `key` | TEXT NOT NULL | 항목 이름 (`inputs` 선언 키 또는 오버레이 옵션 키) |
+| `value` | JSONB NULL | 일반 값 (시크릿 참조와 배타) |
+| `user_secret_id` | UUID NULL FK → `control_user_secrets(id)` ON DELETE RESTRICT | 개인 시크릿 참조 |
+| `secret_ref` | TEXT NULL | 공통 시크릿 스토어 참조 (`k8s:secret/aura-mcp-secrets/…`) — **값 아님** |
+| `updated_at` | TIMESTAMPTZ | |
+
+PRIMARY KEY `(overlay_id, key)`. `CHECK`로 `value` / `user_secret_id` / `secret_ref` 중 정확히 하나만 허용. FORCE RLS.
 
 **M3 최소에서 제외:** `image`/`general` deploy_mode · `infra_meta` · `user_resource_access` — 필요 시 후속 티켓.
 
@@ -70,14 +89,15 @@ UNIQUE `(source_meta_id, principal_id)`. FORCE RLS.
 
 ### 요청
 
-식별자만 (§1 #11 · §7). 번들/config를 payload에 실지 않는다.
+식별자만 (§1 #11 · §7). 번들/config를 payload에 실지 않는다. 선택적으로 `overlay_id`를 지정할 수 있다.
 
 ```json
 {
   "tenant_id": "<uuid>",
-  "kind": "agent",
-  "name": "demo",
+  "kind": "mcp",
+  "name": "notion",
   "version": "1.0.0",
+  "overlay_id": "<optional-uuid>",
   "principal": { "id": "user-1", "tenant_id": "<uuid>" }
 }
 ```
@@ -87,23 +107,23 @@ UNIQUE `(source_meta_id, principal_id)`. FORCE RLS.
 | `kind` | `agent` \| `mcp` |
 | `principal.tenant_id` | 반드시 요청 `tenant_id`와 **동일** (불일치 → 거부) |
 | 조회 | `status = 'active'` 만 성공(`ephemeral` true/false 무관). `pending`/`retired` → error |
+| **`overlay_id` 미지정** | 암묵적 호출자 오버레이 조회 없음. 번들(`source_meta`) 공개 범위(`control_source_acl`)만 검사(`acl_denied`)하고 번들 기본값만 사용 (`user = null`) |
+| **`overlay_id` 지정** | ① 번들 공개 범위 통과 + ② `user_meta`(`id = overlay_id`, `source_meta_id = source.id`) 존재 확인(`overlay_not_found`) + ③ 오버레이 `visibility`(`private`=`owner_principal == principal.id`, `group`=`group_id ∈ member_groups`, `tenant`=동일 테넌트) 통과(`acl_denied`) 후 `user_meta_items` 병합 |
 
 ### 응답 (성공)
 
 ```json
 {
   "type": "control.resolve.done",
-  "source": { "id": "…", "tenant_id": "…", "kind": "agent", "name": "demo", "version": "1.0.0",
+  "source": { "id": "…", "tenant_id": "…", "kind": "mcp", "name": "notion", "version": "1.0.0",
               "entrypoint": "main:factory", "function": null, "bundle_uri": "s3://…", "checksum": "sha256:…",
               "sig_uri": null, "config": {}, "runtime": "nodejs", "status": "active", "created_at": "…" },
-  "user": { "id": "…", "principal_id": "user-1", "config": {}, "secrets_ref": "k8s:secret/…", "updated_at": "…" },
+  "user": { "id": "…", "principal_id": "team-fin", "visibility": "group", "updated_at": "…" },
   "cfg": {},
-  "secrets_ref": "k8s:secret/…",
   "runtime": "nodejs",
   "function": null,
   "inputs": null,
-  "secret_refs": null,
-  "bindings": null
+  "secret_refs": {}
 }
 ```
 
@@ -111,12 +131,11 @@ UNIQUE `(source_meta_id, principal_id)`. FORCE RLS.
 |------|------|
 | `runtime` | `source.runtime` 복제 (top-level). Gateway 스탬프·브리지 라우팅용. **user_meta/cfg에 없음** |
 | `function` | `source.function` 복제 (top-level). custom이면 Router 이름 · 아니면 `null`. Gateway payload `function` 스탬프 SoT |
-| `cfg` | `mergeConfigs(source.config, user?.config)` — **1-depth 섹션 merge, user wins** |
-| `user` | 해당 principal 행 없으면 `null`; 이때 `cfg = source.config`, `secrets_ref = null` |
-| `secrets_ref` | ref 문자열만. **`secrets` plaintext 키 금지** · `inputs`가 있는 번들에서는 쓰지 않음(레거시) |
-| `inputs` · `secret_refs` | `source_meta.inputs`(배열) · `source_meta.secret_refs`(객체) 복제 · 없으면 `null` — [`bundle-inputs-user-secrets.md`](bundle-inputs-user-secrets.md) |
-| `bindings` | `inputs`가 있을 때만 객체 · **호출 principal**의 `control_input_bindings` 중 `user_editable` 항목만: `{ "<input>": { "secret_ref": "k8s:secret/<ns>/aus-…#value" } \| { "value": … } }` · 조회는 **호출자 테넌트 GUC**(platform fallback 후에도) · 조회 실패=빈 객체 · 레거시=`null` |
-| 실패 | `{ "type": "control.resolve.error", "error": "source_not_active" \| … }` |
+| `cfg` | `overlay_id` 지정 시 `mergeConfigs`와 동일하게 `source.config` 위에 `user_meta_items`의 일반 `value`를 **1-depth key override(user wins / overlay wins)** 로 병합. 미지정 시 `source.config` 그대로 |
+| `user` | `overlay_id` 미지정이면 `null`; 지정이면 검증 통과한 `user_meta` 헤더 요약 |
+| `secret_refs` | `source_meta.secret_refs` 위에 `overlay_id` 지정 시 `user_meta_items`의 `user_secret_id`(`k8s:secret/aura-mcp-secrets/aus-…#value`로 변환) · `secret_ref`를 키 단위로 덮어쓴 맵. **`secrets` plaintext 키 금지** (구 `user_meta.secrets_ref` · `bindings` 대체) |
+| `inputs` | `source_meta.inputs`(배열) 복제 · 없으면 `null` — [`bundle-inputs-user-secrets.md`](bundle-inputs-user-secrets.md) |
+| 실패 | `{ "type": "control.resolve.error", "error": "source_not_active" \| "acl_denied" \| "overlay_not_found" \| … }` |
 
 헬퍼·테스트: [`../../services/control/src/lib.rs`](../../services/control/src/lib.rs) · `cargo test -p aura-control`.
 

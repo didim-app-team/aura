@@ -304,49 +304,35 @@ RBAC: control-admin SA → `aura-mcp-secrets` secrets get/create/update/patch/de
 
 ---
 
-## 9. 오버레이(`user_meta`) 축소
+## 9. 오버레이(`user_meta` + `user_meta_items`) 통합 설계 (2026-12-21 확정 · 구현 전환 대상)
 
-- 역할을 **Admin 운영 도구**(특정 principal에게 특정 버전 cfg 덮어쓰기 — 카나리·디버그)로 좁힌다. Chat에는 노출하지 않는다.
-- `user_meta.secrets_ref`는 **레거시**: `inputs`가 NULL인 번들에서만 현행대로 쓰인다. `inputs`가 있는 번들에는 오버레이로 시크릿을 넣지 않는다(Admin UI에서 필드 숨김).
-- 사용자 개인화는 **보이는 것**으로: 값·키 = 바인딩/프로필 시크릿, 동작 = 내 에이전트(새 `source_meta`).
-- 사용 실적을 보고 후속에서 "그룹/테넌트 단위 설정 레이어"로 키우거나 제거를 결정한다.
+기존에는 오버레이(`user_meta.config` JSONB 통째 저장 + `secrets_ref`)와 사용자 바인딩(`control_input_bindings`)이 이원화돼 있었다. 이를 **오버레이 헤더(`user_meta`) + 하위 키·값(`user_meta_items`)** 단일 구조로 통합한다.
 
-### 9.1 제거해도 되는 이유 (2026-12-17 검토 · 결정=당분간 유지)
+### 9.1 구조 및 제거·전환 범위 (2026-12-21 결정)
 
-**사용 실적 (랩 실측 2026-12-17)**
+**배경**:
+- `user_meta.config`(JSONB 전체 교체)는 개별 키 변경·감사가 어렵고, 그 문제를 풀려고 따로 만든 `control_input_bindings`는 사용자 전용으로 분리돼 구조가 겹쳤다.
+- Aura가 여러 업체·협력사 번들과 에이전트 빌더를 통합 운영하려면 번들 위에 옵션·시크릿 참조를 키 단위로 얹고, 공개 범위로 호출 권한을 제어하는 공식 오버레이 층이 필요하다.
 
-- `user_meta` 행 **0개**.
-- `control_audit`에 오버레이 생성·삭제 기록 **0건**. 한 번도 쓰이지 않았다.
-- 레거시 번들(`naver-search` 등)도 오버레이 없이 돈다. 제거로 깨질 번들이 없다.
+**확정 스키마 (`ARCHITECTURE.md` §6.1.1 정본)**:
+1. **부모 `user_meta` (오버레이 헤더 · 공개 범위)**:
+   - 유지: `id`(UUID PK), `tenant_id`, `source_meta_id`(FK → `source_meta.id`), `principal_id`(사용자·그룹·업체·프리셋 구분 키), `updated_at`, `UNIQUE (source_meta_id, principal_id)`
+   - 추가: `visibility` (`'private'` 기본 \| `'group'` \| `'tenant'`), `owner_principal`, `group_id` (FK → `control_groups.id`)
+   - 삭제: `config` (JSONB 통째 저장), `secrets_ref` (단일 TEXT)
+2. **자식 `user_meta_items` (항목별 키·값 · 시크릿 참조)**:
+   - PK: `(overlay_id, key)` (`overlay_id` → `user_meta.id ON DELETE CASCADE`), `tenant_id` (FORCE RLS)
+   - 값 컬럼(배타 1개): 일반 `value JSONB` \| 개인 시크릿 `user_secret_id UUID REFERENCES control_user_secrets(id) ON DELETE RESTRICT` \| 공통 시크릿 `secret_ref TEXT` (`k8s:secret/aura-mcp-secrets/…`)
+3. **제거 대상**:
+   - `control_input_bindings` 테이블 및 `/v1/me/inputs`의 바인딩 전용 분기, resolve 응답의 `bindings` 필드 → `user_meta` + `user_meta_items`로 일원화(`secret_in_use` 보호는 `user_meta_items.user_secret_id` FK가 그대로 승계).
 
-**원래 목적은 모두 다른 기능으로 대체됐다**
+### 9.2 실행 시 조회 · 권한 검사 규칙 (`agent → MCP(+overlay)`)
 
-| 오버레이로 하려던 것 | 지금 대신하는 것 |
-|---|---|
-| 특정 principal에게 다른 cfg (카나리) | 새 버전 등록 + 가시성 `group`·`private` 제한 ([`chat-identity-acl.md`](chat-identity-acl.md)) |
-| 디버그용 cfg 바꿔 보기 | 빌더 ephemeral 사본 (7일 retire · [`source-ephemeral.md`](source-ephemeral.md)) |
-| 사용자별 키·값 | 입력 항목 + 개인 시크릿 + 바인딩 (§3–§6) |
-| 사용자별 동작 | 내 에이전트 (새 `source_meta`) |
+에이전트 `cfg.tools[]`는 `{ server, version, overlay_id? }` 형태로 MCP와 선택적 오버레이를 가리킨다.
 
-**남겨 두는 비용**
-
-- resolve가 호출마다 `user_meta`를 한 번 더 SELECT한다(`sqlx_pooler.rs` · `pooler_select.rs`). 결과는 비어도 Pooler 왕복이 한 번 는다.
-- cfg 병합에 "user wins" 단계가 하나 더 있다. 값의 출처를 설명할 때 경우의 수가 는다.
-- 시크릿 경로가 세 갈래다: 오버레이 `secrets_ref`(레거시) · 관리자 `secret_refs` · 사용자 바인딩.
-- Admin UI에 실제로는 안 쓰이는 메뉴(오버레이 페이지 · 버전 등록 시 "오버레이 복사" 기본 ON)가 남는다.
-
-남겨서 얻는 것은 "나중에 필요할지도"뿐이다. 필요해지면 그룹/테넌트 단위 설정 레이어처럼 목적에 맞게 새로 설계한다.
-
-**지금 유지하는 이유**: 급한 비용이 아니고, 고객 환경의 사용 여부를 아직 확인하지 않았다.
-
-**다시 볼 때 확인할 것**: `user_meta` 행 수 · `control_audit`의 오버레이 기록 · 고객 환경 사용 여부. 모두 0이면 아래 순서로 제거한다.
-
-**제거 순서 (결정 시)**
-
-1. **쓰기 중단·UI 제거** — Admin UI 오버레이 페이지 · 오버레이 복사 · `SecretsRefField` 제거. control-admin `/v1/sources/{id}/overlays`는 `410 Gone`.
-2. **읽기 중단** — resolve(Rust `pooler_select`·`sqlx_pooler`, Node 참고 `pooler-lookup.js`)에서 `user_meta` SELECT와 `user`·`secrets_ref` 병합 제거. 응답 `user`는 `null` 고정(와이어 모양 유지). mcp-invoke 레거시 `secrets_ref` 분기 정리.
-3. **계약·문서** — ARCHITECTURE §1 #6 · §6.1.1 · resolve 응답 설명 · [`svc-control-resolve.md`](svc-control-resolve.md) · [`secrets-k8s-ref.md`](secrets-k8s-ref.md) · [`admin-ui.md`](admin-ui.md) · 이 절.
-4. **테이블** — `control_meta.sql` ensure는 DROP 금지라 `user_meta`는 남긴다(빈 테이블은 무해). 실제 DROP은 랩 wipe(`control_meta_reset.sql`) 또는 별도 마이그레이션에서.
+| 경우 | resolve 동작 | 권한 검사 (`acl_gate`) | 값 선택 |
+|------|--------------|------------------------|---------|
+| **`overlay_id` 미지정** | `user_meta` 조회 생략 (`user = null`) | 번들(`source_meta` / `control_source_acl`) 공개 범위만 검사 (`acl_denied`) | 번들 기본값(`source_meta.config` · `secret_refs`)만 사용 |
+| **`overlay_id` 지정** | `user_meta`(`id = overlay_id`, `source_meta_id = source.id`) + `user_meta_items` 조회 (불일치/미존재 시 `overlay_not_found`) | ① 번들 공개 범위 통과 **AND** ② 오버레이 `visibility`(`private`=`owner_principal == caller`, `group`=`group_id ∈ caller_groups`, `tenant`=동일 테넌트) 통과 (실패 시 `acl_denied`) | `user_meta_items`가 번들 기본값을 키 단위로 덮어씀 (`secrets_personal_unresolved` · `inputs_required` 규칙 동일 유지) |
 
 ---
 
