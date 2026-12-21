@@ -478,9 +478,35 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 - [x] **Admin Secret 쓰기(write-only)** — Create/Rotate drawer → `PUT /v1/secrets/{name}` · merge 시 blank=keep · `secrets_ref` 자동 기입 · 값 재조회 없음 · at-rest=etcd · control-admin SA+RBAC(`deploy/k8s/mcp-secrets` · `control-admin`)
 - [-] **Overlay `secrets_ref` multi-scheme / OpenBao 값 스토어** — won't-do · `compliance.erase` Transit은 별 트랙
 - [x] **번들 입력 항목·개인 시크릿·바인딩** — [`bundle-inputs-user-secrets.md`](deploy/docs/bundle-inputs-user-secrets.md) §11 순서: DDL+스키마 검사 → resolve parity → secrets-resolver ns ref·API 읽기·값 선택 → mcp-invoke 4종+RBAC → control-admin `/v1/me/secrets`·`/v1/me/inputs`·activate 검사 → Admin 입력 항목 편집기 → Chat 프로필·빌더·채팅 전 점검 → 랩 E2E · 후속: agent 번들 입력 · OAuth · `any_of` · global MCP 테넌트 공통 키 · erase 연동 · **Done 2026-12-16** · main `051555f` · GHCR `sha-051555f` · `check-bundle-inputs.sh`+`smoke-bundle-inputs-e2e.sh` PASS · tenant_cd test+qa+aa+prod
-- [ ] **Context 기반 Overlay 전환** — [설계 및 수용 기준](deploy/docs/context-overlay.md)에 따라 Admin·Chat·Control·Runtime의 설정 범위를 일치시키고 기존 값의 이관을 검증한다.
+- [ ] **Context 기반 Overlay 전환** — [구현 계획](#context-기반-overlay-구현-계획) · [설계 및 수용 기준](deploy/docs/context-overlay.md)
 
 **Non-goals:** OIDC/SSO · KV 직접 접속 · Admin→Gateway HTTP · 과금 SPA · Admin Secret **값 재조회** · resolve NATS 평문 secrets · OpenBao를 MCP/agent 시크릿 SoR로 도입.
+
+---
+
+## Context 기반 Overlay 구현 계획
+
+설계 기준은 [Context 기반 Overlay](deploy/docs/context-overlay.md)다. 아래는 권장 PR 순서다. 각 PR을 병합해도 전환 전까지 기존 테넌트의 읽기·쓰기 경로는 유지한다.
+
+### 첫 검증 목표
+
+같은 Bob이 같은 Notion 버전을 Agent A와 B에서 각각 S1과 S2로 실행한다. A → B → Notion에서도 S2를 선택한다. B의 조회 오류·권한 회수·Context 누락 시 S1이나 공용 Key로 실행하지 않는다. 실제 비밀값 대신 테스트용 참조와 가짜 Secret 리더의 호출 기록으로 검증한다.
+
+### 구현 순서
+
+1. [ ] **호출 계약과 테스트 데이터.** [Agent 호출](services/agent-invoke/nodejs/handler.js)부터 MCP 전송·Resolve까지 실제 ID 전달 경로를 추적한다. Agent 자체, 직접 MCP 호출, Agent 경유 MCP 호출을 구분하고 허용된 Context 조합과 오류 응답을 공통 테스트 사례로 고정한다. [Sub Agent 호출](services/agent-invoke/nodejs/run-turn-create-agent.js)은 부모의 `mcpTool`을 그대로 전달하므로 직접 호출자 전환을 별도 검증한다. 기존 데이터는 값 없이 테넌트별 건수·참조·충돌만 조사한다.
+2. [ ] **DB와 저장 계층.** [기존 DDL](deploy/sql/control_user_secrets.sql)을 보존하고 Overlay와 하위 Binding을 추가한다. 대상 종류·Context·유일성·RLS·Secret 소유권과 참조 제약을 검증한다. 첫 저장과 다중 필드 변경은 트랜잭션으로 처리한다. 동시 최초 등록, Revision 충돌, NULL 중복, 타 테넌트 접근, 플랫폼 공용 MCP 참조를 실제 PostgreSQL에서 시험한다.
+3. [ ] **Control 쓰기 API.** [관리 API](services/control/admin-http.js)와 [개인 입력 API](services/control/inputs-admin.js)를 같은 저장 계층에 연결한다. 관리자 편집, 본인 임시 Draft 수정, 공유 Agent의 누락 필수값 최초 등록을 구분한다. 기존 PUT·강제 삭제 경로로 제한을 우회하지 못하게 한다. 관리자 사후 할당과 활성화 검사를 분리한다. 배포 직후의 중복 저장도 기존값을 변경하지 않아야 한다.
+4. [ ] **실행 경로 연결.** Control의 [실제 Rust 조회](services/control/src/sqlx_pooler.rs), 테스트용 조회와 Node 참조 구현, Agent·MCP의 Node.js/Python 호출 및 Secret 선택을 함께 검증한다. 호출 Principal과 직접 호출 Agent ID는 플랫폼이 부여한다. 입력값 부재와 조회 실패를 구분하고, 관리자 지정값도 적용한다. 첫 검증 목표와 동적 ZIP 호출이 통과해야 다음 단계로 진행한다.
+5. [ ] **Admin과 목록 조회.** 기존 Overlays 목록과 New/Edit 화면에 대상별 Context 검증을 연결한다. [Chat 목록](deploy/docs/chat-ui.md)은 ACL과 관리자 필수값을 먼저 검사하고 최신 버전을 고른다. 신규 선택과 기존 고정 버전 조회를 분리한다. v2가 준비되지 않으면 v1이 보이고, 기존 Agent에만 있는 v2 설정이 신규 선택에 영향을 주지 않는지 확인한다.
+6. [ ] **Chat 생성·공유 흐름.** [McpInputsPanel](services/chat-ui/src/components/McpInputsPanel.tsx)의 즉시 저장을 생성 중 Draft로 전환한다. [CreateAgentModal](services/chat-ui/src/components/CreateAgentModal.tsx)의 적용·테스트·배포가 같은 저장 절차를 거치도록 한다. Source ID 확보 후 저장이 완료돼야 실행·발행한다. 취소, 입력만 변경, 임시 버전 재생성, 일부 저장 실패 후 재시도, 공유받은 사용자 최초 입력을 기존 화면에서 검증한다.
+7. [ ] **이관·배포.** [설계 §7](deploy/docs/context-overlay.md)의 미결 항목을 확정하고 이관을 모의 실행한다. 기존 MCP 버전별 행에서 Agent를 추정해 Secret을 일괄 복제하지 않는다. 불명확한 건은 이관 대상 확인 또는 재입력으로 분류한다. Retire·임시 Source GC 이후 다른 Context와 원본 Secret이 보존되는지 확인한다.
+
+### 전환과 복구
+
+- [ ] 기존 회귀 검사 `check-bundle-inputs.sh`, `check-chat-self-service.sh`, `check-source-ephemeral.sh`와 `smoke-bundle-inputs-e2e.sh`, `smoke-chat-self-service.sh`에 새 수용 사례를 추가한다. 랩에서 기존·신규 경로를 각각 실행한다.
+- [ ] 테넌트 단위로 전환을 제어한다. 전환 전에는 신규 조회 결과를 참조 ID와 상태만으로 비교하고, 전환 시 쓰기를 잠시 중지해 변경분을 반영한다. 신규 읽기와 쓰기를 함께 전환하며 요청별로 구형 조회에 재시도하지 않는다.
+- [ ] 복구 훈련에서 신규 쓰기 전에는 기존 경로로 복귀한다. 신규 쓰기 이후에는 Agent별 값을 구형 공통 행으로 합칠 수 없으므로 영향 범위의 쓰기와 잘못된 실행을 차단하고 신규 데이터를 보존한 채 호환되는 버전으로 복구한다. 이관 확인 후에만 레거시 코드와 데이터 정리를 별도 PR로 진행한다.
 
 ---
 
