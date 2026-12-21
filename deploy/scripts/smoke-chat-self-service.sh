@@ -11,7 +11,7 @@ ok() { echo "OK: $*"; }
 
 bash "$ROOT/deploy/scripts/check-chat-self-service.sh"
 if [[ -n "${AURA_TEST_PG:-}" ]]; then
-  node "$ROOT/services/control/context-postgres.selftest.cjs"
+  node "$ROOT/services/control/overlay-postgres.selftest.cjs"
 fi
 
 if [[ "${AURA_CHAT_SELF_SERVICE_SMOKE_LIVE:-0}" != "1" ]]; then

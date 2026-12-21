@@ -7,6 +7,68 @@
 
 const { withTenantTx } = require('./tenant-tx');
 const { bindingsFromRows } = require('./resolve');
+const overlays = require('./overlays');
+
+/** Bindings of exactly this principal on this version; the secret owner is checked in SQL. */
+const SELECT_OVERLAY_BINDINGS_SQL = `SELECT b.input_name, b.value, s.k8s_name
+           FROM control_overlays o
+           JOIN control_overlay_bindings b ON b.overlay_id = o.id
+           LEFT JOIN control_user_secrets s
+             ON s.id = b.user_secret_id AND s.tenant_id = b.tenant_id AND s.principal_id = b.secret_owner_id
+          WHERE o.tenant_id = $1::uuid AND o.principal_id = $2 AND o.source_meta_id = $3::uuid`;
+
+/** An agent that declares `cfg.tools` may reach only those MCP versions (overlay.md §2.4). */
+function declaresTool(agent, mcp) {
+  const tools = agent?.config?.tools;
+  if (!Array.isArray(tools)) return true;
+  return tools.some((t) => t && t.server === mcp.name && String(t.version || '1') === mcp.version);
+}
+
+/**
+ * Overlay-mode lookup (overlay.md §4 Runtime). `req.principal` is the acting principal:
+ * a delegated P(S, A) is authorized as S through A, and reads only its own overlay.
+ * An agent resolve issues the principal its MCP calls run as (`tool_principal`).
+ */
+async function lookupOverlay(client, req) {
+  const { findVisibleSource, findVisibleSourceById } = require('./inputs-admin');
+  const tenantId = req.tenant_id;
+  const principalId = req.principal?.id;
+  if (!principalId) throw new Error('principal_required');
+  const delegation = await withTenantTx(client, tenantId, (c) => overlays.findDelegation(c, principalId));
+  if (delegation && req.kind !== 'mcp') throw new Error('delegation_cannot_run_agent');
+  const subject = delegation ? delegation.on_behalf_of : principalId;
+  const row = await findVisibleSource(client, tenantId, subject, req.kind, req.name, req.version);
+  if (!row) return { source: null, user: null, bindings: null };
+  const source = mapSource(row);
+  if (delegation) {
+    const agent = await findVisibleSourceById(client, tenantId, subject, delegation.via_source_meta_id);
+    if (agent?.kind !== 'agent' || !declaresTool(agent, source)) throw new Error('delegation_denied');
+  }
+  const { rows } = await withTenantTx(client, tenantId, (c) =>
+    c.query(SELECT_OVERLAY_BINDINGS_SQL, [tenantId, principalId, source.id]),
+  );
+  const bindings = Object.create(null);
+  for (const r of rows) {
+    const name = r.input_name;
+    if (source.inputs?.find((i) => i.name === name)?.secret) {
+      if (!r.k8s_name) throw new Error('secret_forbidden');
+      const ref = bindingsFromRows([{ name, secret: true, user_editable: true }], [r])[name];
+      bindings[name] = { ...ref, overlay: true };
+    } else {
+      if (r.value == null) throw new Error('invalid_binding');
+      bindings[name] = { value: r.value, overlay: true };
+      source.config = { ...source.config, [name]: r.value };
+    }
+  }
+  const out = { source, user: null, bindings, overlay_mode: true };
+  if (req.kind === 'agent') {
+    const id = await withTenantTx(client, tenantId, (c) =>
+      overlays.ensureDelegation(c, tenantId, principalId, source.id),
+    );
+    out.tool_principal = { id, tenant_id: tenantId };
+  }
+  return out;
+}
 
 const SELECT_INPUT_BINDINGS_SQL = `SELECT b.input_name, b.value, s.k8s_name
            FROM control_input_bindings b
@@ -27,45 +89,7 @@ function createPoolerLookup(client) {
 
   return async function lookup(req) {
     const tenantId = req.tenant_id;
-    if (require('./context-overlays').enabled(tenantId)) {
-      const { findVisibleSource, findVisibleSourceById } = require('./inputs-admin');
-      const principalId = req.principal?.id;
-      if (!principalId) throw new Error('principal_required');
-      const row = await findVisibleSource(client, tenantId, principalId, req.kind, req.name, req.version);
-      if (!row) return { source: null, user: null, bindings: null };
-      const source = mapSource(row);
-      const ctx = req.context_agent_id ?? null;
-      if (req.via_agent === true ? !ctx || req.kind !== 'mcp' : ctx !== null)
-        throw new Error('invalid_context');
-      if (!ctx && req.kind === 'mcp') return { source, user: null, bindings: {}, context_mode: true };
-      if (ctx && (await findVisibleSourceById(client, tenantId, principalId, ctx))?.kind !== 'agent')
-        throw new Error('context_denied');
-      const { rows } = await withTenantTx(client, tenantId, (c) =>
-        c.query(
-          `SELECT b.input_name,b.value,s.k8s_name
- FROM control_overlays o JOIN control_overlay_bindings b ON b.overlay_id=o.id
- LEFT JOIN control_user_secrets s ON s.id=b.user_secret_id
- AND s.tenant_id=b.tenant_id AND s.principal_id=b.principal_id
- WHERE o.tenant_id=$1::uuid AND o.principal_id=$2 AND o.source_meta_id=$3::uuid
- AND o.context_agent_id IS NOT DISTINCT FROM $4::uuid`,
-          [tenantId, principalId, source.id, ctx],
-        ),
-      );
-      const bindings = Object.create(null);
-      for (const row of rows) {
-        const name = row.input_name;
-        if (source.inputs?.find((i) => i.name === name)?.secret) {
-          if (!row.k8s_name) throw new Error('secret_forbidden');
-          const ref = bindingsFromRows([{ name, secret: true, user_editable: true }], [row])[name];
-          bindings[name] = { ...ref, overlay: true };
-        } else {
-          if (row.value == null) throw new Error('invalid_binding');
-          bindings[name] = { value: row.value, overlay: true };
-          source.config = { ...source.config, [name]: row.value };
-        }
-      }
-      return { source, user: null, bindings, context_mode: true };
-    }
+    if (overlays.enabled(tenantId)) return lookupOverlay(client, req);
     return withTenantTx(client, tenantId, async (c) => {
       const srcRes = await c.query(
         `SELECT id, tenant_id, kind, name, version, entrypoint, function, bundle_uri,
@@ -142,6 +166,7 @@ function mapUser(row) {
 }
 
 module.exports = {
+  declaresTool,
   SELECT_INPUT_BINDINGS_SQL,
   createPoolerLookup,
   mapSource,

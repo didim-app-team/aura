@@ -5,6 +5,7 @@
  */
 
 const { withTenantTx } = require('./tenant-tx');
+const { isDelegatedId } = require('./overlays');
 const {
   normalizeVisibility,
   platformTenantIdFromEnv,
@@ -59,6 +60,7 @@ async function upsertPrincipal(client, tenantId, actor, body) {
       ? String(body.email).trim()
       : null;
   const row = await withTenantTx(client, tenantId, async (c) => {
+    if (await isDelegatedId(c, principal_id)) return null;
     const res = await c.query(
       `INSERT INTO control_principals (tenant_id, principal_id, display_name, email)
        VALUES ($1::uuid, $2, $3, $4)
@@ -80,6 +82,7 @@ async function upsertPrincipal(client, tenantId, actor, body) {
     );
     return res.rows[0];
   });
+  if (!row) return { status: 409, body: { error: 'principal_reserved' } };
   return { status: 200, body: { principal: row } };
 }
 
@@ -245,6 +248,11 @@ async function putGroupMember(client, tenantId, actor, groupId, principalId) {
         err.code = 'NOT_FOUND';
         throw err;
       }
+      if (await isDelegatedId(c, pid)) {
+        const err = new Error('principal_reserved');
+        err.code = 'RESERVED';
+        throw err;
+      }
       await c.query(
         `INSERT INTO control_principals (tenant_id, principal_id, display_name)
          VALUES ($1::uuid, $2, $2)
@@ -272,6 +280,7 @@ async function putGroupMember(client, tenantId, actor, groupId, principalId) {
     if (err.code === 'NOT_FOUND') {
       return { status: 404, body: { error: 'group_not_found' } };
     }
+    if (err.code === 'RESERVED') return { status: 409, body: { error: 'principal_reserved' } };
     throw err;
   }
 }

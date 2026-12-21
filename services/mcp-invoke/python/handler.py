@@ -81,7 +81,6 @@ async def invoke_tool_once(req: dict[str, Any], deps: dict[str, Any] | None = No
             {
                 "tenant_id": req["principal"]["tenant_id"],
                 "kind": "mcp",
-                "via_agent": req.get("via_agent") is True, "context_agent_id": req.get("context_agent_id"),
                 "name": req["server"],
                 "version": req["version"],
                 "principal": req["principal"],

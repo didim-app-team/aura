@@ -434,25 +434,25 @@ async function invokeOnce(task, deps) {
 
     // Inject principal + resolve MCP runtime so task-bridge routes nodejs/python correctly.
     const caller = { ...task.principal };
-    const bindMcp = ({ source: { id: agentId } = {}, context_mode: scoped } = {}) =>
+    // Overlay mode: MCP calls run as the delegated principal the agent resolve issued
+    // (overlay.md §4). Bundle code never chooses it — whatever it put in req is overwritten.
+    const bindMcp = ({ overlay_mode: scoped, tool_principal: delegated } = {}) =>
       typeof mcpTool === 'function'
         ? async (req) => {
             if (runControl) runControl.raiseIfCancelled();
+            if (scoped && !delegated?.id) throw new Error('tool_principal_missing');
+            const principal = scoped ? { ...caller, id: delegated.id, tenant_id: tenantId } : { ...caller };
             const r = { ...(req || {}) };
-            Object.assign(r, {
-              principal: { ...caller }, tenant_id: tenantId,
-              via_agent: true, context_agent_id: agentId || null,
-            });
-            if (scoped && !agentId) throw new Error('invalid_context');
+            Object.assign(r, { principal, tenant_id: tenantId });
             if (scoped) delete r.runtime;
             if (!r.runtime && r.server) {
               try {
                 const rs = await resolve({
                   tenant_id: tenantId,
-                  kind: 'mcp', via_agent: true, context_agent_id: r.context_agent_id,
+                  kind: 'mcp',
                   name: r.server,
                   version: r.version || '1',
-                  principal: { ...caller },
+                  principal: { ...principal },
                 });
                 if (scoped && (!rs || rs.type === 'control.resolve.error')) {
                   throw new Error(rs?.error || 'resolve_failed');

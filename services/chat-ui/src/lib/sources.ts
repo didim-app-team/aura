@@ -85,7 +85,8 @@ export type ListAgentsOpts = {
   fetchImpl?: typeof fetch;
   /** Include ephemeral=true rows (builder). Default gallery = false. */
   includeEphemeral?: boolean;
-  contextAgentId?: string;
+  /** Overlay tenant: only the MCP versions this agent declares. */
+  agentId?: string;
 };
 
 function headers(opts: {
@@ -152,7 +153,7 @@ export async function listActiveMcpSources(
   const base = baseUrl(opts.sourcesBase);
   const fetchImpl = opts.fetchImpl ?? fetch;
   try {
-    const res = await fetchImpl(`${base}/sources?kind=mcp${opts.contextAgentId ? `&context_agent_id=${encodeURIComponent(opts.contextAgentId)}` : ''}`, {
+    const res = await fetchImpl(`${base}/sources?kind=mcp${opts.agentId ? `&agent=${encodeURIComponent(opts.agentId)}` : ''}`, {
       headers: headers(opts),
     });
     if (!res.ok) throw await apiErrorFromHttp(res);

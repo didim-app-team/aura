@@ -216,20 +216,20 @@ Agent별 Binding이 같은 필드를 두고 충돌하거나, 관리자가 한 �
 
 ### 7.4 현행 구현(PR 55)에서 바뀌는 점
 
-현행 코드는 Overlay 행과 MCP RPC에 Agent 구분 필드(`context_agent_id`·`via_agent`)를 따로 둔다. 전환된 테넌트가 없는 상태이므로 구현 PR에서 이 필드를 없애고, 관련 파일·스위치 이름에서도 `context`를 뺀다.
+PR 55는 Overlay 행과 MCP RPC에 Agent 구분 필드(`context_agent_id`·`via_agent`)를 따로 뒀다. 전환된 테넌트가 없는 상태에서 Phase 6.5가 이 필드를 없애고 파일·스위치 이름에서도 `context`를 뺐다(2026-12-21). 아래 표의 "현행"은 PR 55 기준이다. 이미 PR 55 DDL이 적용된 DB는 `control_overlays.sql`이 제자리 변환한다. (S, A)마다 위임 Principal을 하나 발급하고 MCP Overlay·Binding을 그 Principal로 옮기며, `secret_owner_id`를 S로 채운다.
 
 | 영역 | 현행 | 변경 |
 |---|---|---|
-| DDL [`control_context_overlays.sql`](../sql/control_context_overlays.sql) | `context_agent_id`·`context_kind`, 대상 종류별 CHECK와 부분 유일 인덱스 | `control_overlays.sql`로 이름 변경, Agent 구분 컬럼 제거, `UNIQUE (tenant, principal, source)`, `control_principal_delegations` 추가, Binding Secret FK를 `secret_owner_id` 기준으로 |
+| DDL [`control_overlays.sql`](../sql/control_overlays.sql) | `context_agent_id`·`context_kind`, 대상 종류별 CHECK와 부분 유일 인덱스 | `control_overlays.sql`로 이름 변경, Agent 구분 컬럼 제거, `UNIQUE (tenant, principal, source)`, `control_principal_delegations` 추가, Binding Secret FK를 `secret_owner_id` 기준으로 |
 | Agent 실행기 (Node·Python) | MCP 요청에 `via_agent`·`context_agent_id` 부여 | MCP 요청의 `principal`을 Resolve의 `tool_principal`로 덮어씀. Sub Agent는 자신의 Resolve 결과 사용 |
 | mcp-invoke (Node·Python) | `via_agent`·`context_agent_id`를 Resolve로 전달 | `principal`만 전달 |
 | Resolve (Rust sqlx·Recording, Node) | `context_key()`로 직접/경유 분기 | 위임 관계 조회 → §2.4 권한 → Principal 일치 Overlay 조회. Agent Resolve에서 `ensureDelegation` |
-| Control Admin·개인 입력 API | `context_agent_id` 파라미터와 그 검증 · [`context-overlays.js`](../../services/control/context-overlays.js) | §7.2. Secret 사용처·삭제 검사에 위임 Principal 포함 · `overlays.js`로 이름 변경 |
+| Control Admin·개인 입력 API | `context_agent_id` 파라미터와 그 검증 · [`overlays.js`](../../services/control/overlays.js) | §7.2. Secret 사용처·삭제 검사에 위임 Principal 포함 · `overlays.js`로 이름 변경 |
 | Admin UI Overlays | MCP 대상에 Agent 버전 선택 | Principal 선택(위임 Principal 발급 포함), 목록에 `S · via A` 표시 |
 | Chat UI | `context_agent_id`로 저장·점검 | `?agent=`로 저장·점검. Draft 흐름 유지 |
-| 이관 도구 [`context-migration.js`](../../services/control/context-migration.js) | `(principal, MCP, context_agent_id)` 매핑만 | §7.3의 직접 실행 이관 + 위임 Principal 매핑 · `overlay-migration.js`로 이름 변경 |
+| 이관 도구 [`overlay-migration.js`](../../services/control/overlay-migration.js) | `(principal, MCP, context_agent_id)` 매핑만 | §7.3의 직접 실행 이관 + 위임 Principal 매핑 · `overlay-migration.js`로 이름 변경 |
 | 자체 테스트·스위치 | `context-postgres.selftest.cjs` · `AURA_CONTEXT_OVERLAY_TENANTS` | `overlay-postgres.selftest.cjs` · `AURA_OVERLAY_TENANTS` (§7.1) |
 
 ### 7.5 검증
 
-격리 PostgreSQL에만 `AURA_TEST_PG` 연결 URI를 지정한다. Overlay PostgreSQL 자체 테스트(`AURA_SQLX_TEST=1`, 파일명은 §7.4)는 임시 스키마와 제한된 역할을 만들고 종료 시 정리한다. 구현 PR에서 위임 Principal 사례로 갱신한다. 랩에서는 전환 전후에 `smoke-bundle-inputs-e2e.sh`와 `smoke-chat-self-service.sh`의 live 모드를 실행한다. 실제 이관 대상, 전환 시간과 복구 훈련 결과는 환경별로 기록한다.
+격리 PostgreSQL에만 `AURA_TEST_PG` 연결 URI를 지정한다. [Overlay PostgreSQL 자체 테스트](../../services/control/overlay-postgres.selftest.cjs)(`AURA_SQLX_TEST=1`이면 Rust sqlx Resolve 포함)는 임시 스키마와 제한된 역할을 만들고 종료 시 정리한다. PR 55 형태의 제자리 변환, §7.3 이관(직접·위임 매핑, 모의 실행은 발급 없음), 위임 Principal별 Overlay 조회, Agent Resolve의 `tool_principal`, 위임 Principal의 Agent 실행 거부, 선언하지 않은 도구·비활성 Agent 경유 거부, 중첩 위임 거부, 위임 Principal ID 예약, Draft와 공유 Agent 입력, 사용 중 Secret 삭제 거부, 임시 GC의 위임 관계 정리, 플랫폼 MCP를 확인한다. 랩에서는 전환 전후에 `smoke-bundle-inputs-e2e.sh`와 `smoke-chat-self-service.sh`의 live 모드를 실행한다. 실제 이관 대상, 전환 시간과 복구 훈련 결과는 환경별로 기록한다.

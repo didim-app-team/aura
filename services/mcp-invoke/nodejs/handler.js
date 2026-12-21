@@ -154,7 +154,6 @@ async function invokeToolOnce(req, deps) {
   const resolved = await resolve({
     tenant_id: tenantId,
     kind: 'mcp',
-    via_agent: req.via_agent === true, context_agent_id: req.context_agent_id ?? null,
     name: req.server,
     version: req.version,
     principal: req.principal,

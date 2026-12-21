@@ -42,14 +42,25 @@ describe('my-inputs client', () => {
     await flushInputDrafts(opts, 'A2', ['m', 'm'], drafts);
     expect(calls).toHaveLength(5);
     expect(calls[0].body).toEqual(calls[2].body);
-    expect(calls[4].body).toEqual({context_agent_id: 'A2', bindings: drafts.m});
+    expect(calls[4].url).toBe('/v1/me/inputs/m?agent=A2');
+    expect(calls[4].body).toEqual({bindings: drafts.m});
   });
-  it('keeps the agent context on shared setup and sends only the secret id', async () => {
-    const {calls,opts}=recorder([[200,{context_mode:true,items:[]}]]);
-    await getMyInputs({...opts,sourceId:'mcp',contextId:'B'});
-    await putMyInputs({...opts,sourceId:'mcp',contextId:'B',bindings:{token:{user_secret_id:'S2'}}});
-    expect(calls[0].url).toBe('/v1/me/inputs/mcp?context_agent_id=B');
-    expect(calls[1].body).toEqual({context_agent_id:'B',bindings:{token:{user_secret_id:'S2'}}});
+  it('addresses values through the agent and sends only the secret id', async () => {
+    const {calls,opts}=recorder([[200,{overlay_mode:true,items:[]}]]);
+    let mode = false;
+    await getMyInputs({...opts,sourceId:'mcp',agentId:'B',onMode:(m)=>{mode=m;}});
+    await putMyInputs({...opts,sourceId:'mcp',agentId:'B',bindings:{token:{user_secret_id:'S2'}}});
+    expect(mode).toBe(true);
+    expect(calls[0].url).toBe('/v1/me/inputs/mcp?agent=B');
+    expect(calls[1].url).toBe('/v1/me/inputs/mcp?agent=B');
+    expect(calls[1].body).toEqual({bindings:{token:{user_secret_id:'S2'}}});
+  });
+  it('labels a use with the agent it is set through', () => {
+    expect(secretUseLabels([
+      {kind:'mcp',source_name:'notion',input_name:'token',via_name:'helper'},
+      {kind:'mcp',source_name:'notion',input_name:'token',via_name:'helper'},
+      {kind:'mcp',source_name:'notion',input_name:'token'},
+    ])).toEqual(['notion · token (helper)','notion · token']);
   });
   it('lists, creates, rotates and deletes personal secrets', async () => {
     const r = recorder([

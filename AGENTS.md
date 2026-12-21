@@ -80,7 +80,7 @@ This file provides guidance to AI coding assistants (Claude Code, Codex, Gemini,
 | `deploy/sql/control_acl.sql` | ACL/membership DDL (FORCE RLS) | `deploy/sql/` |
 | `deploy/sql/control_local_auth.sql` | 로컬 AuthN `local_auth_credentials` (bcrypt hash · RLS) | `deploy/sql/` |
 | `deploy/sql/control_user_secrets.sql` | 번들 입력값 — 개인 시크릿 메타 `control_user_secrets` + 바인딩 `control_input_bindings` (값은 K8s만 · FORCE RLS) | `deploy/sql/` |
-| `deploy/sql/control_context_overlays.sql` | Overlay `control_overlays` + Binding `control_overlay_bindings` (FORCE RLS · 현행=Agent 구분 컬럼 · 위임 Principal 전환 시 `control_overlays.sql`로 이름 변경) | `deploy/sql/` |
+| `deploy/sql/control_overlays.sql` | Overlay `control_overlays` + Binding `control_overlay_bindings` + 위임 Principal `control_principal_delegations` (FORCE RLS · PR 55 형태 제자리 변환 포함 · ensure) — 코드 `services/control/overlays.js` · 이관 `overlay-migration.js` · PG 자체 테스트 `overlay-postgres.selftest.cjs` | `deploy/sql/` |
 | `deploy/docs/overlay.md` | Overlay 설계 — Principal × 대상 버전 · 위임 Principal `P(S, A)` · 실행 Principal 일치 조회 · 테넌트 전환·이관 | `deploy/docs/` |
 | `deploy/sql/memory_chat_sessions.sql` | Chat History 카탈로그 DDL | `deploy/sql/` |
 | `crates/aura-principal` | 공유 `verify_principal` → Principal | `crates/` |

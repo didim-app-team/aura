@@ -13,12 +13,14 @@ type Opts = {
 };
 
 export type MySecret = {
-  context_mode?: boolean;
+  /** Overlay tenant: in-use secrets are never force-released. */
+  overlay_mode?: boolean;
   id: string;
   name: string;
   description?: string | null;
   updated_at?: string;
-  used_by: { source_meta_id?: string; kind: string; source_name: string; input_name: string }[];
+  /** `via_name`: the agent the value is set through (overlay tenant), if any. */
+  used_by: { source_meta_id?: string; kind: string; source_name: string; input_name: string; via_name?: string | null }[];
 };
 
 export type InputType = 'string' | 'number' | 'boolean' | 'select' | 'url' | 'multiline';
@@ -46,7 +48,8 @@ export type MissingInput = {
   version?: string;
   /** MCP version id the agent pins — the binding key. */
   source_id?: string;
-  context_agent_id?: string;
+  /** The agent the value must be set through (overlay tenant). */
+  agent_source_id?: string;
   input: string;
   label: string;
 };
@@ -121,25 +124,33 @@ export async function deleteMySecret(opts: Opts & { id: string; force?: boolean 
   );
 }
 
-/** Bindings are per bundle version (`source_meta.id`) — no carry-over between versions. */
-export async function getMyInputs(opts: Opts & { sourceId: string; contextId?: string; onMode?: (enabled:boolean) => void }): Promise<EditableInput[]> {
-  const body = await call<{ items?: EditableInput[]; context_mode?: boolean }>(
+function inputsPath(sourceId: string, agentId?: string): string {
+  return `/me/inputs/${encodeURIComponent(sourceId)}${agentId ? `?agent=${encodeURIComponent(agentId)}` : ''}`;
+}
+
+/**
+ * Bindings are per bundle version (`source_meta.id`) — no carry-over between versions.
+ * Overlay tenant: `agentId` = the agent version I use the MCP through; the values belong to
+ * the delegated principal P(me, agent) (deploy/docs/overlay.md §4).
+ */
+export async function getMyInputs(opts: Opts & { sourceId: string; agentId?: string; onMode?: (enabled:boolean) => void }): Promise<EditableInput[]> {
+  const body = await call<{ items?: EditableInput[]; overlay_mode?: boolean }>(
     opts,
     'GET',
-    `/me/inputs/${encodeURIComponent(opts.sourceId)}${opts.contextId ? `?context_agent_id=${encodeURIComponent(opts.contextId)}` : ''}`,
+    inputsPath(opts.sourceId, opts.agentId),
   );
-  opts.onMode?.(!!body.context_mode);
+  opts.onMode?.(!!body.overlay_mode);
   return body.items ?? [];
 }
 
 export async function putMyInputs(
-  opts: Opts & { sourceId: string; contextId?: string; bindings: Record<string, InputBinding | null> },
+  opts: Opts & { sourceId: string; agentId?: string; bindings: Record<string, InputBinding | null> },
 ): Promise<EditableInput[]> {
   const body = await call<{ items?: EditableInput[] }>(
     opts,
     'PUT',
-    `/me/inputs/${encodeURIComponent(opts.sourceId)}`,
-    { bindings: opts.bindings, context_agent_id: opts.contextId },
+    inputsPath(opts.sourceId, opts.agentId),
+    { bindings: opts.bindings },
   );
   return body.items ?? [];
 }
@@ -147,19 +158,19 @@ export async function putMyInputs(
 /** Re-run for each acquired Agent version. Each PUT is idempotent on retry. */
 export async function flushInputDrafts(
   opts: Opts,
-  contextId: string,
+  agentId: string,
   selected: string[],
   drafts: Record<string, Record<string, InputBinding | null>>,
 ) {
   for (const sourceId of new Set(selected)) {
     const bindings = drafts[sourceId];
-    if (bindings) await putMyInputs({ ...opts, sourceId, contextId, bindings });
+    if (bindings) await putMyInputs({ ...opts, sourceId, agentId, bindings });
   }
 }
 
 /** Distinct "name · input" labels of a secret's uses (one line per name, not per version). */
 export function secretUseLabels(used: MySecret['used_by']): string[] {
-  return [...new Set(used.map((u) => `${u.source_name} · ${u.input_name}`))];
+  return [...new Set(used.map((u) => `${u.source_name} · ${u.input_name}${u.via_name ? ` (${u.via_name})` : ''}`))];
 }
 
 export async function checkMyInputs(

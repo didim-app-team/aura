@@ -7,8 +7,9 @@ use crate::acl_gate::{
     SELECT_MEMBER_GROUPS_SQL, SELECT_SOURCE_ACL_SQL,
 };
 use crate::pooler_select::{
-    bindings_from_rows, context_enabled, context_key, context_response, platform_catalog_eligible,
-    user_secrets_namespace, PoolerSelectError, CONTEXT_SQL, SELECT_INPUT_BINDINGS_SQL,
+    agent_declares_tool, bindings_from_rows, overlay_enabled, overlay_response,
+    platform_catalog_eligible, user_secrets_namespace, PoolerSelectError, ENSURE_DELEGATION_SQL,
+    OVERLAY_SQL, SELECT_AGENT_BY_ID_SQL, SELECT_DELEGATION_SQL, SELECT_INPUT_BINDINGS_SQL,
     SELECT_SOURCE_META_SQL, SELECT_USER_META_SQL,
 };
 use crate::{build_resolve_response_with_bindings, validate_resolve_request};
@@ -167,7 +168,17 @@ pub async fn resolve_with_sqlx_pool(
     let version = req.get("version").and_then(|v| v.as_str()).unwrap();
     let principal_id = req["principal"]["id"].as_str();
 
-    let scoped = context_enabled(tenant_id);
+    let scoped = overlay_enabled(tenant_id);
+    // Overlay mode: a delegated P(S, A) is authorized as S through A (overlay.md §2.4).
+    let delegation = if scoped {
+        load_delegation(pool, tenant_id, principal_id).await?
+    } else {
+        None
+    };
+    if delegation.is_some() && kind != "mcp" {
+        return Ok(json!({"type":"control.resolve.error","error":"delegation_cannot_run_agent"}));
+    }
+    let acl_principal = delegation.as_ref().map(|d| d.0.as_str()).or(principal_id);
     let (source, user, from_platform) = match lookup_in_tenant(
         pool,
         tenant_id,
@@ -232,7 +243,7 @@ pub async fn resolve_with_sqlx_pool(
 
     let enforce = enforce_from_env();
     let (source, user) = if enforce {
-        let pid = principal_id.filter(|p| !p.is_empty()).unwrap_or("");
+        let pid = acl_principal.filter(|p| !p.is_empty()).unwrap_or("");
         // Membership is caller-tenant scoped; for platform fallback use empty groups
         // (global ACL does not need them). Re-bind caller GUC for group lookup when not platform.
         let groups = if from_platform || pid.is_empty() {
@@ -250,7 +261,7 @@ pub async fn resolve_with_sqlx_pool(
         let gated = match gate_source_access(
             true,
             kind,
-            principal_id,
+            acl_principal,
             &source,
             &acl_rows,
             &groups,
@@ -277,62 +288,7 @@ pub async fn resolve_with_sqlx_pool(
         .map_err(|e| PoolerSelectError::Query(e.to_string()))?;
 
     if scoped {
-        let ctx = context_key(req)?;
-        if kind == "mcp" && ctx.is_none() {
-            return context_response(&source, &[]);
-        }
-        let pid = principal_id
-            .filter(|id| !id.is_empty())
-            .ok_or_else(|| PoolerSelectError::Validate("principal_required".into()))?;
-        let db = |e: sqlx::Error| PoolerSelectError::Query(e.to_string());
-        let mut tx = pool.begin().await.map_err(db)?;
-        if let Some(id) = ctx {
-            let mut allowed = false;
-            let platform = platform_tenant_id_from_env();
-            for scope in [tenant_id, platform.as_str()] {
-                sqlx::query(SET_TENANT_GUC_SQL)
-                    .bind(scope)
-                    .execute(&mut *tx)
-                    .await
-                    .map_err(db)?;
-                if let Some(row) = sqlx::query("SELECT * FROM source_meta WHERE id=$1::uuid AND tenant_id=$2::uuid AND kind='agent' AND status='active'")
-                    .bind(id).bind(scope).fetch_optional(&mut *tx).await.map_err(db)? {
-                    let agent = row_to_source(&row)?;
-                    let acl = load_acl_json_rows(&mut tx,id).await?;
-                    let groups = member_group_set(&load_member_group_rows(&mut tx,pid).await?);
-                    allowed = (scope == tenant_id || platform_catalog_eligible("agent",&agent,&acl))
-                        && gate_source_access(enforce,"agent",Some(pid),&agent,&acl,&groups,&HashSet::new()).is_ok();
-                    break;
-                }
-            }
-            if !allowed {
-                return Ok(json!({"type":"control.resolve.error","error":"context_denied"}));
-            }
-        }
-        sqlx::query(SET_TENANT_GUC_SQL)
-            .bind(tenant_id)
-            .execute(&mut *tx)
-            .await
-            .map_err(db)?;
-        let rows = sqlx::query(CONTEXT_SQL)
-            .bind(tenant_id)
-            .bind(pid)
-            .bind(&source_id)
-            .bind(ctx)
-            .fetch_all(&mut *tx)
-            .await
-            .map_err(db)?;
-        let values = rows
-            .iter()
-            .map(|r| {
-                json!({
-                    "input_name":row_opt_str(r,"input_name"),"value":row_opt_json(r,"value"),
-                    "k8s_name":row_opt_str(r,"k8s_name")
-                })
-            })
-            .collect::<Vec<_>>();
-        tx.commit().await.map_err(db)?;
-        return context_response(&source, &values);
+        return overlay_tail(pool, req, &source, delegation.as_ref(), enforce).await;
     }
     let bindings = load_bindings(pool, tenant_id, principal_id, &source).await;
     Ok(build_resolve_response_with_bindings(
@@ -340,6 +296,137 @@ pub async fn resolve_with_sqlx_pool(
         user.as_ref(),
         &bindings,
     ))
+}
+
+/// Delegation `(on_behalf_of, via_source_meta_id)` of the acting principal.
+async fn load_delegation(
+    pool: &PgPool,
+    tenant_id: &str,
+    principal_id: Option<&str>,
+) -> Result<Option<(String, String)>, PoolerSelectError> {
+    let Some(pid) = principal_id.filter(|p| !p.is_empty()) else {
+        return Ok(None);
+    };
+    let db = |e: sqlx::Error| PoolerSelectError::Query(e.to_string());
+    let mut tx = pool.begin().await.map_err(db)?;
+    sqlx::query(SET_TENANT_GUC_SQL)
+        .bind(tenant_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(db)?;
+    let row = sqlx::query(SELECT_DELEGATION_SQL)
+        .bind(pid)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(db)?;
+    tx.commit().await.map_err(db)?;
+    Ok(row.and_then(|r| {
+        Some((
+            row_opt_str(&r, "on_behalf_of").as_str()?.to_string(),
+            row_opt_str(&r, "via_source_meta_id").as_str()?.to_string(),
+        ))
+    }))
+}
+
+/// Overlay tail (overlay.md §4 Runtime): check the via agent of a delegated principal, read the
+/// overlay of exactly the acting principal, and on an agent resolve issue `tool_principal`.
+async fn overlay_tail(
+    pool: &PgPool,
+    req: &Value,
+    source: &Value,
+    delegation: Option<&(String, String)>,
+    enforce: bool,
+) -> Result<Value, PoolerSelectError> {
+    let tenant_id = req["tenant_id"].as_str().unwrap_or("");
+    let pid = req["principal"]["id"]
+        .as_str()
+        .filter(|id| !id.is_empty())
+        .ok_or_else(|| PoolerSelectError::Validate("principal_required".into()))?;
+    let source_id = source["id"].as_str().unwrap_or("").to_string();
+    let db = |e: sqlx::Error| PoolerSelectError::Query(e.to_string());
+    let mut tx = pool.begin().await.map_err(db)?;
+    if let Some((subject, via)) = delegation {
+        let mut allowed = false;
+        let platform = platform_tenant_id_from_env();
+        for scope in [tenant_id, platform.as_str()] {
+            sqlx::query(SET_TENANT_GUC_SQL)
+                .bind(scope)
+                .execute(&mut *tx)
+                .await
+                .map_err(db)?;
+            if let Some(row) = sqlx::query(SELECT_AGENT_BY_ID_SQL)
+                .bind(via.as_str())
+                .bind(scope)
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(db)?
+            {
+                let agent = row_to_source(&row)?;
+                let acl = load_acl_json_rows(&mut tx, via).await?;
+                let groups = member_group_set(&load_member_group_rows(&mut tx, subject).await?);
+                allowed = (scope == tenant_id || platform_catalog_eligible("agent", &agent, &acl))
+                    && gate_source_access(
+                        enforce,
+                        "agent",
+                        Some(subject.as_str()),
+                        &agent,
+                        &acl,
+                        &groups,
+                        &HashSet::new(),
+                    )
+                    .is_ok()
+                    && agent_declares_tool(
+                        &agent,
+                        req["name"].as_str().unwrap_or(""),
+                        req["version"].as_str().unwrap_or(""),
+                    );
+                break;
+            }
+        }
+        if !allowed {
+            tx.commit().await.map_err(db)?;
+            return Ok(json!({"type":"control.resolve.error","error":"delegation_denied"}));
+        }
+    }
+    sqlx::query(SET_TENANT_GUC_SQL)
+        .bind(tenant_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(db)?;
+    let rows = sqlx::query(OVERLAY_SQL)
+        .bind(tenant_id)
+        .bind(pid)
+        .bind(&source_id)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(db)?;
+    let values = rows
+        .iter()
+        .map(|r| {
+            json!({
+                "input_name":row_opt_str(r,"input_name"),"value":row_opt_json(r,"value"),
+                "k8s_name":row_opt_str(r,"k8s_name")
+            })
+        })
+        .collect::<Vec<_>>();
+    let tool_principal = if req["kind"] == "agent" {
+        let row = sqlx::query(ENSURE_DELEGATION_SQL)
+            .bind(tenant_id)
+            .bind(pid)
+            .bind(&source_id)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(db)?;
+        let id = row_opt_str(&row, "principal_id");
+        let id = id
+            .as_str()
+            .ok_or_else(|| PoolerSelectError::Query("delegation_not_issued".into()))?;
+        Some(json!({"id": id, "tenant_id": tenant_id}))
+    } else {
+        None
+    };
+    tx.commit().await.map_err(db)?;
+    overlay_response(source, &values, tool_principal)
 }
 
 async fn lookup_in_tenant(
@@ -467,10 +554,11 @@ async fn load_mcp_acl_name_rows(
 mod tests {
     use super::*;
 
-    // Launched by context-postgres.selftest.cjs with an isolated role and schema.
+    // Launched by overlay-postgres.selftest.cjs with an isolated role and schema.
+    // TEST_PA / TEST_PB = P(Bob, A) / P(Bob, B), each with its own secret on Notion v1.
     #[tokio::test]
     #[ignore = "requires the PostgreSQL fixture"]
-    async fn live_context_fixture() {
+    async fn live_overlay_fixture() {
         let env = |name| std::env::var(name).unwrap();
         let scope = env("TEST_SCOPE");
         assert!(
@@ -490,25 +578,57 @@ mod tests {
             .execute(&pool)
             .await
             .unwrap();
-        let tenant = env("AURA_CONTEXT_OVERLAY_TENANTS");
+        let tenant = env("AURA_OVERLAY_TENANTS");
         let mut req = json!({"tenant_id":tenant,"kind":"mcp","name":"Notion","version":"1",
-            "principal":{"id":"Bob","tenant_id":tenant},"via_agent":true});
-        assert!(resolve_with_sqlx_pool(&pool, &req).await.is_err());
-        for (agent, secret) in [("TEST_A", "TEST_S1"), ("TEST_B", "TEST_S2")] {
-            req["context_agent_id"] = json!(env(agent));
+            "principal":{"id":"Bob","tenant_id":tenant}});
+        // Bob directly: no overlay of his own on Notion.
+        let direct = resolve_with_sqlx_pool(&pool, &req).await.unwrap();
+        assert_eq!(direct["overlay_mode"], true);
+        assert!(direct["bindings"]["token"].is_null(), "{direct}");
+        for (p, secret) in [("TEST_PA", "TEST_S1"), ("TEST_PB", "TEST_S2")] {
+            req["principal"]["id"] = json!(env(p));
             let out = resolve_with_sqlx_pool(&pool, &req).await.unwrap();
             assert!(
                 out["bindings"]["token"]["secret_ref"]
                     .as_str()
-                    .unwrap()
+                    .unwrap_or("")
                     .contains(&env(secret)),
-                "{}",
-                out["error"]
+                "{out}"
             );
         }
-        req["principal"]["id"] = json!("Alice");
+        // The agent resolve hands out the principal its MCP calls run as.
+        let agent = json!({"tenant_id":tenant,"kind":"agent","name":"B","version":"1",
+            "principal":{"id":"Bob","tenant_id":tenant}});
+        let out = resolve_with_sqlx_pool(&pool, &agent).await.unwrap();
+        assert_eq!(out["tool_principal"]["id"], json!(env("TEST_PB")), "{out}");
+        // A delegated principal never runs an agent.
+        let mut nested = agent.clone();
+        nested["principal"]["id"] = json!(env("TEST_PB"));
+        let out = resolve_with_sqlx_pool(&pool, &nested).await.unwrap();
+        assert_eq!(out["error"], "delegation_cannot_run_agent");
+        // P(Bob, B) loses access once B is no longer an active agent.
+        let set_status = |status: &'static str| {
+            let pool = pool.clone();
+            let tenant = tenant.clone();
+            let b = env("TEST_B");
+            async move {
+                let mut tx = pool.begin().await.unwrap();
+                sqlx::query(SET_TENANT_GUC_SQL).bind(&tenant).execute(&mut *tx).await.unwrap();
+                let done = sqlx::query("UPDATE source_meta SET status=$1 WHERE id=$2::uuid")
+                    .bind(status)
+                    .bind(b)
+                    .execute(&mut *tx)
+                    .await
+                    .unwrap();
+                assert_eq!(done.rows_affected(), 1);
+                tx.commit().await.unwrap();
+            }
+        };
+        set_status("retired").await;
+        req["principal"]["id"] = json!(env("TEST_PB"));
         let denied = resolve_with_sqlx_pool(&pool, &req).await.unwrap();
-        assert_eq!(denied["error"], "context_denied");
+        set_status("active").await;
+        assert_eq!(denied["error"], "delegation_denied", "{denied}");
         pool.close().await;
     }
 

@@ -116,6 +116,35 @@ async def test_mcp_tool_gets_server_runtime_and_principal(fixtures):
 
 
 @pytest.mark.asyncio
+async def test_overlay_mcp_runs_as_tool_principal(fixtures):
+    """overlay.md §4: MCP calls run as the issued P(S, A); the bundle cannot pick it."""
+    sent, resolves = [], []
+    caller = fixtures["valid"]["principal"]
+
+    async def resolve(req):
+        resolves.append(req)
+        if req["kind"] == "agent":
+            return {"runtime": "python", "cfg": {}, "overlay_mode": True,
+                    "tool_principal": {"id": "p-delegated", "tenant_id": caller["tenant_id"]}}
+        return {"type": "control.resolve.done", "runtime": "nodejs"}
+
+    async def mcp_tool(req):
+        sent.append(req)
+        return {"ok": True}
+
+    async def run_turn(task, deps):
+        await deps["mcp_tool"]({"server": "weather", "tool": "w", "principal": {"id": "forged"}, "runtime": "x"})
+        return {"text": "ok"}
+
+    out = await invoke_once(fixtures["valid"], {"resolve": resolve, "mcp_tool": mcp_tool, "run_turn": run_turn})
+    assert out["ok"] is True
+    assert sent[0]["principal"]["id"] == "p-delegated"
+    assert sent[0]["runtime"] == "nodejs"  # bundle-chosen runtime is dropped
+    assert "via_agent" not in sent[0] and "context_agent_id" not in sent[0]
+    assert [r["principal"]["id"] for r in resolves] == [caller["id"], "p-delegated"]
+
+
+@pytest.mark.asyncio
 async def test_recall_injects_memory_and_turn_publishes_capture(fixtures):
     """Parity with Node: recall → packed memory in system prompt + mem: evidence; capture at turn end."""
     task = {**fixtures["valid"], "session_id": "s-1"}

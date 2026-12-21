@@ -263,7 +263,7 @@ export function CreateAgentModal({
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
-    listActiveMcpSources({ tenantId, principalId, adminBearer, contextAgentId:editAgent?.id })
+    listActiveMcpSources({ tenantId, principalId, adminBearer, agentId:editAgent?.id })
       .then((rows) => {
         if (cancelled) return;
         setMcpOptions(rows);
@@ -757,7 +757,7 @@ export function CreateAgentModal({
                                 adminBearer={adminBearer}
                                 server={t.name}
                                 sourceId={t.id}
-                                contextId={editAgent?.id}
+                                agentId={editAgent?.id}
                                 draft={drafts[t.id]}
                                 onDraft={editAgent ? undefined : (key,value) => setDrafts(prev => ({
                                   ...prev, [t.id]: {...prev[t.id], [key]:value},
@@ -798,7 +798,7 @@ export function CreateAgentModal({
                                 adminBearer={adminBearer}
                                 server={t.name}
                                 sourceId={t.id}
-                                contextId={editAgent?.id}
+                                agentId={editAgent?.id}
                                 draft={drafts[t.id]}
                                 onDraft={editAgent ? undefined : (key,value) => setDrafts(prev => ({
                                   ...prev, [t.id]: {...prev[t.id], [key]:value},

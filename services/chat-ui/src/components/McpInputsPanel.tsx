@@ -21,7 +21,8 @@ export type McpInputsPanelProps = {
   server: string;
   /** MCP version id (`source_meta.id`) — bindings are per version. */
   sourceId: string;
-  contextId?: string;
+  /** Overlay tenant: the agent I use this MCP through — values go to P(me, agent). */
+  agentId?: string;
   draft?: Record<string, InputBinding | null>;
   onDraft?: (name: string, value: InputBinding | null) => void;
   /** Called after any binding change (e.g. to re-run the pre-chat check). */
@@ -43,7 +44,7 @@ const STATUS_TEXT = {
  */
 export function McpInputsPanel(props: McpInputsPanelProps) {
   const { tenantId, principalId, adminBearer, server, sourceId, onChanged, onlyNeeded } = props;
-  const [contextMode, setContextMode] = useState(false);
+  const [overlayMode, setOverlayMode] = useState(false);
   const [items, setItems] = useState<EditableInput[] | null>(null);
   const [secrets, setSecrets] = useState<MySecret[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -51,14 +52,14 @@ export function McpInputsPanel(props: McpInputsPanelProps) {
   const load = useCallback(async () => {
     const opts = { tenantId, principalId, adminBearer };
     try {
-      const its = await getMyInputs({ ...opts, sourceId, contextId: props.contextId, onMode:setContextMode });
+      const its = await getMyInputs({ ...opts, sourceId, agentId: props.agentId, onMode:setOverlayMode });
       setItems(its);
       if (its.some((i) => i.secret)) setSecrets(await listMySecrets(opts));
     } catch (e) {
       setItems([]);
       setError(e instanceof Error ? e.message : String(e));
     }
-  }, [tenantId, principalId, adminBearer, sourceId, props.contextId]);
+  }, [tenantId, principalId, adminBearer, sourceId, props.agentId]);
 
   useEffect(() => {
     void load();
@@ -67,12 +68,12 @@ export function McpInputsPanel(props: McpInputsPanelProps) {
   async function save(name: string, binding: InputBinding | null) {
     setError(null);
     try {
-      if (contextMode && props.onDraft) {
+      if (overlayMode && props.onDraft) {
         props.onDraft(name,binding);
         return;
       }
       const next = await putMyInputs({
-        contextId: props.contextId,
+        agentId: props.agentId,
         tenantId,
         principalId,
         adminBearer,
@@ -98,15 +99,15 @@ export function McpInputsPanel(props: McpInputsPanelProps) {
   }
 
   if (!items || items.length === 0) return null;
-  const visible = contextMode && props.draft ? items.map(i =>
+  const visible = overlayMode && props.draft ? items.map(i =>
     Object.hasOwn(props.draft!,i.name) ? {...i,binding:props.draft![i.name]} : i) : items;
-  const shown = onlyNeeded || (contextMode && props.contextId) ? items.filter((i) => inputStatus(i) === 'needed') : visible;
+  const shown = onlyNeeded || (overlayMode && props.agentId) ? items.filter((i) => inputStatus(i) === 'needed') : visible;
   if (shown.length === 0) return null;
 
   return (
     <div className="mt-2 grid gap-2 rounded-lg border border-[var(--aura-chat-border)] bg-white p-3" data-mcp-inputs={server}>
       <p className="text-[11px] text-[var(--aura-chat-muted)]">
-        {contextMode ? `${server} 설정은 이 에이전트에서만 사용해요.` : `${server}의 같은 버전을 쓰는 내 다른 에이전트에도 적용돼요.`}
+        {overlayMode ? `${server} 설정은 이 에이전트에서만 사용해요.` : `${server}의 같은 버전을 쓰는 내 다른 에이전트에도 적용돼요.`}
       </p>
       {shown.map((item) => (
         <InputRow
