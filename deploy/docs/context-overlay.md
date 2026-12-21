@@ -1,6 +1,6 @@
 # AURA Context 기반 Overlay 설계
 
-**상태** 운영 규칙 확정 · 공통 설정 범위와 저장 모델은 §6에서 검토 중 · 구현 전. [Admin과 Chat의 에이전트 생성 원칙](../../ARCHITECTURE.md#aura-admin과-chat의-에이전트-생성-원칙)을 적용한다. 아래의 현행 동작과 목표 동작을 구분한다.
+**상태** A안 확정 · 공통 Overlay 없음 · 구현 전. [Admin과 Chat의 에이전트 생성 원칙](../../ARCHITECTURE.md#aura-admin과-chat의-에이전트-생성-원칙)을 적용한다. 아래의 현행 동작과 목표 동작을 구분한다.
 
 **결정** 같은 사람이 같은 MCP 버전을 쓰더라도 Agent마다 다른 계정과 설정을 선택할 수 있다. MCP 입력 명세는 MCP 버전에 두고, 실제 값은 실행 주체와 호출한 Agent 버전에 따라 구분한다. 하나의 Overlay에 여러 Binding을 저장한다. 사용자는 허용된 항목을 최초 등록하고, 이후 Binding 변경은 관리자가 담당한다.
 
@@ -38,11 +38,11 @@ Bob이 주간보고서 Agent에서 회사 Notion을 쓰다가 개인일정 Agent
 | Agent Overlay에 모든 MCP 입력 포함 | Chat의 표준 도구 목록에서는 가능하다. 임의의 ZIP 함수가 런타임에 선택하는 MCP까지 미리 열거하려면 별도 의존성 계약이 필요하다 |
 | Principal + MCP 버전 + 호출 Agent 버전 | MCP 명세를 그대로 사용한다. 실제 호출 시 플랫폼이 아는 Agent ID로 설정을 분리할 수 있다 |
 
-호출 Agent 버전을 식별하는 세 번째 원칙을 채택했다. 이 식별 정보를 Overlay와 Binding 중 어디에 둘지는 §6에서 비교한다. Admin은 임의의 Config 키를 쓰는 ZIP을 계속 등록할 수 있다. Chat 사용자는 기존 생성 화면에서 MCP를 선택하고 개인 값을 입력한다. 플랫폼은 `cfg.tools`를 모든 함수에 강제하지 않는다. 반대로 실행 문맥만으로 커스텀 함수가 호출할 모든 MCP를 미리 파악할 수도 없다. 표준 도구 목록의 버전 고정과 Retire 검사는 계속 유지한다.
+**A안(MCP 버전 기준 Overlay + Agent Context)을 확정한다.** MCP 호출 시점에 대상 버전과 직접 호출한 Agent 버전을 식별할 수 있다. 따라서 MCP 입력 명세는 해당 MCP에 두고 Agent별 설정을 분리할 수 있다. Admin은 임의의 Config 키를 쓰는 ZIP을 계속 등록할 수 있다. Chat 사용자는 기존 생성 화면에서 MCP를 선택하고 개인 값을 입력한다. 플랫폼은 `cfg.tools`를 모든 함수에 강제하지 않는다. 반대로 실행 문맥만으로 커스텀 함수가 호출할 모든 MCP를 미리 파악할 수도 없다. 표준 도구 목록의 버전 고정과 Retire 검사는 계속 유지한다.
 
-## 2. 데이터 모델 초안 — 대상 버전별 Overlay 예시
+## 2. 확정된 저장 단위 — 대상 Bundle 버전별 Overlay
 
-아래 표와 유일성 제약은 §6의 A안 예시다. 공통 설정 허용 여부나 최종 DDL을 확정하지 않는다.
+MCP 설정은 MCP 버전을 대상으로 하는 Overlay에 저장하고 직접 호출한 Agent 버전을 Context로 둔다. Agent 하나가 Notion과 Slack을 호출하면 MCP별로 별도 Overlay를 가질 수 있다. Agent 자체 입력은 해당 Agent 버전의 Overlay에 둔다. Agent당 하나의 Overlay에서 모든 MCP를 Binding으로 구분하는 B안은 채택하지 않는다.
 
 | 객체 | 책임과 주요 필드 |
 |---|---|
@@ -52,18 +52,24 @@ Bob이 주간보고서 Agent에서 회사 Notion을 쓰다가 개인일정 Agent
 | Binding | `overlay_id, input_name, source_type, value, secret_id`. 일반 값 또는 허가된 Secret 참조 중 하나를 가진다 |
 | Secret | 소유자와 사용 권한을 관리한다. 기존 개인 Secret과 관리자 공용 참조의 권한 경계를 유지한다 |
 
-**Overlay는 같은 테넌트·Principal·대상 버전·Context 조합당 최대 하나다.** 대상은 입력 명세를 제공하는 Bundle 버전이다. Context는 MCP를 호출한 Agent 버전의 `source_meta.id`다. 이름, 채팅 세션 ID, 매 실행마다 바뀌는 run ID를 사용하지 않는다.
+**Principal 공통 Overlay는 두지 않는다.** 대상은 입력 명세를 제공하는 Bundle 버전이다. 대상 종류에 따라 다음 조합당 Overlay를 최대 하나만 허용한다.
+
+| 대상 | 유일성 기준 | `context_agent_id` |
+|---|---|---|
+| Agent 자체 | 테넌트 + Principal + Agent 버전 | 반드시 NULL. 대상 자체가 Agent를 식별한다 |
+| MCP | 테넌트 + Principal + MCP 버전 + 직접 호출한 Agent 버전 | 해당 Agent 버전의 `source_meta.id` 필수 |
+
+Context에는 이름, 채팅 세션 ID, run ID를 사용하지 않는다.
 
 | Principal | 대상 버전 | Context | Binding 예시 |
 |---|---|---|---|
 | Bob | weekly-report@3 | NULL | language = ko |
 | Bob | notion@1.2 | weekly-report@3 | api_key → S1, page = weekly |
 | Bob | notion@1.2 | personal-schedule@1 | api_key → S2, page = personal |
-| Bob | notion@1.2 | NULL | MCP 독립 실행용 설정 |
 | svc-report | notion@1.2 | weekly-report@3 | api_key → S3, page = nightly |
 
 - 일반적인 SQL 유일성 제약에서 NULL 중복이 생기지 않도록 NULL 동등 비교 또는 조건별 고유 인덱스를 사용한다. Binding은 `(overlay_id, input_name)`으로 유일하다.
-- Agent 경유 호출에는 호출 Agent 버전이 필수다. 독립 실행용 NULL과 향후 모든 Agent에 적용할 공통 권한은 의미가 다르다. 기존 NULL 행을 공통 권한으로 자동 확대하지 않는다.
+- 저장 시 대상 종류와 Context의 조합을 검증한다. Agent에 Context를 지정하거나 MCP에 Context를 누락하면 거부한다. MCP의 Context가 실제 Agent 버전인지 확인한다.
 - 같은 Agent에서 같은 MCP 버전의 여러 Tool은 설정을 공유한다. 같은 버전을 두 계정으로 동시에 연결하려면 추가 식별자가 필요하며 이번 범위에서 제외한다.
 - 첫 저장 시 Overlay와 Binding을 함께 생성한다. 같은 요청 범위의 변경은 Revision 검사 후 원자적으로 저장한다. 마지막 Binding을 지우면 설정이 없는 상태로 처리한다. Overlay 삭제는 하위 Binding만 정리하며 Secret 원본은 유지한다.
 
@@ -75,7 +81,7 @@ Bob이 주간보고서 Agent에서 회사 Notion을 쓰다가 개인일정 Agent
 2. 관리자는 등록 시 입력 명세와 기본값을 확인하고 필드별 `user_editable`을 결정한다. ZIP의 제안값은 관리자가 검토한다. 별도 `Allow admin policy` 항목은 두지 않는다.
 3. 등록 시 형식·명세·타입을 검증한다. `required=true`이고 유효한 기본값·공용 참조가 없으며 `user_editable=false`이면 **관리자 사후 할당**으로 판단한다. 별도 체크박스 없이 등록을 허용하고 관리자 설정 필요 상태를 표시한다. 선택 항목의 미설정은 허용한다.
 4. 등록 후 `PENDING`은 사용 승인 대기 상태다. Overlay는 활성화 전후 모두 등록·수정할 수 있다. `ACTIVE` 전환은 개별 계정의 Overlay 존재 여부와 분리한다. 실행 시에는 실제 필수값과 권한을 다시 확인한다.
-5. 관리자는 사용자와 서비스 계정의 Overlay를 생성하고 권한 범위에서 Binding을 추가·수정·삭제한다. 기존 Binding의 작성자와 무관하게 같은 규칙을 적용한다. Agent 생성 전 사전 부여 범위는 §6에서 결정한다.
+5. 관리자는 사용자와 서비스 계정의 Overlay를 생성하고 권한 범위에서 Binding을 추가·수정·삭제한다. 기존 Binding의 작성자와 무관하게 같은 규칙을 적용한다. MCP 설정은 Agent 버전을 확보한 뒤 해당 Context에 등록한다. 같은 Secret을 여러 Agent에서 사용하려면 각 Overlay에 참조를 연결한다.
 
 ### Chat
 
@@ -95,7 +101,7 @@ Bob이 주간보고서 Agent에서 회사 Notion을 쓰다가 개인일정 Agent
 ### Runtime
 
 1. 최초 실행 Principal을 유지하고 **MCP를 직접 호출한 Agent 버전**을 Context로 사용한다. A → B → MCP라면 B다. 플랫폼이 실행 문맥에서 이를 부여하고 사용자 입력이나 ZIP 함수가 전달한 임의의 ID는 신뢰하지 않는다.
-2. Control은 호출자 테넌트와 접근 권한, 실제 MCP 버전을 확인한 뒤 정확히 일치하는 Overlay를 조회한다. 사전 점검·상세 화면·실행은 같은 조회 규칙을 사용한다.
+2. Control은 호출자 테넌트와 접근 권한, 실제 MCP 버전을 확인한 뒤 정확히 일치하는 Overlay를 조회한다. 사전 점검·상세 화면·실행은 같은 조회 규칙을 사용한다. Agent 경유 요청에서 Context가 빠지면 거부한다. Agent 없이 MCP를 직접 실행하는 경우에는 개인 Overlay를 조회하지 않고 Bundle 기본값과 허가된 공용 참조만 사용한다.
 3. 필드별로 **해당 Binding → Bundle 기본값 또는 등록된 공용 참조 → 미설정** 순서로 결정한다. `false`와 `0`은 값이다. 선택된 Secret이 폐기되거나 사용 권한이 없으면 다른 인증 정보로 대체하지 않고 실행을 차단한다.
 4. `user_editable`은 사용자 최초 입력 허용 여부다. 기존 Binding의 수정·삭제 권한을 부여하지 않는다. 설정 관리 권한과 Secret 사용 권한을 독립적으로 검사한다. Secret 평문은 실행 직전에만 해석하며 Draft, 감사 로그, Agent 정의에 기록하지 않는다.
 
@@ -116,30 +122,25 @@ Context 전달 대상은 플랫폼이 중개하는 MCP 호출이다. ZIP 함수�
 |---|---|
 | Bob이 동일 MCP 버전을 쓰는 두 Agent에 S1과 S2를 각각 연결 | 한쪽을 수정·삭제해도 다른 쪽의 실제 호출 계정이 유지된다 |
 | 생성 중 Secret 선택 후 취소, 테스트 후 프롬프트 수정 및 재배포 | 기존 Agent에 영향이 없고 호환되는 설정은 재입력 없이 유지된다 |
-| Alice가 만든 Agent를 Bob과 서비스 계정이 실행 | 각자 설정만 사용한다. 미설정 시 제작자 또는 독립 실행용 개인 Secret을 사용하지 않는다 |
+| Alice가 만든 Agent를 Bob과 서비스 계정이 실행 | 각자 설정만 사용한다. 미설정 시 제작자 또는 다른 Agent의 개인 Secret을 사용하지 않는다 |
 | 관리자가 Bob의 timeout을 45에서 60으로 수정 | 다음 실행에 60이 적용되고 Bob이 기존 값을 덮어쓰거나 삭제하려는 요청은 거부된다 |
 | 표준 tools 키가 없는 ZIP이 플랫폼 MCP 호출 함수를 사용 | ZIP 등록이 가능하고 실제 호출 Agent의 Context로 설정을 조회한다 |
 | Context 위조, 권한 없는 Secret, 필수값 누락 | 해당 호출을 차단하고 원인을 구분한다. 유효하지 않은 참조에 다른 값을 적용하지 않는다 |
-| v2의 관리자 전용 필수값이 Bob에게만 누락되고 v1은 사용 가능 | Bob에게 v1을 표시한다. v2 준비가 끝나면 v2를 표시하며 기존 Agent는 계속 v1을 호출한다 |
+| 신규 Agent의 MCP 선택 시 v2의 관리자 필수값이 없고 v1은 사용 가능 | v1을 표시한다. 다른 Agent에 등록한 v2 Binding은 신규 선택 조건을 충족하지 않는다 |
+| MCP에 NULL Context 또는 Agent 자체에 비어 있지 않은 Context로 Overlay 등록 | 두 요청 모두 거부한다 |
+| 같은 Principal이 동일한 Agent 버전에 자체 설정을 두 번 등록 | NULL이어도 중복 Overlay를 만들지 않는다 |
 | A가 B를 통해 MCP를 호출 | B 단독 실행과 같은 Context를 사용하고 실행자는 최초 Principal을 유지한다 |
 | 공유 Agent의 최초 입력과 Secret 삭제 | 누락된 허용 필드만 최초 저장한다. 사용 중인 Secret은 삭제할 수 없고 ID를 유지한 교체는 가능하다 |
 
-## 6. 미결 — 공통 Overlay와 Agent별 저장 단위
+## 6. 공통 Overlay를 두지 않는 이유와 운영 영향
 
-**향후 요구 후보.** 관리자가 Bob에게만 회사 Notion Key를 미리 지급하고, 아직 만들지 않은 Agent에서도 사용하게 할 필요가 있을 수 있다. 모든 사용자에게 제공하는 Bundle 공용값과 구분한다. 현재 이 요구의 지원 여부와 기존 설정의 자동 상속은 확정하지 않았다.
+Agent별 Binding이 같은 필드를 두고 충돌하거나, 관리자가 한 번 연결한 인증 정보가 미래의 Agent에 자동 전달되는 일을 막는다. 번들에 등록된 기본값과 공용 Secret 참조는 기존대로 사용할 수 있다.
 
-| 후보 | 저장 단위 | 장점과 제약 |
-|---|---|---|
-| A. 대상 버전별 Overlay | 테넌트 + Principal + 대상 Bundle 버전 + Agent Context | MCP 명세와 직접 연결된다. Agent 생성 전에 공통 설정을 허용할 수 있지만 적용 범위와 충돌 규칙이 필요하다 |
-| B. 공통 Overlay 없이 Agent 버전당 최대 하나 | 테넌트 + Principal + Agent 버전. 하위 Binding에서 대상 Bundle 버전과 입력 이름을 구분 | Agent 자체와 여러 MCP 설정을 함께 관리한다. 사전 부여, 독립 MCP 실행, 여러 Agent에 같은 값을 반복 등록하는 문제를 해결해야 한다 |
+- **신규 Agent 생성** — 관리자만 제공할 수 있는 MCP 필수값이 Bundle에 없으면 해당 버전을 Chat의 신규 선택 목록에서 제외한다. 아직 없는 Agent에 설정을 사전 등록할 수 없다.
+- **기존 Agent와 서비스 계정** — 관리자가 대상 Agent 버전을 지정해 필요한 필드만 등록한다. 예를 들어 회사 Notion Key를 연결한 뒤 사용자가 공유 Agent의 누락된 필수 페이지 ID를 최초 입력할 수 있다. 다른 Agent에는 별도의 연결이 필요하다.
+- **기존 데이터** — Context가 없는 과거 MCP Binding은 이관 대상이다. 독립 실행이나 새 Agent의 기본값으로 사용하지 않는다.
 
-**결정 전 검증할 사례**
-
-- 관리자만 공급할 수 있는 필수 Key가 없으면 Chat 목록에서 MCP가 숨겨진다. B안에서는 Agent ID를 만들기 전 설정을 등록할 수 없어 선택과 등록이 서로를 막는다. 별도 사전 부여 수단이나 등록 절차로 이 순환을 풀 수 있는지 확인한다.
-- 관리자가 Key만 지급하고 사용자가 Agent마다 다른 페이지를 지정할 때, A안에서 공통·개별 Overlay 전체를 상호 배타로 할지, 서로 다른 필드에 한해 공존시킬지 결정한다. 기존 개별 설정이 있는 상태에서 나중에 공통값을 등록할 때의 처리도 함께 정한다.
-- 기존에 선택한 개인 인증 정보를 공통값으로 조용히 바꾸거나, 명시적 승인 없이 미래의 Agent에 전달해서는 안 된다.
-
-### 기타 미결 사항
+## 7. 구현 전 남은 사항
 
 - 기존 MCP 버전별 Binding의 사용처 확인, 이관 대상과 전환 시점
 - 배포된 Agent의 신규 버전에 기존 설정을 이관하는 절차와 Secret 사용 권한 재검증 기준

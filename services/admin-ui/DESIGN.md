@@ -26,7 +26,7 @@ API: [`../control/DESIGN.md`](../control/DESIGN.md) 관리 HTTP · 이미지 `au
 ## 표시 규칙
 
 계약 정본: [`deploy/docs/admin-ui.md`](../../deploy/docs/admin-ui.md) 「표시 규칙」·「UX (Sprint A)」.  
-[Context 전환](../../deploy/docs/context-overlay.md) 시 목록과 New/Edit drawer를 유지한다. MCP 대상에는 Agent Context 선택을 추가하고 각 입력값과 Secret 참조를 Binding으로 관리한다.
+[Context 전환](../../deploy/docs/context-overlay.md) 시 목록과 New/Edit drawer를 유지한다. MCP 대상에는 호출 Agent 버전 선택을 필수로 두고 Agent 자체에는 Context 입력을 표시하지 않는다. 각 입력값과 Secret 참조를 Binding으로 관리한다.
 
 현행 요약: 첫 줄=`kind/name/version`·`display_name` · Overlay=목록+drawer(**New**=source Config 키 시드·빈 value 생략 · `secrets_ref` combobox+Create/Rotate) · Bundle→Activate · Sources · Quotas · Audit · ConfirmDialog · toast.
 
