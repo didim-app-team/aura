@@ -51,7 +51,7 @@ const {
   validateAdminValues,
   adminValueMissing,
 } = require('./inputs-schema');
-const overlays = require('./context-overlays');
+const overlays = require('./overlays');
 const inputsAdmin = require('./inputs-admin');
 const { checkBundleIdentity } = require('./bundle-identity');
 const { findRetireDependents, retireBlocked } = require('./retire-dependents');
@@ -235,10 +235,10 @@ function createAdminHandlers(opts = {}) {
     if (myInputs && myInputs[1] !== 'check') {
       const sourceId = decodeURIComponent(myInputs[1]);
       if (method === 'GET') {
-        return inputsAdmin.getMyInputs(client, tenantId, selfPrincipal, sourceId, req.query?.context_agent_id);
+        return inputsAdmin.getMyInputs(client, tenantId, selfPrincipal, sourceId, req.query?.agent);
       }
       if (method === 'PUT') {
-        return inputsAdmin.putMyInputs(client, tenantId, selfPrincipal, sourceId, req.body || {});
+        return inputsAdmin.putMyInputs(client, tenantId, selfPrincipal, sourceId, req.body || {}, req.query?.agent);
       }
     }
 
@@ -393,10 +393,26 @@ function createAdminHandlers(opts = {}) {
       if (overlays.enabled(tenantId)) {
         if (role === 'user') return {status:403,body:{error:'forbidden'}};
         const rows = await withTenantTx(client,tenantId,c => overlays.list(c,tenantId,overlaysList[1]));
-        return {status:200,body:{context_mode:true,overlays:rows}};
+        return {status:200,body:{overlay_mode:true,overlays:rows}};
       }
       return listOverlays(client, tenantId, overlaysList[1]);
     }
+    // Admin: issue (or look up) P(on_behalf_of, agent) to edit its overlays (overlay.md §7.2).
+    if (method === 'POST' && path === '/v1/principals/delegations' && overlays.enabled(tenantId)) {
+      if (role === 'user') return {status:403,body:{error:'forbidden'}};
+      const { on_behalf_of: subject, agent_source_id: agentId } = req.body || {};
+      if (typeof subject !== 'string' || !subject.trim()) return {status:400,body:{error:'principal_required'}};
+      const agent = await inputsAdmin.findVisibleSourceById(client,tenantId,subject,agentId);
+      if (agent?.kind !== 'agent') return {status:400,body:{error:'invalid_agent'}};
+      try {
+        const id = await withTenantTx(client,tenantId,c => overlays.ensureDelegation(c,tenantId,subject,agent.id));
+        return {status:200,body:{principal_id:id,on_behalf_of:subject,via_source_meta_id:agent.id}};
+      } catch (err) {
+        if (['delegation_nested','invalid_principal'].includes(err.message)) return {status:400,body:{error:err.message}};
+        throw err;
+      }
+    }
+
     const overlay = path.match(/^\/v1\/sources\/([^/]+)\/overlays\/([^/]+)$/);
     if (overlay) {
       const sourceId = overlay[1];
@@ -404,13 +420,16 @@ function createAdminHandlers(opts = {}) {
       if (overlays.enabled(tenantId) && ['PUT','DELETE'].includes(method)) {
         if (role === 'user') return {status:403,body:{error:'forbidden'}};
         const body = {...req.query,...req.body};
+        // A delegated principal sees what its subject sees, through its agent version.
+        const delegation = await withTenantTx(client,tenantId,c => overlays.findDelegation(c,principalId));
+        const subject = delegation?.on_behalf_of || principalId;
         const target = async id => (await getSource(client,tenantId,id)).body.source ||
-          inputsAdmin.findVisibleSourceById(client,tenantId,principalId,id);
+          inputsAdmin.findVisibleSourceById(client,tenantId,subject,id);
         const src = await target(sourceId);
         if (!src) return {status:404,body:{error:'source_not_found'}};
-        const ctx = body.context_agent_id ? await target(body.context_agent_id) : null;
-        if (body.context_agent_id && !ctx) return {status:400,body:{error:'invalid_context'}};
-        return overlays.save(client,tenantId,principalId,src,ctx,body,actor,method === 'DELETE');
+        const agent = delegation ? await target(delegation.via_source_meta_id) : null;
+        if (delegation && !agent) return {status:409,body:{error:'agent_unavailable'}};
+        return overlays.save(client,tenantId,principalId,src,body,actor,{remove:method === 'DELETE',agent});
       }
       if (method === 'PUT') {
         return upsertOverlay(client, tenantId, actor, sourceId, principalId, req.body || {});
@@ -985,18 +1004,21 @@ async function listSources(client, tenantId, query = {}, principalId = null) {
     if (!principalId) return {status:200,body:{sources:rows.map(r => ({
       ...r, admin_required:required(raw.get(r.id)),
     }))}};
-    if (query.context_agent_id) {
-      const agent = await inputsAdmin.findVisibleSourceById(client,tenantId,principalId,query.context_agent_id);
-      if (agent?.kind !== 'agent') return {status:403,body:{error:'invalid_context'}};
+    if (query.agent) {
+      const agent = await inputsAdmin.findVisibleSourceById(client,tenantId,principalId,query.agent);
+      if (agent?.kind !== 'agent') return {status:403,body:{error:'invalid_agent'}};
       const tools = Array.isArray(agent.config.tools) ? agent.config.tools : [];
       return {status:200,body:{sources:rows.filter(r => r.kind === 'mcp' && r.status === 'active' &&
         tools.some(t => t.server === r.name && (t.version || '1') === r.version))}};
     }
+    // Values set for me, or for P(me, agent) — keyed by the agent I act through (null = me).
     const assigned = await withTenantTx(client,tenantId,async c => new Set((await c.query(
-      `SELECT o.source_meta_id,o.context_agent_id,b.input_name FROM control_overlays o
-       JOIN control_overlay_bindings b ON b.overlay_id=o.id WHERE o.tenant_id=$1 AND o.principal_id=$2`,
-      [tenantId,principalId])).rows.map(r=>JSON.stringify([r.source_meta_id,r.context_agent_id,r.input_name]))));
-    const ready = (s,ctx=null) => required(s).every(name=>assigned.has(JSON.stringify([s.id,ctx,name])));
+      `SELECT o.source_meta_id,d.via_source_meta_id,b.input_name FROM control_overlays o
+       JOIN control_overlay_bindings b ON b.overlay_id=o.id
+       LEFT JOIN control_principal_delegations d ON d.principal_id=o.principal_id
+       WHERE o.tenant_id=$1 AND (o.principal_id=$2 OR d.on_behalf_of=$2)`,
+      [tenantId,principalId])).rows.map(r=>JSON.stringify([r.source_meta_id,r.via_source_meta_id ?? null,r.input_name]))));
+    const ready = (s,via=null) => required(s).every(name=>assigned.has(JSON.stringify([s.id,via,name])));
     const mcps = new Map([...raw.values()].filter(s=>s.kind==='mcp' && s.status==='active')
       .map(s=>[JSON.stringify([s.name,s.version]),s]));
     const seen = new Set();
@@ -1383,8 +1405,12 @@ async function gcEphemeralSources(client, tenantId, actor, body) {
     );
     const ids = (res.rows || []).map((r) => r.id);
     if (ids.length && overlays.enabled(tenantId)) {
-      await c.query(`DELETE FROM control_overlays WHERE tenant_id=$1 AND
-        (source_meta_id=ANY($2::uuid[]) OR context_agent_id=ANY($2::uuid[]))`,[tenantId,ids]);
+      // Overlays on the retired drafts, and the delegated principals acting through them
+      // (their overlays go with them). Secrets stay.
+      await c.query(`DELETE FROM control_overlays WHERE tenant_id=$1 AND source_meta_id=ANY($2::uuid[])`,
+        [tenantId,ids]);
+      await c.query(`DELETE FROM control_principal_delegations
+        WHERE tenant_id=$1 AND via_source_meta_id=ANY($2::uuid[])`,[tenantId,ids]);
     }
     for (const id of ids) {
       await insertAudit(c, {

@@ -133,14 +133,14 @@ function bindingsFromRows(inputs, rows, namespace) {
   return out;
 }
 
-function buildResolveResponse({ source, user, bindings, context_mode }) {
+function buildResolveResponse({ source, user, bindings, overlay_mode, tool_principal }) {
   if (!source || source.status !== 'active') {
     return {
       type: 'control.resolve.error',
       error: 'source_not_active',
     };
   }
-  if (context_mode && source.kind === 'agent') {
+  if (overlay_mode && source.kind === 'agent') {
     const missing = (source.inputs || []).filter(i => i.required && source.config?.[i.name] == null);
     if (missing.length) return {type:'control.resolve.error',error:'inputs_required',inputs:missing.map(i=>i.name)};
   }
@@ -148,7 +148,8 @@ function buildResolveResponse({ source, user, bindings, context_mode }) {
   const usr = publicUser(user);
   return {
     type: 'control.resolve.done',
-    ...(context_mode ? {context_mode:true} : {}),
+    ...(overlay_mode ? { overlay_mode: true } : {}),
+    ...(tool_principal ? { tool_principal } : {}),
     source: src,
     user: usr,
     cfg: mergeConfigs(src.config, usr ? usr.config : null),

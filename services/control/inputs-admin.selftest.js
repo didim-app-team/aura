@@ -11,7 +11,7 @@ process.env.AURA_PLATFORM_TENANT_ID = PLAT;
 delete process.env.AURA_ACL_ENFORCE;
 
 function fakeDb() {
-  const db = { sources: [], secrets: [], bindings: [], audits: [], acl: [] };
+  const db = { sources: [], secrets: [], bindings: [], audits: [], acl: [], overlayRefs: [] };
   let guc = null;
   db.client = {
     async query(text, p = []) {
@@ -101,6 +101,10 @@ function fakeDb() {
         return {
           rows: db.bindings.filter((b) => b.tenant_id === p[0] && b.principal_id === p[1] && b.source_meta_id === p[2]),
         };
+      }
+      if (/to_regclass\('control_overlay_bindings'\)/.test(text)) return { rows: [{ ok: true }] };
+      if (/FROM control_overlay_bindings/.test(text) && /secret_owner_id = \$2 AND user_secret_id = \$3/.test(text)) {
+        return { rows: db.overlayRefs.filter((r) => r.tenant_id === p[0] && r.owner === p[1] && r.user_secret_id === p[2]) };
       }
       throw new Error(`unexpected: ${text}`);
     },
@@ -238,6 +242,11 @@ const NOTION_INPUTS = [
   const del = await ia.deleteMySecret(db.client, store, T, 'alice', sid, false);
   assert.strictEqual(del.status, 409);
   assert.strictEqual(del.body.error, 'secret_in_use');
+  // An overlay reference (a switched tenant's, kept after a rollback) is never force-released.
+  db.overlayRefs.push({ tenant_id: T, owner: 'alice', user_secret_id: sid, overlay_id: 'o1', input_name: 'notion_token' });
+  const pinned = await ia.deleteMySecret(db.client, store, T, 'alice', sid, true);
+  assert.deepStrictEqual([pinned.status, pinned.body.error], [409, 'secret_in_use']);
+  db.overlayRefs.length = 0;
   const delForce = await ia.deleteMySecret(db.client, store, T, 'alice', sid, true);
   assert.strictEqual(delForce.status, 200);
   assert.strictEqual(await store.meta(k8sName), null);

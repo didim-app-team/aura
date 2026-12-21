@@ -140,13 +140,22 @@ async function api(method, p, body, principal) {
   return { status: res.status, body: json };
 }
 
-async function call(server, principal, version = '1', context_agent_id) {
+// Overlay tenant: a call made through an agent runs as the delegated principal P(principal, agent)
+// — the same id the agent resolve hands its executor (overlay.md §4). Admin issues/looks it up.
+async function actingPrincipal(principal, agent) {
+  if (!agent) return principal;
+  const d = await api('POST', '/v1/principals/delegations', { on_behalf_of: principal, agent_source_id: agent });
+  assert(d.status === 200, `delegation ${d.status} ${JSON.stringify(d.body)}`);
+  return d.body.principal_id;
+}
+
+async function call(server, principal, version = '1', agent) {
   const res = await fetch(`${ROUTER}/fission-function/${FN}`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({
-      server, version, via_agent: !!context_agent_id, context_agent_id, action: 'call', tool: 'whoami', input: {},
-      principal: { id: principal, tenant_id: T },
+      server, version, action: 'call', tool: 'whoami', input: {},
+      principal: { id: await actingPrincipal(principal, agent), tenant_id: T },
     }),
   });
   const raw = await res.json().catch(() => ({}));
@@ -191,7 +200,7 @@ async function register(name, extra, version = '1') {
     inputs: [{ name: 'token', type: 'string', secret: true, required: true }],
   });
   const lockedAct = await api('POST', `/v1/sources/${lockedId}/activate`);
-  const scoped = (await api('GET', '/v1/sources/' + lockedId + '/overlays')).body.context_mode === true;
+  const scoped = (await api('GET', '/v1/sources/' + lockedId + '/overlays')).body.overlay_mode === true;
   if (scoped) assert(lockedAct.status === 200,'pending admin setup');
   else assert(lockedAct.status === 422 && lockedAct.body.error === 'inputs_admin_value_missing', `locked activate ${lockedAct.status}`);
   console.log('OK_ACTIVATE_GATE');
@@ -221,15 +230,15 @@ async function register(name, extra, version = '1') {
     return key;
   }
   const ctx=scoped ? await draft(A,'first') : undefined;
-  const bind = await api('PUT', `/v1/me/inputs/${id}`, {
-    context_agent_id:ctx, bindings: { token: { user_secret_id: mine.body.secret.id }, region: { value: 'eu' } },
+  const bind = await api('PUT', `/v1/me/inputs/${id}${ctx ? '?agent=' + ctx : ''}`, {
+    bindings: { token: { user_secret_id: mine.body.secret.id }, region: { value: 'eu' } },
   }, A);
   assert(bind.status === 200, `bind ${bind.status} ${JSON.stringify(bind.body)}`);
   if (scoped) {
     const other=await draft(A,'second');
     const key=await api('POST','/v1/me/secrets',{name:'second',value:'a-second'},A);
-    const put=await api('PUT','/v1/me/inputs/'+id,{context_agent_id:other,bindings:{token:{user_secret_id:key.body.secret.id}}},A);
-    assert(put.status===200 && (await call(mcp,A,'1',other)).token_fp===fp('a-second'),'second context');
+    const put=await api('PUT','/v1/me/inputs/'+id+'?agent='+other,{bindings:{token:{user_secret_id:key.body.secret.id}}},A);
+    assert(put.status===200 && (await call(mcp,A,'1',other)).token_fp===fp('a-second'),'second agent');
     assert((await call(mcp,A)).token_fp===fp('admin-value'),'direct MCP must skip overlays');
   }
   r = await call(mcp, A,'1',ctx);
@@ -252,7 +261,7 @@ async function register(name, extra, version = '1') {
   assert(r.token_fp === fp('admin-value') && r.region === 'us', `other principal: ${JSON.stringify(r.body)}`);
   console.log('OK_OTHER_PRINCIPAL_ADMIN');
 
-  const stolen = await api('PUT', `/v1/me/inputs/${id}`, { context_agent_id:scoped ? await draft(B,'third') : undefined, bindings: { token: { user_secret_id: mine.body.secret.id } } }, B);
+  const stolen = await api('PUT', `/v1/me/inputs/${id}${scoped ? '?agent=' + (await draft(B,'third')) : ''}`, { bindings: { token: { user_secret_id: mine.body.secret.id } } }, B);
   assert(stolen.status === 403 && stolen.body.error === 'secret_forbidden', `foreign secret ${stolen.status}`);
   console.log('OK_SECRET_FORBIDDEN');
 

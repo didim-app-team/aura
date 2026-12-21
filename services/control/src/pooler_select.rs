@@ -78,38 +78,66 @@ pub fn bindings_from_rows(inputs: &Value, rows: &[Value], namespace: &str) -> Va
     Value::Object(out)
 }
 
-pub const CONTEXT_SQL: &str = "SELECT b.input_name,b.value,s.k8s_name
- FROM control_overlays o JOIN control_overlay_bindings b ON b.overlay_id=o.id
- LEFT JOIN control_user_secrets s ON s.id=b.user_secret_id
- AND s.tenant_id=b.tenant_id AND s.principal_id=b.principal_id
- WHERE o.tenant_id=$1::uuid AND o.principal_id=$2 AND o.source_meta_id=$3::uuid
- AND o.context_agent_id IS NOT DISTINCT FROM $4::uuid";
+/// Bindings of exactly this principal on this version (overlay.md §4 Runtime).
+/// The secret joins only for its owner — `secret_owner_id` (S for a delegated P(S, A)).
+pub const OVERLAY_SQL: &str = "SELECT b.input_name, b.value, s.k8s_name \
+           FROM control_overlays o \
+           JOIN control_overlay_bindings b ON b.overlay_id = o.id \
+           LEFT JOIN control_user_secrets s \
+             ON s.id = b.user_secret_id AND s.tenant_id = b.tenant_id AND s.principal_id = b.secret_owner_id \
+          WHERE o.tenant_id = $1::uuid AND o.principal_id = $2 AND o.source_meta_id = $3::uuid";
 
-pub fn context_enabled(tenant: &str) -> bool {
+/// Delegation of the acting principal, if it is a delegated P(S, A).
+pub const SELECT_DELEGATION_SQL: &str =
+    "SELECT on_behalf_of, via_source_meta_id::text AS via_source_meta_id \
+           FROM control_principal_delegations WHERE principal_id = $1";
+
+/// Issue P(S, A) idempotently (svc-control is the only issuer · overlay.md §2.2).
+pub const ENSURE_DELEGATION_SQL: &str =
+    "INSERT INTO control_principal_delegations (principal_id, tenant_id, on_behalf_of, via_source_meta_id) \
+     VALUES (gen_random_uuid()::text, $1::uuid, $2, $3::uuid) \
+     ON CONFLICT (tenant_id, on_behalf_of, via_source_meta_id) \
+     DO UPDATE SET on_behalf_of = EXCLUDED.on_behalf_of \
+     RETURNING principal_id";
+
+/// Active agent version by id within one tenant (the via agent of a delegation).
+pub const SELECT_AGENT_BY_ID_SQL: &str =
+    "SELECT id, tenant_id, kind, name, version, entrypoint, function, bundle_uri, \
+                checksum, sig_uri, config, runtime, status, inputs, secret_refs, created_at \
+           FROM source_meta \
+          WHERE id = $1::uuid AND tenant_id = $2::uuid AND kind = 'agent' AND status = 'active'";
+
+/// Tenants switched to overlays (`AURA_OVERLAY_TENANTS`, comma separated UUIDs).
+pub fn overlay_enabled(tenant: &str) -> bool {
     !tenant.is_empty()
-        && std::env::var("AURA_CONTEXT_OVERLAY_TENANTS")
+        && std::env::var("AURA_OVERLAY_TENANTS")
             .unwrap_or_default()
             .split(',')
             .any(|id| id.trim() == tenant)
 }
 
-pub fn context_key(req: &Value) -> Result<Option<&str>, PoolerSelectError> {
-    let via = req["via_agent"] == true;
-    let ctx = &req["context_agent_id"];
-    if !via && ctx.is_null() {
-        return Ok(None);
+/// An agent that declares `cfg.tools` may reach only those MCP versions (overlay.md §2.4).
+pub fn agent_declares_tool(agent: &Value, name: &str, version: &str) -> bool {
+    match agent["config"]["tools"].as_array() {
+        None => true,
+        Some(tools) => tools.iter().any(|t| {
+            t["server"].as_str() == Some(name) && t["version"].as_str().unwrap_or("1") == version
+        }),
     }
-    if via && req["kind"] == "mcp" {
-        if let Some(id) = ctx.as_str().filter(|s| uuid::Uuid::parse_str(s).is_ok()) {
-            return Ok(Some(id));
-        }
-    }
-    Err(PoolerSelectError::Validate("invalid_context".into()))
 }
 
-pub fn context_response(source: &Value, rows: &[Value]) -> Result<Value, PoolerSelectError> {
+/// Resolve response from the acting principal's overlay rows.
+/// `tool_principal` is set on an agent resolve: the principal its MCP calls run as.
+pub fn overlay_response(
+    source: &Value,
+    rows: &[Value],
+    tool_principal: Option<Value>,
+) -> Result<Value, PoolerSelectError> {
     let mut out = build_resolve_response_with_bindings(source, None, &json!({}));
-    out["context_mode"] = json!(true);
+    if out["type"] != "control.resolve.done" {
+        return Ok(out);
+    }
+    out["overlay_mode"] = json!(true);
     for row in rows {
         let name = row["input_name"]
             .as_str()
@@ -144,29 +172,100 @@ pub fn context_response(source: &Value, rows: &[Value]) -> Result<Value, PoolerS
             }
         }
     }
+    if let Some(p) = tool_principal {
+        out["tool_principal"] = p;
+    }
     Ok(out)
 }
 
-fn recording_context(
+fn resolve_error(error: &str) -> Value {
+    json!({"type": "control.resolve.error", "error": error})
+}
+
+/// Delegation `(on_behalf_of, via_source_meta_id)` of the acting principal (RecordingClient path).
+fn recording_delegation(
+    client: &mut dyn PgClient,
+    tenant_id: &str,
+    principal_id: Option<&str>,
+) -> Result<Option<(String, String)>, PoolerSelectError> {
+    let Some(pid) = principal_id.filter(|p| !p.is_empty()) else {
+        return Ok(None);
+    };
+    client.query(SET_TENANT_GUC_SQL, &[json!(tenant_id)])?;
+    let rows = client.query(SELECT_DELEGATION_SQL, &[json!(pid)])?;
+    Ok(rows.first().and_then(|r| {
+        Some((
+            r["on_behalf_of"].as_str()?.to_string(),
+            r["via_source_meta_id"].as_str()?.to_string(),
+        ))
+    }))
+}
+
+/// Overlay tail of the RecordingClient resolve (sqlx parity: `sqlx_pooler::resolve_with_sqlx_pool`).
+fn recording_overlay(
     client: &mut dyn PgClient,
     req: &Value,
     source: &Value,
+    delegation: Option<&(String, String)>,
 ) -> Result<Value, PoolerSelectError> {
-    let ctx = context_key(req)?;
-    if req["kind"] == "mcp" && ctx.is_none() {
-        return context_response(source, &[]);
+    use crate::acl::{enforce_from_env, platform_tenant_id_from_env};
+    use crate::acl_gate::{gate_source_access, member_group_set, SELECT_MEMBER_GROUPS_SQL, SELECT_SOURCE_ACL_SQL};
+    let tenant_id = req["tenant_id"].as_str().unwrap_or("");
+    let pid = req["principal"]["id"]
+        .as_str()
+        .filter(|p| !p.is_empty())
+        .ok_or_else(|| PoolerSelectError::Validate("principal_required".into()))?;
+    if let Some((subject, via)) = delegation {
+        let platform = platform_tenant_id_from_env();
+        let mut allowed = false;
+        for scope in [tenant_id, platform.as_str()] {
+            client.query(SET_TENANT_GUC_SQL, &[json!(scope)])?;
+            if let Some(agent) = client.query(SELECT_AGENT_BY_ID_SQL, &[json!(via), json!(scope)])?.first() {
+                let agent = map_source(agent);
+                let acl = client.query(SELECT_SOURCE_ACL_SQL, &[json!(via)]).unwrap_or_default();
+                let groups = member_group_set(
+                    &client.query(SELECT_MEMBER_GROUPS_SQL, &[json!(subject)]).unwrap_or_default(),
+                );
+                allowed = (scope == tenant_id || platform_catalog_eligible("agent", &agent, &acl))
+                    && gate_source_access(
+                        enforce_from_env(),
+                        "agent",
+                        Some(subject),
+                        &agent,
+                        &acl,
+                        &groups,
+                        &std::collections::HashSet::new(),
+                    )
+                    .is_ok()
+                    && agent_declares_tool(
+                        &agent,
+                        req["name"].as_str().unwrap_or(""),
+                        req["version"].as_str().unwrap_or(""),
+                    );
+                break;
+            }
+        }
+        if !allowed {
+            return Ok(resolve_error("delegation_denied"));
+        }
     }
-    client.query(SET_TENANT_GUC_SQL, &[req["tenant_id"].clone()])?;
-    let rows = client.query(
-        CONTEXT_SQL,
-        &[
-            req["tenant_id"].clone(),
-            req["principal"]["id"].clone(),
-            source["id"].clone(),
-            json!(ctx),
-        ],
-    )?;
-    context_response(source, &rows)
+    client.query(SET_TENANT_GUC_SQL, &[json!(tenant_id)])?;
+    let source_id = source["id"].as_str().unwrap_or("");
+    let rows = client.query(OVERLAY_SQL, &[json!(tenant_id), json!(pid), json!(source_id)])?;
+    let tool_principal = if req["kind"] == "agent" {
+        let issued = client.query(
+            ENSURE_DELEGATION_SQL,
+            &[json!(tenant_id), json!(pid), json!(source_id)],
+        )?;
+        let id = issued
+            .first()
+            .and_then(|r| r["principal_id"].as_str())
+            .ok_or_else(|| PoolerSelectError::Query("delegation_not_issued".into()))?;
+        Some(json!({"id": id, "tenant_id": tenant_id}))
+    } else {
+        None
+    };
+    overlay_response(source, &rows, tool_principal)
 }
 
 fn source_has_inputs(source: &Value) -> bool {
@@ -204,6 +303,10 @@ pub struct RecordingClient {
     pub source_row: Option<Value>,
     pub user_row: Option<Value>,
     pub binding_rows: Vec<Value>,
+    /// `control_principal_delegations` row of the acting principal, if delegated.
+    pub delegation_row: Option<Value>,
+    /// The via agent row (`SELECT_AGENT_BY_ID_SQL`).
+    pub agent_row: Option<Value>,
 }
 
 impl RecordingClient {
@@ -213,6 +316,8 @@ impl RecordingClient {
             source_row: source,
             user_row: user,
             binding_rows: Vec::new(),
+            delegation_row: None,
+            agent_row: None,
         }
     }
 }
@@ -226,10 +331,19 @@ impl PgClient for RecordingClient {
         if sql.contains("FROM control_source_acl") || sql.contains("FROM control_group_members") {
             return Ok(vec![]);
         }
+        if sql == SELECT_DELEGATION_SQL {
+            return Ok(self.delegation_row.clone().into_iter().collect());
+        }
+        if sql == ENSURE_DELEGATION_SQL {
+            return Ok(vec![json!({"principal_id": "delegated-0001"})]);
+        }
+        if sql == SELECT_AGENT_BY_ID_SQL {
+            return Ok(self.agent_row.clone().into_iter().collect());
+        }
         if sql.contains("FROM source_meta") {
             return Ok(self.source_row.clone().into_iter().collect());
         }
-        if sql == CONTEXT_SQL || sql.contains("FROM control_input_bindings") {
+        if sql == OVERLAY_SQL || sql.contains("FROM control_input_bindings") {
             return Ok(self.binding_rows.clone());
         }
         if sql.contains("FROM user_meta") {
@@ -372,13 +486,25 @@ pub fn resolve_with_pg_client(
     let version = req.get("version").and_then(|v| v.as_str()).unwrap();
     let principal_id = req["principal"]["id"].as_str();
 
+    // Overlay mode: a delegated P(S, A) is authorized as S through A (overlay.md §2.4).
+    let scoped = overlay_enabled(tenant_id);
+    let delegation = if scoped {
+        recording_delegation(client, tenant_id, principal_id)?
+    } else {
+        None
+    };
+    if delegation.is_some() && kind != "mcp" {
+        return Ok(resolve_error("delegation_cannot_run_agent"));
+    }
+    let acl_principal = delegation.as_ref().map(|d| d.0.as_str()).or(principal_id);
+
     let (mut source, mut user) = lookup_source_user(
         client,
         tenant_id,
         kind,
         name,
         version,
-        principal_id.filter(|_| !context_enabled(tenant_id)),
+        principal_id.filter(|_| !scoped),
     )?;
     let mut from_platform = false;
     if source.is_none() {
@@ -418,8 +544,8 @@ pub fn resolve_with_pg_client(
     }
 
     if !enforce_from_env() {
-        if context_enabled(tenant_id) {
-            return recording_context(client, req, &source);
+        if scoped {
+            return recording_overlay(client, req, &source, delegation.as_ref());
         }
         let bindings = load_bindings(client, tenant_id, principal_id, &source);
         return Ok(build_resolve_response_with_bindings(
@@ -429,7 +555,7 @@ pub fn resolve_with_pg_client(
         ));
     }
 
-    let pid = principal_id.unwrap_or("");
+    let pid = acl_principal.unwrap_or("");
     let member_rows = if pid.is_empty() {
         vec![]
     } else {
@@ -449,15 +575,15 @@ pub fn resolve_with_pg_client(
     match gate_source_access(
         true,
         kind,
-        principal_id,
+        acl_principal,
         &source,
         &acl_rows,
         &groups,
         &granted,
     ) {
         Ok(gated) => {
-            if context_enabled(tenant_id) {
-                return recording_context(client, req, &gated);
+            if scoped {
+                return recording_overlay(client, req, &gated, delegation.as_ref());
             }
             let bindings = load_bindings(client, tenant_id, principal_id, &gated);
             Ok(build_resolve_response_with_bindings(
@@ -476,24 +602,106 @@ pub fn resolve_with_pg_client(
 #[cfg(test)]
 mod scoped_cases {
     use super::*;
+    use std::sync::Mutex;
 
-    #[test]
-    fn distinguish_direct_and_missing_context() {
-        let id = "00000000-0000-4000-a000-000000000001";
-        assert_eq!(context_key(&json!({"kind":"mcp"})).unwrap(), None);
-        assert!(context_key(&json!({"kind":"agent","context_agent_id":id})).is_err());
-        assert!(context_key(&json!({"kind":"mcp","via_agent":true})).is_err());
-        assert!(context_key(&json!({"kind":"mcp","context_agent_id":id})).is_err());
-        let req = json!({"kind":"mcp","via_agent":true,"context_agent_id":id});
-        assert_eq!(context_key(&req).unwrap(), Some(id));
+    static ENV: Mutex<()> = Mutex::new(());
+    const T: &str = "11111111-1111-4111-8111-111111111111";
+    const AGENT: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const MCP: &str = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+
+    fn row(id: &str, kind: &str, name: &str, cfg: Value) -> Value {
+        json!({"id":id,"tenant_id":T,"kind":kind,"name":name,"version":"1",
+            "entrypoint":"main:f","function":"aura-x","bundle_uri":"s3://b","checksum":"sha256:x",
+            "config":cfg,"status":"active","inputs":[{"name":"token","secret":true,"user_editable":true}]})
+    }
+
+    fn resolve(req: Value, c: &mut RecordingClient) -> Value {
+        let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let mut req = req;
+        req["principal"]["tenant_id"] = json!(T);
+        std::env::set_var("AURA_OVERLAY_TENANTS", T);
+        std::env::remove_var("AURA_ACL_ENFORCE");
+        let out = resolve_with_pg_client(&req, c).unwrap();
+        std::env::remove_var("AURA_OVERLAY_TENANTS");
+        out
     }
 
     #[test]
     fn admin_fields_and_missing_secret() {
         let src = json!({"status":"active","inputs":[{"name":"token","secret":true}]});
-        let out = context_response(&src, &[json!({"input_name":"timeout","value":0})]).unwrap();
+        let out = overlay_response(&src, &[json!({"input_name":"timeout","value":0})], None).unwrap();
         assert_eq!(out["cfg"]["timeout"], 0);
-        assert!(context_response(&src, &[json!({"input_name":"token"})]).is_err());
+        assert_eq!(out["overlay_mode"], true);
+        assert!(overlay_response(&src, &[json!({"input_name":"token"})], None).is_err());
+    }
+
+    #[test]
+    fn declared_tools_limit_the_delegation() {
+        let agent = json!({"config":{"tools":[{"server":"notion","version":"2"}]}});
+        assert!(agent_declares_tool(&agent, "notion", "2"));
+        assert!(!agent_declares_tool(&agent, "notion", "1"));
+        assert!(agent_declares_tool(&json!({"config":{}}), "anything", "1"));
+    }
+
+    #[test]
+    fn agent_resolve_issues_tool_principal() {
+        let mut c = RecordingClient::with_rows(Some(row(AGENT, "agent", "helper", json!({}))), None);
+        let out = resolve(
+            json!({"tenant_id":T,"principal":{"id":"alice"},"kind":"agent","name":"helper","version":"1"}),
+            &mut c,
+        );
+        assert_eq!(out["type"], "control.resolve.done", "{out}");
+        assert_eq!(out["tool_principal"], json!({"id":"delegated-0001","tenant_id":T}));
+        let ensure = c.calls.iter().find(|(q, _)| q == ENSURE_DELEGATION_SQL).unwrap();
+        assert_eq!(ensure.1, vec![json!(T), json!("alice"), json!(AGENT)]);
+    }
+
+    #[test]
+    fn delegated_mcp_reads_only_its_own_overlay() {
+        let mut c = RecordingClient::with_rows(Some(row(MCP, "mcp", "notion", json!({}))), None);
+        c.delegation_row = Some(json!({"on_behalf_of":"alice","via_source_meta_id":AGENT}));
+        c.agent_row = Some(row(AGENT, "agent", "helper", json!({"tools":[{"server":"notion"}]})));
+        c.binding_rows = vec![json!({"input_name":"token","k8s_name":"aura-u-1"})];
+        let out = resolve(
+            json!({"tenant_id":T,"principal":{"id":"p-1"},"kind":"mcp","name":"notion","version":"1"}),
+            &mut c,
+        );
+        assert_eq!(out["type"], "control.resolve.done", "{out}");
+        assert_eq!(out["bindings"]["token"]["overlay"], true);
+        assert!(out.get("tool_principal").is_none());
+        let q = c.calls.iter().find(|(q, _)| q == OVERLAY_SQL).unwrap();
+        assert_eq!(q.1, vec![json!(T), json!("p-1"), json!(MCP)]);
+        // Groups are the subject's, not the delegated principal's.
+        assert!(c.calls.iter().all(|(q, p)| !q.contains("control_group_members") || p == &vec![json!("alice")]));
+    }
+
+    #[test]
+    fn delegation_outside_declared_tools_is_denied() {
+        let mut c = RecordingClient::with_rows(Some(row(MCP, "mcp", "notion", json!({}))), None);
+        c.delegation_row = Some(json!({"on_behalf_of":"alice","via_source_meta_id":AGENT}));
+        c.agent_row = Some(row(AGENT, "agent", "helper", json!({"tools":[{"server":"slack"}]})));
+        let out = resolve(
+            json!({"tenant_id":T,"principal":{"id":"p-1"},"kind":"mcp","name":"notion","version":"1"}),
+            &mut c,
+        );
+        assert_eq!(out["error"], "delegation_denied");
+        c.agent_row = None; // via agent retired
+        let out = resolve(
+            json!({"tenant_id":T,"principal":{"id":"p-1"},"kind":"mcp","name":"notion","version":"1"}),
+            &mut c,
+        );
+        assert_eq!(out["error"], "delegation_denied");
+    }
+
+    #[test]
+    fn delegated_principal_cannot_run_an_agent() {
+        let mut c = RecordingClient::with_rows(Some(row(AGENT, "agent", "helper", json!({}))), None);
+        c.delegation_row = Some(json!({"on_behalf_of":"alice","via_source_meta_id":AGENT}));
+        let out = resolve(
+            json!({"tenant_id":T,"principal":{"id":"p-1"},"kind":"agent","name":"helper","version":"1"}),
+            &mut c,
+        );
+        assert_eq!(out["error"], "delegation_cannot_run_agent");
     }
 }
 

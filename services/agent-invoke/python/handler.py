@@ -263,27 +263,31 @@ async def _publish_capture(
         pass
 
 
-def _bind_mcp_runtime(mcp_tool, resolve, task: dict[str, Any], agent_id=None, scoped=False):
+def _bind_mcp_runtime(mcp_tool, resolve, task: dict[str, Any], tool_principal=None, scoped=False):
     """Inject principal + MCP server runtime (parity with Node handler).
 
     aura-nats-rpc-bridge routes aura.rpc.mcp.tool by req.runtime (default nodejs),
     so a python MCP bundle without it lands on the Node function → bundle_entry_missing.
     """
+    # Overlay mode: MCP calls run as the delegated principal the agent resolve issued
+    # (overlay.md §4). Bundle code never chooses it — whatever it put in req is overwritten.
     principal = dict(task["principal"])
+    if scoped and (tool_principal or {}).get("id"):
+        principal.update(id=tool_principal["id"], tenant_id=principal["tenant_id"])
 
     async def bound(req: dict[str, Any] | None = None) -> Any:
+        if scoped and not (tool_principal or {}).get("id"):
+            raise ValueError("tool_principal_missing")
         r = dict(req or {})
-        r.update(principal=dict(principal), tenant_id=principal["tenant_id"], via_agent=True, context_agent_id=agent_id)
+        r.update(principal=dict(principal), tenant_id=principal["tenant_id"])
         if scoped:
-            if not agent_id:
-                raise ValueError("invalid_context")
             r.pop("runtime", None)
         if not r.get("runtime") and r.get("server") and callable(resolve):
             try:
                 rs = await resolve(
                     {
                         "tenant_id": principal["tenant_id"],
-                        "kind": "mcp", "via_agent": True, "context_agent_id": agent_id,
+                        "kind": "mcp",
                         "name": r["server"],
                         "version": r.get("version") or "1",
                         "principal": principal,
@@ -348,7 +352,7 @@ async def invoke_once(task: dict[str, Any], deps: dict[str, Any] | None = None) 
 
     raw_mcp = d.get("mcp_tool") or d.get("mcpTool")
     if callable(raw_mcp):
-        bound = _bind_mcp_runtime(raw_mcp, resolve, task, ((resolved or {}).get("source") or {}).get("id"), (resolved or {}).get("context_mode"))
+        bound = _bind_mcp_runtime(raw_mcp, resolve, task, (resolved or {}).get("tool_principal"), (resolved or {}).get("overlay_mode"))
         d = {**d, "mcp_tool": bound, "mcpTool": bound}
 
     control = d.get("run_control")
@@ -522,7 +526,7 @@ async def invoke_once(task: dict[str, Any], deps: dict[str, Any] | None = None) 
                 "publish_stream": publish,
                 "mcp_tool": mcp_tool,
                 "bind_mcp": lambda child: _bind_mcp_runtime(
-                    raw_mcp, resolve, task, (child.get("source") or {}).get("id"), child.get("context_mode")
+                    raw_mcp, resolve, task, child.get("tool_principal"), child.get("overlay_mode")
                 ) if callable(raw_mcp) else None,
                 "resolve": resolve,
                 "depth": 1,

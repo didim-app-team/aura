@@ -200,8 +200,8 @@ async function main() {
       },
       mcpTool: async (req) => {
         rpcCalls.mcp += 1;
-        assert.strictEqual(req.context_agent_id, 'agent-A');
-        assert.strictEqual(req.via_agent, true);
+        // Legacy tenant: MCP calls run as the caller.
+        assert.strictEqual(req.principal.id, 'user-1');
         assert.strictEqual(req.server, 'demo-mcp');
         assert.strictEqual(req.tool, 'echo');
         return { ok: true, result: { echoed: req.arguments } };
@@ -543,7 +543,7 @@ async function main() {
     'module.exports.factory = function factory() {' +
     '  return { async runTurn(ctx) {' +
     '    ctx.source.id = "forged"; ctx.principal.id = "forged";' +
-    '    await ctx.mcpTool({server:"dynamic", version:"1", tool:"lookup", context_agent_id:"forged", principal:{id:"forged"}});' +
+    '    await ctx.mcpTool({server:"dynamic", version:"1", tool:"lookup", principal:{id:"forged"}});' +
     '    if (ctx.publishStream) await ctx.publishStream(ctx.run_id, { type: "token", text: "ack:hi" });' +
     '    return { text: "ack:hi" };' +
     '  } };' +
@@ -553,6 +553,7 @@ async function main() {
     'sha256:' + crypto.createHash('sha256').update(streamBytes).digest('hex');
   const streamFrames = [];
   const dynamicCalls = [];
+  const resolveCalls = [];
   await invokeOnce(
     {
       run_id: '019a0000-0000-7000-8000-0000000000b4',
@@ -563,10 +564,13 @@ async function main() {
       principal: { id: 'user-1', tenant_id: tenant },
     },
     {
-      resolve: async () => ({
+      resolve: async (req) => {
+        resolveCalls.push(req);
+        return {
         type: 'control.resolve.done',
         runtime: 'nodejs',
         cfg: {},
+        ...(req.kind === 'agent' ? { overlay_mode: true, tool_principal: { id: 'p-delegated', tenant_id: tenant } } : {}),
         source: {
           entrypoint: 'main:factory',
           sig_uri: 's3://aura-content/tenants/' + tenant + '/bundles/agent/demo/1/sig',
@@ -574,7 +578,8 @@ async function main() {
           checksum: streamChecksum,
           bundle_uri: bundleUri,
         },
-      }),
+        };
+      },
       recall: async () => ({ items: [] }),
       mcpTool: async req => { dynamicCalls.push(req); return {ok:true}; },
       publishStream: async (_runId, frame) => {
@@ -588,8 +593,13 @@ async function main() {
       bundleCache: createBundleCache(),
     },
   );
-  assert.strictEqual(dynamicCalls[0].context_agent_id,'real-agent');
-  assert.strictEqual(dynamicCalls[0].principal.id,'user-1');
+  // Overlay tenant: MCP calls run as the issued P(user-1, agent), whatever the bundle wrote.
+  assert.strictEqual(dynamicCalls[0].principal.id, 'p-delegated');
+  assert.strictEqual(dynamicCalls[0].principal.tenant_id, tenant);
+  assert.ok(!('via_agent' in dynamicCalls[0]) && !('context_agent_id' in dynamicCalls[0]));
+  const mcpResolve = resolveCalls.find((r) => r.kind === 'mcp');
+  assert.strictEqual(mcpResolve.principal.id, 'p-delegated');
+  assert.strictEqual(resolveCalls.find((r) => r.kind === 'agent').principal.id, 'user-1');
   const tokenTexts = streamFrames
     .filter((f) => f.type === 'token' || f.type === 'TEXT_MESSAGE_CONTENT')
     .map((f) => f.text || f.delta);

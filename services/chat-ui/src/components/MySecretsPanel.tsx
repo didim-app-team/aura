@@ -83,7 +83,7 @@ export function MySecretsPanel({ tenantId, principalId, adminBearer }: MySecrets
 
   async function onDelete(s: MySecret) {
     const uses = secretUseLabels(s.used_by).join(', ');
-    if (s.context_mode && uses) {
+    if (s.overlay_mode && uses) {
       setError(uses + '에서 사용 중인 시크릿입니다. 연결을 해제한 뒤 삭제하세요.');
       return;
     }
@@ -96,7 +96,7 @@ export function MySecretsPanel({ tenantId, principalId, adminBearer }: MySecrets
         await deleteMySecret({ ...opts, id: s.id, force: s.used_by.length > 0 });
       } catch (e) {
         // Bound meanwhile → the user already agreed to unbind.
-        if (!s.context_mode && e instanceof ApiError && e.status === 409) {
+        if (!s.overlay_mode && e instanceof ApiError && e.status === 409) {
           await deleteMySecret({ ...opts, id: s.id, force: true });
           return;
         }

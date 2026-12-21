@@ -35,7 +35,9 @@ type OverlayRow = {
   id: string;
   principal_id: string;
   secrets_ref: string | null;
-  context_agent_id?: string;
+  /** Delegated principal P(S, A): S, and the agent version A it acts through (overlay.md §2). */
+  on_behalf_of?: string | null;
+  via_source_meta_id?: string | null;
   revision?: string;
   bindings?: Record<string, { user_secret_id?: string; value?: unknown }>;
   updated_at?: string;
@@ -51,7 +53,8 @@ export function OverlaysPage() {
   const pushToast = useToast((s) => s.push);
   const [searchParams, setSearchParams] = useSearchParams();
   const [sourceId, setSourceId] = useState('');
-  const [contextId, setContextId] = useState('');
+  /** Overlay tenant: agent version S acts through — the overlay then belongs to P(S, agent). */
+  const [viaAgentId, setViaAgentId] = useState('');
   const [current, setCurrent] = useState<OverlayRow>();
   const [drawer, setDrawer] = useState<DrawerMode>(null);
   const [principalId, setPrincipalId] = useState('');
@@ -97,7 +100,7 @@ export function OverlaysPage() {
     queryKey: ['overlays', tenantId, sourceId],
     enabled: !!tenantId && !!sourceId,
     queryFn: async () => {
-      const r = await api.get<{ overlays: OverlayRow[]; context_mode?: boolean }>(
+      const r = await api.get<{ overlays: OverlayRow[]; overlay_mode?: boolean }>(
         `/v1/sources/${sourceId}/overlays`,
       );
       if (r.status >= 400) throw new Error(formatApiError(r));
@@ -105,11 +108,12 @@ export function OverlaysPage() {
     },
   });
 
-  const scoped = list.data?.context_mode;
+  const scoped = list.data?.overlay_mode;
+  const agentName = (id?: string | null) => sources.data?.find((s) => s.id === id)?.name || id || '—';
   const fields = sourceDetail.data?.inputs || [];
   async function openCreate() {
     setCurrent(undefined);
-    setContextId('');
+    setViaAgentId('');
     if (scoped) {
       setPrincipalId('');
       setEntries(
@@ -141,10 +145,10 @@ export function OverlaysPage() {
   }
 
   function openEdit(row: OverlayRow) {
-    setPrincipalId(row.principal_id);
+    setPrincipalId(row.on_behalf_of || row.principal_id);
     setSecretsRef(row.secrets_ref || '');
     setCurrent(row);
-    setContextId(row.context_agent_id || '');
+    setViaAgentId(row.via_source_meta_id || '');
     setEntries(
       entriesFromConfig(
         scoped
@@ -187,13 +191,24 @@ export function OverlaysPage() {
         if (JSON.stringify(current?.bindings?.[name]) === JSON.stringify(binding)) delete bindings[name];
       }
       const body = scoped
-        ? { bindings, context_agent_id: contextId || null, revision: current?.revision || '0' }
+        ? { bindings, revision: current?.revision || '0' }
         : overlaySchema.parse({
             principal_id: principalId,
             config,
             secrets_ref: secretsRef || null,
           });
-      const r = await api.put(`/v1/sources/${sourceId}/overlays/${encodeURIComponent(principalId)}`, body);
+      // An overlay is addressed by principal only; through an agent that is P(S, agent),
+      // which Control issues (or returns, if issued already).
+      let target = current?.principal_id || principalId;
+      if (scoped && !current && viaAgentId) {
+        const d = await api.post<{ principal_id: string }>('/v1/principals/delegations', {
+          on_behalf_of: principalId,
+          agent_source_id: viaAgentId,
+        });
+        if (d.status >= 400) throw new Error(formatApiError(d));
+        target = d.body.principal_id;
+      }
+      const r = await api.put(`/v1/sources/${sourceId}/overlays/${encodeURIComponent(target)}`, body);
       if (r.status >= 400) throw new Error(formatApiError(r));
       return r.body;
     },
@@ -211,9 +226,7 @@ export function OverlaysPage() {
       const parsed = reasonSchema.parse({ reason });
       const r = await api.delete(
         `/v1/sources/${sourceId}/overlays/${encodeURIComponent(deletePrincipal)}`,
-        scoped
-          ? { ...parsed, revision: current?.revision, context_agent_id: current?.context_agent_id }
-          : parsed,
+        scoped ? { ...parsed, revision: current?.revision } : parsed,
       );
       if (r.status >= 400) throw new Error(formatApiError(r));
       return r.body;
@@ -268,7 +281,7 @@ export function OverlaysPage() {
             <thead>
               <tr className="border-b">
                 <th className="py-2">principal</th>
-                <th>{scoped ? 'Agent context' : 'secrets_ref'}</th>
+                <th>{scoped ? 'Through agent' : 'secrets_ref'}</th>
                 <th>updated</th>
                 <th />
               </tr>
@@ -276,12 +289,14 @@ export function OverlaysPage() {
             <tbody>
               {(list.data?.overlays || []).map((row) => (
                 <tr key={row.id || row.principal_id} className="border-b">
-                  <td className="py-2">{row.principal_id}</td>
+                  <td className="py-2" title={row.principal_id}>
+                    {row.on_behalf_of ? `${row.on_behalf_of} · via ${agentName(row.via_source_meta_id)}` : row.principal_id}
+                  </td>
                   <td className="font-mono text-xs">
                     {scoped
-                      ? sources.data?.find((s) => s.id === row.context_agent_id)?.name ||
-                        row.context_agent_id ||
-                        '—'
+                      ? row.via_source_meta_id
+                        ? agentName(row.via_source_meta_id)
+                        : '— (direct)'
                       : row.secrets_ref || '—'}
                   </td>
                   <td className="whitespace-nowrap text-xs text-neutral-600">{row.updated_at || '—'}</td>
@@ -331,11 +346,7 @@ export function OverlaysPage() {
               </Button>
               <Button
                 type="button"
-                disabled={
-                  upsert.isPending ||
-                  !principalId ||
-                  (!!scoped && selectedSource?.kind === 'mcp' && !contextId)
-                }
+                disabled={upsert.isPending || !principalId}
                 onClick={() => upsert.mutate()}
               >
                 {upsert.isPending ? 'Saving…' : 'Save'}
@@ -357,15 +368,15 @@ export function OverlaysPage() {
               <>
                 {selectedSource?.kind === 'mcp' && (
                   <div className="space-y-1">
-                    <Label htmlFor="ov-context">Agent context</Label>
+                    <Label htmlFor="ov-via">Through agent</Label>
                     <select
-                      id="ov-context"
+                      id="ov-via"
                       className="h-9 w-full rounded-md border bg-white px-2 text-sm"
                       disabled={drawer === 'edit'}
-                      value={contextId}
-                      onChange={(e) => setContextId(e.target.value)}
+                      value={viaAgentId}
+                      onChange={(e) => setViaAgentId(e.target.value)}
                     >
-                      <option value="">(select agent version)</option>
+                      <option value="">(none — the principal calls this MCP directly)</option>
                       {sources.data
                         ?.filter((s) => s.kind === 'agent' && s.status !== 'retired')
                         .map((s) => (

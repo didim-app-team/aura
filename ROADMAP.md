@@ -493,7 +493,7 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 
 - Phase 1–6을 PR 55의 Agent 구분 컬럼 방식으로 구현했다. 2026-12-21 설계를 위임 Principal 방식으로 바꿨으므로 Phase 6.5에서 키·RPC·API를 전환한다. Draft 흐름, Binding 저장 계층, 최신 버전 필터, 임시 GC는 유지한다. 당시 Chrome에서 모의 API로 생성 취소, 저장 실패 후 재시도, 입력만 변경, 새 버전 배포, Admin의 Agent 버전 필수 입력을 확인했다. PostgreSQL의 격리 스키마에서 RLS, 동시 등록, Secret 참조, 공유 최초 입력, 최신 버전 필터, 임시 GC 및 Rust SQLx 호출을 검증했다.
 - Phase 7은 로컬 DB에서 이관 전후 참조 대조와 구형 조회 복귀까지 확인했다. 실환경 이관은 남아 있다. [전환 절차](deploy/docs/overlay.md#7-전환과-운영)에 따라 대상 테넌트의 인벤토리와 매핑을 검토한 뒤 랩 검증과 복구 훈련을 진행한다. 기본 설정으로는 기존 테넌트를 전환하지 않는다.
-- 격리 DB 검사는 `AURA_TEST_PG`와 `AURA_SQLX_TEST=1`을 설정한 뒤 Overlay PostgreSQL 자체 테스트(현행 `services/control/context-postgres.selftest.cjs`)로 실행한다. 이관 모의 실행은 검증 후 쓰지 않는다.
+- 격리 DB 검사는 `AURA_TEST_PG`와 `AURA_SQLX_TEST=1`을 설정한 뒤 Overlay PostgreSQL 자체 테스트(`services/control/overlay-postgres.selftest.cjs`)로 실행한다. 이관 모의 실행은 검증 후 쓰지 않는다.
 
 ### 첫 검증 목표
 
@@ -507,7 +507,8 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 4. [x] **실행 경로 연결.** Control의 [실제 Rust 조회](services/control/src/sqlx_pooler.rs), 테스트용 조회와 Node 참조 구현, Agent·MCP의 Node.js/Python 호출 및 Secret 선택을 함께 검증한다. 호출 Principal과 직접 호출 Agent ID는 플랫폼이 부여한다. 입력값 부재와 조회 실패를 구분하고, 관리자 지정값도 적용한다. 첫 검증 목표와 동적 ZIP 호출이 통과해야 다음 단계로 진행한다.
 5. [x] **Admin과 목록 조회.** 기존 Overlays 목록과 New/Edit 화면에 대상별 Agent 버전 검증을 연결한다. [Chat 목록](deploy/docs/chat-ui.md)은 ACL과 관리자 필수값을 먼저 검사하고 최신 버전을 고른다. 신규 선택과 기존 고정 버전 조회를 분리한다. v2가 준비되지 않으면 v1이 보이고, 기존 Agent에만 있는 v2 설정이 신규 선택에 영향을 주지 않는지 확인한다.
 6. [x] **Chat 생성·공유 흐름.** [McpInputsPanel](services/chat-ui/src/components/McpInputsPanel.tsx)의 즉시 저장을 생성 중 Draft로 전환한다. [CreateAgentModal](services/chat-ui/src/components/CreateAgentModal.tsx)의 적용·테스트·배포가 같은 저장 절차를 거치도록 한다. Source ID 확보 후 저장이 완료돼야 실행·발행한다. 취소, 입력만 변경, 임시 버전 재생성, 일부 저장 실패 후 재시도, 공유받은 사용자 최초 입력을 기존 화면에서 검증한다.
-6.5. [ ] **위임 Principal 전환.** [설계 §7.4](deploy/docs/overlay.md#74-현행-구현pr-55에서-바뀌는-점)의 표대로 바꾼다. DDL에서 Agent 구분 컬럼을 빼고 `control_principal_delegations`를 추가한다. Agent Resolve가 `tool_principal`을 발급한다. Agent 실행기(Node·Python)는 MCP 요청의 `principal`을 덮어쓰고, mcp-invoke와 Resolve(Rust·Node)는 `via_agent`·`context_agent_id` 없이 위임 관계로 권한을 계산한다. 개인 입력 API는 `?agent=`, Admin은 Principal 선택으로 바꾼다. 파일과 스위치 이름에서 `context`를 뺀다. 첫 검증 목표와 번들의 principal 위조 차단, S의 grant 회수 시 위임 Principal 차단을 실제 PostgreSQL과 두 언어 실행기에서 확인한다.
+6.5. [x] **위임 Principal 전환.** [설계 §7.4](deploy/docs/overlay.md#74-현행-구현pr-55에서-바뀌는-점)의 표대로 바꾼다. DDL에서 Agent 구분 컬럼을 빼고 `control_principal_delegations`를 추가한다. Agent Resolve가 `tool_principal`을 발급한다. Agent 실행기(Node·Python)는 MCP 요청의 `principal`을 덮어쓰고, mcp-invoke와 Resolve(Rust·Node)는 `via_agent`·`context_agent_id` 없이 위임 관계로 권한을 계산한다. 개인 입력 API는 `?agent=`, Admin은 Principal 선택으로 바꾼다. 파일과 스위치 이름에서 `context`를 뺀다. 첫 검증 목표와 번들의 principal 위조 차단, S의 grant 회수 시 위임 Principal 차단을 실제 PostgreSQL과 두 언어 실행기에서 확인한다.
+   - 2026-12-21 구현: 격리 PostgreSQL에서 Node·Rust sqlx Resolve 모두 통과([검증 범위](deploy/docs/overlay.md#75-검증)). 실행기는 Node·Python 단위 테스트로 번들이 넣은 `principal`·`runtime`을 덮어쓰는지 확인했다. 권한은 S 기준으로 계산하고(그룹·grant 조회 주체 = S), Agent 비활성화로 회수 경로를 확인했다. S의 MCP grant 자체를 회수하는 live 사례와 랩 `smoke-bundle-inputs-e2e.sh` 재실행은 남아 있다.
 7. [ ] **이관·배포.** [설계 §7.3](deploy/docs/overlay.md#73-이관-절차)대로 기존 `control_input_bindings`를 `(S, MCP 버전)` Overlay로 옮기고, Agent 경유 사용에 필요한 값은 검토된 매핑으로만 위임 Principal에 복사한다. 기존 MCP 버전별 행에서 Agent를 추정해 Secret을 일괄 복제하지 않는다. Retire·임시 Source GC 이후 다른 Principal의 설정과 원본 Secret이 보존되는지 확인한다.
 
 ### 전환과 복구
