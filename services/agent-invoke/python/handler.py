@@ -422,6 +422,28 @@ async def invoke_once(task: dict[str, Any], deps: dict[str, Any] | None = None) 
 
         source = resolved.get("source") if isinstance(resolved, dict) else {}
         mcp_tool = d.get("mcp_tool") or d.get("mcpTool")
+        from a2a_client import a2a_run_turn, is_a2a_entrypoint
+
+        if is_a2a_entrypoint((source or {}).get("entrypoint")):
+            turn = await a2a_run_turn(
+                {
+                    "run_id": task["run_id"],
+                    "agent": task["agent"],
+                    "version": task["version"],
+                    "input": task.get("input") or {},
+                    "cfg": cfg,
+                    "stream": stream,
+                    "publish_stream": publish,
+                    "run_control": control,
+                    "a2a_transport": d.get("a2a_transport"),
+                }
+            )
+            await _finish_stream(
+                stream=stream, publish=publish, seen=seen, run_id=task["run_id"], task=task, turn=turn
+            )
+            await _publish_capture(d, task, turn["text"], seen["transcript"].snapshot())
+            return _done_body(task, turn["text"])
+
         try:
             from bundle_turn import open_agent_turn
 
@@ -523,6 +545,7 @@ async def invoke_once(task: dict[str, Any], deps: dict[str, Any] | None = None) 
                 "llm_transport": d.get("llm_transport"),
                 "route_pin": d.get("route_pin"),
                 "run_control": control,
+                "a2a_transport": d.get("a2a_transport"),
             },
             turn_opts,
         )

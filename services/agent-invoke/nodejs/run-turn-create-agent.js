@@ -9,6 +9,7 @@ const { z } = require('zod');
 const { createGatewayChatModel, assertFunctionLlmEgress } = require('./llm-gateway-model');
 const { toolCallFrames } = require('./tool-frames');
 const { userContentWithAttachments } = require('./attachments');
+const { isA2aEntrypoint, a2aRunTurn } = require('./a2a-client');
 
 /** Default attachment reader: object store, caller's tenant refs/ only (lazy — tests inject). */
 function defaultReadRef(tenantId) {
@@ -444,6 +445,19 @@ function subAgentTools(ctx, stack, depth, publish, opts) {
         const text =
           (input && (input.text || input.task || input.query)) ||
           (typeof input === 'string' ? input : '');
+        if (isA2aEntrypoint(resolved.source && resolved.source.entrypoint)) {
+          return a2aRunTurn({
+            run_id: ctx.run_id,
+            agent: spec.name,
+            version: spec.version,
+            input: { text: String(text) },
+            cfg: resolved.cfg || {},
+            stream: ctx.stream,
+            publishStream: ctx.publishStream,
+            runControl: ctx.runControl,
+            a2aFetch: ctx.a2aFetch,
+          });
+        }
         return createAgentRunTurn(
           {
             run_id: ctx.run_id,

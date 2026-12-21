@@ -1135,6 +1135,58 @@ async function main() {
   assert.strictEqual(streamableHttpDl.status, 400);
   assert.strictEqual(streamableHttpDl.body.error, 'bundle_not_downloadable');
 
+  const { a2aBundleUri, a2aChecksum, PLATFORM_A2A } = require('./admin-http');
+  const a2aMcp = await dispatch({
+    ...auth,
+    method: 'POST',
+    path: '/v1/sources',
+    body: {
+      kind: 'mcp',
+      name: 'bad-a2a',
+      version: '1',
+      entrypoint: PLATFORM_A2A,
+      runtime: 'nodejs',
+      config: { a2a_endpoint: 'https://remote.example.com/a2a' },
+    },
+  });
+  assert.strictEqual(a2aMcp.status, 400);
+  assert.strictEqual(a2aMcp.body.error, 'a2a_agent_only');
+
+  const a2aNoEp = await dispatch({
+    ...auth,
+    method: 'POST',
+    path: '/v1/sources',
+    body: { kind: 'agent', name: 'a2a-no-ep', version: '1', entrypoint: PLATFORM_A2A, runtime: 'nodejs' },
+  });
+  assert.strictEqual(a2aNoEp.status, 400);
+  assert.strictEqual(a2aNoEp.body.error, 'a2a_endpoint_required');
+
+  const a2aCreated = await dispatch({
+    ...auth,
+    method: 'POST',
+    path: '/v1/sources',
+    body: {
+      kind: 'agent',
+      name: 'remote-a2a',
+      version: '1',
+      entrypoint: PLATFORM_A2A,
+      runtime: 'nodejs',
+      config: { a2a_endpoint: 'https://remote.example.com/a2a' },
+    },
+  });
+  assert.strictEqual(a2aCreated.status, 201);
+  assert.strictEqual(a2aCreated.body.source.entrypoint, PLATFORM_A2A);
+  assert.strictEqual(a2aCreated.body.source.function, null);
+  assert.strictEqual(a2aCreated.body.source.bundle_uri, a2aBundleUri('remote-a2a', '1'));
+  assert.strictEqual(a2aCreated.body.source.checksum, a2aChecksum('remote-a2a', '1'));
+  const a2aActivated = await dispatch({
+    ...auth,
+    method: 'POST',
+    path: `/v1/sources/${a2aCreated.body.source.id}/activate`,
+  });
+  assert.strictEqual(a2aActivated.status, 200);
+  assert.strictEqual(a2aActivated.body.source.status, 'active');
+
   const zipDl = await dispatch({
     ...auth,
     method: 'GET',

@@ -7,6 +7,8 @@ from __future__ import annotations
 
 from typing import Any, Awaitable, Callable
 
+from a2a_client import a2a_run_turn, is_a2a_entrypoint
+
 MAX_AGENT_DEPTH = 2
 # Conversation history sent to the LLM (DESIGN «대화 이력» · parity with nodejs).
 HISTORY_MAX_MESSAGES = 12
@@ -524,6 +526,21 @@ def sub_agent_tools(ctx: dict[str, Any], stack: list[str], depth: int, opts: dic
                 text = inp
             elif isinstance(inp, dict):
                 text = str(inp.get("text") or inp.get("task") or inp.get("query") or "")
+            source = resolved.get("source") if isinstance(resolved.get("source"), dict) else {}
+            if is_a2a_entrypoint(source.get("entrypoint")):
+                return await a2a_run_turn(
+                    {
+                        "run_id": ctx.get("run_id"),
+                        "agent": spec_name,
+                        "version": spec_version,
+                        "input": {"text": text},
+                        "cfg": resolved.get("cfg") or {},
+                        "stream": ctx.get("stream"),
+                        "publish_stream": ctx.get("publish_stream"),
+                        "run_control": ctx.get("run_control"),
+                        "a2a_transport": ctx.get("a2a_transport"),
+                    }
+                )
             child = {
                 "run_id": ctx.get("run_id"),
                 "agent": spec_name,
