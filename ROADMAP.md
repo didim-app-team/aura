@@ -157,6 +157,8 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 | 2026-12-02 | **sync RPC 상한 스케일** — Core queue-group 브리지 **in-flight** → KEDA **`metrics-api`** · `min≥2` · Prometheus 불필요 · mcp sync Function은 poolmgr(축 분리) | §3.3·§4.2 · [`services/nats-rpc-bridge/DESIGN.md`](services/nats-rpc-bridge/DESIGN.md) · `check-nats-rpc-bridge-scale.sh` |
 | 2026-12-02 | **LLM Gateway 후속(LiteLLM 대비 흡수)** — (1) **response exact-match cache**(Redis 등 · 동일 요청 재호출 절감) · (2) **테넌트 하드 $ budget**+duration reset(관측→차단). semantic cache·LiteLLM 교체·MCP/A2A 게이트웨이 흡수=비채택 | §9.4 · M5 잔여 · [`services/llm-gateway/DESIGN.md`](services/llm-gateway/DESIGN.md) |
 | 2026-12-02 | **LLM 추론 런타임 스케일(방향)** — vLLM · SGLang · ollama 등 **대기 요청수**(waiting/queued)를 KEDA가 보고 스케일. CPU-only·JetStream lag 비채택. 가중치 서빙 제품화는 범위 밖 유지 · 랩/인접 추론 Deployment 시 이 패턴 | §9.4 · 아래 미결정 · 「범위 밖」주석 |
+| 2026-12-22 | **compliance.erase 범위 확정·구현** — 개인정보 파기 ≠ 사용자 탈퇴 ≠ 테넌트 해지 · erase는 계정·에이전트·MCP를 지우거나 이전하지 않고 잔여로 보고 · 남으면 `partial` · 근거는 DB 승인 행(NATS는 깨우기) · 저장 암호화 전까지 직접 삭제(2026-11-19 초안의 OpenBao 선행 단계 대체) | §9.3 · [`deploy/docs/compliance-erase.md`](deploy/docs/compliance-erase.md) · [`deploy/docs/offboarding.md`](deploy/docs/offboarding.md) |
+| 2026-12-22 | **compliance.erase 리뷰 반영** — 승인은 등록만, 삭제는 전부 작업자(시크릿 포함 · `delete` 전용 RBAC) · 계획 유효 24시간 ≠ 삭제 유예 24시간 + 취소 · 기준 시각은 저장 시각이 아닌 **요청 시각**(UUIDv7) · 행 단위 보호 · 메시지 소유는 subject별 필드만 · 작업 결과와 잔여 검증 분리 | §9.3 · [`deploy/docs/compliance-erase.md`](deploy/docs/compliance-erase.md) |
 | (M0) | async 콜드 p95 기입 | M0 잔여 |
 
 ---
@@ -394,7 +396,7 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 - [x] **memory 배치 CronJob only** — consolidate/TTL/archive/object_gc · UTC 일 1회 **one-shot** · 상시 Deployment 없음 · 이미지 **`aura/memory-batch`** — [`deploy/docs/memory-batch-cronjobs.md`](deploy/docs/memory-batch-cronjobs.md) — **정정 2026-12-22:** 스케줄·이미지까지 완료 · archive 본문은 위 `[ ]`
 - [x] object store 버킷/경로 계약(번들 스토어와 공유 가능) → 결정 로그 ([`object-store-content-ref.md`](deploy/docs/object-store-content-ref.md) · `check-object-store-content-ref.sh`)
 - [x] OTel (Function·NATS·PG) + 시크릿 마스킹 검증 — [`deploy/docs/otel-function-nats-pg.md`](deploy/docs/otel-function-nats-pg.md) · `check-otel-function-nats-pg.sh` · [`services/otel/`](services/otel/) — **정정 2026-12-22:** allowlist·스팬 빌더까지 완료 · 서비스 호출 없음 = [실구현·배선 잔여](#실구현배선-잔여-2026-12-22-코드-대조)
-- [ ] `aura.tasks.compliance.erase` 초안 — content_ref + crypto-shredding 키 파기 흐름 ([`compliance-erase.md`](deploy/docs/compliance-erase.md) · `check-compliance-erase.sh` · [`services/compliance/`](services/compliance/) · `deploy/k8s/compliance-erase/`) — **정정 2026-12-22:** 스텁 — 키 파기·PG redact·객체 삭제 없이 `compliance.erase.done` 발행 · **선행:** 작업 이력·이벤트 재발행 표([설계](deploy/docs/memory-batch-cronjobs.md#작업-이력이벤트-재발행-설계)) · 소유자 미상 파일 개수 보고([요구 사항](deploy/docs/content-object-lifecycle.md#erase가-지켜야-할-것-구현-전-요구-사항))
+- [x] `aura.tasks.compliance.erase` — 개인정보 파기 ([`compliance-erase.md`](deploy/docs/compliance-erase.md) · `check-compliance-erase.sh` · [`services/compliance/`](services/compliance/) · `services/control/erasures.js`) — **실구현 2026-12-22**: 관리자 계획→승인→24시간 유예(취소) · PG/`refs/`/JetStream/개인 시크릿 삭제 · 2회 실행 뒤 잔여 검증(보존/미삭제/확인 불가 구분) · 남으면 `.partial` · 작업 이력·이벤트 재발행(`job_runs` · TTL/GC 공용) · **랩 검증**: 임시 DB+실제 Pooler, 일회용 네임스페이스에 실제 이미지·K8s 시크릿·JetStream(10만 메시지) 배포. **제품 DB 미실행** · 키 파기=저장 암호화 도입 뒤 · 계정·자산 정리=[탈퇴·해지](#탈퇴해지)
 - [x] PG 복구 드릴 1회(PITR) — RPO/RTO 실측 ([`deploy/docs/pg-pitr-drill.md`](deploy/docs/pg-pitr-drill.md) · `check-pg-pitr-drill.sh` · `services/ops/pitr-drill/` · lab-1 RPO≈3.2s · RTO≈3.1s → 예산 ≤5m/≤1h 확정; CNPG/Barman 스케일 재드릴=M5)
 
 **성공 기준**
@@ -403,7 +405,7 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 - TTL 후 해당 월 파티션 부재; Soft-delete-only로 핫 HNSW 행이 누적되지 않음.
 - 아카이브 후 PG에 콜드 episodic 없고 object store에 Parquet 존재(스모크).
 - 그래프 확장 depth≤2, 노드/엣지 상한·visited 준수; 슈퍼노드 픽스처에서 타임아웃/폭증 없음.
-- erase 후 해당 유저/테넌트 핫 데이터·복호 가능 ciphertext 부재(스모크).
+- erase 후 해당 유저/테넌트 핫 데이터·복호 가능 ciphertext 부재(스모크). 남은 개인정보가 있으면 완료로 표시되지 않음.
 - 트레이스에 tenant/session/run id; 시크릿 평문 없음.
 
 ---
@@ -428,7 +430,7 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 
 ## 실구현·배선 잔여 (2026-12-22 코드 대조)
 
-문서·스키마·헬퍼는 있으나 실행 경로에 없는 항목. 스텁 2종(archive·erase)과 graph walk는 M4의 `[ ]` 행이 정본이다.
+문서·스키마·헬퍼는 있으나 실행 경로에 없는 항목. 스텁 1종(archive)과 graph walk는 M4의 `[ ]` 행이 정본이다.
 
 - [ ] **임베딩 경로** — LLM Gateway `POST /v1/embeddings` · capture persist 뒤 embed 호출
 - [ ] **recall vector 분기** — `query_embedding` + `iterative_scan` · RRF 합류 (임베딩 경로 선행)
@@ -439,7 +441,23 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 - [ ] **샌드박스 적용** — agent/mcp 파드에 `aura.swfactory.io/sandbox` label + `runtimeClassName` · live Egress 차단 확인
 - [ ] **`aura.events.control.secrets.rotated`** — 발행·구독(현재 TTL ≤60s로만 갱신)
 - [ ] **`memory_audit` 기록** — svc-memory 쓰기 경로
+- [ ] **저장 암호화 + 키 파기** — `content_ref.enc` 쓰기 · OpenBao · erase의 키 파기 단계
+- [ ] **백업 복구 뒤 재파기** — 복구 시점 이후 완료된 요청을 다시 실행(완료 시 사용자 ID를 지우므로 재실행용 식별자 보관 방식부터 결정)
+- [ ] **행 없는 개인 시크릿 정리** — 생성 도중 중단되면 K8s에만 값이 남고 erase가 찾지 못함
+- [ ] **파기 범위 밖 사본** — 로그·OTel 보존 기간 · LLM 제공자/외부 MCP 삭제 요청 · 번들 내부 검사(지금은 결과에 `not_checked`로만 표시)
+- [ ] **`agent.invoke.error`에 tenant/session** — 지금은 누구 것인지 적혀 있지 않아 erase가 `unidentified_events`로만 보고
 - [ ] **`agent_checkpoints` 보존 기간** — 만료 규칙이 없어 참조 파일도 무기한 남음
+
+---
+
+## 탈퇴·해지
+
+설계: [`deploy/docs/offboarding.md`](deploy/docs/offboarding.md). `compliance.erase`와 **별도 기능**이고, 마지막 단계에서 erase를 부른다(`origin` · `origin_ref`). 마일스톤 미배정.
+
+- [ ] **사용자 탈퇴(User Offboarding)** — 접속 차단 · 권한 회수 · 개인/공유 에이전트·MCP 소유권 처리(이전 대상 미지정이면 승인 불가) · 감사 기록 비식별화 · 계정 삭제 → erase(`scope=user`)
+- [ ] **테넌트 해지(Tenant Offboarding)** — 테넌트 정지 · 유예 · 전체 자산/번들/시크릿/계정 정리 → erase(`scope=tenant`) · `archive/` 삭제
+- [ ] **선행 결정** — 시작 권한 · 이전 대상 기본값 · 감사 보존 기간 · 해지 유예·반출 · 재가입 차단([목록](deploy/docs/offboarding.md#구현-전에-정할-것))
+- [ ] **파기 화면** — Admin UI에서 계획·승인·결과(지금은 HTTP API만)
 
 ---
 

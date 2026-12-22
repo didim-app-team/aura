@@ -169,6 +169,16 @@ pub fn persist_capture_result<C: PgClient>(
     with_tenant_tx(client, tenant_id, |c| {
         let mut out = PersistCaptureResult::default();
         let mut semantic_ids: Vec<String> = Vec::new();
+        // The turn says when the user asked; compliance.erase judges rows by it (memory_source_time).
+        let turn = input.turn_id.as_deref().map(str::trim).filter(|t| !t.is_empty());
+        let stamp = |meta: &mut Value| {
+            if let Some(t) = turn {
+                if !meta.is_object() {
+                    *meta = json!({});
+                }
+                meta["turn_id"] = json!(t);
+            }
+        };
         // Recall scopes durable memory by principal across sessions (DESIGN «Recall RPC»).
         let principal = input
             .principal_id
@@ -187,6 +197,7 @@ pub fn persist_capture_result<C: PgClient>(
                     item_val["principal_id"] = json!(p);
                 }
             }
+            stamp(&mut item_val["metadata"]);
             let mt = item_val
                 .get("memory_type")
                 .and_then(|v| v.as_str())
@@ -216,6 +227,7 @@ pub fn persist_capture_result<C: PgClient>(
                     }
                     obj.insert("from_triple".into(), json!(true));
                 }
+                stamp(&mut meta);
                 let item = StoreItem::from_value(
                     &json!({
                         "id": id,
@@ -234,7 +246,10 @@ pub fn persist_capture_result<C: PgClient>(
         }
 
         // 2) graph from triples
-        let extraction = triples_to_extraction(&input.triples, &semantic_ids);
+        let mut extraction = triples_to_extraction(&input.triples, &semantic_ids);
+        for e in &mut extraction.edges {
+            stamp(&mut e.props);
+        }
         if !extraction.entities.is_empty() || !extraction.edges.is_empty() {
             let g = write_graph_in_tx(c, tenant_id, &extraction)?;
             out.graph = g;
@@ -367,12 +382,22 @@ mod tests {
             principal_id: Some("user-1".into()),
             agent_name: Some("demo".into()),
             agent_version: Some("1.0.0".into()),
+            turn_id: Some("turn:r1".into()),
             ..Default::default()
         };
         let out = persist_capture_result(&mut client, "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", &input)
             .expect("persist");
         assert!(out.topic.is_some());
         assert!(out.items.len() >= 2);
+        // compliance.erase tells old rows from new ones by the turn (memory_source_time).
+        for table in ["memory_items", "memory_edges"] {
+            let insert = format!("INSERT INTO {table} ");
+            let rows: Vec<_> = client.calls.iter().filter(|(sql, _)| sql.contains(&insert)).collect();
+            assert!(!rows.is_empty(), "{table}");
+            for (_, params) in rows {
+                assert!(params.iter().any(|p| p["turn_id"] == "turn:r1"), "{table}: {params:?}");
+            }
+        }
         assert!(client
             .calls
             .iter()

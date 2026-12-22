@@ -42,10 +42,13 @@ COALESCE((SELECT jsonb_agg(l.key) FROM (\
 ) l), '[]'::jsonb) AS live";
 
 /// Unfinished deletions of earlier runs, and today's claims for the daily cap.
+/// Rows of compliance.erase are its own: it retries them itself and has no cap.
 pub const STATE_SQL: &str = "\
-SELECT (SELECT count(*) FROM memory_object_deletions WHERE claimed_at >= $1::timestamptz) AS today, \
+SELECT (SELECT count(*) FROM memory_object_deletions \
+  WHERE reason = 'gc' AND claimed_at >= $1::timestamptz) AS today, \
 COALESCE((SELECT jsonb_agg(jsonb_build_object('key', object_key, 'etag', etag, \
-  'last_modified', last_modified)) FROM memory_object_deletions WHERE state = 'pending'), '[]'::jsonb) AS pending";
+  'last_modified', last_modified)) FROM memory_object_deletions \
+  WHERE reason = 'gc' AND state = 'pending'), '[]'::jsonb) AS pending";
 
 /// Conflicts with the shared lock of `memory_guard_content_ref()`; sorted so two GC runs cannot deadlock.
 pub const LOCK_KEYS_SQL: &str = "\
@@ -181,12 +184,11 @@ fn list_tenants<S: ObjectStore>(s3: &S) -> Result<Vec<String>, S3Error> {
 }
 
 /// Runs inside the caller's tenant transaction.
-fn live_refs<C: PgClient>(
+pub fn live_refs<C: PgClient>(
     pg: &mut C,
     tenant: &str,
-    objects: &[Object],
+    keys: &[String],
 ) -> Result<HashSet<String>, StoreError> {
-    let keys: Vec<&str> = objects.iter().map(|o| o.key.as_str()).collect();
     let rows = pg.query(LIVE_REFS_SQL, &[json!(keys)])?;
     let row = rows.first().ok_or_else(|| bad("live_refs_no_answer"))?;
     if row.get("tenant").and_then(Value::as_str) != Some(tenant) {
@@ -244,9 +246,9 @@ fn claim<C: PgClient>(
 ) -> Result<Vec<Object>, StoreError> {
     with_tenant_tx(pg, tenant, |c| {
         c.query(LOCK_TIMEOUT_SQL, &[])?;
-        let keys: Vec<&str> = objects.iter().map(|o| o.key.as_str()).collect();
+        let keys: Vec<String> = objects.iter().map(|o| o.key.clone()).collect();
         c.query(LOCK_KEYS_SQL, &[json!(keys)])?;
-        let live = live_refs(c, tenant, &objects)?;
+        let live = live_refs(c, tenant, &keys)?;
         let claimed: Vec<Object> = objects
             .into_iter()
             .filter(|o| !live.contains(&o.key))
@@ -333,7 +335,8 @@ fn gc_tenant<C: PgClient, S: ObjectStore>(
             .filter(|o| !pending_keys.contains(&o.key))
             .collect();
         if !expired.is_empty() {
-            let live = with_tenant_tx(pg, &tenant, |c| live_refs(c, &tenant, &expired))
+            let keys: Vec<String> = expired.iter().map(|o| o.key.clone()).collect();
+            let live = with_tenant_tx(pg, &tenant, |c| live_refs(c, &tenant, &keys))
                 .map_err(|e| e.to_string())?;
             report.live += live.len();
             // The cap counts deletions, not candidates: old live objects must not starve the rest.

@@ -14,6 +14,7 @@ pub mod chat_http;
 pub mod embed;
 pub mod graph;
 pub mod handlers;
+pub mod job_runs;
 pub mod object_gc;
 pub mod persist;
 pub mod pg_dsn;

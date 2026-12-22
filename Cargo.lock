@@ -99,13 +99,18 @@ dependencies = [
 name = "aura-compliance-erase"
 version = "0.1.0"
 dependencies = [
- "aura-envelope",
- "aura-js-worker",
- "bytes",
- "serde",
+ "async-nats",
+ "aura-memory",
+ "aura-nats",
+ "aura-s3",
+ "chrono",
+ "futures-util",
+ "reqwest",
  "serde_json",
+ "sha2",
  "thiserror 2.0.21",
  "tokio",
+ "uuid",
 ]
 
 [[package]]

@@ -76,7 +76,7 @@ This file provides guidance to AI coding assistants (Claude Code, Codex, Gemini,
 | `deploy/docs/admin-acl-crud.md` | Admin ACL CRUD · principals/groups · agent/MCP grant | `deploy/docs/` |
 | `deploy/docs/chat-state-snapshot.md` | `STATE_SNAPSHOT` 패널 · `messageId` 버블 분리 | `deploy/docs/` |
 | `deploy/docs/chat-rtl-p1.md` | Chat P1 RTL(갤러리 필터·dirty·subscribeRun 재연결) | `deploy/docs/` |
-| `deploy/docs/content-object-lifecycle.md` | `refs/` 파일의 소유·참조·보존·삭제 상태 정책 · 소유자 미상 · erase 요구 사항 | `deploy/docs/` |
+| `deploy/docs/content-object-lifecycle.md` | `refs/` 파일의 소유·참조·보존·삭제 상태 정책 · 소유자 미상 · erase와의 경계 | `deploy/docs/` |
 | `deploy/sql/memory_content_objects.sql` | 삭제 상태 `memory_object_deletions` · 참조 `memory_content_refs` · `content_ref` 가드 트리거 (FORCE RLS) | `deploy/sql/` |
 | `deploy/scripts/apply-control-ddl.sh` | control DDL **ensure**(Pooler · 행 보존 · `apply-admin-ui.sh`·`apply-ghcr-pin.sh`가 이미지 전에 호출) | `deploy/scripts/` |
 | `deploy/scripts/smoke-memory-lifecycle.sh` | lab: TTL·object GC·참조 가드 라이브 테스트 (임시 DB 생성·삭제 · 실제 Pooler) | `deploy/scripts/` |
@@ -99,12 +99,15 @@ This file provides guidance to AI coding assistants (Claude Code, Codex, Gemini,
 | `services/agent-invoke/` | `agent_invoke` DESIGN + `nodejs/` · `python/` · testdata · checkpoints · archive | `services/agent-invoke/` |
 | `services/llm-gateway/` | LLM Gateway 내부 DESIGN + client egress 가드 + Fallback/과금 집계 + **`aura-auto` 휴리스틱 라우터** + **exact-match `ResponseCache`**([`llm-gateway-cache.md`](deploy/docs/llm-gateway-cache.md)) + **하드 $ budget**([`llm-gateway-budget.md`](deploy/docs/llm-gateway-budget.md)) (`aura-llm-gateway`만) | `services/llm-gateway/` |
 | `services/otel/` | OTel attribute 허용 목록 + Function·NATS·PG span 빌더 (**서비스 미배선** · 의존하는 `services/control/secrets-mask.js`가 없어 현재 로드 불가) | `services/otel/` |
-| `services/compliance/` | `compliance.erase` **스텁** — 계획(OpenBao Transit crypto-shred + content_ref)만 응답 · 실제 삭제 없음 | `services/compliance/` |
+| `services/compliance/` | `compliance.erase` 작업자 (Rust · 승인된 요청의 개인정보 파기 + 잔여 집계 · `.done`/`.partial`/`.error`) | `services/compliance/` |
+| `services/control/erasures.js` · `deploy/docs/compliance-erase.md` | 파기 계획·승인·취소 API `/v1/erasures`(ops · 승인 뒤 24시간 유예) · 동작/결과 해석 정본 | `services/control/` · `deploy/docs/` |
+| `deploy/docs/offboarding.md` | 사용자 탈퇴·테넌트 해지 **설계**(미구현 · 마지막에 erase 호출) | `deploy/docs/` |
+| `deploy/sql/compliance_erase.sql` · `job_runs.sql` | 파기 요청(유예·상호 배제)·집계 함수·지운 대화에 옛 데이터 재기록 차단 / 작업 이력+이벤트 재발행(TTL·GC·erase 공용) — control DDL **뒤에** 적용 | `deploy/sql/` |
 | `deploy/k8s/compliance-erase/` | `aura.tasks.compliance.erase` **별도 Deployment** (memory 파드 비포함 · durable `aura_compliance_erase` · ns `aura`) | `deploy/k8s/compliance-erase/` |
 | `services/mcp-invoke/` | `mcp_invoke` DESIGN + `nodejs/` · `python/` (async+RPC 공유 tool path · PG 금지) | `services/mcp-invoke/` |
 | `services/secrets-resolver/` | `secrets_ref` → map (`k8s:secret/<name>` · Fission mount) · mcp-invoke factory 직전 | `services/secrets-resolver/` |
 | `deploy/k8s/mcp-secrets/` | 랩 `aura-naver-search` Secret placeholder + SA/RBAC (`resourceNames`) | `deploy/k8s/mcp-secrets/` |
-| `deploy/k8s/mcp-input-secrets/` | 번들 입력 시크릿 ns **`aura-mcp-secrets`**(공통+개인) + RBAC (mcp-invoke=전용 리더 SA `aura-mcp-input-reader` 토큰 마운트·get만 · control-admin CRUD) | `deploy/k8s/mcp-input-secrets/` |
+| `deploy/k8s/mcp-input-secrets/` | 번들 입력 시크릿 ns **`aura-mcp-secrets`**(공통+개인) + RBAC (mcp-invoke=전용 리더 SA `aura-mcp-input-reader` 토큰 마운트·get만 · control-admin CRUD · compliance-erase delete만) | `deploy/k8s/mcp-input-secrets/` |
 | `services/object-store/` | 번들 `GetObject` + Pod LRU (`get-object` · `bundle-cache`) · activate는 캐시 없음 | `services/object-store/` |
 | `deploy/k8s/rustfs/` | **RustFS 단독** · 버킷 `aura-content` · Secret `aura-object-store-creds` (Barman `aura-pg` 제외 · CI 라이브 비의존) | `deploy/k8s/rustfs/` |
 | `deploy/docs/object-store-rustfs-migration.md` | Garage 제거 · RustFS 단독 이관 요건 (서비스 Rust 전환과 별개) | `deploy/docs/` |
@@ -151,7 +154,7 @@ M3 진행: **`svc-control` resolve** · **`pooler_select` SQL** · **`agent_invo
 M3.5 진행: Node/Python **`createAgent` → LLM Gateway(ollama lab) + MCP tool 스트림** · Package **archive** · MCP **`tools/list`** · **`agent_checkpoints` writer/resume**(Node 코드만 · 배포 DSN 없음 · Python 없음) · **공유 Function + cfg별 에이전트** · **번들 GetObject + Pod LRU** · RustFS `aura-content` · Garage 제거 완료.  
 M3.6 진행: **python-env 병행** · **fastapi-env 전환** (`python-fastapi-env:1.35.0` · async `concurrency:2` Untap 완화) · `source_meta.runtime` · task/rpc 브리지 · `services/*/nodejs|python` ([`deploy/docs/multi-env-followup.md`](deploy/docs/multi-env-followup.md)).
 인프라 핀: NATS `2.15.3` · RustFS `1.0.7` · KEDA `2.20.2`·Fission `1.27.0`·CNPG/PG16 유지 · poolmgr 완화([`infra-version-pins.md`](deploy/docs/infra-version-pins.md) · [`fission-poolmgr-leak-mitigation.md`](deploy/docs/fission-poolmgr-leak-mitigation.md)).  
-M4 진행: consolidate **실 PG 승격** · **graph write** · **TTL 파티션 DROP** · **고아 객체 GC** · archive **CronJob only**(`aura/memory-batch` · **본문 스텁**) · **OTel** allowlist·스팬 빌더(미배선) · **compliance.erase 스텁** · **PITR 드릴 #1(lab)** · **live sqlx/Pooler+S3 배선** (Collector live·erase 운영화·CNPG/Barman 재드릴=M5).  
+M4 진행: consolidate **실 PG 승격** · **graph write** · **TTL 파티션 DROP** · **고아 객체 GC** · archive **CronJob only**(`aura/memory-batch` · **본문 스텁**) · **OTel** allowlist·스팬 빌더(미배선) · **compliance.erase**(개인정보 파기 · 탈퇴/해지=후속) · **PITR 드릴 #1(lab)** · **live sqlx/Pooler+S3 배선** (Collector live·erase 운영화·CNPG/Barman 재드릴=M5).  
 M5 진행: **LLM Gateway Fallback + 과금** · **M5.1 `aura-auto` 라우터** · **exact-match cache** · **하드 $ budget** · **고위험 RuntimeClass/노드풀** 정책 · **DLQ Replay** · **정기 PITR 캘린더** (NATS Account=잔여).  
 M6 진행: **관리 UI ops-only MVP** · 관리 HTTP · checksum activate · `control_audit` · resolve Pooler SELECT.  
 M6.1 진행: **Admin UI React** · Audit · PG SoR · Phase2 quota 조회·리셋.  

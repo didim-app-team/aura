@@ -1,33 +1,47 @@
 //! Completion events for CronJob one-shots (`aura.events.memory.*` · stream AURA_EVENTS).
 
+use crate::job_runs;
+use crate::sqlx_client::{open_pg_client, OpenClient};
 use aura_nats::{connect, connect_options_insecure_for_lab};
 use bytes::Bytes;
+use serde_json::{json, Value};
 use std::time::Duration;
 
 const PUBLISH_TIMEOUT: Duration = Duration::from_secs(15);
 
-/// Publish and wait for the JetStream ack, so a lost event is visible to the caller.
-pub fn publish_blocking(nats_url: &str, subject: &str, body: &str) -> Result<(), String> {
-    let rt = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .map_err(|e| format!("runtime: {e}"))?;
-    rt.block_on(async {
-        tokio::time::timeout(PUBLISH_TIMEOUT, async {
-            let client = connect(nats_url, connect_options_insecure_for_lab())
-                .await
-                .map_err(|e| format!("connect: {e}"))?;
-            let js = async_nats::jetstream::new(client);
-            js.publish(subject.to_string(), Bytes::from(body.to_string()))
-                .await
-                .map_err(|e| format!("publish: {e}"))?
-                .await
-                .map_err(|e| format!("ack: {e}"))?;
-            Ok(())
+pub trait Publisher {
+    /// `id` = `Nats-Msg-Id`: JetStream drops a repeat inside its duplicate window.
+    fn publish(&self, subject: &str, id: &str, body: &str) -> Result<(), String>;
+}
+
+pub struct NatsUrl(pub String);
+
+impl Publisher for NatsUrl {
+    /// Waits for the JetStream ack, so a lost event is visible to the caller.
+    fn publish(&self, subject: &str, id: &str, body: &str) -> Result<(), String> {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|e| format!("runtime: {e}"))?;
+        rt.block_on(async {
+            tokio::time::timeout(PUBLISH_TIMEOUT, async {
+                let client = connect(&self.0, connect_options_insecure_for_lab())
+                    .await
+                    .map_err(|e| format!("connect: {e}"))?;
+                let js = async_nats::jetstream::new(client);
+                let mut headers = async_nats::HeaderMap::new();
+                headers.insert("Nats-Msg-Id", id);
+                js.publish_with_headers(subject.to_string(), headers, Bytes::from(body.to_string()))
+                    .await
+                    .map_err(|e| format!("publish: {e}"))?
+                    .await
+                    .map_err(|e| format!("ack: {e}"))?;
+                Ok(())
+            })
+            .await
+            .map_err(|_| "timeout".to_string())?
         })
-        .await
-        .map_err(|_| "timeout".to_string())?
-    })
+    }
 }
 
 /// `None` = unset. Anything that is not clearly on or off is an error, including an empty value.
@@ -50,35 +64,53 @@ pub fn env_flag_or_exit(job: &str, name: &str) -> bool {
     })
 }
 
-/// Log the result, publish the done/error event and exit (non-zero on failure).
-pub fn finish_job(
+/// Run one batch job and exit (non-zero on failure). A real run is recorded in `job_runs` first —
+/// if that fails, no work is done — and its event is sent from there, together with earlier unsent
+/// ones. A dry run records and publishes nothing. `work` gets the run id (`None` in a dry run).
+pub fn run_job(
     job: &str,
-    result: Result<(u16, String), String>,
     dry_run: bool,
     done_event: &str,
     error_event: &str,
+    work: impl FnOnce(Option<&str>) -> Result<(u16, String), String>,
 ) -> ! {
-    let (status, body) = match result {
-        Ok(r) => r,
-        Err(e) => {
-            eprintln!("{job} error: {e}");
-            std::process::exit(1);
-        }
+    let fail = |e: String| -> ! {
+        eprintln!("{job} error: {e}");
+        std::process::exit(1)
     };
+    let (mut pg, run_id) = if dry_run {
+        (None, None)
+    } else {
+        let mut pg = match open_pg_client() {
+            Ok(OpenClient::Live(c)) => c,
+            Ok(OpenClient::Lab(_)) => fail("database_not_configured; nothing was done".into()),
+            Err(e) => fail(format!("{e}; nothing was done")),
+        };
+        let id = job_runs::start(&mut pg, job, error_event)
+            .unwrap_or_else(|e| fail(format!("job history: {e}; nothing was done")));
+        (Some(pg), Some(id))
+    };
+    let (status, body) = work(run_id.as_deref())
+        .unwrap_or_else(|e| (500, json!({"payload": {"error": e}}).to_string()));
     let ok = (200..400).contains(&status);
     eprintln!(
         "{job} {} status={status} body={body}",
         if ok { "ok" } else { "failed" }
     );
-    if !dry_run {
+    if let (Some(pg), Some(id)) = (pg.as_mut(), run_id.as_deref()) {
+        let mut event: Value = serde_json::from_str(&body).unwrap_or_else(|_| json!({}));
+        event["run_id"] = json!(id);
         let subject = if ok { done_event } else { error_event };
-        // The work is already done, so a lost event is a warning; the log line above is the record.
-        match std::env::var("NATS_URL").ok().filter(|s| !s.is_empty()) {
-            Some(url) => match publish_blocking(&url, subject, &body) {
-                Ok(()) => eprintln!("{job} published {subject}"),
-                Err(e) => eprintln!("{job} WARN event not published: {e}"),
-            },
-            None => eprintln!("{job} WARN event not published: NATS_URL unset"),
+        if let Err(e) = job_runs::finish(pg, id, ok, &event["payload"], subject, &event) {
+            fail(format!("result not recorded: {e}"));
+        }
+        let sent = match std::env::var("NATS_URL").ok().filter(|s| !s.is_empty()) {
+            Some(url) => job_runs::publish_pending(pg, &NatsUrl(url)),
+            None => Err("NATS_URL unset".into()),
+        };
+        match sent {
+            Ok(n) => eprintln!("{job} published {n} event(s)"),
+            Err(e) => eprintln!("{job} WARN event kept for the next run: {e}"),
         }
     }
     std::process::exit(if ok { 0 } else { 1 })

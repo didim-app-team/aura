@@ -14,6 +14,7 @@ DROP TABLE IF EXISTS memory_audit CASCADE;
 DROP TABLE IF EXISTS memory_items CASCADE;
 DROP TABLE IF EXISTS memory_content_refs CASCADE;
 DROP TABLE IF EXISTS memory_object_deletions CASCADE;
+DROP TABLE IF EXISTS memory_erased_sessions CASCADE;
 DROP TYPE IF EXISTS memory_type CASCADE;
 
 COMMIT;

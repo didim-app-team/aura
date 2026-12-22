@@ -223,7 +223,7 @@ fn ttl(c: &mut SqlxClient) {
     };
     // A clock at which nothing the ensure job created has expired.
     let now = DateTime::parse_from_rfc3339("2022-08-01T00:00:00Z").unwrap().with_timezone(&Utc);
-    let dry = run_ttl(&mut pg(), now, true).unwrap();
+    let dry = run_ttl(&mut pg(), now, true, None).unwrap();
     assert_eq!(dry.would_drop.len(), 3, "{dry:?}");
     assert!(has(c, &format!("{st}_2020_03")));
 
@@ -232,7 +232,7 @@ fn ttl(c: &mut SqlxClient) {
     exec(c, &format!("ALTER TABLE {swapped} RENAME TO verify_moved"));
     exec(c, &format!("CREATE TABLE {swapped} (precious int)"));
     let r = thread::scope(|scope| {
-        let run = scope.spawn(|| run_ttl(&mut pg(), now, false).unwrap());
+        let run = scope.spawn(|| run_ttl(&mut pg(), now, false, None).unwrap());
         sleep_ms(1500);
         assert!(!run.is_finished(), "TTL must be waiting for the lock");
         exec(c, "COMMIT");
@@ -252,5 +252,5 @@ fn ttl(c: &mut SqlxClient) {
         assert!(has(c, kept), "{kept}");
     }
     assert!(!has(c, &format!("{st}_2020_03")));
-    assert!(run_ttl(&mut pg(), now, false).unwrap().dropped.is_empty(), "re-run");
+    assert!(run_ttl(&mut pg(), now, false, None).unwrap().dropped.is_empty(), "re-run");
 }

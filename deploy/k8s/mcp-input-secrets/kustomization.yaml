@@ -4,3 +4,4 @@ resources:
   - namespace.yaml
   - rbac-mcp-invoke-read.yaml
   - rbac-control-admin.yaml
+  - rbac-compliance-erase.yaml

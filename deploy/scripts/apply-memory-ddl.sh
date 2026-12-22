@@ -2,6 +2,7 @@
 # Ensure svc-memory + agent_checkpoints DDL via Pooler (non-destructive · rows preserved).
 # Called by apply-product.sh. Safe to re-run; also refreshes the monthly partition window and
 # installs the daily CronJob (deploy/k8s/memory-partitions) that keeps refreshing it.
+# compliance_erase.sql reads control_* tables: run apply-control-ddl.sh first.
 # Prerequisites: aura ns · aura-pg-pooler · aura-pg-dsn · aura-pg-app · pgvector extension
 #   (CNPG postInitApplicationSQL on new clusters; superuser once on older ones).
 # Lab wipe instead: init-memory.sh.
@@ -23,6 +24,8 @@ ENSURE_FILES=(
   memory_partitions_ensure.sql
   agent_checkpoints.sql
   memory_content_objects.sql
+  job_runs.sql
+  compliance_erase.sql
 )
 
 fail() { echo "FAIL: $*" >&2; exit 1; }

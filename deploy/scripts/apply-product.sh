@@ -85,6 +85,9 @@ kubectl apply -k "$ROOT/deploy/k8s/nats-task-bridge"
 # Legacy ConfigMap mount retired (M3.6).
 kubectl -n aura delete configmap aura-nats-rpc-bridge-app --ignore-not-found
 
+echo "== control DDL (compliance_erase.sql in the memory step reads these tables) =="
+bash "$ROOT/deploy/scripts/apply-control-ddl.sh"
+
 echo "== memory + agent_checkpoints DDL (Pooler ensure; rows preserved) =="
 bash "$ROOT/deploy/scripts/apply-memory-ddl.sh"
 

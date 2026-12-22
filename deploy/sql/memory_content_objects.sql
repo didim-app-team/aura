@@ -24,6 +24,8 @@ CREATE TABLE IF NOT EXISTS memory_object_deletions (
   CONSTRAINT chk_memory_object_deletions_key
     CHECK (starts_with(object_key, 'tenants/' || tenant_id::text || '/refs/'))
 );
+-- 'gc' or the compliance request that deletes the object (kept apart from GC's daily cap).
+ALTER TABLE memory_object_deletions ADD COLUMN IF NOT EXISTS reason TEXT NOT NULL DEFAULT 'gc';
 CREATE INDEX IF NOT EXISTS idx_memory_object_deletions_claimed
   ON memory_object_deletions (tenant_id, claimed_at);
 CREATE INDEX IF NOT EXISTS idx_memory_object_deletions_pending

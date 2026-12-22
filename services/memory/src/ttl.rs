@@ -4,6 +4,7 @@
 //! only when its name is on the allowlist AND its catalog bounds are exactly that UTC month.
 //! Cold `episodic` months are reported as `needs_archive`; only the archive job may drop them.
 
+use crate::job_runs;
 use crate::store::{PgClient, StoreError};
 use chrono::{DateTime, Duration, Months, TimeZone, Utc};
 use serde_json::{json, Value};
@@ -189,7 +190,11 @@ fn row_count<C: PgClient>(client: &mut C, row: &Value) -> Result<Option<i64>, St
 
 /// Lock, then check again: between listing and locking the name could have been re-used for another
 /// table, or the partition re-attached elsewhere. Parent first — the order DROP itself uses.
-fn drop_partition<C: PgClient>(client: &mut C, part: &Partition) -> Result<Option<i64>, StoreError> {
+fn drop_partition<C: PgClient>(
+    client: &mut C,
+    part: &Partition,
+    run_id: Option<&str>,
+) -> Result<Option<i64>, StoreError> {
     let (name, parent) = (&part.name, part.kind.parent());
     client.query("BEGIN", &[])?;
     let out = (|| {
@@ -208,6 +213,9 @@ fn drop_partition<C: PgClient>(client: &mut C, part: &Partition) -> Result<Optio
         let rows = row_count(client, row)?;
         // No CASCADE: an unexpected dependent object must fail loudly.
         client.query(&format!("DROP TABLE \"{SCHEMA}\".\"{name}\" RESTRICT"), &[])?;
+        if let Some(id) = run_id {
+            job_runs::log_drop(client, id, json!({"name": name, "rows": rows}))?;
+        }
         client.query("COMMIT", &[])?;
         Ok(rows)
     })();
@@ -222,6 +230,7 @@ pub fn run_ttl<C: PgClient>(
     client: &mut C,
     now: DateTime<Utc>,
     dry_run: bool,
+    run_id: Option<&str>,
 ) -> Result<Report, StoreError> {
     let mut report = Report {
         dry_run,
@@ -255,7 +264,7 @@ pub fn run_ttl<C: PgClient>(
                 let result = if dry_run {
                     row_count(client, &row)
                 } else {
-                    drop_partition(client, &part)
+                    drop_partition(client, &part, run_id)
                 };
                 match result {
                     Ok(rows) => {
@@ -410,7 +419,7 @@ mod tests {
             row(4, "memory_items_short_term_2026_12", "memory_items_short_term", DEC),
             row(5, "memory_items_short_term_scratch", "memory_items_short_term", NOV),
         ]);
-        let r = run_ttl(&mut c, at("2026-12-22T00:00:00Z"), false).unwrap();
+        let r = run_ttl(&mut c, at("2026-12-22T00:00:00Z"), false, None).unwrap();
         assert_eq!(r.dropped, vec![json!({"name": SHORT_NOV, "kind": "short_term", "rows": 3})]);
         assert_eq!(
             c.drops(),
@@ -442,7 +451,7 @@ mod tests {
         ] {
             let mut c = Fake::with(vec![listed.clone()]);
             c.relisted = Some(vec![now.clone()]);
-            let r = run_ttl(&mut c, at("2026-12-22T00:00:00Z"), false).unwrap();
+            let r = run_ttl(&mut c, at("2026-12-22T00:00:00Z"), false, None).unwrap();
             assert!(c.drops().is_empty() && r.dropped.is_empty(), "{now}");
             assert!(r.failed[0]["error"].as_str().unwrap().contains("changed_since_listing"));
             assert_eq!(c.calls.last().unwrap(), "ROLLBACK");
@@ -452,7 +461,7 @@ mod tests {
     #[test]
     fn cold_episodic_is_never_dropped() {
         let mut c = Fake::with(vec![part("memory_items_episodic_2026_11", NOV)]);
-        let r = run_ttl(&mut c, at("2030-01-01T00:00:00Z"), false).unwrap();
+        let r = run_ttl(&mut c, at("2030-01-01T00:00:00Z"), false, None).unwrap();
         assert_eq!(r.needs_archive, vec!["memory_items_episodic_2026_11"]);
         assert!(c.drops().is_empty());
     }
@@ -460,7 +469,7 @@ mod tests {
     #[test]
     fn dry_run_reports_without_dropping_or_locking() {
         let mut c = Fake::with(vec![part(SHORT_NOV, NOV)]);
-        let r = run_ttl(&mut c, at("2026-12-22T00:00:00Z"), true).unwrap();
+        let r = run_ttl(&mut c, at("2026-12-22T00:00:00Z"), true, None).unwrap();
         assert_eq!(r.would_drop.len(), 1);
         assert!(r.dropped.is_empty() && c.calls.iter().all(|s| s.starts_with("SELECT")));
     }
@@ -472,7 +481,7 @@ mod tests {
             row(2, SHORT_NOV, "memory_items_short_term", NOV),
         ]);
         c.fail_on = Some("memory_audit_2026_11");
-        let r = run_ttl(&mut c, at("2028-01-01T00:00:00Z"), false).unwrap();
+        let r = run_ttl(&mut c, at("2028-01-01T00:00:00Z"), false, None).unwrap();
         assert_eq!(r.failed[0]["name"], "memory_audit_2026_11");
         assert_eq!(r.dropped[0]["name"], SHORT_NOV);
         assert!(c.calls.iter().any(|s| s == "ROLLBACK"));
@@ -480,7 +489,7 @@ mod tests {
 
     #[test]
     fn invisible_parent_is_a_failure_not_an_empty_success() {
-        let r = run_ttl(&mut Fake::default(), at("2026-12-22T00:00:00Z"), false).unwrap();
+        let r = run_ttl(&mut Fake::default(), at("2026-12-22T00:00:00Z"), false, None).unwrap();
         assert_eq!(r.failed.len(), 3);
         assert_eq!(r.failed[0]["error"], "no_partitions_visible");
     }
@@ -489,7 +498,7 @@ mod tests {
     fn row_count_is_unknown_when_rls_hides_rows() {
         let mut p = part(SHORT_NOV, NOV);
         p["rls"] = json!(true);
-        let r = run_ttl(&mut Fake::with(vec![p]), at("2026-12-22T00:00:00Z"), false).unwrap();
+        let r = run_ttl(&mut Fake::with(vec![p]), at("2026-12-22T00:00:00Z"), false, None).unwrap();
         assert_eq!(r.dropped[0]["rows"], Value::Null);
     }
 }
