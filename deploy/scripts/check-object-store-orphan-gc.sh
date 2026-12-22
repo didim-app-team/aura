@@ -30,7 +30,7 @@ grep -Eqi 'object_gc|고아' "$DESIGN" || fail "DESIGN must point at orphan GC"
 grep -q 'should_skip_object_gc' "$LIB" || fail "lib must skip when ref linked"
 grep -q 'object_gc_batch_key\|object-gc:' "$LIB" || fail "lib must build object-gc batch key"
 grep -q 'handle_object_gc_request' "$HANDLERS" || fail "handlers must include object_gc"
-grep -Eq '\[x\].*aura\.tasks\.memory\.object_gc' "$ROADMAP" || fail "ROADMAP M4 object_gc [x]"
+grep -Eq '\[[ x]\].*aura\.tasks\.memory\.object_gc' "$ROADMAP" || fail "ROADMAP must track M4 object_gc"
 
 (cd "$ROOT" && cargo test -p aura-memory --lib object_gc --offline) || fail "object_gc rust tests failed"
 

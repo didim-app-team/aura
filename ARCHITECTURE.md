@@ -199,6 +199,7 @@ Fission이 KEDA로 수십~수백 파드로 늘 때 각 프로세스가 PG에 붙
 
 **memory capture / compliance.erase**: stream `AURA_TASKS` · durable consumer · JetStream Deployment — [`memory-control-hardcode.md`](deploy/docs/memory-control-hardcode.md).  
 **memory batch**(ttl/archive/object_gc): **CronJob only**(상시 파드 없음) — [`memory-batch-cronjobs.md`](deploy/docs/memory-batch-cronjobs.md). consolidate 유형 승격 **퇴역**.  
+**구현 상태 (2026-12-22):** `ttl`·`archive`·`object_gc`·`compliance.erase` 핸들러는 **스텁**이다 — 성공 응답·`.done`이 나와도 실제 삭제·적재는 없다(ROADMAP M4 `[ ]`).  
 **task-bridge**(agent/mcp): 언어별 MQT 금지 — [`deploy/docs/nats-task-bridge.md`](deploy/docs/nats-task-bridge.md).
 
 **MaxDeliver · DLQ (독약 메시지)**
@@ -339,6 +340,8 @@ topic LTM 계층. ENUM 이름은 유지 · 의미 재정의. 정본 [`deploy/doc
 4. **K8s CronJob** (UTC 일 1회) → `/aura-memory-{ttl,archive,object-gc}` only
 5. 다음 턴 전 → `aura.rpc.memory.recall` → Agent 컨텍스트 주입 (graph=시드+1–2홉; 온디맨드 drill-down=후속)
 
+> **구현 상태 (2026-12-22):** embed 호출과 recall의 vector·graph 분기는 아직 없다. 현재 recall은 `short_term` 최근순 + BM25이며, graph는 쓰기만 동작한다. TTL·archive·object-gc CronJob 본문은 스텁이다. 잔여 = [ROADMAP 「실구현·배선 잔여」](ROADMAP.md#실구현배선-잔여-2026-12-22-코드-대조).
+
 ---
 
 ## 6. PostgreSQL 스키마 (초안)
@@ -472,6 +475,8 @@ CREATE TABLE agent_checkpoints (
 ```
 
 append-only. resume는 동일 `(tenant_id, run_id)`의 최대 `seq`(후속 구현). writer·TTL GC는 본 절 Non-goal.
+
+> **구현 상태 (2026-12-22):** writer/resume 코드는 Node에만 있고 agent 배포에 Pooler DSN이 없어 기록되지 않는다. Python은 미구현. 잔여 = [ROADMAP 「실구현·배선 잔여」](ROADMAP.md#실구현배선-잔여-2026-12-22-코드-대조).
 
 ### 6.2 메모리 DDL
 
@@ -612,6 +617,8 @@ RLS: `tenant_id::text = current_setting('app.tenant_id', true)` (또는 동등)�
 }
 ```
 
+> **구현 상태 (2026-12-22):** 2·4단계(`short_term`·BM25)만 구현됐다. 3 vector·5 graph는 목표 계약이다. 잔여 = [ROADMAP 「실구현·배선 잔여」](ROADMAP.md#실구현배선-잔여-2026-12-22-코드-대조).
+
 응답: RRF(또는 가중 합)로 병합한 item 목록. 단계:
 
 1. scalar 필터: `tenant_id`, `valid_until IS NULL OR valid_until > now()`, 선택 `session_id`/`principal_id`; **유형별 파티션 프루닝**
@@ -671,7 +678,7 @@ Agent는 **이 recall 응답 `items[]`만** 메모리 컨텍스트에 넣는다.
 - `aura.tasks.memory.archive` — 콜드 episodic export(Parquet) → object store → DETACH/DROP; 완료 이벤트 `aura.events.memory.archived` — [`deploy/docs/memory-archive.md`](deploy/docs/memory-archive.md)
 - `aura.tasks.memory.object_gc` — 유예(90일) 경과 미참조 `content_ref` 객체 삭제 배치 — [`deploy/docs/object-store-orphan-gc.md`](deploy/docs/object-store-orphan-gc.md)
 
-**수치 (M1 고정 · 구현=M4)** — 본문 [`deploy/docs/memory-ttl-policy.md`](deploy/docs/memory-ttl-policy.md) · DROP job [`deploy/docs/memory-ttl-drop.md`](deploy/docs/memory-ttl-drop.md)
+**수치 (M1 고정 · 구현 잔여 — 현재 배치는 스텁, ROADMAP M4 `[ ]`)** — 본문 [`deploy/docs/memory-ttl-policy.md`](deploy/docs/memory-ttl-policy.md) · DROP job [`deploy/docs/memory-ttl-drop.md`](deploy/docs/memory-ttl-drop.md)
 
 - short_term 핫: **14일** — DROP iff 파티션 상한 `U <= now() - interval '14 days'`
 - episodic 핫: **24개월**; 이후 archive 대상
@@ -730,7 +737,7 @@ AND (valid_until IS NULL OR valid_until > now())
 
 **쓰기 (M4)** — `memory_nodes`/`memory_edges` INSERT·`valid_until`·엔티티 추출은 svc-memory `graph` 모듈만 (§1 #5). 정본 [`deploy/docs/memory-graph-write.md`](deploy/docs/memory-graph-write.md). walk 한도와 충돌 없음.
 
-**순회 한도 (M1 고정 · 구현=M4)** — 본문 [`deploy/docs/memory-graph-traversal.md`](deploy/docs/memory-graph-traversal.md)
+**순회 한도 (M1 고정 · walk 구현 잔여 — ROADMAP M4 `[ ]`)** — 본문 [`deploy/docs/memory-graph-traversal.md`](deploy/docs/memory-graph-traversal.md)
 
 | 가드 | 값 | 의미 |
 |------|----|------|
@@ -836,6 +843,8 @@ Function은 `aura.rpc.control.resolve` 브리지로 `source_meta`(+`overlay_id` 
 고위험 전용 RuntimeClass/노드풀(M5): [`deploy/docs/high-risk-tenant-nodepool.md`](deploy/docs/high-risk-tenant-nodepool.md) · `check-high-risk-tenant-nodepool.sh`.  
 Egress 차단 검증(NP 매니페스트·앱 allowlist 스모크): [`deploy/docs/egress-block-verify.md`](deploy/docs/egress-block-verify.md) · `deploy/k8s/sandbox-egress/`. CNI FQDN/egress-proxy 라이브 프로브는 후속.
 
+> **구현 상태 (2026-12-22):** RuntimeClass·NetworkPolicy 매니페스트와 오프라인 시뮬레이션까지다. agent/mcp 파드에 sandbox label·`runtimeClassName`이 없어 **격리는 적용되지 않는다**. 잔여 = [ROADMAP 「실구현·배선 잔여」](ROADMAP.md#실구현배선-잔여-2026-12-22-코드-대조).
+
 ### 9.2 시크릿 전송 · 캐시
 
 | 규칙 | 내용 |
@@ -847,10 +856,9 @@ Egress 차단 검증(NP 매니페스트·앱 allowlist 스모크): [`deploy/docs
 
 M3 와이어(오버레이·mask/cache/tls 가드·체크): [`deploy/docs/nats-mtls-secrets.md`](deploy/docs/nats-mtls-secrets.md) · `deploy/k8s/nats-mtls/` · `check-nats-mtls-secrets.sh`. live cert 발급·시크릿 스토어 본구현은 후속.
 
-M3 최소 경로·NATS mTLS overlay·마스킹/TTL 캐시: [`deploy/docs/nats-mtls-secrets.md`](deploy/docs/nats-mtls-secrets.md) · `deploy/k8s/nats-mtls/` · [`services/control/`](services/control/) (`secrets-mask.js` · `secrets-cache.js` · `nats-tls.js`) · `check-nats-mtls-secrets.sh`. live cert apply·Vault 본구현은 후속.
+> **구현 상태 (2026-12-22):** mTLS overlay와 Rust 헬퍼(`crates/aura-nats`)만 있고 서비스는 **평문 NATS**로 연결한다. 마스킹은 `crates/aura-otel`. `secrets.rotated` 발행·구독은 없고 번들 입력 시크릿은 TTL ≤ 60s로만 갱신된다. 잔여 = [ROADMAP 「실구현·배선 잔여」](ROADMAP.md#실구현배선-잔여-2026-12-22-코드-대조).
 
-
-M4 OTel (Function·NATS·PG) attribute allowlist + 상관 ID + `maskSecrets` 재사용: [`deploy/docs/otel-function-nats-pg.md`](deploy/docs/otel-function-nats-pg.md) · [`services/otel/`](services/otel/) · `check-otel-function-nats-pg.sh`. live Collector/OTLP CI 필수는 Non-goal.
+M4 OTel (Function·NATS·PG) attribute allowlist + 상관 ID + `maskSecrets` 재사용: [`deploy/docs/otel-function-nats-pg.md`](deploy/docs/otel-function-nats-pg.md) · [`services/otel/`](services/otel/) · `check-otel-function-nats-pg.sh`. live Collector/OTLP CI 필수는 Non-goal. **구현 상태 (2026-12-22):** 스팬 빌더만 있고 서비스에서 호출하지 않는다.
 
 ### 9.3 GDPR · 잊힐 권리
 
@@ -861,6 +869,8 @@ M4 OTel (Function·NATS·PG) attribute allowlist + 상관 ID + `maskSecrets` 재
 | `AURA_EVENTS` 90일 | 보관 중에도 PII 원문 최소화. 키 파기 후 잔존 ciphertext는 복호 불가 |
 | `memory_audit` | 무기한 원문 금지 — 요약/해시·ref만 또는 TTL 파티션(§6.2.2)과 정합 |
 | 작업 | `aura.tasks.compliance.erase` (**별도** JetStream Deployment · memory 파드 비포함 · `erase≠object_gc`) — M4 초안: OpenBao Transit DEK shred → 핫 PG redact → `refs/` Delete · [`deploy/docs/compliance-erase.md`](deploy/docs/compliance-erase.md) · [`services/compliance/`](services/compliance/) · [`deploy/k8s/compliance-erase/`](deploy/k8s/compliance-erase/) · `check-compliance-erase.sh` (live KMS/M5 운영화=후속) |
+
+> **구현 상태 (2026-12-22):** `compliance.erase`는 **스텁**이다 — 키 파기·PG redact·객체 삭제 없이 `compliance.erase.done`을 낸다. 이 이벤트를 **삭제 완료 증거로 쓰지 말 것**. `memory_audit`는 DDL만 있고 기록 경로가 없다. 스텁 해소는 ROADMAP M4 `[ ]`. 잔여 = [ROADMAP 「실구현·배선 잔여」](ROADMAP.md#실구현배선-잔여-2026-12-22-코드-대조).
 
 ### 9.4 중앙 LLM Gateway
 
@@ -876,6 +886,8 @@ M5 Fallback + 테넌트 과금 대시보드: [`deploy/docs/llm-gateway-fallback-
 M5.1 콘텐츠 라우터(휴리스틱): [`deploy/docs/llm-gateway-router.md`](deploy/docs/llm-gateway-router.md) · `check-llm-gateway-router.sh`.  
 M5 response exact-match cache: [`deploy/docs/llm-gateway-cache.md`](deploy/docs/llm-gateway-cache.md) · `check-llm-gateway-cache.sh`.  
 M5 테넌트 하드 $ budget: [`deploy/docs/llm-gateway-budget.md`](deploy/docs/llm-gateway-budget.md) · `check-llm-gateway-budget.sh`. live provider 배선 고도화·학습형 분류기·NATS KV 본배선·Admin 한도 UI는 후속.
+
+> **구현 상태 (2026-12-22):** Circuit Breaker는 라이브러리·테스트에만 있고 서버에 배선되지 않았다. `POST /v1/embeddings`는 미구현. 잔여 = [ROADMAP 「실구현·배선 잔여」](ROADMAP.md#실구현배선-잔여-2026-12-22-코드-대조).
 
 ### 9.5 콜드스타트 · Warm Pool SLA
 

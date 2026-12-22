@@ -30,7 +30,7 @@ grep -q 'handle_ttl_request' "$HANDLERS" || fail "handlers.rs must include handl
 grep -q 'hot_days: Option\|hot_days' "$BATCH" || grep -q '14' "$BATCH" || fail "batch_payload must encode hot window days"
 grep -Eq 'memory-ttl-drop\.md|aura\.tasks\.memory\.ttl' "$DESIGN" || fail "DESIGN must cover ttl"
 grep -Eq 'memory-ttl-policy\.md' "$ARCH" || fail "ARCHITECTURE must link memory-ttl-policy.md"
-grep -Eq '\[x\].*aura\.tasks\.memory\.ttl' "$ROADMAP" || fail "ROADMAP M4 ttl checkbox must be [x]"
+grep -Eq '\[[ x]\].*aura\.tasks\.memory\.ttl' "$ROADMAP" || fail "ROADMAP must track M4 ttl"
 
 (cd "$ROOT" && cargo test -p aura-memory --lib batch_payload --offline) || fail "batch_payload tests failed"
 
