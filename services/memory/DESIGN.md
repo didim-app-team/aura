@@ -138,7 +138,7 @@ capture는 `memory_items.metadata.turn_id`와 `memory_edges.props.turn_id`를 �
 | 항목 | 규칙 |
 |------|------|
 | 대상 | 콜드 `memory_items_episodic_YYYY_MM` only |
-| 순서 | 예약 → Put → 다시 읽어 대조 → `refs/` 참조 등록 → (한 트랜잭션) 행 해시 비교 · `archived` · DROP RESTRICT |
+| 순서 | 예약 → Put → 다시 읽어 대조 → `refs/` 참조 등록 → (한 트랜잭션) 행 해시 비교 · `archived` · S3 객체 ETag 재확인 · DROP RESTRICT |
 | 금지 | Put 전 DROP · CASCADE · Soft-delete-only · 비-episodic 이름 |
 
 성공 본문 `type: memory.archived`. TTL `needs_archive` 핸드오프.
@@ -267,6 +267,7 @@ bash deploy/scripts/check-memory-consolidate.sh
 # consolidate check now asserts CronJob retirement (topic LTM)
 bash deploy/scripts/check-memory-graph-write.sh
 bash deploy/scripts/check-memory-archive.sh
+bash deploy/scripts/smoke-memory-archive-restore.sh   # lab: 아카이브 → 빈 DB 복원 → 비교
 bash deploy/scripts/check-object-store-orphan-gc.sh
 bash deploy/scripts/check-memory-live-pooler-s3.sh
 # lab: TTL·아카이브·GC·참조 가드·erase를 임시 DB + 실제 Pooler로 (제품 DB·버킷 미접촉)

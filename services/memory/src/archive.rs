@@ -3,12 +3,13 @@
 //! 1. Per tenant and part: reserve the key, write the file, read it back and compare every row.
 //! 2. Register the `refs/` files those rows point to, so object GC keeps them.
 //! 3. In one transaction, with writes to the partition blocked: the partition still holds exactly the
-//!    exported rows and every file is still there → files become `archived` → DROP.
+//!    exported rows, every record is still there, and S3 still has exactly the verified objects → files
+//!    become `archived` → DROP.
 //!
 //! Until 3 commits, PG is the only truth and the files are garbage that the next run removes. That is
 //! also what keeps a concurrent erasure safe: whatever it changes makes the comparison in 3 fail.
 
-use crate::archive_file::{decode, encode, Kind, Row, COLUMNS};
+use crate::archive_file::{decode, encode, text, Kind, Row, COLUMNS};
 use crate::job_runs;
 use crate::object_gc::{list_tenants, ObjectStore};
 use crate::store::{with_tenant_tx, PgClient, StoreError};
@@ -102,10 +103,18 @@ pub fn hold<C: PgClient>(c: &mut C, key: &str, state: &str) -> Result<bool, Stor
     Ok(!c.query(sql, &[json!(key), json!(state)])?.is_empty())
 }
 
+/// The person a row names. `erase` and the index below must agree on this.
+pub fn named(row: &Row) -> Option<&str> {
+    text(row, "principal_id").filter(|p| !p.is_empty() && *p != "unknown")
+}
+
 /// Write the file, read it back, and only then say it exists. Caller holds the reservation.
-pub fn write_file<C: PgClient, S: ArchiveStore>(c: &mut C, s3: &S, key: &str, rows: &[Row]) -> Result<(), StoreError> {
+/// Returns the ETag of the object that was compared, for `check_stored`.
+pub fn write_file<C: PgClient, S: ArchiveStore>(c: &mut C, s3: &S, key: &str, rows: &[Row]) -> Result<String, StoreError> {
     let body = encode(rows).map_err(err)?;
     s3.put(key, &body).map_err(err)?;
+    // Before the read: whatever replaces the object after this has another ETag or fails the comparison.
+    let stored = s3.head(key).map_err(err)?.ok_or_else(|| err("archive_object_missing"))?;
     let back = s3.get(key).map_err(err)?;
     if back != body || decode(back).map_err(err)? != rows {
         return Err(err("archive_file_differs_after_write"));
@@ -114,8 +123,31 @@ pub fn write_file<C: PgClient, S: ArchiveStore>(c: &mut C, s3: &S, key: &str, ro
     c.query(
         "UPDATE memory_archive_files SET row_count = $2::bigint, sha256 = $3 WHERE object_key = $1",
         &[json!(key), json!(rows.len()), json!(sha)],
-    )
-    .map(|_| ())
+    )?;
+    // An erase request has to find people who are nowhere else any more.
+    let mut people: BTreeMap<&str, usize> = BTreeMap::new();
+    for p in rows.iter().filter_map(named) {
+        *people.entry(p).or_default() += 1;
+    }
+    c.query(
+        "INSERT INTO memory_archive_subjects (tenant_id, object_key, principal_id, row_count) \
+         SELECT f.tenant_id, f.object_key, p.key, p.value::bigint \
+         FROM memory_archive_files f, jsonb_each_text($2::jsonb) p WHERE f.object_key = $1",
+        &[json!(key), json!(people)],
+    )?;
+    Ok(stored.etag)
+}
+
+/// The objects are still the ones that were read back and compared.
+fn check_stored<S: ObjectStore>(s3: &S, files: &[(String, String)]) -> Result<(), StoreError> {
+    for (key, etag) in files {
+        match s3.head(key).map_err(err)? {
+            None => return Err(err("archive_object_missing")),
+            Some(o) if o.etag != *etag => return Err(err("archive_object_changed")),
+            Some(_) => {}
+        }
+    }
+    Ok(())
 }
 
 /// Rows of an archived file, checked against the recorded hash.
@@ -199,7 +231,13 @@ fn check_columns<C: PgClient>(c: &mut C, part: &Partition) -> Result<(), StoreEr
 struct Exported {
     rows: i64,
     hash: i128,
-    keys: Vec<String>,
+    /// Object key and the ETag it was verified with.
+    files: Vec<(String, String)>,
+}
+impl Exported {
+    fn keys(&self) -> Value {
+        json!(self.files.iter().map(|(k, _)| k).collect::<Vec<_>>())
+    }
 }
 
 fn export_tenant<C: PgClient, S: ArchiveStore>(
@@ -236,11 +274,11 @@ fn export_tenant<C: PgClient, S: ArchiveStore>(
                 c.query("DELETE FROM memory_archive_files WHERE object_key = $1", &[json!(key)])?;
                 return Ok((None, false));
             }
-            write_file(c, s3, &key, &rows)?;
+            let etag = write_file(c, s3, &key, &rows)?;
             out.rows += rows.len() as i64;
-            Ok((Some(files), more))
+            Ok((Some((files, etag)), more))
         })?;
-        if let Some(files) = files {
+        if let Some((files, etag)) = files {
             let files: Vec<String> = files.into_iter().collect();
             for some in files.chunks(REF_BATCH) {
                 with_tenant_tx(pg, tenant, |c| {
@@ -255,7 +293,7 @@ fn export_tenant<C: PgClient, S: ArchiveStore>(
                     )
                 })?;
             }
-            out.keys.push(key);
+            out.files.push((key, etag));
         }
         if !more {
             return Ok(out);
@@ -264,8 +302,9 @@ fn export_tenant<C: PgClient, S: ArchiveStore>(
 }
 
 /// The point of no return. Blocks writes to this month while comparing; readers only while dropping.
-fn finish_partition<C: PgClient>(
+fn finish_partition<C: PgClient, S: ObjectStore>(
     pg: &mut C,
+    s3: &S,
     part: &Partition,
     exported: &BTreeMap<String, Exported>,
     run_id: Option<&str>,
@@ -300,10 +339,10 @@ fn finish_partition<C: PgClient>(
             let done = pg.query(
                 "UPDATE memory_archive_files SET state = 'archived', archived_at = now() \
                  WHERE state = 'writing' AND object_key IN (SELECT jsonb_array_elements_text($1::jsonb)) RETURNING row_count",
-                &[json!(e.keys)],
+                &[e.keys()],
             )?;
             let rows: i64 = done.iter().map(|r| int_of(r, "row_count")).sum::<Result<_, _>>()?;
-            if done.len() != e.keys.len() || rows != e.rows {
+            if done.len() != e.files.len() || rows != e.rows {
                 return Err(err("archive_file_discarded"));
             }
             let refs = pg.query(
@@ -312,7 +351,7 @@ fn finish_partition<C: PgClient>(
                      (SELECT count(DISTINCT object_key) FROM memory_content_refs WHERE ref_kind = 'archive' \
                       AND ref_id IN (SELECT jsonb_array_elements_text($2::jsonb))) AS kept"
                 ),
-                &[json!(tenant), json!(e.keys)],
+                &[json!(tenant), e.keys()],
             )?;
             let refs = refs.first().ok_or_else(|| err("content_refs_missing"))?;
             if int_of(refs, "used")? != int_of(refs, "kept")? {
@@ -333,6 +372,11 @@ fn finish_partition<C: PgClient>(
         if let Some(id) = run_id {
             let rows: i64 = exported.values().map(|e| e.rows).sum();
             job_runs::log_drop(pg, id, json!({"name": part.name, "rows": rows}))?;
+        }
+        // Last: S3 is not part of the transaction, so the time between this and the commit must be short.
+        // Not under the next lock, which blocks everybody's recall.
+        for e in exported.values() {
+            check_stored(s3, &e.files)?;
         }
         pg.query(&format!("LOCK TABLE ONLY \"{SCHEMA}\".\"{PARENT}\" IN ACCESS EXCLUSIVE MODE"), &[])?;
         // No CASCADE: an unexpected dependent object must fail loudly.
@@ -366,7 +410,7 @@ fn archive_partition<C: PgClient, S: ArchiveStore>(
         }
         let mut tries = 1;
         let embeddings = loop {
-            match finish_partition(pg, part, &exported, run_id) {
+            match finish_partition(pg, s3, part, &exported, run_id) {
                 // Exporting again costs far more than asking for the lock again.
                 Err(e) if tries < FINAL_TRIES && ["lock timeout", "deadlock"].iter().any(|w| e.to_string().contains(w)) => {
                     tries += 1;
@@ -379,7 +423,7 @@ fn archive_partition<C: PgClient, S: ArchiveStore>(
             "name": part.name,
             "rows": exported.values().map(|e| e.rows).sum::<i64>(),
             "tenants": tenants.len(),
-            "files": exported.values().map(|e| e.keys.len()).sum::<usize>(),
+            "files": exported.values().map(|e| e.files.len()).sum::<usize>(),
             "embeddings_deleted": embeddings,
         }))
     })();

@@ -12,6 +12,8 @@ use chrono::{DateTime, Utc};
 use serde_json::{json, Value};
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::rc::Rc;
 use std::thread;
 
 fn pg() -> SqlxClient {
@@ -58,11 +60,13 @@ fn add(t: &str, year: u32, count: u32, session: &str) {
 type Hook = Box<dyn FnMut(&str)>;
 #[derive(Default)]
 struct Store {
-    files: RefCell<BTreeMap<String, Vec<u8>>>,
+    files: Rc<RefCell<BTreeMap<String, Vec<u8>>>>,
     /// Runs inside every PUT, i.e. between reading the rows and dropping them.
     on_put: RefCell<Option<Hook>>,
     refuse_put: Cell<bool>,
     damage: Cell<bool>,
+    /// HEAD answers this many times, then S3 is down.
+    heads_left: Cell<Option<u32>>,
 }
 impl Store {
     fn keys(&self, t: &str) -> Vec<String> {
@@ -91,19 +95,26 @@ impl ObjectStore for Store {
             return Ok(Page { prefixes: prefixes.into_iter().collect(), ..Page::default() });
         }
         let objects = files.keys().filter(|k| k.starts_with(prefix));
-        Ok(Page { objects: objects.map(|k| object(k)).collect(), ..Page::default() })
+        Ok(Page { objects: objects.map(|k| object(k, &files[k])).collect(), ..Page::default() })
     }
     fn head(&self, key: &str) -> Result<Option<Object>, S3Error> {
-        Ok(self.files.borrow().contains_key(key).then(|| object(key)))
+        match self.heads_left.get() {
+            Some(0) => return Err(S3Error::Status(503)),
+            n => self.heads_left.set(n.map(|n| n - 1)),
+        }
+        Ok(self.files.borrow().get(key).map(|b| object(key, b)))
     }
     fn delete_if_match(&self, key: &str, _: &str) -> Result<(), S3Error> {
         self.files.borrow_mut().remove(key);
         Ok(())
     }
 }
-fn object(key: &str) -> Object {
+/// The ETag follows the content, as in S3.
+fn object(key: &str, body: &[u8]) -> Object {
+    let mut h = DefaultHasher::new();
+    body.hash(&mut h);
     let last_modified = DateTime::from_timestamp(1_600_000_000, 0).unwrap();
-    Object { key: key.into(), last_modified, etag: "e".into() }
+    Object { key: key.into(), last_modified, etag: h.finish().to_string() }
 }
 impl ArchiveStore for Store {
     fn put(&self, key: &str, body: &[u8]) -> Result<(), S3Error> {
@@ -306,4 +317,46 @@ fn anything_that_would_be_lost_is_refused() {
     on(&t, "DELETE FROM memory_object_deletions");
     s.run(&name).unwrap();
     assert_eq!(n(&t, "memory_content_refs WHERE ref_kind = 'archive'"), 1);
+}
+
+/// S3 lost or replaced a file after it was verified, or cannot say: the partition is still the original.
+#[test]
+#[ignore = "needs a throwaway Postgres"]
+fn files_are_checked_again_right_before_the_drop() {
+    let (a, name) = (tenant(), month(2016));
+    let b = "ffffffff-ffff-7fff-8fff-fffffffffffe"; // exported last
+    add(&a, 2016, 2, "s");
+    add(b, 2016, 1, "s");
+    for (why, change) in [
+        ("archive_object_missing", None),
+        ("archive_object_changed", Some(&b"other bytes"[..])),
+    ] {
+        let s = Store::default();
+        let (files, first) = (s.files.clone(), a.clone());
+        // The first tenant's file is finished and verified when the last one is written.
+        *s.on_put.borrow_mut() = Some(Box::new(move |key| {
+            if key.contains(b) {
+                let mut files = files.borrow_mut();
+                let k = files.keys().find(|k| k.contains(&first)).unwrap().clone();
+                match change {
+                    None => drop(files.remove(&k)),
+                    Some(body) => drop(files.insert(k, body.to_vec())),
+                }
+            }
+        }));
+        assert!(s.run(&name).unwrap_err().contains(why));
+        assert_eq!((n(&a, "memory_items"), n(b, "memory_items"), exists(&name)), (2, 1, true), "{why}");
+        for table in ["memory_archive_files", "memory_archive_subjects", "memory_content_refs"] {
+            assert_eq!(n(&a, table), 0, "{why}: {table}");
+        }
+    }
+    let s = Store::default();
+    s.heads_left.set(Some(3)); // one per file while writing, then one of the two final checks
+    assert!(s.run(&name).unwrap_err().contains("s3_status:503"));
+    assert_eq!((n(&a, "memory_items"), n(b, "memory_items"), exists(&name)), (2, 1, true));
+
+    s.heads_left.set(None);
+    s.run(&name).unwrap();
+    assert!(!exists(&name));
+    assert_eq!(on(&a, "SELECT principal_id, row_count FROM memory_archive_subjects"), [json!({"principal_id": "u", "row_count": 2})]);
 }

@@ -20,7 +20,7 @@
 
 ## 흐름
 
-1. **계획** `POST /v1/erasures` — 지울 것(`erase`) · 남길 것(`retained`) · 확인할 수 없는 것(`unverifiable`)을 센다. 아무것도 지우지 않는다. 테넌트에 그런 사용자의 흔적이 없으면 `404 principal_not_found`.
+1. **계획** `POST /v1/erasures` — 지울 것(`erase`) · 남길 것(`retained`) · 확인할 수 없는 것(`unverifiable`)을 센다. 아무것도 지우지 않는다. 테넌트에 그런 사용자의 흔적이 없으면 `404 principal_not_found`. 데이터가 아카이브에만 남은 사용자도 접수한다(`erase.archived_items` = 그 사용자 이름이 적힌 아카이브 행 수. 이름 없는 행은 세지 않는다).
 2. **승인** `POST /v1/erasures/{id}/approve` — `confirm`에 사용자 ID(테넌트면 테넌트 ID)를 다시 적는다. 승인·작업 등록·감사 기록이 **한 트랜잭션**이며 여기서는 아무것도 지우지 않는다(개인 시크릿 포함).
 3. **유예 24시간** — `execute_after = 승인 시각 + 24시간`. 그 전에는 작업을 억지로 깨워도 삭제하지 않는다. `POST /v1/erasures/{id}/cancel`로 취소할 수 있고, 작업이 시작되면 `409 erasure_not_cancellable`.
 4. **1차 파기** — 작업자가 유예가 끝난 요청을 집어 실행한다.

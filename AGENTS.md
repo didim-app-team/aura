@@ -78,9 +78,11 @@ This file provides guidance to AI coding assistants (Claude Code, Codex, Gemini,
 | `deploy/docs/chat-rtl-p1.md` | Chat P1 RTL(갤러리 필터·dirty·subscribeRun 재연결) | `deploy/docs/` |
 | `deploy/docs/content-object-lifecycle.md` | `refs/` 파일의 소유·참조·보존·삭제 상태 정책 · 소유자 미상 · erase와의 경계 | `deploy/docs/` |
 | `deploy/sql/memory_content_objects.sql` | 삭제 상태 `memory_object_deletions` · 참조 `memory_content_refs` · `content_ref` 가드 트리거 (FORCE RLS) | `deploy/sql/` |
-| `deploy/sql/memory_archive_files.sql` | 아카이브 파일 기록(상태 · 행 수 · sha256 · FORCE RLS) — [`memory-archive.md`](deploy/docs/memory-archive.md) | `deploy/sql/` |
+| `deploy/sql/memory_archive_files.sql` | 아카이브 파일 기록(상태 · 행 수 · sha256) + 파일별 사용자 `memory_archive_subjects`(erase 접수용) · FORCE RLS — [`memory-archive.md`](deploy/docs/memory-archive.md) | `deploy/sql/` |
 | `deploy/scripts/apply-control-ddl.sh` | control DDL **ensure**(Pooler · 행 보존 · `apply-admin-ui.sh`·`apply-ghcr-pin.sh`가 이미지 전에 호출) | `deploy/scripts/` |
-| `deploy/scripts/smoke-memory-lifecycle.sh` | lab: TTL·아카이브·object GC·참조 가드·erase 라이브 테스트 (임시 DB 생성·삭제 · 실제 Pooler) | `deploy/scripts/` |
+| `deploy/scripts/smoke-memory-lifecycle.sh` | lab: TTL·아카이브·object GC·참조 가드·erase(Admin API부터) 라이브 테스트 (임시 DB 생성·삭제 · 실제 Pooler) | `deploy/scripts/` |
+| `deploy/scripts/smoke-memory-archive-restore.sh` | lab: 아카이브 파일을 빈 임시 DB에 복원해 원본과 비교 (임시 DB 2개 + 임시 RustFS) | `deploy/scripts/` |
+| `deploy/scripts/throwaway-db-lib.sh` | 위 두 스모크가 source하는 임시 DB 생성·삭제 함수 | `deploy/scripts/` |
 | `deploy/sql/control_attachments.sql` | Chat 첨부 업로드 소유자 기록 DDL (FORCE RLS · presign 시 control-admin 기록) | `deploy/sql/` |
 | `deploy/sql/control_chat_feedback.sql` | Chat feedback DDL (FORCE RLS) | `deploy/sql/` |
 | `deploy/sql/control_acl.sql` | ACL/membership DDL (FORCE RLS) | `deploy/sql/` |

@@ -378,9 +378,6 @@ struct ArchiveOwners {
     erased: HashSet<String>,
 }
 impl ArchiveOwners {
-    fn who(row: &Row) -> Option<&str> {
-        archive_file::text(row, "principal_id").filter(|p| !p.is_empty() && *p != "unknown")
-    }
     fn others(&self, session: &str) -> bool {
         self.by_session.get(session).is_some_and(|w| w.iter().any(|p| Some(p) != self.subject.as_ref()))
     }
@@ -389,7 +386,7 @@ impl ArchiveOwners {
             || self.by_session.get(session).is_some_and(|w| self.subject.as_ref().is_some_and(|p| w.contains(p)))
     }
     fn goes(&self, row: &Row) -> bool {
-        match (&self.subject, Self::who(row), archive_file::text(row, "session_id")) {
+        match (&self.subject, archive::named(row), archive_file::text(row, "session_id")) {
             (None, ..) => true,
             (Some(p), Some(who), _) => who == p,
             (_, None, Some(s)) => self.joined(s) && !self.others(s),
@@ -398,7 +395,7 @@ impl ArchiveOwners {
     }
     /// Names nobody, and nothing else says whose it is.
     fn unowned(&self, row: &Row) -> bool {
-        Self::who(row).is_none()
+        archive::named(row).is_none()
             && archive_file::text(row, "session_id")
                 .is_none_or(|s| !self.erased.contains(s) && !self.by_session.contains_key(s))
     }
@@ -423,7 +420,7 @@ fn erase_archive<C: PgClient, S: ArchiveStore>(pg: &mut C, s3: &S, req: &Request
             for row in tx(pg, req, |c| archive::read_file(c, s3, &key))? {
                 let Some(s) = archive_file::text(&row, "session_id") else { continue };
                 sessions.insert(s.to_string());
-                if let Some(p) = ArchiveOwners::who(&row) {
+                if let Some(p) = archive::named(&row) {
                     who.by_session.entry(s.into()).or_default().insert(p.into());
                 }
             }

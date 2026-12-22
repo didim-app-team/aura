@@ -150,7 +150,7 @@ impl T {
     fn new() -> Self {
         let mut c = pg();
         c.query("DELETE FROM job_runs", &[]).unwrap();
-        Self { c, id: uuid::Uuid::now_v7().to_string(), s3: S3::default(), ev: Events::default(), k8s: K8s::default() }
+        Self { c, id: tenant_id(), s3: S3::default(), ev: Events::default(), k8s: K8s::default() }
     }
     fn q(&mut self, sql: &str) -> Vec<Value> {
         self.try_q(sql).unwrap_or_else(|e| panic!("{sql}: {e}"))
@@ -734,4 +734,84 @@ fn tenant_erase_empties_the_archive() {
     assert!(t.archive_contents().is_empty() && !t.s3.has(&f));
     assert_eq!((t.n("memory_archive_files"), t.n("memory_content_refs")), (0, 0));
     assert_eq!(t.result(&r)["verification"], "clean");
+}
+
+/// Unique, and of a UUID version the Admin API accepts for tenants (1-5).
+fn tenant_id() -> String {
+    let mut id = uuid::Uuid::now_v7().to_string();
+    id.replace_range(14..15, "4");
+    id
+}
+
+/// The real control-admin process (`services/control/admin-entrypoint.js`), started by the smoke script
+/// on the same database.
+fn admin(t: &T, method: &str, path: &str, body: Value) -> (u16, Value) {
+    let url = std::env::var("AURA_ADMIN_URL").expect("AURA_ADMIN_URL: run through smoke-memory-lifecycle.sh");
+    let req = ureq::request(method, &format!("{url}{path}"))
+        .set("authorization", "Bearer smoke")
+        .set("x-aura-tenant-id", &t.id);
+    let res = if method == "GET" { req.call() } else { req.send_json(body) };
+    let res = match res {
+        Ok(r) | Err(ureq::Error::Status(_, r)) => r,
+        Err(e) => panic!("{path}: {e}"),
+    };
+    (res.status(), res.into_json().unwrap())
+}
+
+/// alice left two years ago: nothing in PG names her, only the archive does.
+#[test]
+#[ignore = "needs a throwaway Postgres"]
+fn someone_who_is_only_in_the_archive_can_be_erased_through_the_admin_api() {
+    let mut t = T::new();
+    for f in ["mine", "bobs"] {
+        let f = t.file(f);
+        t.s3.put(&f);
+    }
+    archived(&mut t, &["06", "07"], &[
+        ("s-old", "alice", "mine", "mine"),
+        ("s-old", "", "nobody-named-but-alice-only", ""),
+        ("s-shared", "alice", "mine-shared", ""),
+        ("s-shared", "", "keep-shared", ""),
+        ("s-shared", "bob", "keep-bob", "bobs"),
+        ("", "unknown", "keep-unknown", ""),
+    ]);
+    assert_eq!(t.n("memory_items") + t.n("memory_chat_sessions") + t.n("control_principals"), 0);
+    let ask = |who: &str| json!({"scope": "user", "principal_id": who});
+
+    // A typo, and the placeholder for "nobody known", are still nobody. Neither is another tenant's alice.
+    for who in ["alcie", "unknown"] {
+        assert_eq!(admin(&t, "POST", "/v1/erasures", ask(who)), (404, json!({"error": "principal_not_found"})));
+    }
+    let other = T::new();
+    assert_eq!(admin(&other, "POST", "/v1/erasures", ask("alice")).0, 404);
+
+    let (status, plan) = admin(&t, "POST", "/v1/erasures", ask("alice"));
+    assert_eq!(status, 201, "{plan}");
+    assert_eq!(plan["erasure"]["plan"]["erase"]["archived_items"], 4);
+    let id = plan["erasure"]["request_id"].as_str().unwrap().to_string();
+    let path = format!("/v1/erasures/{id}");
+    assert_eq!(admin(&t, "POST", &format!("{path}/approve"), json!({"confirm": "alcie"})).0, 400);
+    assert_eq!(admin(&t, "POST", &format!("{path}/approve"), json!({"confirm": "alice"})).0, 202);
+    assert!(t.step().is_none(), "nothing happens in the grace period");
+    assert_eq!(t.archive_contents().len(), 12);
+
+    // The clock is the only thing the test replaces.
+    t.q(&format!("UPDATE compliance_requests SET approved_at = approved_at - interval '25 hours',
+                  execute_after = execute_after - interval '25 hours' WHERE request_id = '{id}';;
+                  UPDATE job_runs SET not_before = now() WHERE job = 'compliance.erase'"));
+    t.step().unwrap();
+    t.step().unwrap();
+    let mut kept: Vec<&str> = [["keep-bob"; 2], ["keep-shared"; 2], ["keep-unknown"; 2]].concat();
+    kept.sort();
+    assert_eq!(t.archive_contents(), kept);
+    assert!(!t.s3.has(&t.file("mine")) && t.s3.has(&t.file("bobs")));
+    let done = admin(&t, "GET", &path, Value::Null).1["erasure"].clone();
+    assert_eq!((&done["status"], &done["principal_id"]), (&json!("finished"), &Value::Null));
+    let v = &done["report"]["verification"];
+    assert_eq!(v["not_erased"], json!({"shared_sessions": 1}), "{done}");
+    assert_eq!(v["unverifiable"], json!({"unowned_archived_items": 2}));
+    // Nothing names her any more; bob can still be found the same way.
+    assert_eq!(t.n("memory_archive_subjects WHERE principal_id <> 'bob'"), 0);
+    assert_eq!(admin(&t, "POST", "/v1/erasures", ask("alice")).0, 404);
+    assert_eq!(admin(&t, "POST", "/v1/erasures", ask("bob")).1["erasure"]["plan"]["erase"]["archived_items"], 2);
 }

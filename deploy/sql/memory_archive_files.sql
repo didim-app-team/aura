@@ -24,11 +24,27 @@ CREATE TABLE IF NOT EXISTS memory_archive_files (
     CHECK (starts_with(object_key, 'tenants/' || tenant_id::text || '/archive/'))
 );
 
-ALTER TABLE memory_archive_files ENABLE ROW LEVEL SECURITY;
-ALTER TABLE memory_archive_files FORCE ROW LEVEL SECURITY;
-DROP POLICY IF EXISTS memory_archive_files_tenant ON memory_archive_files;
-CREATE POLICY memory_archive_files_tenant ON memory_archive_files
-  FOR ALL USING (tenant_id::text = current_setting('app.tenant_id', true))
-  WITH CHECK (tenant_id::text = current_setting('app.tenant_id', true));
+-- Who is named in which file: how an erase request finds people whose data is only in the archive.
+-- Written with the file and gone with it. Rows that name nobody are not in here.
+CREATE TABLE IF NOT EXISTS memory_archive_subjects (
+  tenant_id     UUID NOT NULL,
+  object_key    TEXT NOT NULL,
+  principal_id  TEXT NOT NULL,
+  row_count     BIGINT NOT NULL CHECK (row_count > 0),
+  PRIMARY KEY (tenant_id, principal_id, object_key),
+  FOREIGN KEY (tenant_id, object_key) REFERENCES memory_archive_files ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_memory_archive_subjects_file ON memory_archive_subjects (tenant_id, object_key);
+
+DO $$
+DECLARE t text;
+BEGIN
+  FOREACH t IN ARRAY ARRAY['memory_archive_files', 'memory_archive_subjects'] LOOP
+    EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);
+    EXECUTE format('ALTER TABLE %I FORCE ROW LEVEL SECURITY', t);
+    EXECUTE format('DROP POLICY IF EXISTS %I ON %I', t || '_tenant', t);
+    EXECUTE format('CREATE POLICY %I ON %I FOR ALL USING (tenant_id::text = current_setting(''app.tenant_id'', true)) WITH CHECK (tenant_id::text = current_setting(''app.tenant_id'', true))', t || '_tenant', t);
+  END LOOP;
+END $$;
 
 COMMIT;

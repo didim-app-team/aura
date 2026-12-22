@@ -35,6 +35,8 @@ grep -q 'k8s/memory-archive' "$ROOT/deploy/scripts/apply-ghcr-pin.sh" || fail "a
 grep -Eq 'aura\.tasks\.memory\.archive' "$ARCH" || fail "ARCHITECTURE must name archive task"
 grep -Eq '\[[ x]\].*aura\.tasks\.memory\.archive' "$ROADMAP" || fail "ROADMAP must track M4 archive"
 
+grep -q 'memory_archive_subjects' "$ROOT/deploy/sql/compliance_erase.sql" || fail "erase must find people who are only in the archive"
+sed -n '/^fn finish_partition/,/^}/p' "$ROOT/services/memory/src/archive.rs" | grep -q 'check_stored(' || fail "S3 must be checked again before the DROP"
 (cd "$ROOT" && cargo test -p aura-memory --lib archive --offline) || fail "archive tests failed"
 
 CJ="$K8S_DIR/cronjob.yaml"
