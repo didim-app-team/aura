@@ -61,13 +61,14 @@ describe('my-inputs client', () => {
   it('reads and writes bindings, checks agent', async () => {
     const item: EditableInput = { name: 'notion_token', type: 'string', secret: true, required: true, admin_value_set: false, binding: null };
     const r = recorder([
-      [200, { items: [item] }],
-      [200, { items: [{ ...item, binding: { user_secret_id: 's1' } }] }],
+      [200, { overlay_id: null, items: [item] }],
+      [200, { overlay_id: 'ov-1', items: [{ ...item, binding: { user_secret_id: 's1' } }] }],
       [200, { missing: [{ server: 'notion', input: 'notion_token', label: 'Notion 토큰' }] }],
     ]);
-    expect(await getMyInputs({ ...r.opts, sourceId: 'src-1' })).toEqual([item]);
+    expect(await getMyInputs({ ...r.opts, sourceId: 'src-1' })).toEqual({ overlayId: null, items: [item] });
     const after = await putMyInputs({ ...r.opts, sourceId: 'src-1', items: { notion_token: { user_secret_id: 's1' } } });
-    expect(after[0].binding).toEqual({ user_secret_id: 's1' });
+    expect(after.overlayId).toBe('ov-1');
+    expect(after.items[0].binding).toEqual({ user_secret_id: 's1' });
     expect((await checkMyInputs({ ...r.opts, agent: 'helper', version: '0.1' }))[0].label).toBe('Notion 토큰');
     expect(r.calls.map((c) => c.url)).toEqual([
       '/v1/me/inputs/src-1',

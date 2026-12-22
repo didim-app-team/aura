@@ -241,6 +241,30 @@ describe('createCreateAgentSource', () => {
     expect(config.temperature).toBe(0.3);
   });
 
+  it('keeps overlay_id on tool refs when present', async () => {
+    let sent: Record<string, unknown> | null = null;
+    await createCreateAgentSource({
+      tenantId: 't1',
+      fetchImpl: async (_input, init) => {
+        sent = JSON.parse(String(init?.body));
+        return new Response(
+          JSON.stringify({ source: { id: 's1', kind: 'agent', name: 'a', version: '0.0.1', status: 'draft' } }),
+          { status: 201 },
+        );
+      },
+      body: {
+        name: 'a',
+        version: '0.0.1',
+        tools: [{ server: 'notion', version: '1', overlay_id: 'ov-1' }, { server: 'weather', version: '1' }],
+      },
+    });
+    const config = (sent as unknown as { config: Record<string, unknown> }).config;
+    expect(config.tools).toEqual([
+      { server: 'notion', version: '1', overlay_id: 'ov-1' },
+      { server: 'weather', version: '1' },
+    ]);
+  });
+
   it('omits tools when none are selected', async () => {
     let sent: Record<string, unknown> | null = null;
     await createCreateAgentSource({

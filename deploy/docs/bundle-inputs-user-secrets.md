@@ -319,6 +319,11 @@ RBAC: control-admin SA → `aura-mcp-secrets` secrets get/create/update/patch/de
 | **`overlay_id` 미지정** | `user_meta` 조회 생략 (`user = null`) | 번들(`source_meta` / `control_source_acl`) 공개 범위만 검사 (`acl_denied`) | 번들 기본값(`source_meta.config` · `secret_refs`)만 사용 |
 | **`overlay_id` 지정** | `user_meta`(`id = overlay_id`, `source_meta_id = source.id`) + `user_meta_items` 조회 (불일치/미존재 시 `overlay_not_found`) | ① 번들 공개 범위 통과 **AND** ② 오버레이 `visibility`(`private`=`owner_principal == caller`, `group`=`group_id ∈ caller_groups`, `tenant`=동일 테넌트) 통과 (실패 시 `acl_denied`) | `user_meta_items`가 번들 기본값을 키 단위로 덮어씀 (`secrets_personal_unresolved` · `inputs_required` 규칙 동일 유지) |
 
+### 9.3 Chat 빌더 연결 (구현)
+
+- 빌더의 MCP 카드(`McpInputsPanel`)가 `GET/PUT /v1/me/inputs/{source_id}`의 `overlay_id`(내 개인 오버레이)를 받아 `cfg.tools[] = { server, version, overlay_id? }`에 넣는다(`buildToolRefs`). 오버레이 id가 바뀌면 폼 지문이 달라져 새 ephemeral 버전으로 배포된다.
+- **제약:** 개인 오버레이는 `private`이라 에이전트를 다른 사용자에게 공유하면 그 사용자의 resolve는 `acl_denied`가 된다. 공유 에이전트에는 `group`/`tenant` 오버레이를 쓰거나 `overlay_id` 없이 번들 기본값을 쓴다. 공유 사용자가 자기 값을 쓰는 경로는 후속(예: 채팅 시작 시 호출자 오버레이 선택).
+
 ---
 
 ## 10. 오류 코드

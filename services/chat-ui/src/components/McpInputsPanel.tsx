@@ -23,6 +23,8 @@ export type McpInputsPanelProps = {
   sourceId: string;
   /** Called after any binding change (e.g. to re-run the pre-chat check). */
   onChanged?: () => void;
+  /** My overlay id for this MCP version (null until first save) — the builder attaches it to cfg.tools[]. */
+  onOverlayId?: (sourceId: string, overlayId: string | null) => void;
   /** Show only items that still block (pre-chat check). */
   onlyNeeded?: boolean;
 };
@@ -36,10 +38,10 @@ const STATUS_TEXT = {
 
 /**
  * Per-MCP user inputs (bundle-inputs-user-secrets.md §6.3 · §6.4).
- * Saves to *my bindings* for this MCP version — every agent of mine pinned to it.
+ * Saves to *my overlay* (`user_meta_items`) for this MCP version; the builder attaches its `overlay_id` to the agent's tool ref.
  */
 export function McpInputsPanel(props: McpInputsPanelProps) {
-  const { tenantId, principalId, adminBearer, server, sourceId, onChanged, onlyNeeded } = props;
+  const { tenantId, principalId, adminBearer, server, sourceId, onChanged, onOverlayId, onlyNeeded } = props;
   const [items, setItems] = useState<EditableInput[] | null>(null);
   const [secrets, setSecrets] = useState<MySecret[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -47,9 +49,10 @@ export function McpInputsPanel(props: McpInputsPanelProps) {
   const load = useCallback(async () => {
     const opts = { tenantId, principalId, adminBearer };
     try {
-      const its = await getMyInputs({ ...opts, sourceId });
-      setItems(its);
-      if (its.some((i) => i.secret)) setSecrets(await listMySecrets(opts));
+      const view = await getMyInputs({ ...opts, sourceId });
+      setItems(view.items);
+      onOverlayId?.(sourceId, view.overlayId);
+      if (view.items.some((i) => i.secret)) setSecrets(await listMySecrets(opts));
     } catch (e) {
       setItems([]);
       setError(e instanceof Error ? e.message : String(e));
@@ -70,7 +73,8 @@ export function McpInputsPanel(props: McpInputsPanelProps) {
         sourceId,
         items: { [name]: binding },
       });
-      setItems(next);
+      setItems(next.items);
+      onOverlayId?.(sourceId, next.overlayId);
       onChanged?.();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -95,7 +99,7 @@ export function McpInputsPanel(props: McpInputsPanelProps) {
   return (
     <div className="mt-2 grid gap-2 rounded-lg border border-[var(--aura-chat-border)] bg-white p-3" data-mcp-inputs={server}>
       <p className="text-[11px] text-[var(--aura-chat-muted)]">
-        {server}에 넣을 내 값 — 이 MCP 같은 버전을 쓰는 내 다른 에이전트에도 적용돼요. 새 버전은 다시 입력해요.
+        {server}에 넣을 내 값 — 이 에이전트의 도구 설정에 연결돼요. 새 버전은 다시 입력해요.
       </p>
       {shown.map((item) => (
         <InputRow

@@ -119,26 +119,29 @@ export async function deleteMySecret(opts: Opts & { id: string; force?: boolean 
   );
 }
 
-/** Bindings are per bundle version (`source_meta.id`) — no carry-over between versions. */
-export async function getMyInputs(opts: Opts & { sourceId: string }): Promise<EditableInput[]> {
-  const body = await call<{ items?: EditableInput[] }>(
+/** My personal overlay of one MCP version (`user_meta`) + its editable items. `overlayId` is null until first save. */
+export type MyInputsView = { overlayId: string | null; items: EditableInput[] };
+
+/** Overlays are per bundle version (`source_meta.id`) — no carry-over between versions. */
+export async function getMyInputs(opts: Opts & { sourceId: string }): Promise<MyInputsView> {
+  const body = await call<{ overlay_id?: string | null; items?: EditableInput[] }>(
     opts,
     'GET',
     `/me/inputs/${encodeURIComponent(opts.sourceId)}`,
   );
-  return body.items ?? [];
+  return { overlayId: body.overlay_id ?? null, items: body.items ?? [] };
 }
 
 export async function putMyInputs(
   opts: Opts & { sourceId: string; items: Record<string, InputBinding | null> },
-): Promise<EditableInput[]> {
-  const body = await call<{ items?: EditableInput[] }>(
+): Promise<MyInputsView> {
+  const body = await call<{ overlay_id?: string | null; items?: EditableInput[] }>(
     opts,
     'PUT',
     `/me/inputs/${encodeURIComponent(opts.sourceId)}`,
     { items: opts.items },
   );
-  return body.items ?? [];
+  return { overlayId: body.overlay_id ?? null, items: body.items ?? [] };
 }
 
 /** Distinct "name · input" labels of a secret's uses (one line per name, not per version). */

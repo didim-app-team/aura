@@ -13,6 +13,7 @@ import { toastMessageForApiError } from '@/lib/api-error';
 import { visibilityPreview } from '@/lib/acl-filters';
 import {
   createAgentFormFingerprint,
+  buildToolRefs,
   formFromAgentConfig,
   isMcpToolSelected,
   toggleMcpToolKey,
@@ -171,6 +172,7 @@ export function CreateAgentModal({
   const [confirm, setConfirm] = useState<'deploy' | 'delete' | null>(null);
   const [tools, setTools] = useState<string[]>([]);
   const [mcpOptions, setMcpOptions] = useState<AgentSource[]>([]);
+  const [overlayIds, setOverlayIds] = useState<Record<string, string>>({});
   const [sourceId, setSourceId] = useState<string | null>(null);
   const [agentName, setAgentName] = useState('');
   const [agentVersion, setAgentVersion] = useState('');
@@ -199,6 +201,7 @@ export function CreateAgentModal({
     temperature,
     tools,
     visibility,
+    overlays: overlayIds,
   });
   const dirty = appliedFp == null || formFp !== appliedFp;
 
@@ -221,6 +224,7 @@ export function CreateAgentModal({
     setAgentName('');
     setAgentVersion('');
     setAppliedFp(null);
+    setOverlayIds({});
     if (!editAgent) {
       setName('');
       setGoal('');
@@ -329,9 +333,7 @@ export function CreateAgentModal({
         goal: goal.trim() || undefined,
         systemPrompt: instructions.trim() || undefined,
         temperature,
-        tools: mcpOptions
-          .filter((m) => isMcpToolSelected(tools, m))
-          .map((m) => ({ server: m.name, version: m.version })),
+        tools: buildToolRefs(mcpOptions, tools, overlayIds),
         visibility,
         ephemeral: true,
       },
@@ -478,6 +480,16 @@ export function CreateAgentModal({
   const visibilityEditable = !editing || (isOwner && Boolean(onSaveVisibility));
   const definitionLocked = editing;
   const editDirty = editing && visibility !== savedVisibility;
+
+  function onOverlayId(srcId: string, overlayId: string | null) {
+    setOverlayIds((prev) => {
+      if ((prev[srcId] ?? null) === overlayId) return prev;
+      const next = { ...prev };
+      if (overlayId) next[srcId] = overlayId;
+      else delete next[srcId];
+      return next;
+    });
+  }
 
   function toggleTool(t: AgentSource) {
     setTools((prev) => toggleMcpToolKey(prev, t));
@@ -733,6 +745,7 @@ export function CreateAgentModal({
                                 adminBearer={adminBearer}
                                 server={t.name}
                                 sourceId={t.id}
+                                onOverlayId={onOverlayId}
                               />
                             ) : null}
                           </div>
@@ -769,6 +782,7 @@ export function CreateAgentModal({
                                 adminBearer={adminBearer}
                                 server={t.name}
                                 sourceId={t.id}
+                                onOverlayId={onOverlayId}
                               />
                             ) : null}
                           </div>

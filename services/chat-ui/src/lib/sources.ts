@@ -174,7 +174,8 @@ export async function listActiveMcpSources(
 }
 
 /** Server-level MCP ref: agent-invoke expands it via tools/list at turn start. */
-export type McpToolRef = { server: string; version: string };
+/** `overlay_id` = my `user_meta` overlay of that MCP version (resolve merges its items). */
+export type McpToolRef = { server: string; version: string; overlay_id?: string };
 
 export type CreateAgentBody = {
   /** Lineage key (builder slug) — bundle-identity.md §2.1. */
