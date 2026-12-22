@@ -81,6 +81,8 @@
 
 요청 시각이 없는 메시지는 승인 1시간 뒤부터 새 메시지로 본다.
 
+`agent.invoke.done|error` · `mcp.invoke.done|error`의 소유자는 task-bridge가 원본 task에서 적는다([`nats-task-bridge.md`](nats-task-bridge.md)). 그 전에 저장된 실패 이벤트와 Python 응답은 만료(90일)될 때까지 불명으로 남는다. done에는 사용자가 없어 공유 대화의 답변은 불명이다.
+
 ---
 
 ## 지우는 것

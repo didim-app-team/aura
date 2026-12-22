@@ -26,7 +26,9 @@ Fission MQT는 topic→Function **1:1**. 동일 `aura.tasks.agent.invoke`에 nod
 | Lease | 장시간 Router invoke 중 `msg.working()` heartbeat(`TASK_WORKING_INTERVAL_MS` 기본 **10s**) — AckWait 만료 재전송(중복 실행) 방지 |
 | 라우팅 | payload `runtime` (없으면 `nodejs`) → Function 표. `custom`은 payload `function` 접두사 allowlist ([`multi-env-followup.md`](multi-env-followup.md)) |
 | 호출 | `POST {FISSION_ROUTER_URL}/fission-function/<name>` |
-| 응답 | Function 2xx body → `respTopic`; 비-2xx/예외 → `errorTopic` (기존 MQT envelope와 동형) |
+| 응답 | Function 2xx body → `respTopic`; 비-2xx/예외 → `errorTopic`. 2xx라도 body `type`이 `*.error`이거나 JSON 객체가 아니면 `errorTopic`(Python Function은 실패도 200으로 답함) |
+| 이벤트 소유자 | done·error 모두 `tenant_id` · `payload.{session_id,run_id}`, error는 `payload.principal_id`도 — **원본 task에서만** 복사(Function이 적은 값은 덮어씀 · task에 없으면 제거). erase 소유 판정([`compliance-erase.md`](compliance-erase.md))과 Gateway inflight 해제가 읽음 |
+| `will_retry` | 호출 실패(Nak)는 시도마다 발행: 재전송이 남았으면 `true`, 마지막 시도와 재시도 없는 실패는 `false` |
 | 스케일 | Bridge Deployment **replicas≥2** · Function 쪽 KEDA JetStream lag · **min=0 허용** |
 | 금지 | 브리지 내 agent/mcp 도메인 로직 · PG · 언어별 이중 MQT |
 

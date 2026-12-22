@@ -287,7 +287,45 @@ pub struct HandleOutcome {
     pub publishes: Vec<(String, Value)>,
 }
 
-pub async fn handle_task_message<F, Fut>(subject: &str, data: &[u8], invoke: F) -> HandleOutcome
+/// Says whose task an event belongs to, so erase can attribute it and the Gateway can release the run.
+/// Only the task is trusted for this: what the Function claims is overwritten, or dropped if the task
+/// does not say.
+fn stamp_owner(task: &str, fields: &[(&str, &str)], event: &mut Value) {
+    let task: Value = serde_json::from_str(task).unwrap_or(Value::Null);
+    let Some(event) = event.as_object_mut() else { return };
+    let set = |into: &mut serde_json::Map<String, Value>, key: &str, path: &str| {
+        match task.pointer(path).filter(|v| v.is_string()) {
+            Some(v) => into.insert(key.into(), v.clone()),
+            None => into.remove(key),
+        };
+    };
+    set(event, "tenant_id", "/principal/tenant_id");
+    if let Some(payload) = event.entry("payload").or_insert_with(|| json!({})).as_object_mut() {
+        for (key, path) in fields {
+            set(payload, key, path);
+        }
+    }
+}
+
+fn done_event(task: &str, mut event: Value) -> Value {
+    stamp_owner(task, &[("session_id", "/session_id"), ("run_id", "/run_id")], &mut event);
+    event
+}
+
+fn error_event(task: &str, will_retry: bool, mut event: Value) -> Value {
+    let fields = [("principal_id", "/principal/id"), ("session_id", "/session_id"), ("run_id", "/run_id")];
+    stamp_owner(task, &fields, &mut event);
+    event["will_retry"] = json!(will_retry);
+    event
+}
+
+/// `last_attempt`: JetStream will not deliver this message again after a Nak.
+pub async fn handle_task_message<F, Fut>(
+    subject: &str,
+    data: &[u8],
+    last_attempt: bool,
+    invoke: F,
+) -> HandleOutcome
 where
     F: FnOnce(String, String) -> Fut,
     Fut: std::future::Future<Output = Result<InvokeResult, String>>,
@@ -323,11 +361,11 @@ where
             disposition: AckDisposition::Ack,
             publishes: vec![(
                 err_topic,
-                json!({
+                error_event(&payload, false, json!({
                     "ok": false,
                     "error": error,
                     "subject": if subject.is_empty() { Value::Null } else { json!(subject) },
-                }),
+                })),
             )],
         };
     }
@@ -335,27 +373,31 @@ where
     let fn_name = mapped.unwrap();
     let (resp_topic, error_topic) = topics.unwrap();
 
-    match invoke(fn_name.clone(), payload).await {
+    match invoke(fn_name.clone(), payload.clone()).await {
         Ok(out) => {
-            let body_obj: Value = serde_json::from_str(&out.body).unwrap_or_else(|_| {
+            let body_obj: Value = serde_json::from_str(&out.body).ok().filter(Value::is_object).unwrap_or_else(|| {
                 json!({
                     "ok": false,
                     "error": "invalid_function_json",
                     "raw": out.body,
                 })
             });
-            let publishes = if (200..300).contains(&out.status) {
-                vec![(resp_topic, body_obj)]
+            // The Python functions answer 200 for failures too: the body's type decides.
+            let failed = !(200..300).contains(&out.status)
+                || body_obj["error"] == "invalid_function_json"
+                || body_obj["type"].as_str().is_some_and(|t| t.ends_with(".error"));
+            let publishes = if !failed {
+                vec![(resp_topic, done_event(&payload, body_obj))]
             } else {
                 vec![(
                     error_topic,
-                    json!({
+                    error_event(&payload, false, json!({
                         "ok": false,
                         "error": body_obj.get("error").cloned().unwrap_or_else(|| json!("function_error")),
                         "status": out.status,
                         "function": fn_name,
                         "body": body_obj,
-                    }),
+                    })),
                 )]
             };
             HandleOutcome {
@@ -375,13 +417,13 @@ where
             disposition: AckDisposition::Nak,
             publishes: vec![(
                 error_topic,
-                json!({
+                error_event(&payload, !last_attempt, json!({
                     "ok": false,
                     "error": "fission_invoke_failed",
                     "detail": err,
                     "function": fn_name,
                     "subject": subject,
-                }),
+                })),
             )],
         },
     }
@@ -447,6 +489,8 @@ pub async fn run_task_bridge(cfg: TaskBridgeConfig) -> Result<(), String> {
             "nats-task-bridge listen"
         );
 
+        // The live consumer's limit: it may predate this config. <= 0 means unlimited.
+        let max_deliver = consumer.cached_info().config.max_deliver;
         let mut messages = consumer.messages().await.map_err(|e| e.to_string())?;
         let client = client.clone();
         let http = http.clone();
@@ -480,7 +524,9 @@ pub async fn run_task_bridge(cfg: TaskBridgeConfig) -> Result<(), String> {
 
                     let subject = msg.subject.clone();
                     let data = msg.payload.clone();
-                    let outcome = handle_task_message(&subject, &data, |fn_name, payload| {
+                    let last_attempt = max_deliver > 0
+                        && msg.info().is_ok_and(|i| i.delivered >= max_deliver);
+                    let outcome = handle_task_message(&subject, &data, last_attempt, |fn_name, payload| {
                         let http = http.clone();
                         let router = router.clone();
                         async move {
@@ -592,6 +638,7 @@ mod tests {
         let out = handle_task_message(
             "aura.tasks.agent.invoke",
             br#"{"runtime":"python","run_id":"r1"}"#,
+            false,
             |fn_name, _| async move {
                 assert_eq!(fn_name, "aura-agent-invoke-py");
                 Ok(InvokeResult {
@@ -611,11 +658,85 @@ mod tests {
         let out = handle_task_message(
             "aura.tasks.mcp.invoke",
             br#"{"runtime":"nodejs"}"#,
+            false,
             |_f, _p| async { Err("boom".into()) },
         )
         .await;
         assert!(!out.ok);
         assert_eq!(out.disposition, AckDisposition::Nak);
         assert_eq!(out.publishes[0].0, "aura.events.mcp.invoke.error");
+    }
+
+    const OWNED: &[u8] = br#"{"runtime":"python","run_id":"r1","session_id":"s1","principal":{"id":"alice","tenant_id":"t1"}}"#;
+
+    async fn answered(status: u16, body: &str) -> (String, Value) {
+        let body = body.to_string();
+        let out = handle_task_message("aura.tasks.agent.invoke", OWNED, false, |_f, _p| async move {
+            Ok(InvokeResult { status, body })
+        })
+        .await;
+        assert_eq!(out.disposition, AckDisposition::Ack);
+        out.publishes[0].clone()
+    }
+
+    fn assert_owned(e: &Value) {
+        assert_eq!(e["tenant_id"], "t1");
+        assert_eq!(e["payload"], json!({"principal_id": "alice", "session_id": "s1", "run_id": "r1"}));
+    }
+
+    #[tokio::test]
+    async fn errors_say_whose_task_failed() {
+        let (topic, e) = answered(500, r#"{"error":"x","tenant_id":"other"}"#).await;
+        assert_eq!(topic, "aura.events.agent.invoke.error");
+        assert_eq!((&e["error"], &e["status"], &e["will_retry"]), (&json!("x"), &json!(500), &json!(false)));
+        assert_owned(&e);
+
+        let refused = br#"{"runtime":"custom","function":"nope","run_id":"r1","session_id":"s1","principal":{"id":"alice","tenant_id":"t1"}}"#;
+        let out = handle_task_message("aura.tasks.agent.invoke", refused, false, |_f, _p| async { Err("unused".into()) }).await;
+        assert_eq!(out.publishes[0].1["error"], "function_not_allowed");
+        assert_owned(&out.publishes[0].1);
+    }
+
+    /// The Python functions answer 200 for failures too.
+    #[tokio::test]
+    async fn failure_answered_with_200_is_an_error_event() {
+        for body in [r#"{"type":"agent.invoke.error","ok":false,"error":"cancelled"}"#, "not json", "[1]"] {
+            let (topic, e) = answered(200, body).await;
+            assert_eq!(topic, "aura.events.agent.invoke.error", "{body}");
+            assert_owned(&e);
+        }
+    }
+
+    #[tokio::test]
+    async fn only_the_last_attempt_is_final() {
+        for (last, will_retry) in [(false, true), (true, false)] {
+            let out = handle_task_message("aura.tasks.agent.invoke", OWNED, last, |_f, _p| async { Err("boom".into()) }).await;
+            assert_eq!(out.disposition, AckDisposition::Nak);
+            assert_eq!(out.publishes[0].1["will_retry"], will_retry);
+            assert_owned(&out.publishes[0].1);
+        }
+    }
+
+    #[tokio::test]
+    async fn an_ownerless_task_gets_no_made_up_owner() {
+        let out = handle_task_message("aura.tasks.agent.invoke", b"not json", true, |_f, _p| async { Err("boom".into()) }).await;
+        let e = &out.publishes[0].1;
+        assert!(e.get("tenant_id").is_none());
+        assert_eq!(e["payload"], json!({}));
+    }
+
+    /// The Python functions leave the owner out, and the answer text is in these events.
+    #[tokio::test]
+    async fn answers_say_whose_task_it_was() {
+        let (topic, e) = answered(200, r#"{"type":"agent.invoke.done","ok":true,"output":{"text":"hi"}}"#).await;
+        assert_eq!(topic, "aura.events.agent.invoke.done");
+        assert_eq!(e["tenant_id"], "t1");
+        assert_eq!(e["payload"], json!({"session_id": "s1", "run_id": "r1"}));
+        assert_eq!(e["output"]["text"], "hi");
+
+        // The task wins over what the Function says; the rest of its payload stays.
+        let (_, e) = answered(200, r#"{"tenant_id":"other","payload":{"session_id":"s2","output":{"text":"hi"}}}"#).await;
+        assert_eq!(e["tenant_id"], "t1");
+        assert_eq!(e["payload"], json!({"session_id": "s1", "run_id": "r1", "output": {"text": "hi"}}));
     }
 }

@@ -445,7 +445,8 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 - [ ] **백업 복구 뒤 재파기** — 복구 시점 이후 완료된 요청을 다시 실행(완료 시 사용자 ID를 지우므로 재실행용 식별자 보관 방식부터 결정)
 - [ ] **행 없는 개인 시크릿 정리** — 생성 도중 중단되면 K8s에만 값이 남고 erase가 찾지 못함
 - [ ] **파기 범위 밖 사본** — 로그·OTel 보존 기간 · LLM 제공자/외부 MCP 삭제 요청 · 번들 내부 검사(지금은 결과에 `not_checked`로만 표시)
-- [ ] **`agent.invoke.error`에 tenant/session** — 지금은 누구 것인지 적혀 있지 않아 erase가 `unidentified_events`로만 보고
+- [x] **`agent.invoke.error`에 tenant/session** — task-bridge가 agent·mcp 실패 이벤트에 원본 task의 소유자를 적고 erase가 판정 · 200으로 답한 Python 실패도 error 토픽으로 · `will_retry` — [`deploy/docs/nats-task-bridge.md`](deploy/docs/nats-task-bridge.md)
+- [x] **Python `agent.invoke.done`에 tenant/session** — task-bridge가 agent·mcp done 이벤트에도 원본 task의 tenant/session/run을 적음(Function 코드 변경 없음)
 - [ ] **`agent_checkpoints` 보존 기간** — 만료 규칙이 없어 참조 파일도 무기한 남음
 
 ---

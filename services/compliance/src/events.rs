@@ -36,14 +36,16 @@ const NO_TEXT: &[&str] = &[
 ];
 
 /// Where each message type states its owner: (subject, tenant, principal, session, run or turn id).
-/// Empty = the type does not say.
+/// Empty = the type does not say. For `*.invoke.done|error` the task-bridge writes these from the task.
 type Rule = (&'static str, &'static str, &'static str, &'static str, &'static str);
 const RULES: &[Rule] = &[
     ("aura.tasks.agent.invoke", "/principal/tenant_id", "/principal/id", "/session_id", "/run_id"),
     ("aura.tasks.mcp.invoke", "/principal/tenant_id", "/principal/id", "/session_id", "/run_id"),
     ("aura.tasks.memory.capture", "/tenant_id", "/payload/principal_id", "/payload/session_id", "/payload/turn_id"),
     ("aura.events.agent.invoke.done", "/tenant_id", "", "/payload/session_id", "/payload/run_id"),
-    ("aura.events.mcp.invoke.done", "/tenant_id", "", "", ""),
+    ("aura.events.mcp.invoke.done", "/tenant_id", "", "/payload/session_id", "/payload/run_id"),
+    ("aura.events.agent.invoke.error", "/tenant_id", "/payload/principal_id", "/payload/session_id", "/payload/run_id"),
+    ("aura.events.mcp.invoke.error", "/tenant_id", "/payload/principal_id", "/payload/session_id", "/payload/run_id"),
     (
         "aura.events.memory.capture.done",
         "/tenant_id",
@@ -274,6 +276,29 @@ mod tests {
         assert_eq!(judge(A, DONE, &no_run, -1), Verdict::Erase);
         assert_eq!(judge(A, DONE, &no_run, 5), Verdict::Unknown, "could still be old work");
         assert_eq!(judge(A, DONE, &no_run, 61), Verdict::Keep);
+    }
+
+    #[test]
+    fn mcp_answers_are_judged_by_the_conversation() {
+        let mcp = |session: &str| {
+            json!({"tenant_id": "t1", "payload": {"session_id": session, "run_id": run(-10), "result": {"session_id": "s1"}}})
+        };
+        assert_eq!(judge(A, "aura.events.mcp.invoke.done", &mcp("s1"), -9), Verdict::Erase);
+        assert_eq!(judge(A, "aura.events.mcp.invoke.done", &mcp("s2"), -9), Verdict::Keep);
+    }
+
+    #[test]
+    fn failures_are_judged_by_the_task_owner() {
+        for subject in ["aura.events.agent.invoke.error", "aura.events.mcp.invoke.error"] {
+            let err = |user: &str, session: &str, min: i64| {
+                json!({"ok": false, "error": "x", "tenant_id": "t1", "body": {"principal_id": "alice"},
+                       "payload": {"principal_id": user, "session_id": session, "run_id": run(min)}})
+            };
+            assert_eq!(judge(A, subject, &err("alice", "s1", -10), -9), Verdict::Erase);
+            assert_eq!(judge(A, subject, &err("alice", "s3", -10), -9), Verdict::Erase, "shared, but hers");
+            assert_eq!(judge(A, subject, &err("bob", "s2", -10), -9), Verdict::Keep);
+            assert_eq!(judge(A, subject, &err("alice", "s1", 5), 6), Verdict::Keep, "asked after the approval");
+        }
     }
 
     #[test]
