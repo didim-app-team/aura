@@ -49,7 +49,7 @@ echo만으로는 tool schema·외부 HTTPS·에러 경로를 배우기 어렵다
 |--|------------|------------|
 | tool | `naver_search` | `weather` |
 | API | `openapi.naver.com` Search | `api.open-meteo.com` forecast |
-| 시크릿 | `{ client_id, client_secret }` / `NAVER_*` env · 입력 항목(secret)=공통 Secret 키 또는 사용자 시크릿 · 레거시=`secrets_ref` | 없음 (`secrets` 자리만) |
+| 시크릿 | `{ client_id, client_secret }` / `NAVER_*` env · 입력 항목(secret)=공통 Secret 키 또는 사용자 시크릿 | 없음 (`secrets` 자리만) |
 | `config.schema.json` | `client_id`·`client_secret`(secret) · `service` · `display` | `forecast_days` · `timezone` (일반 항목) |
 | HTTP 클라이언트 | `fetch` | **stdlib `urllib`** (`httpx` **미도입** — 공유 Function 핀 확대 보류) |
 | Egress 등록 | `openapi.naver.com` | `api.open-meteo.com` |
@@ -72,7 +72,7 @@ echo만으로는 tool schema·외부 HTTPS·에러 경로를 배우기 어렵다
 | agent-nodejs | [`scaffolds/agent-nodejs/README.md`](../../scaffolds/agent-nodejs/README.md) |
 | agent-python | [`scaffolds/agent-python/README.md`](../../scaffolds/agent-python/README.md) |
 
-권장 등록 순서(라이브 tool 경로): `naver-search`(+Overlay) → `weather` → `research-agent`(nodejs) · `research-agent-py`(python).  
+권장 등록 순서(라이브 tool 경로): `naver-search`(+시크릿 입력 항목) → `weather` → `research-agent`(nodejs) · `research-agent-py`(python).  
 랩·Admin 기본 research-agent는 **`aura:createAgent`**(플랫폼 cfg · A2UI · 무업로드).  
 `main:factory`는 커스텀 `runTurn` + zip **`config.defaults.json`** → Bundles Config 시드(플랫폼 createAgent cfg와 **별 SoT**).
 

@@ -37,8 +37,8 @@ MQT·JetStream lag ScaledObject를 이 응답자에 연결하지 않는다. 매�
 
 ## Wire (요약 — 정본은 svc-control-resolve)
 
-요청: `tenant_id` + `kind` + `name` + `version` + `principal` (식별자만).  
-성공: `type=control.resolve.done` · `source` + `user?` + `cfg`(1-depth, user wins) + `secrets_ref` only.  
+요청: `tenant_id` + `kind` + `name` + `version` + `principal` + `overlay_id?` (식별자만).  
+성공: `type=control.resolve.done` · `source` + `user?` + `cfg`(1-depth, `overlay_id` 지정 시 오버레이 우선) + `secret_refs` only.  
 실패: `type=control.resolve.error`.
 
 핸들러: [`../../services/control/src/lib.rs`](../../services/control/src/lib.rs) — `validate_resolve_request` / `resolve_with_pooler` · [`pooler_select`](../../services/control/src/pooler_select.rs) SELECT SQL.
