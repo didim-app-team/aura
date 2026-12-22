@@ -30,6 +30,12 @@ done
 if grep -Eq 'CREATE TABLE.*control_input_bindings' "$USQL"; then
   fail "control_input_bindings must be removed from control_user_secrets.sql"
 fi
+# apply-admin-ui.sh aborts on table drops in any ensure SQL — catch it here, before deploy.
+for f in control_meta control_acl control_chat_feedback control_user_secrets; do
+  if grep -Eqi 'DROP[[:space:]]+TABLE' "$ROOT/deploy/sql/$f.sql"; then
+    fail "$f.sql must not DROP TABLE on apply path — wipe is control_meta_reset.sql"
+  fi
+done
 grep -q 'control_user_secrets.sql' "$ROOT/deploy/scripts/apply-admin-ui.sh" || fail "apply-admin-ui must apply control_user_secrets.sql"
 ok "DDL"
 
