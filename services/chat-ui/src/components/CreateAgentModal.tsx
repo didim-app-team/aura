@@ -240,7 +240,7 @@ export function CreateAgentModal({
         ...cfg,
         visibility: editAgent.visibility ?? cfg?.visibility,
       });
-      setName(agentDisplayName({ name: editAgent.name, config: cfg ?? editAgent.config }));
+      setName(agentDisplayName({ ...editAgent, config: cfg ?? editAgent.config }));
       setGoal(f.goal || editAgent.goal || '');
       setInstructions(f.instructions);
       setTemperature(f.temperature);

@@ -13,6 +13,8 @@ export type AgentSource = {
   visibility?: Visibility;
   ownerPrincipalId?: string;
   goal?: string;
+  /** User-facing name (`display_name`); unset → show `name`. */
+  displayName?: string;
   /** Short blurb for CreateAgent tool cards (config.description · goal). */
   description?: string;
   catalog?: 'tenant' | 'platform';
@@ -38,6 +40,7 @@ function mapAgentRow(r: Record<string, unknown>): AgentSource {
       : typeof r.goal === 'string'
         ? r.goal
         : undefined;
+  const displayName = config.display_name ?? r.display_name;
   const descriptionRaw =
     (typeof config.description === 'string' && config.description) ||
     (typeof r.description === 'string' && r.description) ||
@@ -60,6 +63,10 @@ function mapAgentRow(r: Record<string, unknown>): AgentSource {
     ownerPrincipalId:
       typeof owner === 'string' && owner ? owner : undefined,
     goal,
+    displayName:
+      typeof displayName === 'string' && displayName.trim()
+        ? displayName.trim()
+        : undefined,
     description: descriptionRaw || undefined,
     catalog,
   };
