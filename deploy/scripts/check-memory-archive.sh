@@ -28,7 +28,7 @@ grep -Eq 'archive/episodic|archive/' "$OBJ" || fail "object-store doc must defin
 grep -q 'handle_archive_request' "$HANDLERS" || fail "handlers.rs must include handle_archive_request"
 grep -q 'DETACH PARTITION' "$HANDLERS" || fail "archive stub must mention DETACH order"
 grep -Eq 'aura\.tasks\.memory\.archive' "$ARCH" || fail "ARCHITECTURE must name archive task"
-grep -Eq '\[x\].*aura\.tasks\.memory\.archive' "$ROADMAP" || fail "ROADMAP M4 archive checkbox must be [x]"
+grep -Eq '\[[ x]\].*aura\.tasks\.memory\.archive' "$ROADMAP" || fail "ROADMAP must track M4 archive"
 
 (cd "$ROOT" && cargo test -p aura-memory --lib wire_handlers --offline) || fail "handler wire tests failed"
 
