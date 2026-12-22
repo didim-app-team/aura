@@ -3,8 +3,9 @@
 
 use aura_llm_gateway::{
     budget_book_from_providers_json, chat_completions, chat_completions_stream,
-    embedding_provider_from_json, embeddings, load_providers_file, BillingStore, ChatResult, EmbeddingProvider, LlmRateLimiter, ProviderCatalog,
-    ResponseCache, TenantBudgetBook, DEFAULT_BURST, DEFAULT_RATE_PER_SEC,
+    embedding_provider_from_json, embeddings, load_providers_file, BillingStore, ChatResult, CircuitBreaker, EmbeddingProvider, LlmRateLimiter, ProviderCatalog,
+    ResponseCache, TenantBudgetBook, DEFAULT_BURST, DEFAULT_CIRCUIT_COOLDOWN_MS, DEFAULT_CIRCUIT_FAILURES,
+    DEFAULT_RATE_PER_SEC,
 };
 use axum::extract::State;
 use axum::response::{IntoResponse, Response};
@@ -18,6 +19,8 @@ struct AppState {
     billing: BillingStore,
     catalog: ProviderCatalog,
     rate: LlmRateLimiter,
+    /// Chat providers only, shared by stream and non-stream calls. Per process.
+    circuit: CircuitBreaker,
     cache: ResponseCache,
     budget: TenantBudgetBook,
     embeddings: Option<EmbeddingProvider>,
@@ -53,6 +56,7 @@ async fn main() {
         rate: LlmRateLimiter::new(DEFAULT_RATE_PER_SEC, DEFAULT_BURST, now.clone()),
         embeddings: embedding_provider_from_json(&providers_raw),
         embeddings_rate: LlmRateLimiter::new(DEFAULT_RATE_PER_SEC, DEFAULT_BURST, now.clone()),
+        circuit: CircuitBreaker::new(DEFAULT_CIRCUIT_FAILURES, DEFAULT_CIRCUIT_COOLDOWN_MS, now.clone()),
         cache: ResponseCache::with_default_ttl(now),
         budget,
     });
@@ -115,7 +119,7 @@ async fn chat(
             &st.catalog.providers,
             &st.billing,
             Some(&st.rate),
-            None,
+            Some(&st.circuit),
             Some(&st.cache),
             Some(&st.budget),
         )
@@ -145,7 +149,7 @@ async fn chat_stream(st: Arc<AppState>, tenant: String, pin: Option<String>, bod
             &st.catalog.providers,
             &st.billing,
             Some(&st.rate),
-            None,
+            Some(&st.circuit),
             Some(&st.cache),
             Some(&st.budget),
             &mut |d: &str| {

@@ -34,6 +34,12 @@ mod stream_tests;
 
 pub const DEFAULT_RATE_PER_SEC: f64 = 20.0;
 pub const DEFAULT_BURST: f64 = 40.0;
+/// Consecutive provider faults before its circuit opens, and how long it stays open.
+pub const DEFAULT_CIRCUIT_FAILURES: u32 = 5;
+pub const DEFAULT_CIRCUIT_COOLDOWN_MS: u64 = 30_000;
+
+/// `ProviderOutcome::Err` code: the provider refused this request but is itself healthy.
+pub const PROVIDER_REJECTED: &str = "provider_rejected";
 
 #[derive(Debug, Clone)]
 pub struct ProviderResponse {
@@ -598,7 +604,7 @@ fn chat_completions_inner(
                 };
             }
             ProviderOutcome::Err { code, message } => {
-                if let Some(cb) = circuit {
+                if let Some(cb) = circuit.filter(|_| code != PROVIDER_REJECTED) {
                     cb.record_failure(&pid);
                 }
                 attempts.push(json!({

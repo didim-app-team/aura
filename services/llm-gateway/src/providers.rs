@@ -114,7 +114,7 @@ impl OpenAiCompatProvider {
     /// Err = (code, message) for `ProviderOutcome::Err`.
     fn send(&self, body: Value) -> Result<ureq::Response, (String, String)> {
         self.post("chat/completions", body).map_err(|(status, message)| {
-            (if status.is_some() { "provider_http_error" } else { "provider_transport" }.into(), message)
+            (error_code(status).into(), message)
         })
     }
 
@@ -165,6 +165,17 @@ impl OpenAiCompatProvider {
             tool_calls,
             finish_reason,
         }
+    }
+}
+
+/// A 4xx is about this one request, so it must not open the circuit every tenant shares.
+/// 408 and 429 are about the provider's own state.
+fn error_code(status: Option<u16>) -> &'static str {
+    match status {
+        None => "provider_transport",
+        Some(408 | 429) => "provider_http_error",
+        Some(400..=499) => crate::PROVIDER_REJECTED,
+        Some(_) => "provider_http_error",
     }
 }
 
