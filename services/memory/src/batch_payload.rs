@@ -87,11 +87,11 @@ pub fn build_batch_payload(subject: &str, tenant_id: &str, now: chrono::DateTime
             }))
         }
         "aura.tasks.memory.object_gc" => Ok(json!({
-            "id": format!("object-gc:{tenant_id}:{day}"),
+            "id": format!("object-gc:all:{day}"),
             "type": "memory.object_gc",
             "tenant_id": tenant_id,
             "occurred_at": occurred,
-            "payload": { "now": occurred, "limit": 100 }
+            "payload": { "now": occurred }
         })),
         "aura.tasks.memory.consolidate" => Ok(json!({
             "id": format!("consolidate:{tenant_id}:{day}"),

@@ -192,7 +192,13 @@ function createAdminHandlers(opts = {}) {
       return presign(objectStore, tenantId, req.body || {});
     }
     if (method === 'POST' && path === '/v1/attachments/presign') {
-      return presignAttachment(objectStore, tenantId, req.body || {});
+      return presignAttachment(
+        objectStore,
+        client,
+        tenantId,
+        headers['x-aura-principal-id'],
+        req.body || {}
+      );
     }
 
     const selfPrincipal = principalFromHeaders(req.headers || {});

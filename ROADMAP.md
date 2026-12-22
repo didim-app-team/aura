@@ -390,8 +390,8 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 - [x] 슈퍼노드 픽스처: 허브 1노드에 엣지 ≫ cap → 쿼리 시간/반환 상한 준수(폭발 없음) ([`deploy/docs/memory-graph-supernode-fixture.md`](deploy/docs/memory-graph-supernode-fixture.md) · `check-memory-graph-supernode.sh` · `services/memory/recall/supernode-fixture.js`) — **정정 2026-12-22:** `supernode-fixture.js`는 현재 없음 · walk 이식 때 재작성
 - [x] `aura.tasks.memory.ttl` — 만료 short_term/episodic/audit **월 파티션 DROP** — [`deploy/docs/memory-ttl-drop.md`](deploy/docs/memory-ttl-drop.md) · `services/memory/src/ttl.rs` · `deploy/k8s/memory-ttl/` · `check-memory-ttl.sh` (episodic cold=`needs_archive` until archive) · **실구현 2026-12-22**(카탈로그 기반 판정 · `lock_timeout` · 이벤트 발행 · `AURA_TTL_DRY_RUN`)
 - [ ] `aura.tasks.memory.archive` — 콜드 episodic → Object Storage Parquet → DETACH/DROP + `aura.events.memory.archived` ([`deploy/docs/memory-archive.md`](deploy/docs/memory-archive.md) · `check-memory-archive.sh` · `services/memory/src/handlers.rs`) — **정정 2026-12-22:** 스텁(`accepted_stub`) — Parquet 적재·DETACH/DROP 미구현
-- [ ] `aura.tasks.memory.object_gc` — 유예 90일 미참조 `content_ref` 삭제 ([`object-store-orphan-gc.md`](deploy/docs/object-store-orphan-gc.md) · [`memory-object-gc.md`](deploy/docs/memory-object-gc.md) · `check-object-store-orphan-gc.sh` · `services/memory/src/handlers.rs`) — **정정 2026-12-22:** 스텁(`accepted_stub`) — 참조 검사·객체 삭제 미구현
-- [x] **memory 배치 CronJob only** — consolidate/TTL/archive/object_gc · UTC 일 1회 **one-shot** · 상시 Deployment 없음 · 이미지 **`aura/memory-batch`** — [`deploy/docs/memory-batch-cronjobs.md`](deploy/docs/memory-batch-cronjobs.md) — **정정 2026-12-22:** 스케줄·이미지까지 완료 · archive/object_gc 본문은 위 `[ ]`
+- [x] `aura.tasks.memory.object_gc` — 유예 90일 미참조 `content_ref` 삭제 ([`object-store-orphan-gc.md`](deploy/docs/object-store-orphan-gc.md) · [`memory-object-gc.md`](deploy/docs/memory-object-gc.md) · `check-object-store-orphan-gc.sh` · `services/memory/src/object_gc.rs`) · **실구현 2026-12-22**(`crates/aura-s3` · PG 참조 확인 + 테넌트 GUC 검증 · 삭제 100/테넌트/일 · `AURA_OBJECT_GC_DRY_RUN`) · 첨부 소유자 기록 `control_attachments`
+- [x] **memory 배치 CronJob only** — consolidate/TTL/archive/object_gc · UTC 일 1회 **one-shot** · 상시 Deployment 없음 · 이미지 **`aura/memory-batch`** — [`deploy/docs/memory-batch-cronjobs.md`](deploy/docs/memory-batch-cronjobs.md) — **정정 2026-12-22:** 스케줄·이미지까지 완료 · archive 본문은 위 `[ ]`
 - [x] object store 버킷/경로 계약(번들 스토어와 공유 가능) → 결정 로그 ([`object-store-content-ref.md`](deploy/docs/object-store-content-ref.md) · `check-object-store-content-ref.sh`)
 - [x] OTel (Function·NATS·PG) + 시크릿 마스킹 검증 — [`deploy/docs/otel-function-nats-pg.md`](deploy/docs/otel-function-nats-pg.md) · `check-otel-function-nats-pg.sh` · [`services/otel/`](services/otel/) — **정정 2026-12-22:** allowlist·스팬 빌더까지 완료 · 서비스 호출 없음 = [실구현·배선 잔여](#실구현배선-잔여-2026-12-22-코드-대조)
 - [ ] `aura.tasks.compliance.erase` 초안 — content_ref + crypto-shredding 키 파기 흐름 ([`compliance-erase.md`](deploy/docs/compliance-erase.md) · `check-compliance-erase.sh` · [`services/compliance/`](services/compliance/) · `deploy/k8s/compliance-erase/`) — **정정 2026-12-22:** 스텁 — 키 파기·PG redact·객체 삭제 없이 `compliance.erase.done` 발행
@@ -428,7 +428,7 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 
 ## 실구현·배선 잔여 (2026-12-22 코드 대조)
 
-문서·스키마·헬퍼는 있으나 실행 경로에 없는 항목. 스텁 3종(archive·object_gc·erase)과 graph walk는 M4의 `[ ]` 행이 정본이다.
+문서·스키마·헬퍼는 있으나 실행 경로에 없는 항목. 스텁 2종(archive·erase)과 graph walk는 M4의 `[ ]` 행이 정본이다.
 
 - [ ] **임베딩 경로** — LLM Gateway `POST /v1/embeddings` · capture persist 뒤 embed 호출
 - [ ] **recall vector 분기** — `query_embedding` + `iterative_scan` · RRF 합류 (임베딩 경로 선행)

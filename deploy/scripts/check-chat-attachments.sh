@@ -15,6 +15,10 @@ grep -Eq 'presignPutRef' "$ROOT/services/object-store/get-object.js" \
   || fail "object-store must exposepresignPutRef"
 grep -Eq '/v1/attachments/presign|presignAttachment' "$ROOT/services/control/admin-http.js" \
   || fail "admin-http must mount attachmentspresign"
+grep -Eq 'CREATE TABLE IF NOT EXISTS control_attachments' "$ROOT/deploy/sql/control_attachments.sql" \
+  || fail "missing control_attachments DDL"
+grep -q 'control_attachments.sql' "$ROOT/deploy/scripts/apply-admin-ui.sh" \
+  || fail "apply-admin-ui must ensure control_attachments"
 grep -Eq 'attachments\.js' "$ROOT/services/control/Dockerfile" \
   || fail "Dockerfile must COPY attachments.js"
 grep -Eq 'attachments:|input\.attachments' "$ROOT/services/chat-ui/src/lib/ag-ui-client.ts" \

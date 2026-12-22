@@ -199,7 +199,7 @@ Fission이 KEDA로 수십~수백 파드로 늘 때 각 프로세스가 PG에 붙
 
 **memory capture / compliance.erase**: stream `AURA_TASKS` · durable consumer · JetStream Deployment — [`memory-control-hardcode.md`](deploy/docs/memory-control-hardcode.md).  
 **memory batch**(ttl/archive/object_gc): **CronJob only**(상시 파드 없음) — [`memory-batch-cronjobs.md`](deploy/docs/memory-batch-cronjobs.md). consolidate 유형 승격 **퇴역**.  
-**구현 상태 (2026-12-22):** `archive`·`object_gc`·`compliance.erase` 핸들러는 **스텁**이다 — 성공 응답·`.done`이 나와도 실제 삭제·적재는 없다(ROADMAP M4 `[ ]`).  
+**구현 상태 (2026-12-22):** `archive`·`compliance.erase` 핸들러는 **스텁**이다 — 성공 응답·`.done`이 나와도 실제 삭제·적재는 없다(ROADMAP M4 `[ ]`).  
 **task-bridge**(agent/mcp): 언어별 MQT 금지 — [`deploy/docs/nats-task-bridge.md`](deploy/docs/nats-task-bridge.md).
 
 **MaxDeliver · DLQ (독약 메시지)**
@@ -340,7 +340,7 @@ topic LTM 계층. ENUM 이름은 유지 · 의미 재정의. 정본 [`deploy/doc
 4. **K8s CronJob** (UTC 일 1회) → `/aura-memory-{ttl,archive,object-gc}` only
 5. 다음 턴 전 → `aura.rpc.memory.recall` → Agent 컨텍스트 주입 (graph=시드+1–2홉; 온디맨드 drill-down=후속)
 
-> **구현 상태 (2026-12-22):** embed 호출과 recall의 vector·graph 분기는 아직 없다. 현재 recall은 `short_term` 최근순 + BM25이며, graph는 쓰기만 동작한다. archive·object-gc CronJob 본문은 스텁이다(TTL은 동작). 잔여 = [ROADMAP 「실구현·배선 잔여」](ROADMAP.md#실구현배선-잔여-2026-12-22-코드-대조).
+> **구현 상태 (2026-12-22):** embed 호출과 recall의 vector·graph 분기는 아직 없다. 현재 recall은 `short_term` 최근순 + BM25이며, graph는 쓰기만 동작한다. archive CronJob 본문은 스텁이다(TTL·object-gc는 동작). 잔여 = [ROADMAP 「실구현·배선 잔여」](ROADMAP.md#실구현배선-잔여-2026-12-22-코드-대조).
 
 ---
 
@@ -360,7 +360,7 @@ topic LTM 계층. ENUM 이름은 유지 · 의미 재정의. 정본 [`deploy/doc
 | 테이블 | 쓰기 소유 |
 |--------|-----------|
 | `memory_items`, `memory_topic_summaries`, `memory_chat_sessions`, `memory_chat_messages`, `memory_embeddings`, `memory_nodes`, `memory_edges`, `memory_audit` | **`svc-memory`만** |
-| `tenant_meta`, `source_meta`, `user_meta`, `user_meta_items`, `control_user_secrets`, `control_audit`, **ACL/membership** (DDL·resolve/admin: [`deploy/docs/svc-control-resolve.md`](deploy/docs/svc-control-resolve.md) · [`deploy/docs/admin-ui.md`](deploy/docs/admin-ui.md) · [`deploy/docs/chat-identity-acl.md`](deploy/docs/chat-identity-acl.md) · [`deploy/sql/control_meta.sql`](deploy/sql/control_meta.sql) · [`deploy/sql/control_acl.sql`](deploy/sql/control_acl.sql)) | **`svc-control`만** |
+| `tenant_meta`, `source_meta`, `user_meta`, `user_meta_items`, `control_user_secrets`, `control_attachments`, `control_audit`, **ACL/membership** (DDL·resolve/admin: [`deploy/docs/svc-control-resolve.md`](deploy/docs/svc-control-resolve.md) · [`deploy/docs/admin-ui.md`](deploy/docs/admin-ui.md) · [`deploy/docs/chat-identity-acl.md`](deploy/docs/chat-identity-acl.md) · [`deploy/sql/control_meta.sql`](deploy/sql/control_meta.sql) · [`deploy/sql/control_acl.sql`](deploy/sql/control_acl.sql)) | **`svc-control`만** |
 | `agent_checkpoints` (DDL·소유: [`deploy/docs/agent-checkpoints.md`](deploy/docs/agent-checkpoints.md) · [`deploy/sql/agent_checkpoints.sql`](deploy/sql/agent_checkpoints.sql)) | **`agent_invoke`만** (예외) |
 
 ### 6.1.1 컨트롤 메타 DDL (`tenant_meta` / `source_meta` / `user_meta` / `user_meta_items` / `control_audit`)

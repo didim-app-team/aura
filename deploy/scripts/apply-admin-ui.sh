@@ -8,6 +8,7 @@ SQL="$ROOT/deploy/sql/control_meta.sql"
 ACL_SQL="$ROOT/deploy/sql/control_acl.sql"
 FEEDBACK_SQL="$ROOT/deploy/sql/control_chat_feedback.sql"
 USER_SECRETS_SQL="$ROOT/deploy/sql/control_user_secrets.sql"
+ATTACHMENTS_SQL="$ROOT/deploy/sql/control_attachments.sql"
 
 need() { command -v "$1" >/dev/null 2>&1 || { echo "need $1" >&2; exit 1; }; }
 need kubectl
@@ -62,6 +63,15 @@ if [[ -f "$USER_SECRETS_SQL" ]]; then
     psql -h "$HOST" -U "$USER" -d "$DB" -v ON_ERROR_STOP=1 -f /tmp/control_user_secrets.sql
   echo "OK: control_user_secrets DDL ensured"
 fi
+# Must exist before the control-admin image that records uploads (presign fails without it).
+if grep -Eqi 'DROP[[:space:]]+TABLE' "$ATTACHMENTS_SQL"; then
+  echo "FAIL: $ATTACHMENTS_SQL must not DROP TABLE on apply path" >&2
+  exit 1
+fi
+kubectl -n aura cp "$ATTACHMENTS_SQL" aura-admin-ddl:/tmp/control_attachments.sql
+kubectl -n aura exec aura-admin-ddl -- \
+  psql -h "$HOST" -U "$USER" -d "$DB" -v ON_ERROR_STOP=1 -f /tmp/control_attachments.sql
+echo "OK: control_attachments DDL ensured"
 kubectl -n aura delete pod aura-admin-ddl --wait=false >/dev/null 2>&1 || true
 echo "OK: control_meta DDL ensured (rows preserved)"
 

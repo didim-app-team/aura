@@ -111,7 +111,8 @@ Summarizer: [`src/summarizer.rs`](src/summarizer.rs) — 턴 전사(질문+답�
 | 대상 | `aura-content` · `tenants/{tenant}/refs/` only · grace **90일** · batch **100** |
 | 스킵 | PG `metadata.content_ref` live hit · young · archive/bundles |
 | GUC | `withTenantTx` → `set_config(..., true)` |
-| 멱등 | `object-gc:{tenant}:{yyyy-mm-dd}` · DeleteObject 404=OK |
+| 멱등 | `object-gc:all:{yyyy-mm-dd}` · DeleteObject 404=OK |
+| 코드 | `src/object_gc.rs` · S3 = `crates/aura-s3` · 미리보기 `AURA_OBJECT_GC_DRY_RUN=1` |
 
 성공 본문 `type: memory.object_gc.done`.
 
@@ -236,7 +237,7 @@ Summarizer: [`src/summarizer.rs`](src/summarizer.rs) — 턴 전사(질문+답�
 
 `aura-tenant-tx` / memory lib — `set_config('app.tenant_id', $1, true)`.  
 store·embed·consolidate·graph는 `with_tenant_tx` + `open_pg_client`(sqlx|RecordingClient).  
-S3: `s3_env` (`AURA_S3_*` · archive/object_gc CronJob 배선; PutObject 본구현은 stub 유지).
+S3: `s3_env` (`AURA_S3_*` · archive/object_gc CronJob 배선; object_gc=`crates/aura-s3` List/Delete 동작 · archive PutObject는 stub).
 
 ---
 

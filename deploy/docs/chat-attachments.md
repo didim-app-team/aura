@@ -57,6 +57,12 @@ Chat (paperclip | DragOverlay)
 }
 ```
 
+### 소유자 기록 (`control_attachments`)
+
+presign은 업로드 URL을 주기 **전에** `(tenant_id, object_key, principal_id)`를 [`control_attachments`](../sql/control_attachments.sql)에 남긴다(FORCE RLS). 기록에 실패하면 URL도 주지 않는다 — 소유자를 모르는 객체는 삭제 요청 때 찾을 수 없다. 파일 이름은 저장하지 않는다. principal이 없으면 `400 principal_id_required`.  
+업로드 **기록**이지 객체 존재 증명이 아니다(업로드 안 함·GC 삭제 후에도 남음). 2026-12-22 이전 업로드는 기록이 없다. DDL은 control-admin 이미지보다 **먼저** 적용한다(`apply-admin-ui.sh`).  
+참조 없는 첨부는 업로드 90일 뒤 object GC가 지운다([`object-store-orphan-gc.md`](object-store-orphan-gc.md)).
+
 `enc`/crypto-shred = 후속([`compliance-erase.md`](compliance-erase.md)). 본 슬라이스는 **메타만** invoke에 실고 원문 바이트는 NATS에 넣지 않는다.
 
 ---
@@ -100,7 +106,7 @@ agent-invoke가 `input.attachments[]`를 읽어 **이번 턴 사용자 메시지
 | 실패 | 읽기 실패·5 MiB 초과는 해당 파일에 한 줄로 적고 턴은 진행 |
 | 이름 | 줄바꿈·`]` 제거, 200자 · 최대 10개 |
 
-같은 테넌트 안에서는 `content_id`(무작위)를 아는 사람만 그 첨부를 가리킬 수 있다. principal 단위 소유 검증은 후속.
+같은 테넌트 안에서는 `content_id`(무작위)를 아는 사람만 그 첨부를 가리킬 수 있다. principal 단위 소유 검증은 후속(기록은 `control_attachments`에 있음).
 히스토리: 첨부 본문은 이번 턴에만 들어간다(이후 턴의 history·메모리 캡처에는 질문 텍스트만).
 
 ---

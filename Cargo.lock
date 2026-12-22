@@ -192,6 +192,7 @@ dependencies = [
  "aura-envelope",
  "aura-js-worker",
  "aura-nats",
+ "aura-s3",
  "aura-tenant-tx",
  "axum",
  "bytes",
@@ -280,6 +281,18 @@ dependencies = [
  "serde_json",
  "sha2",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "aura-s3"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "hmac",
+ "roxmltree",
+ "sha2",
+ "thiserror 2.0.21",
+ "ureq",
 ]
 
 [[package]]
@@ -1881,6 +1894,12 @@ dependencies = [
  "untrusted",
  "windows-sys 0.52.0",
 ]
+
+[[package]]
+name = "roxmltree"
+version = "0.20.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6c20b6793b5c2fa6553b250154b78d6d0db37e72700ae35fad9387a46f487c97"
 
 [[package]]
 name = "rsa"

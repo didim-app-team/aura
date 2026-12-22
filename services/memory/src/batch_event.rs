@@ -29,3 +29,41 @@ pub fn publish_blocking(nats_url: &str, subject: &str, body: &str) -> Result<(),
         .map_err(|_| "timeout".to_string())?
     })
 }
+
+pub fn env_flag(name: &str) -> bool {
+    matches!(std::env::var(name).as_deref(), Ok("1") | Ok("true"))
+}
+
+/// Log the result, publish the done/error event and exit (non-zero on failure).
+pub fn finish_job(
+    job: &str,
+    result: Result<(u16, String), String>,
+    dry_run: bool,
+    done_event: &str,
+    error_event: &str,
+) -> ! {
+    let (status, body) = match result {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("{job} error: {e}");
+            std::process::exit(1);
+        }
+    };
+    let ok = (200..400).contains(&status);
+    eprintln!(
+        "{job} {} status={status} body={body}",
+        if ok { "ok" } else { "failed" }
+    );
+    if !dry_run {
+        let subject = if ok { done_event } else { error_event };
+        // The work is already done, so a lost event is a warning; the log line above is the record.
+        match std::env::var("NATS_URL").ok().filter(|s| !s.is_empty()) {
+            Some(url) => match publish_blocking(&url, subject, &body) {
+                Ok(()) => eprintln!("{job} published {subject}"),
+                Err(e) => eprintln!("{job} WARN event not published: {e}"),
+            },
+            None => eprintln!("{job} WARN event not published: NATS_URL unset"),
+        }
+    }
+    std::process::exit(if ok { 0 } else { 1 })
+}

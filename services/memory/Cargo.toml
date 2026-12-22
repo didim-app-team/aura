@@ -37,6 +37,7 @@ path = "src/bin/aura-memory-batch-cron.rs"
 aura-envelope = { workspace = true }
 aura-js-worker = { workspace = true }
 aura-nats = { workspace = true }
+aura-s3 = { workspace = true }
 aura-tenant-tx = { workspace = true }
 async-nats = { workspace = true }
 axum = { workspace = true }
