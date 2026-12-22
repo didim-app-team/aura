@@ -16,9 +16,9 @@ ACL: [`chat-identity-acl.md`](chat-identity-acl.md) · Chat: [`chat-ui.md`](chat
 | **입력 항목** (`inputs`) | "이 MCP가 필요로 하는 값" 선언 — 이름·설명·type·시크릿 여부·필수·**사용자 입력 허용** | 번들(관리자) | `source_meta.inputs` | Admin 번들 등록 · Chat 빌더 |
 | **관리자 값** | 항목의 기본/공통 값 | 번들(관리자) | 일반=`source_meta.config` · 시크릿=`source_meta.secret_refs` → K8s Secret | Admin 번들 등록 (시크릿은 "등록됨"만) |
 | **개인 시크릿** | 사용자가 프로필에 등록한 비밀 값 하나 | 사용자 | `control_user_secrets`(메타) + K8s Secret(값) | Chat 프로필 "시크릿 관리" |
-| **바인딩** | "내가 이 MCP의 이 항목에 쓸 값/시크릿" | 사용자 | `control_input_bindings` | Chat 빌더 MCP 선택 · 프로필 |
-| **에이전트** | 이름·지시문·모델·MCP 목록 | 만든 사람(공유 가능) | `source_meta`(kind=agent) | 갤러리 — **시크릿·바인딩 없음** |
-| 오버레이 (`user_meta`) | Admin 전용 per-principal cfg 덮어쓰기 | 관리자 | `user_meta` | Admin만 · Chat에 노출 안 함 (§9) |
+| **개인 오버레이 항목** | "내가 이 MCP의 이 항목에 쓸 값/시크릿" | 사용자 | `user_meta`(헤더) + `user_meta_items` | Chat 빌더 MCP 선택 · 프로필 |
+| **에이전트** | 이름·지시문·모델·MCP 목록 | 만든 사람(공유 가능) | `source_meta`(kind=agent) | 갤러리 — **시크릿·값 없음**(MCP별 `overlay_id` 참조만) |
+| 오버레이 (`user_meta` + `user_meta_items`) | 키 단위 값·시크릿 ref 덮어쓰기 + 공개 범위 | 관리자 · 사용자(개인) | `user_meta` · `user_meta_items` | Admin 전체 · Chat은 본인 개인 오버레이 (§9) |
 
 핵심 원칙:
 
@@ -115,28 +115,14 @@ CREATE TABLE IF NOT EXISTS control_user_secrets (
   UNIQUE (tenant_id, principal_id, name)
 );
 
--- 사용자 바인딩: (나, 번들 버전 id, 항목) → 내 시크릿 또는 내 일반 값
-CREATE TABLE IF NOT EXISTS control_input_bindings (
-  tenant_id       UUID NOT NULL,        -- 호출자 테넌트 (platform MCP도 여기에 저장)
-  principal_id    TEXT NOT NULL,
-  source_meta_id  UUID NOT NULL,        -- 버전 행 id · 값으로만 저장 (테넌트 간 FK 없음)
-  kind            TEXT NOT NULL DEFAULT 'mcp',  -- 표시·묶음용 (키 아님)
-  source_name     TEXT NOT NULL,        -- 표시·묶음용 (키 아님)
-  input_name      TEXT NOT NULL,
-  user_secret_id  UUID REFERENCES control_user_secrets (id) ON DELETE RESTRICT,
-  value           JSONB,                -- 일반 항목 값 (secret 항목이면 NULL)
-  updated_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
-  PRIMARY KEY (tenant_id, principal_id, source_meta_id, input_name),
-  CHECK ((user_secret_id IS NULL) <> (value IS NULL))
-);
--- 두 테이블 모두 ENABLE + FORCE RLS · tenant_id = current_setting('app.tenant_id')
+-- 사용자 개인 항목은 user_meta(헤더) + user_meta_items(키·값)에 저장 (§9 · ARCHITECTURE §6.1.1)
+-- control_input_bindings 는 제거됨 (ensure SQL 이 DROP)
+-- control_user_secrets · user_meta_items 모두 ENABLE + FORCE RLS · tenant_id = current_setting('app.tenant_id')
 ```
 
-- 바인딩은 **버전 id 기준**이다. 에이전트는 MCP 버전을 고정하므로(ARCHITECTURE §1 #19) 새 MCP 버전은 새로 만든 에이전트에만 들어가고, 기존 에이전트는 옛 id의 바인딩을 그대로 쓴다. 관리자가 새 버전을 activate해도 기존 바인딩은 변하지 않고 복사도 없다.
-- platform 카탈로그 MCP id와 테넌트 MCP id는 다르므로, 같은 이름이어도 바인딩이 섞이지 않는다.
-- **이관(1회 · ensure SQL):** 이름 키 시절 행은 같은 이름의 **active 버전 전부**(자기 테넌트 · 없으면 `global` ACL인 platform 행)에 복사한 뒤 지운다. 대상 active 행이 없으면 버린다.
-- retire된 id의 바인딩 GC는 후속(N일 뒤).
-- `ON DELETE RESTRICT`: 바인딩에 쓰이는 시크릿은 바로 지우지 못한다 — 삭제 API가 사용처를 보여 주고 `force=true`일 때 바인딩도 함께 지운다(§5.1).
+- 오버레이는 **버전 id(`source_meta.id`) 기준**이다. 에이전트는 MCP 버전을 고정하므로(ARCHITECTURE §1 #19) 새 MCP 버전은 새로 만든 에이전트에만 들어가고, 기존 에이전트는 옛 id의 오버레이(`overlay_id`)를 그대로 쓴다. 관리자가 새 버전을 activate해도 기존 오버레이는 변하지 않고 복사도 없다.
+- platform 카탈로그 MCP id와 테넌트 MCP id는 다르므로, 같은 이름이어도 오버레이가 섞이지 않는다.
+- `ON DELETE RESTRICT`: `user_meta_items.user_secret_id`에 쓰이는 시크릿은 바로 지우지 못한다 — 삭제 API가 사용처를 보여 주고 `force=true`일 때 해당 항목도 함께 지운다(§5.1).
 
 ---
 
@@ -177,11 +163,12 @@ k8s:secret/<ns>/<name>#<key>     # 신규 · 키 하나
 |------|------|------|
 | `inputs` | `source_meta.inputs` | nullable · 값 없음 |
 | `secret_refs` | `source_meta.secret_refs` | 관리자 시크릿 ref |
-| `bindings` | `control_input_bindings` ⨝ `control_user_secrets` (호출 principal · `source_name`) | `{ "<input>": { "secret_ref": "k8s:secret/aura-mcp-secrets/aus-…#value" } \| { "value": … } }` · **`user_editable=true` 항목만** 포함 |
+| `cfg` | `source.config` ⊕ `user_meta_items.value` (1-depth · `overlay_id` 지정 시) | 오버레이 우선 |
+| `secret_refs` | `source.secret_refs` ⊕ `user_meta_items`(`user_secret_id`→`k8s:secret/aura-mcp-secrets/<k8s_name>#value` · `secret_ref` 그대로) | 끊긴 개인 시크릿은 `aus-missing` |
 
-- 기존 `cfg`(`source.config` ⊕ 오버레이) · `secrets_ref`(오버레이 · 레거시)는 그대로 둔다.
-- 평문 시크릿 금지 유지(`secrets_plaintext_forbidden`). 바인딩 조인은 `principal_id = 호출 principal`로만 — 남의 시크릿 ref는 resolve 결과에 들어올 수 없다.
-- Rust `pooler_select.rs` · JS `resolve.js` parity 테스트에 세 필드를 추가한다.
+- 요청은 선택적 `overlay_id`를 받는다(§9.2). 미지정이면 `user_meta`를 조회하지 않고 번들 기본값만 쓴다. `bindings` · 최상위 `secrets_ref`는 wire에서 제거됐다.
+- 평문 시크릿 금지 유지(`secrets_plaintext_forbidden`). 오버레이는 `overlay_id` + 오버레이 공개 범위 검사를 통과한 것만 병합되므로 남의 `private` 오버레이 ref는 resolve 결과에 들어올 수 없다.
+- Rust `pooler_select.rs` · JS `resolve.js` parity 테스트: `services/control/testdata/resolve-overlay-items.cases.json`.
 
 ### 4.2 값 선택 (mcp-invoke · Node/Python 동일)
 
@@ -189,10 +176,8 @@ k8s:secret/<ns>/<name>#<key>     # 신규 · 키 하나
 if inputs == null:                       # 레거시 번들
     factory(cfg, materialize(secrets_ref))   # 현행 그대로
 for item in inputs:
-    b = bindings[item.name]              # user_editable일 때만 존재
-    if b:        v = b                   # 사용자 값 우선
-    elif admin:  v = item.secret ? secret_refs[item.name] : cfg[item.name]
-    else:        v = none
+    # resolve가 이미 오버레이 항목을 cfg / secret_refs에 병합해 둔다 (overlay 우선)
+    v = item.secret ? secret_refs[item.name] : cfg[item.name]   # 없으면 none
     if item.required and v is none: missing += item.name
     item.secret ? secrets[item.name] = materialize(v) : cfg[item.name] = v
 missing → 422 inputs_required { inputs: [...] }
@@ -203,12 +188,11 @@ factory(cfg, secrets)
 |------|------|
 | `inputs` NULL (기존 번들) | 현행 동작 · 마이그레이션 없음 |
 | 항목 0개 / 값 모두 없음 · 필수 없음 | `factory(cfg, null)` · K8s 호출 없음 |
-| 사용자 바인딩 있음 | 사용자 값 (관리자 값 무시) |
-| 사용자 바인딩 없음 · 관리자 값 있음 | 관리자 값 |
+| `overlay_id` 지정 · 항목 있음 | 오버레이 값 (관리자 값 무시) |
+| 오버레이 없음/미지정 · 관리자 값 있음 | 관리자 값 |
 | 둘 다 없음 · `required` | `inputs_required` (빠진 이름 목록) |
 | **사용자 시크릿 ref가 끊김** | `secrets_personal_unresolved` — 관리자 값으로 **넘어가지 않는다**(사용자 의도 우선) |
 | 관리자 시크릿 ref가 끊김 | `secrets_unresolved` (설정 오류를 숨기지 않음) |
-| `user_editable=false` 항목에 바인딩 행이 남아 있음 | resolve가 제외 → 관리자 값 |
 
 - 시크릿 항목은 `secrets` 맵, 일반 항목은 `cfg`로 간다. factory 시그니처 `(cfg, secrets)`는 그대로.
 - `inputs_required`·`secrets_personal_unresolved`는 MCP 도구 오류로 에이전트에 돌아가고, Chat 도구 카드에 "Notion 토큰을 등록하세요"처럼 항목 label로 보인다.
@@ -221,13 +205,13 @@ factory(cfg, secrets)
 
 | Method | Path | 내용 |
 |--------|------|------|
-| `GET` | `/v1/me/secrets` | `{ items: [{ id, name, description, updated_at, used_by: [{ source_meta_id, kind, source_name, input_name }] }] }` · 값 없음 · Chat은 이름별로 묶어 표시 |
+| `GET` | `/v1/me/secrets` | `{ items: [{ id, name, description, updated_at, used_by: [{ overlay_id, source_meta_id, kind, source_name, key }] }] }` · 값 없음 · Chat은 이름별로 묶어 표시 |
 | `POST` | `/v1/me/secrets` | `{ name, description?, value }` → K8s Secret 생성 + 메타 행 · audit `secret.personal.create` |
 | `PUT` | `/v1/me/secrets/{id}` | `{ name?, description?, value? }` · `value` 있으면 rotate(반영은 mcp-invoke 캐시 TTL ≤ 60s) |
-| `DELETE` | `/v1/me/secrets/{id}?force=` | 바인딩에 쓰이면 `409 secret_in_use { used_by }` · `force=true`면 바인딩 함께 삭제 |
-| `GET` | `/v1/me/inputs/{source_id}` | 그 버전(`source_meta.id` · 자기 테넌트 또는 platform `global` · active)의 `user_editable` 항목별 `{ item, admin_value_set, binding: { user_secret_id \| value } \| null }` (관리자 시크릿 값 없음 · 있음/없음만) |
-| `PUT` | `/v1/me/inputs/{source_id}` | `{ bindings: { "<input>": { user_secret_id } \| { value } \| null } }` · null=해제 · 검사 아래 |
-| `GET` | `/v1/me/inputs/check?agent=<name>&version=<v>` | 에이전트 `cfg`의 MCP 목록 기준 **채팅 전 점검** → `{ missing: [{ server, version, source_id, input, label }] }` · 바인딩은 고정된 MCP 버전 id 기준 |
+| `DELETE` | `/v1/me/secrets/{id}?force=` | 오버레이 항목에 쓰이면 `409 secret_in_use { used_by }` · `force=true`면 해당 `user_meta_items` 함께 삭제 |
+| `GET` | `/v1/me/inputs/{source_id}` | 그 버전(`source_meta.id` · 자기 테넌트 또는 platform `global` · active)의 `user_editable` 항목별 `{ overlay_id, items: [{ …item, admin_value_set, binding: { user_secret_id \| value } \| null }] }` (관리자 시크릿 값 없음 · 있음/없음만 · `overlay_id`=내 개인 오버레이 · 없으면 `null`) |
+| `PUT` | `/v1/me/inputs/{source_id}` | `{ items: { "<input>": { user_secret_id } \| { value } \| null } }` · null=해제 · 내 개인 오버레이(`private`)를 만들거나 갱신하고 `overlay_id` 반환 · 검사 아래 |
+| `GET` | `/v1/me/inputs/check?agent=<name>&version=<v>` | 에이전트 `cfg`의 MCP 목록 기준 **채팅 전 점검** → `{ missing: [{ server, version, source_id, input, label }] }` · `cfg.tools[].overlay_id`가 있으면 그 오버레이(공개 범위 통과 시) 기준, 없으면 번들 관리자 값만 |
 
 `PUT /v1/me/inputs` 서버 검사:
 
@@ -242,7 +226,7 @@ factory(cfg, secrets)
 | `POST` | `/v1/sources/{id}/activate` | `required && !user_editable && 관리자 값 없음` → `422 inputs_admin_value_missing { inputs }` |
 | `PUT` | `/v1/secrets/{name}` | body `scope: "shared"` → ns `aura-mcp-secrets` · 라벨 `scope=shared`·`tenant` · 응답 ref는 `k8s:secret/aura-mcp-secrets/<name>` · 같은 이름이 다른 테넌트/개인이면 `403 secret_forbidden` · `scope` 없으면 기존(ns default) |
 | `GET` | `/v1/secrets?scope=shared` | 내 테넌트 공통(shared)만 나열 · 개인 시크릿은 Admin 목록·값 모두 비노출 · `scope` 없으면 기존 목록 |
-| `PUT` | `/v1/sources/{id}/overlays/{principal}` | `inputs`가 있는 번들에 `secrets_ref` → `400 overlay_secrets_ref_inputs` (§9) |
+| `GET`·`PUT`·`DELETE` | `/v1/sources/{id}/overlays[/{principal}]` | `user_meta` 헤더(`visibility`·`owner_principal`·`group_id`) + `user_meta_items`. PUT body `{ visibility?, group_id?, config?, secret_refs?, items? }` — `config`/`secret_refs`는 키별 항목으로 풀려 저장, `items`는 `{ key: { value } \| { user_secret_id } \| { secret_ref } \| null }`. `visibility=group`은 `group_id` 필수(`400 group_id_required`) · 단일 `secrets_ref`는 `400 legacy_secrets_ref_removed` · 공통 시크릿 ref는 내 테넌트 shared만 (§9) |
 
 RBAC: control-admin SA → `aura-mcp-secrets` secrets get/create/update/patch/delete · mcp-invoke SA → get.
 
@@ -284,10 +268,10 @@ RBAC: control-admin SA → `aura-mcp-secrets` secrets get/create/update/patch/de
 
 1. **관리자**가 Notion MCP 번들 등록: `api_base`(관리자 값 · 잠금) · `notion_token`(secret · 필수 · 사용자 입력 허용 · 관리자 값 없음) · `root_page_id`(선택 · 사용자 입력 허용). 활성화 검사 통과 · ACL로 공개.
 2. **사용자 A** 프로필 → 시크릿 관리에서 "내 Notion 토큰" 등록 → K8s Secret `aus-…` + 메타 행.
-3. A가 빌더에서 Notion 선택 → `notion_token`에 "내 Notion 토큰" 선택, `root_page_id` 입력 → `control_input_bindings`에 2행(A × notion).
-4. A가 에이전트 publish → `source_meta`(agent) cfg = `{ …, mcp: [{ server: "notion", version }] }` — 시크릿·바인딩 없음.
-5. A가 채팅 → mcp-invoke가 A로 resolve → `bindings`(A의 ref · 값) + `secret_refs`/`config`(관리자) → `factory({ api_base, root_page_id, … }, { notion_token })`.
-6. A가 에이전트를 B에게 공유 → B가 열면 채팅 전 점검이 "Notion 토큰 필요" → B가 자기 시크릿을 바인딩. 바인딩 없이 호출되면 `inputs_required`. A의 토큰은 절대 쓰이지 않는다.
+3. A가 빌더에서 Notion 선택 → `notion_token`에 "내 Notion 토큰" 선택, `root_page_id` 입력 → A의 개인 오버레이(`user_meta` 1행 + `user_meta_items` 2행, `private`).
+4. A가 에이전트 publish → `source_meta`(agent) cfg = `{ …, tools: [{ server: "notion", version, overlay_id }] }` — 시크릿·값 없음.
+5. A가 채팅 → mcp-invoke가 `overlay_id`로 resolve → 오버레이(A의 ref · 값)가 병합된 `secret_refs`/`cfg` → `factory({ api_base, root_page_id, … }, { notion_token })`.
+6. A가 에이전트를 B에게 공유 → B가 열면 채팅 전 점검이 "Notion 토큰 필요" → B가 자기 시크릿으로 오버레이를 만들어 연결. 오버레이 없이 호출되면 `inputs_required`. A의 `private` 오버레이는 B가 쓸 수 없다(`acl_denied`).
 
 ---
 
@@ -297,14 +281,15 @@ RBAC: control-admin SA → `aura-mcp-secrets` secrets get/create/update/patch/de
 |--------|------------------------|---------------|
 | 공통 시크릿 upsert | `secret.upsert` (기존) | Secret 이름 |
 | 개인 시크릿 생성/교체/이름 변경/삭제 | `secret.personal.create` · `.rotate` · `.update` · `.delete` | `control_user_secrets.id` |
-| 바인딩 변경 | `input.binding.upsert` · `.delete` | `<kind>/<name>/<input>` |
+| 오버레이 항목 변경 | `overlay.item.upsert` · `.delete` | `<overlay_id>/<key>` |
+| 오버레이 헤더 upsert/삭제(Admin) | `overlay.upsert` · `overlay.delete` | `<source_id>:<principal>` |
 
 - 값·ref는 audit·OTel attribute에 넣지 않는다.
-- `compliance.erase`(principal 삭제) 시 `control_user_secrets`·`control_input_bindings` 행과 라벨 `principal-hash`의 K8s Secret을 함께 지운다 — 구현 항목.
+- `compliance.erase`(principal 삭제) 시 `control_user_secrets`·`user_meta`(+`user_meta_items`) 행과 라벨 `principal-hash`의 K8s Secret을 함께 지운다 — 구현 항목.
 
 ---
 
-## 9. 오버레이(`user_meta` + `user_meta_items`) 통합 설계 (2026-12-21 확정 · 구현 전환 대상)
+## 9. 오버레이(`user_meta` + `user_meta_items`) 통합 설계 (2026-12-21 확정 · 서버 구현 완료 · Chat/Admin UI 연동 진행)
 
 기존에는 오버레이(`user_meta.config` JSONB 통째 저장 + `secrets_ref`)와 사용자 바인딩(`control_input_bindings`)이 이원화돼 있었다. 이를 **오버레이 헤더(`user_meta`) + 하위 키·값(`user_meta_items`)** 단일 구조로 통합한다.
 
@@ -353,22 +338,24 @@ RBAC: control-admin SA → `aura-mcp-secrets` secrets get/create/update/patch/de
 | `secret_forbidden` | 403 | 남의 시크릿 바인딩 |
 | `secret_in_use` | 409 | 사용 중인 개인 시크릿 삭제 (`used_by`) |
 | `secret_ref_missing` · `secret_ref_key_missing` | 400 | `/v1/sources` · `secret_refs`가 없는 공통 Secret/키를 가리킴 |
-| `overlay_secrets_ref_inputs` | 400 | 입력 항목 번들에 오버레이 `secrets_ref` |
+| `legacy_secrets_ref_removed` | 400 | 오버레이 PUT에 단일 `secrets_ref` (제거됨 · `secret_refs`/`items` 사용) |
+| `group_id_required` | 400 | 오버레이 `visibility=group`에 `group_id` 없음 |
+| `overlay_not_found` · `acl_denied` | 404/403 | resolve · `overlay_id` 미존재 / 오버레이 공개 범위 불통과 |
 | `name_taken` | 409 | `/v1/sources` · 같은 이름 agent의 소유자가 다름 — [`bundle-identity.md`](bundle-identity.md) |
 
 ---
 
 ## 11. 구현 순서 (TDD)
 
-1. DDL ensure(`source_meta.inputs`·`secret_refs` · `control_user_secrets` · `control_input_bindings` · RLS) + `inputs` 스키마 검사 모듈(Node·Rust 공유 픽스처).
-2. resolve(Rust/JS) `inputs`·`secret_refs`·`bindings` + parity.
+1. DDL ensure(`source_meta.inputs`·`secret_refs` · `control_user_secrets` · `user_meta_items` · RLS) + `inputs` 스키마 검사 모듈(Node·Rust 공유 픽스처).
+2. resolve(Rust/JS) `inputs`·`secret_refs`·`overlay_id` 병합 + parity.
 3. `secrets-resolver`(Node/Python): `k8s:secret/<ns>/<name>[#key]` · K8s API 읽기 · TTL 캐시 · 값 선택 함수(§4.2).
 4. `mcp-invoke` 4종 적용 · RBAC(전용 리더 SA `aura-mcp-input-reader` get + 토큰 Secret 마운트) · ns `aura-mcp-secrets` 매니페스트([`deploy/k8s/mcp-input-secrets/`](../k8s/mcp-input-secrets/)).
 5. control-admin: `/v1/me/secrets` · `/v1/me/inputs` · check · `/v1/sources` 확장 · activate 검사 · audit (rotated 이벤트=후속 · TTL로 반영).
 6. Admin UI 입력 항목 편집기 + `config.schema.json` 미리 채우기 · 스캐폴드 예시.
 7. Chat UI 프로필 시크릿 관리 · 빌더 MCP 항목 · 채팅 전 점검 · 도구 카드 오류 문구.
-8. 랩 E2E: 관리자 값만 → 사용자 바인딩 우선 → 바인딩 해제 후 관리자 값 → 공유 에이전트 B는 B 바인딩/`inputs_required` → 시크릿 삭제 409/force.
+8. 랩 E2E: 관리자 값만 → `overlay_id` 지정 시 개인 오버레이 우선 → 해제 후 관리자 값 → 공유 에이전트 B는 B 바인딩/`inputs_required` → 시크릿 삭제 409/force.
 
-랩 E2E: `bash deploy/scripts/smoke-bundle-inputs-e2e.sh` (2026-12-16 랩 PASS · control-admin/resolve는 카나리로 검증) — 활성화 거부 → 관리자 값 → 내 바인딩 우선 → 다른 사용자=관리자 값 → 남의 시크릿 403 → 삭제 409/force 후 관리자 값 → `inputs_required` → 채팅 전 점검(테스트 MCP는 값 대신 지문만 반환). 버전별 바인딩(`OK_BINDING_PER_VERSION`)도 확인한다. 실행이 끝나면(실패해도) 그 실행이 만든 `e2e-*-<run>` 행·시크릿·번들 파일을 지운다 — 남기려면 `SMOKE_KEEP_DATA=1`.
+랩 E2E: `bash deploy/scripts/smoke-bundle-inputs-e2e.sh` (2026-12-16 랩 PASS · control-admin/resolve는 카나리로 검증) — 활성화 거부 → 관리자 값 → `overlay_id` 개인 오버레이 우선 → 남의 private 오버레이 `acl_denied` → 다른 사용자=관리자 값 → 남의 시크릿 403 → 삭제 409/force 후 관리자 값 → `inputs_required` → 채팅 전 점검(테스트 MCP는 값 대신 지문만 반환). 버전별 바인딩(`OK_BINDING_PER_VERSION`)도 확인한다. 실행이 끝나면(실패해도) 그 실행이 만든 `e2e-*-<run>` 행·시크릿·번들 파일을 지운다 — 남기려면 `SMOKE_KEEP_DATA=1`.
 
 검증(오프라인): `bash deploy/scripts/check-bundle-inputs.sh` — 문서·DDL·매니페스트·아카이브·스캐폴드 스키마 + control/resolver/mcp-invoke/Admin UI/Chat UI 단위 테스트.

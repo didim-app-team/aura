@@ -113,7 +113,8 @@ export const overlaySchema = z
   .object({
     principal_id: z.string().min(1),
     config: configObjectSchema.default({}),
-    secrets_ref: z.string().optional().nullable(),
+    visibility: z.enum(['private', 'group', 'tenant']).optional(),
+    group_id: z.string().optional(),
     reason: z.string().optional(),
   })
   .passthrough()

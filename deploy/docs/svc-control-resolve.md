@@ -50,7 +50,7 @@ UNIQUE `(tenant_id, kind, name, version)`. FORCE RLS + `app.tenant_id` GUC.
 
 ### `user_meta` + `user_meta_items` (mutable · 오버레이 헤더 + 하위 키·값)
 
-기존 `user_meta.config`(JSONB 통째 저장) · `user_meta.secrets_ref` · `control_input_bindings`는 제거·통합하고, 헤더(`user_meta`)와 항목별 키·값(`user_meta_items`) 두 테이블로 나눈다(설계 확정 · 코드/DDL 전환 대상).
+기존 `user_meta.config`(JSONB 통째 저장) · `user_meta.secrets_ref` · `control_input_bindings`는 제거·통합하고, 헤더(`user_meta`)와 항목별 키·값(`user_meta_items`) 두 테이블로 나눈다(DDL · resolve · control-admin 구현 완료).
 
 **`user_meta` (오버레이 헤더 · 공개 범위)**
 

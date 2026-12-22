@@ -8,18 +8,23 @@ describe('overlayCopyBodies', () => {
   it('maps rows to PUT bodies and drops empty principals', () => {
     expect(
       overlayCopyBodies([
-        { principal_id: 'user-a', config: { k: 1 }, secrets_ref: 'vault:a' },
+        { principal_id: 'user-a', config: { k: 1 }, secret_refs: { t: 'k8s:secret/a#v' }, visibility: 'tenant' },
         { principal_id: '', config: {} },
-        { principal_id: 'user-b', config: null, secrets_ref: null },
+        { principal_id: 'user-b', config: null },
       ])
     ).toEqual([
       {
         principal_id: 'user-a',
-        body: { principal_id: 'user-a', config: { k: 1 }, secrets_ref: 'vault:a' },
+        body: {
+          principal_id: 'user-a',
+          config: { k: 1 },
+          secret_refs: { t: 'k8s:secret/a#v' },
+          visibility: 'tenant',
+        },
       },
       {
         principal_id: 'user-b',
-        body: { principal_id: 'user-b', config: {}, secrets_ref: null },
+        body: { principal_id: 'user-b', config: {}, secret_refs: {}, visibility: 'private' },
       },
     ]);
   });
@@ -31,8 +36,8 @@ describe('copyOverlaysBetweenSources', () => {
       status: 200,
       body: {
         overlays: [
-          { principal_id: 'p1', config: { a: true }, secrets_ref: null },
-          { principal_id: 'p2', config: {}, secrets_ref: 'ref' },
+          { principal_id: 'p1', config: { a: true } },
+          { principal_id: 'p2', config: {}, secret_refs: { k: 'ref' } },
         ],
       },
     });
@@ -49,12 +54,12 @@ describe('copyOverlaysBetweenSources', () => {
     expect(put).toHaveBeenNthCalledWith(
       1,
       '/v1/sources/to-id/overlays/p1',
-      { principal_id: 'p1', config: { a: true }, secrets_ref: null }
+      { principal_id: 'p1', config: { a: true }, secret_refs: {}, visibility: 'private' }
     );
     expect(put).toHaveBeenNthCalledWith(
       2,
       '/v1/sources/to-id/overlays/p2',
-      { principal_id: 'p2', config: {}, secrets_ref: 'ref' }
+      { principal_id: 'p2', config: {}, secret_refs: { k: 'ref' }, visibility: 'private' }
     );
   });
 

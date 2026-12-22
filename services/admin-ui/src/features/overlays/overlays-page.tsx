@@ -18,7 +18,6 @@ import {
 import { formatSourceLabel } from '@/lib/display';
 import { formatApiError } from '@/lib/errors';
 import { overlaySchema, reasonSchema, uuidSchema } from '@/lib/schemas';
-import { SecretsRefField } from '@/components/secrets-ref-field';
 import type { SourceDetail } from '@/lib/source-prefill';
 import { useSession } from '@/stores/session';
 import { useToast } from '@/stores/toast';
@@ -34,7 +33,9 @@ type SourceRow = {
 type OverlayRow = {
   id: string;
   principal_id: string;
-  secrets_ref: string | null;
+  visibility?: 'private' | 'group' | 'tenant';
+  group_id?: string | null;
+  secret_refs?: Record<string, string>;
   updated_at?: string;
   config?: Record<string, unknown>;
 };
@@ -50,7 +51,8 @@ export function OverlaysPage() {
   const [sourceId, setSourceId] = useState('');
   const [drawer, setDrawer] = useState<DrawerMode>(null);
   const [principalId, setPrincipalId] = useState('');
-  const [secretsRef, setSecretsRef] = useState('');
+  const [visibility, setVisibility] = useState<'private' | 'group' | 'tenant'>('private');
+  const [groupId, setGroupId] = useState('');
   const [entries, setEntries] = useState<ConfigEntry[]>(() => entriesFromConfig({}));
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deletePrincipal, setDeletePrincipal] = useState('');
@@ -104,7 +106,8 @@ export function OverlaysPage() {
 
   async function openCreate() {
     setPrincipalId('');
-    setSecretsRef('');
+    setVisibility('private');
+    setGroupId('');
     setDrawer('create');
     try {
       let config = sourceDetail.data?.config;
@@ -122,7 +125,8 @@ export function OverlaysPage() {
 
   function openEdit(row: OverlayRow) {
     setPrincipalId(row.principal_id);
-    setSecretsRef(row.secrets_ref || '');
+    setVisibility(row.visibility || 'private');
+    setGroupId(row.group_id || '');
     setEntries(entriesFromConfig(row.config || {}));
     setDrawer('edit');
   }
@@ -139,7 +143,8 @@ export function OverlaysPage() {
       const body = overlaySchema.parse({
         principal_id: principalId,
         config,
-        secrets_ref: secretsRef || null,
+        visibility,
+        ...(visibility === 'group' ? { group_id: groupId } : {}),
       });
       const r = await api.put(
         `/v1/sources/${sourceId}/overlays/${encodeURIComponent(principalId)}`,
@@ -217,7 +222,8 @@ export function OverlaysPage() {
             <thead>
               <tr className="border-b">
                 <th className="py-2">principal</th>
-                <th>secrets_ref</th>
+                <th>visibility</th>
+                <th>secret_refs</th>
                 <th>updated</th>
                 <th />
               </tr>
@@ -226,7 +232,10 @@ export function OverlaysPage() {
               {(list.data || []).map((row) => (
                 <tr key={row.id || row.principal_id} className="border-b">
                   <td className="py-2">{row.principal_id}</td>
-                  <td className="font-mono text-xs">{row.secrets_ref || '—'}</td>
+                  <td className="text-xs">{row.visibility || 'private'}</td>
+                  <td className="font-mono text-xs">
+                    {Object.keys(row.secret_refs || {}).join(', ') || '—'}
+                  </td>
                   <td className="whitespace-nowrap text-xs text-neutral-600">
                     {row.updated_at || '—'}
                   </td>
@@ -255,7 +264,7 @@ export function OverlaysPage() {
               ))}
               {sourceId && (list.data || []).length === 0 && !list.isLoading && (
                 <tr>
-                  <td colSpan={4} className="py-3 text-neutral-500">
+                  <td colSpan={5} className="py-3 text-neutral-500">
                     No overlays for this source.
                   </td>
                 </tr>
@@ -298,20 +307,31 @@ export function OverlaysPage() {
                 onChange={(e) => setPrincipalId(e.target.value)}
               />
             </div>
-            {Array.isArray(sourceDetail.data?.inputs) ? (
-              <p id="ov-secrets-inputs" className="rounded-md border border-neutral-200 bg-neutral-50 px-3 py-2 text-xs text-neutral-600">
-                This bundle declares input items — secrets come from the admin value or the user&apos;s
-                own binding, not from overlays (secrets_ref hidden).
-              </p>
-            ) : (
-              <SecretsRefField value={secretsRef} onChange={setSecretsRef} />
-            )}
+            <div className="space-y-1">
+              <Label htmlFor="ov-visibility">Visibility</Label>
+              <select
+                id="ov-visibility"
+                className="h-9 w-full rounded-md border border-neutral-300 bg-white px-2 text-sm"
+                value={visibility}
+                onChange={(e) => setVisibility(e.target.value as 'private' | 'group' | 'tenant')}
+              >
+                <option value="private">private (owner only)</option>
+                <option value="group">group</option>
+                <option value="tenant">tenant</option>
+              </select>
+            </div>
+            {visibility === 'group' ? (
+              <div className="space-y-1">
+                <Label htmlFor="ov-group">Group ID</Label>
+                <Input id="ov-group" value={groupId} onChange={(e) => setGroupId(e.target.value)} />
+              </div>
+            ) : null}
             <ConfigEntriesEditor
               id="ov-config"
               label="Config overrides"
               entries={entries}
               onChange={setEntries}
-              hint="Keys prefilled from source Config. Leave value blank to drop the key on save (inherit source). Fill only keys to override. No runtime key. secrets_ref is separate."
+              hint="Keys prefilled from source Config. Leave value blank to drop the key on save (inherit source). Fill only keys to override. No runtime key. Secret refs are kept as-is (per-key items)."
             />
           </div>
         </Drawer>

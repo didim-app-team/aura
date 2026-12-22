@@ -3,13 +3,17 @@ import { formatApiError } from '@/lib/errors';
 export type OverlayCopyRow = {
   principal_id: string;
   config?: Record<string, unknown> | null;
-  secrets_ref?: string | null;
+  secret_refs?: Record<string, string> | null;
+  visibility?: 'private' | 'group' | 'tenant';
+  group_id?: string | null;
 };
 
 export type OverlayPutBody = {
   principal_id: string;
   config: Record<string, unknown>;
-  secrets_ref: string | null;
+  secret_refs: Record<string, string>;
+  visibility: 'private' | 'group' | 'tenant';
+  group_id?: string;
 };
 
 type ApiLike = {
@@ -37,7 +41,9 @@ export function overlayCopyBodies(
       body: {
         principal_id,
         config,
-        secrets_ref: row.secrets_ref || null,
+        secret_refs: row.secret_refs || {},
+        visibility: row.visibility || 'private',
+        ...(row.visibility === 'group' && row.group_id ? { group_id: row.group_id } : {}),
       },
     });
   }

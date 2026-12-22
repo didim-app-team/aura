@@ -17,7 +17,7 @@ export type MySecret = {
   name: string;
   description?: string | null;
   updated_at?: string;
-  used_by: { source_meta_id?: string; kind: string; source_name: string; input_name: string }[];
+  used_by: { overlay_id?: string; source_meta_id?: string; kind: string; source_name: string; key: string }[];
 };
 
 export type InputType = 'string' | 'number' | 'boolean' | 'select' | 'url' | 'multiline';
@@ -130,20 +130,20 @@ export async function getMyInputs(opts: Opts & { sourceId: string }): Promise<Ed
 }
 
 export async function putMyInputs(
-  opts: Opts & { sourceId: string; bindings: Record<string, InputBinding | null> },
+  opts: Opts & { sourceId: string; items: Record<string, InputBinding | null> },
 ): Promise<EditableInput[]> {
   const body = await call<{ items?: EditableInput[] }>(
     opts,
     'PUT',
     `/me/inputs/${encodeURIComponent(opts.sourceId)}`,
-    { bindings: opts.bindings },
+    { items: opts.items },
   );
   return body.items ?? [];
 }
 
 /** Distinct "name · input" labels of a secret's uses (one line per name, not per version). */
 export function secretUseLabels(used: MySecret['used_by']): string[] {
-  return [...new Set(used.map((u) => `${u.source_name} · ${u.input_name}`))];
+  return [...new Set(used.map((u) => `${u.source_name} · ${u.key}`))];
 }
 
 export async function checkMyInputs(

@@ -68,7 +68,7 @@ export function McpInputsPanel(props: McpInputsPanelProps) {
         principalId,
         adminBearer,
         sourceId,
-        bindings: { [name]: binding },
+        items: { [name]: binding },
       });
       setItems(next);
       onChanged?.();

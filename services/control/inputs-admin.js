@@ -207,10 +207,12 @@ async function listMySecrets(client, tenantId, principalId) {
       `SELECT i.user_secret_id::text AS user_secret_id,
               i.overlay_id::text AS overlay_id,
               u.source_meta_id::text AS source_meta_id,
+              m.kind, m.name AS source_name,
               u.principal_id,
               i.key
          FROM user_meta_items i
          JOIN user_meta u ON u.id = i.overlay_id
+         JOIN source_meta m ON m.id = u.source_meta_id
          JOIN control_user_secrets s ON s.id = i.user_secret_id
         WHERE i.tenant_id = $1::uuid AND s.principal_id = $2`,
       [tenantId, principalId]
@@ -220,6 +222,8 @@ async function listMySecrets(client, tenantId, principalId) {
       (byId[u.user_secret_id] = byId[u.user_secret_id] || []).push({
         overlay_id: u.overlay_id,
         source_meta_id: u.source_meta_id,
+        kind: u.kind,
+        source_name: u.source_name,
         principal_id: u.principal_id,
         key: u.key,
       });
@@ -346,10 +350,12 @@ async function deleteMySecret(client, store, tenantId, principalId, id, force) {
       `SELECT i.user_secret_id::text AS user_secret_id,
               i.overlay_id::text AS overlay_id,
               u.source_meta_id::text AS source_meta_id,
+              m.kind, m.name AS source_name,
               u.principal_id,
               i.key
          FROM user_meta_items i
          JOIN user_meta u ON u.id = i.overlay_id
+         JOIN source_meta m ON m.id = u.source_meta_id
         WHERE i.tenant_id = $1::uuid AND i.user_secret_id = $2::uuid`,
       [tenantId, id]
     );

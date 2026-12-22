@@ -143,6 +143,10 @@ function fakeDb() {
               user_secret_id: i.user_secret_id,
               overlay_id: i.overlay_id,
               source_meta_id: u ? u.source_meta_id : null,
+              ...(() => {
+                const m = db.sources.find((x) => u && x.id === u.source_meta_id);
+                return { kind: m ? m.kind : null, source_name: m ? m.name : null };
+              })(),
               principal_id: u ? u.principal_id : null,
               key: i.key,
             };
@@ -162,6 +166,10 @@ function fakeDb() {
               user_secret_id: i.user_secret_id,
               overlay_id: i.overlay_id,
               source_meta_id: u ? u.source_meta_id : null,
+              ...(() => {
+                const m = db.sources.find((x) => u && x.id === u.source_meta_id);
+                return { kind: m ? m.kind : null, source_name: m ? m.name : null };
+              })(),
               principal_id: u ? u.principal_id : null,
               key: i.key,
             };
@@ -293,6 +301,8 @@ const NOTION_INPUTS = [
   assert.strictEqual(listed.body.items[0].used_by.length, 1);
   assert.strictEqual(listed.body.items[0].used_by[0].overlay_id, aliceNotionOverlayId);
   assert.strictEqual(listed.body.items[0].used_by[0].key, 'notion_token');
+  assert.strictEqual(listed.body.items[0].used_by[0].source_name, 'notion');
+  assert.strictEqual(listed.body.items[0].used_by[0].kind, 'mcp');
   const del = await ia.deleteMySecret(db.client, store, T, 'alice', sid, false);
   assert.strictEqual(del.status, 409);
   assert.strictEqual(del.body.error, 'secret_in_use');
