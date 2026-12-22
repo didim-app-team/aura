@@ -1,4 +1,5 @@
-# CronJob runs ttl handler once daily UTC — no always-on Deployment.
+# CronJob drops expired monthly partitions once daily UTC — no always-on Deployment.
+# Preview without dropping: run /aura-memory-ttl with AURA_TTL_DRY_RUN=1 (deploy/docs/memory-ttl-drop.md).
 apiVersion: batch/v1
 kind: CronJob
 metadata:
@@ -33,6 +34,8 @@ spec:
               imagePullPolicy: IfNotPresent
               command: ["/aura-memory-ttl"]
               env:
+                - name: NATS_URL
+                  value: nats://nats.aura.svc.cluster.local:4222
                 - name: AURA_DATABASE_HOST
                   valueFrom:
                     configMapKeyRef:

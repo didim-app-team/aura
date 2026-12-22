@@ -4,7 +4,8 @@
 -- Window: UTC month of now() −1 … +3. Re-run daily by CronJob aura-memory-partitions-cron
 -- (deploy/k8s/memory-partitions); without it, inserts into memory_items short_term/episodic and
 -- memory_audit fail after the window.
--- TTL DROP of old months stays with the memory-ttl CronJob; this file never drops.
+-- TTL DROP of old months stays with the memory-ttl CronJob; this file never drops, and it does not
+-- recreate a short_term month that TTL already considers expired (upper bound + 14 days <= now).
 
 BEGIN;
 
@@ -22,6 +23,10 @@ BEGIN
     hi  := lo + interval '1 month';
     tag := to_char(lo, 'YYYY_MM');
     FOREACH parent IN ARRAY ARRAY['memory_items_short_term', 'memory_items_episodic', 'memory_audit'] LOOP
+      -- Same predicate as services/memory/src/ttl.rs (memory-ttl-policy.md); otherwise TTL would
+      -- drop last month and this job would bring it back every day.
+      CONTINUE WHEN parent = 'memory_items_short_term'
+        AND hi + interval '14 days' <= (now() AT TIME ZONE 'UTC');
       EXECUTE format(
         'CREATE TABLE IF NOT EXISTS %I PARTITION OF %I FOR VALUES FROM (%L) TO (%L)',
         parent || '_' || tag, parent,
