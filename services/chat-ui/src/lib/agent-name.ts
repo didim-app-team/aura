@@ -21,12 +21,13 @@ export function agentSlug(displayName: string, random: string = newId()): string
   return `${stem || 'agent'}-${suffix}`;
 }
 
-type Named = { name: string; config?: Record<string, unknown> };
+type Named = { name: string; displayName?: string; config?: Record<string, unknown> };
 
-/** What the user sees: `config.display_name ?? name`. */
+/** What the user sees: `display_name ?? name`. List rows carry it top-level (no config). */
 export function agentDisplayName(src: Named): string {
   const d = src.config?.display_name;
-  return typeof d === 'string' && d.trim() ? d.trim() : src.name;
+  if (typeof d === 'string' && d.trim()) return d.trim();
+  return src.displayName?.trim() || src.name;
 }
 
 /** Label lookup for places that only keep the agent name (History). First match wins. */

@@ -173,11 +173,13 @@ async function main() {
   const summed = summarizeSourceForList({
     id: AGENT,
     kind: 'agent',
-    config: { visibility: 'group', owner_principal_id: 'alice', goal: 'x' },
+    config: { visibility: 'group', owner_principal_id: 'alice', goal: 'x', display_name: ' 노션 비서 ' },
   });
   assert.strictEqual(summed.visibility, 'group');
   assert.strictEqual(summed.owner_principal_id, 'alice');
   assert.strictEqual(summed.goal, 'x');
+  assert.strictEqual(summed.display_name, '노션 비서');
+  assert.ok(!('display_name' in summarizeSourceForList({ id: AGENT, config: { display_name: ' ' } })));
   assert.strictEqual(summed.config, undefined);
 
   console.log('self-service.selftest: PASS');

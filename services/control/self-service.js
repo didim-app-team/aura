@@ -307,6 +307,9 @@ function summarizeSourceForList(row) {
     const owner = config.owner_principal_id || config.ownerPrincipalId;
     if (typeof owner === 'string' && owner) out.owner_principal_id = owner;
     if (typeof config.goal === 'string') out.goal = config.goal;
+    if (typeof config.display_name === 'string' && config.display_name.trim()) {
+      out.display_name = config.display_name.trim();
+    }
   }
   return out;
 }

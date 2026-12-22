@@ -1,3 +1,4 @@
+import { agentDisplayName, agentLabelByName } from './agent-name';
 import { describe, expect, it } from 'vitest';
 import {
   createCreateAgentSource,
@@ -104,6 +105,30 @@ describe('listActiveAgents', () => {
       ephemeral: true,
     });
     expect(agents[0].config?.goal).toBe('help');
+  });
+
+  it('labels summarized list rows (no config) with display_name — gallery + History', async () => {
+    const agents = await listActiveAgents({
+      tenantId: 't1',
+      fetchImpl: async () =>
+        new Response(
+          JSON.stringify({
+            sources: [
+              {
+                id: 'a3',
+                kind: 'agent',
+                name: 'notion-helper-1a2b3c4d',
+                version: '1',
+                status: 'active',
+                display_name: '노션 에이전트',
+              },
+            ],
+          }),
+          { status: 200 },
+        ),
+    });
+    expect(agentDisplayName(agents[0])).toBe('노션 에이전트');
+    expect(agentLabelByName(agents)('notion-helper-1a2b3c4d')).toBe('노션 에이전트');
   });
 
   it('returns empty only on 200 with empty sources (not on HTTP error)', async () => {
