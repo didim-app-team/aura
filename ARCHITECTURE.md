@@ -190,7 +190,7 @@ Fission이 KEDA로 수십~수백 파드로 늘 때 각 프로세스가 PG에 붙
 | `aura.tasks.mcp.invoke` | `aura_task_bridge_mcp` | **task-bridge** → `mcp_invoke` | `aura.events.mcp.invoke.done` / `aura.events.mcp.invoke.error` |
 | `aura.tasks.memory.capture` | `aura_memory_capture` | Deployment → `memory_capture` (topic-summarize→triple→persist→embed) | `aura.events.memory.capture.done` / `aura.events.memory.capture.error` |
 | `aura.tasks.memory.store` | — | **퇴역** (모듈 `services/memory/store` · capture persist) | — |
-| `aura.tasks.memory.embed` | — | **퇴역** (모듈 `services/memory/embed` · capture in-process) | — |
+| `aura.tasks.memory.embed` | — | 큐 **퇴역** — capture in-process + CronJob `aura-memory-embed-cron`(매시 누락분) | `aura.events.memory.embedded` / `aura.events.memory.embed.error` |
 | `aura.tasks.memory.consolidate` | — | **퇴역** (유형 승격 → capture persist 흡수 · [`memory-capture-topic-ltm.md`](deploy/docs/memory-capture-topic-ltm.md)) | — |
 | `aura.tasks.memory.ttl` | — | **CronJob** → `aura-memory-ttl` one-shot | `aura.events.memory.ttl.done` / `aura.events.memory.ttl.error` |
 | `aura.tasks.memory.archive` | — | **CronJob** → `aura-memory-archive` one-shot | `aura.events.memory.archived` / `aura.events.memory.archive.error` |
@@ -233,7 +233,7 @@ RPC 타임아웃·페이로드 상한(기본 256KB)은 구현 시 `DESIGN.md`에
 | `aura.events.memory.capture.done` | `memory_capture` | topic+items+graph+embed 요약 |
 | `aura.events.memory.candidates` | — | **deprecated** (inline capture 이전) |
 | `aura.events.memory.stored` | `svc-memory` | item 적재 완료 (capture persist 내부; 단독 hop 비제품) |
-| `aura.events.memory.embedded` | `svc-memory` | 인덱스 갱신 완료 (capture 내부) |
+| `aura.events.memory.embedded` | `svc-memory` | 임베딩 배치 완료(개수). capture의 임베딩 결과는 capture.done `payload.embedding` |
 | `aura.events.memory.consolidated` | — | **deprecated** (승격 CronJob 퇴역) |
 | `aura.events.agent.invoke.done` | `agent_invoke` | 턴 완료 감사(정본) |
 | `aura.events.agent.hitl.requested` | `agent_invoke` | 도구 승인 요청 (인자 원문 없이 `args_sha256`) |
@@ -339,7 +339,7 @@ topic LTM 계층. ENUM 이름은 유지 · 의미 재정의. 정본 [`deploy/doc
 4. **K8s CronJob** (UTC 일 1회) → `/aura-memory-{ttl,archive,object-gc}` only
 5. 다음 턴 전 → `aura.rpc.memory.recall` → Agent 컨텍스트 주입 (graph=시드+1–2홉; 온디맨드 drill-down=후속)
 
-> **구현 상태 (2026-12-22):** embed 호출과 recall의 vector·graph 분기는 아직 없다. 현재 recall은 `short_term` 최근순 + BM25이며, graph는 쓰기만 동작한다. 잔여 = [ROADMAP 「실구현·배선 잔여」](ROADMAP.md#실구현배선-잔여-2026-12-22-코드-대조).
+> **구현 상태 (2026-12-22):** recall의 graph 분기는 아직 없다(graph는 쓰기만 동작). 잔여 = [ROADMAP 「실구현·배선 잔여」](ROADMAP.md#실구현배선-잔여-2026-12-22-코드-대조).
 
 ---
 
@@ -616,7 +616,7 @@ RLS: `tenant_id::text = current_setting('app.tenant_id', true)` (또는 동등)�
 }
 ```
 
-> **구현 상태 (2026-12-22):** 2·4단계(`short_term`·BM25)만 구현됐다. 3 vector·5 graph는 목표 계약이다. 잔여 = [ROADMAP 「실구현·배선 잔여」](ROADMAP.md#실구현배선-잔여-2026-12-22-코드-대조).
+> **구현 상태 (2026-12-22):** 2·3·4단계(`short_term`·vector·BM25)가 구현됐다. 5 graph는 목표 계약이다. 잔여 = [ROADMAP 「실구현·배선 잔여」](ROADMAP.md#실구현배선-잔여-2026-12-22-코드-대조).
 
 응답: RRF(또는 가중 합)로 병합한 item 목록. 단계:
 
@@ -888,7 +888,7 @@ M5.1 콘텐츠 라우터(휴리스틱): [`deploy/docs/llm-gateway-router.md`](de
 M5 response exact-match cache: [`deploy/docs/llm-gateway-cache.md`](deploy/docs/llm-gateway-cache.md) · `check-llm-gateway-cache.sh`.  
 M5 테넌트 하드 $ budget: [`deploy/docs/llm-gateway-budget.md`](deploy/docs/llm-gateway-budget.md) · `check-llm-gateway-budget.sh`. live provider 배선 고도화·학습형 분류기·NATS KV 본배선·Admin 한도 UI는 후속.
 
-> **구현 상태 (2026-12-22):** Circuit Breaker는 라이브러리·테스트에만 있고 서버에 배선되지 않았다. `POST /v1/embeddings`는 미구현. 잔여 = [ROADMAP 「실구현·배선 잔여」](ROADMAP.md#실구현배선-잔여-2026-12-22-코드-대조).
+> **구현 상태 (2026-12-22):** Circuit Breaker는 라이브러리·테스트에만 있고 서버에 배선되지 않았다. 잔여 = [ROADMAP 「실구현·배선 잔여」](ROADMAP.md#실구현배선-잔여-2026-12-22-코드-대조).
 
 ### 9.5 콜드스타트 · Warm Pool SLA
 

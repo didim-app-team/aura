@@ -65,6 +65,7 @@ deploy|aura-auth|auth|auth
 cronjob|aura-memory-ttl-cron|ttl|memory-batch
 cronjob|aura-memory-archive-cron|archive|memory-batch
 cronjob|aura-memory-object-gc-cron|object-gc|memory-batch
+cronjob|aura-memory-embed-cron|embed|memory-batch
 cronjob|aura-memory-consolidate-cron|consolidate|memory-batch
 EOF
 }

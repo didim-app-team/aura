@@ -344,14 +344,7 @@ impl LlmGatewaySummarizer {
                 .into_json()
                 .map_err(|e| e.to_string())
         };
-        // Blocking HTTP: keep it off the async worker when called inside the capture runtime.
-        let v = match tokio::runtime::Handle::try_current() {
-            Ok(h) if h.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread => {
-                tokio::task::block_in_place(call)
-            }
-            _ => call(),
-        }
-        .map_err(SummarizerError::Http)?;
+        let v = crate::embed::blocking(call).map_err(SummarizerError::Http)?;
         v.pointer("/choices/0/message/content")
             .and_then(|c| c.as_str())
             .map(str::to_string)

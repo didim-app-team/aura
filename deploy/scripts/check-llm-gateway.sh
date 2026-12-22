@@ -68,6 +68,7 @@ grep -Eqi 'cost_usd|BillingStore|UsageEntry' "$RS_LIB" || fail "Rust must log us
 grep -Eqi 'Fallback|fallback_used|all_providers_failed' "$RS_LIB" \
   || fail "Rust must implement provider Fallback"
 grep -q '/v1/chat/completions' "$RS_MAIN" || fail "Rust main must expose chat completions"
+grep -q '/v1/embeddings' "$RS_MAIN" || fail "Rust main must expose embeddings"
 grep -q '/v1/billing/usage' "$RS_MAIN" || fail "Rust main must expose billing usage"
 
 grep -Eqi 'Non-goals' "$DOC" || fail "doc must state Non-goals"
@@ -88,8 +89,7 @@ grep -q 'providers-configmap.yaml' "$KUST" || fail "kustomization must include p
 grep -q 'gemma4:e2b' "$CM" || fail "provider ConfigMap default model must be gemma4:e2b"
 grep -q '"kind": "ollama"' "$CM" || fail "provider ConfigMap default kind must be ollama"
 grep -q '"embeddings"' "$CM" || fail "provider ConfigMap must include embeddings block"
-grep -q 'embeddinggemma-2:270m-mxfp8-text' "$CM" \
-  || fail "provider ConfigMap embeddings model must be embeddinggemma-2:270m-mxfp8-text"
+grep -q 'BAAI/bge-m3' "$CM" || fail "provider ConfigMap embeddings model must be the active pin BAAI/bge-m3"
 grep -q '/v1/embeddings' "$DOC" || fail "doc must name /v1/embeddings"
 grep -q 'embeddings' "$DESIGN" || fail "DESIGN must mention embeddings"
 for kind in stub ollama openai vllm sglang; do

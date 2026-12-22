@@ -3,6 +3,7 @@
 //! Contract: deploy/docs/memory-capture-topic-ltm.md
 
 use crate::chat_history::{chat_messages_from_turns, ChatTurnMessage};
+use crate::embed::{embed_captured, Embedder, GatewayEmbedder};
 use crate::persist::{persist_capture_result, PersistCaptureInput, PersistError};
 use crate::sqlx_client::open_pg_client;
 use crate::store::PgClient;
@@ -20,6 +21,9 @@ use uuid::Uuid;
 pub const TASK_SUBJECT: &str = "aura.tasks.memory.capture";
 pub const DONE_SUBJECT: &str = "aura.events.memory.capture.done";
 pub const ERROR_SUBJECT: &str = "aura.events.memory.capture.error";
+
+/// The worker has 60 s per message and up to two LLM calls of 20 s before this.
+const EMBED_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// Topic count above which title-only / embedding Top-N should be used (lab default).
 pub const TOPIC_CANDIDATE_TOP_N_THRESHOLD: usize = 12;
@@ -635,6 +639,9 @@ pub fn handle_capture_turn(
         .topic
         .clone()
         .unwrap_or_else(|| plan.topic.to_value());
+    // After the commit: the rows are safe whatever the Gateway does.
+    let embedder = GatewayEmbedder::from_env(EMBED_TIMEOUT);
+    let embedding = embed_captured(&mut client, embedder.as_ref().map(|e| e as &dyn Embedder), tenant_id, &persisted.items);
     let items_out = if persisted.items.is_empty() {
         plan.items
     } else {
@@ -648,7 +655,10 @@ pub fn handle_capture_turn(
         persisted.graph,
         embedded,
     )
-    .map(|env| (env, used))
+    .map(|mut env| {
+        env.payload["embedding"] = embedding;
+        (env, used)
+    })
 }
 
 fn load_existing_topics<C: PgClient>(

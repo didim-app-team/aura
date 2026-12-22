@@ -33,7 +33,8 @@ for MAN in \
   "$ROOT/deploy/k8s/memory-recall/deployment.yaml" \
   "$ROOT/deploy/k8s/memory-ttl/cronjob.yaml" \
   "$ROOT/deploy/k8s/memory-archive/cronjob.yaml" \
-  "$ROOT/deploy/k8s/memory-object-gc/cronjob.yaml"
+  "$ROOT/deploy/k8s/memory-object-gc/cronjob.yaml" \
+  "$ROOT/deploy/k8s/memory-embed-job/cronjob.yaml"
 do
   [[ -f "$MAN" ]] || fail "missing $MAN"
   grep -q 'AURA_DATABASE_HOST' "$MAN" || fail "$MAN must wire AURA_DATABASE_HOST"

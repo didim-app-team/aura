@@ -3,6 +3,7 @@
 
 mod budget;
 mod cache;
+mod embeddings;
 mod providers;
 mod router;
 mod stream;
@@ -13,6 +14,9 @@ pub use budget::{
 };
 pub use cache::{
     cache_marker, exact_match_cache_key, ResponseCache, DEFAULT_CACHE_TTL_SECS,
+};
+pub use embeddings::{
+    embedding_provider_from_json, embeddings, EmbeddingBackend, EmbeddingProvider, MAX_EMBEDDING_INPUTS,
 };
 pub use providers::{load_providers_file, load_providers_json, OpenAiCompatProvider, ProviderCatalog};
 pub use router::*;

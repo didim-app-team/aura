@@ -1,5 +1,7 @@
 # memory-embed · lab Ollama embeddings (via LLM Gateway)
 
+> **퇴역 (2026-12-22):** 이 문서의 `aura-memory-embed` Deployment와 ConfigMap은 없다. 현행 = [`memory-embedding.md`](memory-embedding.md).
+
 계약: [ARCHITECTURE.md](../../ARCHITECTURE.md) §9.4 · §6.2.1.  
 생산 핀(변경 없음): [`memory-embedding-active.md`](memory-embedding-active.md) (`BAAI/bge-m3:1` · 1024).  
 Gateway: [`llm-gateway.md`](llm-gateway.md) · 내부 [`../../services/llm-gateway/DESIGN.md`](../../services/llm-gateway/DESIGN.md).  

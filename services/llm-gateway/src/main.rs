@@ -3,7 +3,7 @@
 
 use aura_llm_gateway::{
     budget_book_from_providers_json, chat_completions, chat_completions_stream,
-    load_providers_file, BillingStore, ChatResult, LlmRateLimiter, ProviderCatalog,
+    embedding_provider_from_json, embeddings, load_providers_file, BillingStore, ChatResult, EmbeddingProvider, LlmRateLimiter, ProviderCatalog,
     ResponseCache, TenantBudgetBook, DEFAULT_BURST, DEFAULT_RATE_PER_SEC,
 };
 use axum::extract::State;
@@ -20,6 +20,9 @@ struct AppState {
     rate: LlmRateLimiter,
     cache: ResponseCache,
     budget: TenantBudgetBook,
+    embeddings: Option<EmbeddingProvider>,
+    /// Own bucket: indexing memory must not use up the tenant's chat rate.
+    embeddings_rate: LlmRateLimiter,
 }
 
 #[tokio::main]
@@ -48,6 +51,8 @@ async fn main() {
         billing: BillingStore::default(),
         catalog,
         rate: LlmRateLimiter::new(DEFAULT_RATE_PER_SEC, DEFAULT_BURST, now.clone()),
+        embeddings: embedding_provider_from_json(&providers_raw),
+        embeddings_rate: LlmRateLimiter::new(DEFAULT_RATE_PER_SEC, DEFAULT_BURST, now.clone()),
         cache: ResponseCache::with_default_ttl(now),
         budget,
     });
@@ -55,6 +60,7 @@ async fn main() {
     let app = Router::new()
         .route("/healthz", get(|| async { "ok" }))
         .route("/v1/chat/completions", post(chat))
+        .route("/v1/embeddings", post(embed))
         .route("/v1/billing/usage", get(usage))
         .with_state(state);
 
@@ -66,6 +72,20 @@ async fn main() {
     let listener = tokio::net::TcpListener::bind(addr).await.unwrap();
     tracing::info!("aura-llm-gateway listening on {addr}");
     axum::serve(listener, app).await.unwrap();
+}
+
+async fn embed(
+    State(st): State<Arc<AppState>>,
+    headers: axum::http::HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
+    let tenant = headers.get("x-aura-tenant-id").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+    let out = tokio::task::spawn_blocking(move || {
+        embeddings(&tenant, &body, st.embeddings.as_ref(), &st.billing, &st.embeddings_rate, &st.budget)
+    })
+    .await
+    .unwrap_or_else(join_error);
+    json_response(out)
 }
 
 async fn chat(

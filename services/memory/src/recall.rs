@@ -1,10 +1,12 @@
-//! Live recall: session short_term block + principal-scoped BM25 (episodic/long_term/semantic).
-//! Vector (`query_embedding`) and graph walk branches = follow-up (DESIGN «Recall RPC»).
+//! Live recall: session short_term block + principal-scoped BM25 and vector search over
+//! episodic/long_term/semantic, merged by rank (RRF). Graph walk = follow-up (DESIGN «Recall RPC»).
 
+use crate::embed::{clip, halfvec_literal, ActivePin, Embedder, GatewayEmbedder};
 use crate::sqlx_client::OpenClient;
 use crate::store::{with_tenant_tx, PgClient, StoreError};
 use serde_json::{json, Value};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::time::Duration;
 
 pub const SHORT_TERM_LIMIT: i64 = 4;
 pub const DEFAULT_TOP_K: usize = 12;
@@ -12,6 +14,13 @@ pub const MAX_TOP_K: usize = 50;
 const MAX_QUERY_TERMS: usize = 8;
 /// RRF constant (DESIGN «fuse» k=60).
 const RRF_K: f64 = 60.0;
+/// Nearest is not the same as related: bge-m3 gives unrelated Korean sentences up to about 0.45.
+/// Measured in deploy/docs/memory-embedding.md; belongs to the model, so re-measure with a new one.
+const MIN_SIMILARITY: f64 = 0.45;
+/// Vector candidates before the floor and duplicates are taken out.
+const VECTOR_LIMIT: i64 = 50;
+/// The caller waits at most 5 s for the whole recall. Without a vector it still gets BM25.
+const EMBED_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// Session-scoped recent short_term block (no query filter · RLS via tenant GUC).
 /// Hot window = `ttl::SHORT_TERM_HOT_DAYS`: the monthly partition is dropped only 14 days after the
@@ -53,6 +62,35 @@ SELECT i.id::text AS id,
  ORDER BY ts_rank_cd(i.content_tsv, q.tsq) DESC, i.created_at DESC
  LIMIT $4
 "#;
+
+/// Index settings of memory-embed-guard-iterative-scan.md; `true` = this transaction only.
+const VECTOR_SETTINGS_SQL: &str = "\
+SELECT set_config('hnsw.iterative_scan', 'relaxed_order', true), \
+  set_config('hnsw.ef_search', '40', true), set_config('hnsw.max_scan_tuples', '20000', true)";
+
+/// Nearest vectors of the active model within the same scope as BM25. All filters are inside the
+/// query, so the index scan goes on until it has enough rows of this user. An id can have several
+/// `episodic` rows (a topic that went on); its vector belongs to the newest.
+/// `dims` must be a literal: it is part of the index expression.
+fn vector_sql(dims: usize) -> String {
+    format!(
+        r#"
+SELECT i.id::text AS id, i.memory_type::text AS memory_type, i.content, i.session_id, i.created_at,
+       (1 - (e.embedding::halfvec({dims}) <=> $1::halfvec({dims})))::float8 AS similarity
+  FROM memory_embeddings e
+  JOIN memory_items i ON i.id = e.item_id AND i.memory_type = e.memory_type
+ WHERE e.model_key = $2 AND e.tenant_id = $3::uuid AND i.tenant_id = $3::uuid
+   AND i.valid_until IS NULL
+   AND (i.memory_type <> 'episodic' OR i.created_at > now() - interval '24 months')
+   AND (
+         ($4::text IS NOT NULL AND i.principal_id = $4)
+      OR ($5::text IS NOT NULL AND i.session_id = $5)
+       )
+ ORDER BY e.embedding::halfvec({dims}) <=> $1::halfvec({dims})
+ LIMIT {VECTOR_LIMIT}
+"#
+    )
+}
 
 /// Korean particles / endings stripped once from a token tail (longest first).
 const HANGUL_SUFFIXES: &[&str] = &[
@@ -226,25 +264,64 @@ pub fn is_query_echo(content: &str, query: &str) -> bool {
     rest.is_empty() || rest == "sessionnotes"
 }
 
+fn nonblank(s: Option<&str>) -> Option<&str> {
+    s.map(str::trim).filter(|s| !s.is_empty())
+}
+
+/// Vector of the question, when there is something to ask and someone to ask it for.
+fn query_vector(req: &RecallRequest<'_>, pin: &ActivePin, embedder: &dyn Embedder) -> Result<Option<Vec<f64>>, String> {
+    let scoped = nonblank(req.session_id).is_some() || nonblank(req.principal_id).is_some();
+    let Some(query) = nonblank(Some(req.query)).filter(|_| scoped) else {
+        return Ok(None);
+    };
+    let v = embedder.embed(req.tenant_id, pin, &[clip(query)]).map_err(|e| e.to_string())?;
+    Ok(v.into_iter().next())
+}
+
+fn search_vectors<C: PgClient>(
+    client: &mut C,
+    req: &RecallRequest<'_>,
+    pin: &ActivePin,
+    vector: &[f64],
+) -> Result<Vec<Value>, StoreError> {
+    let params = [
+        json!(halfvec_literal(vector)),
+        json!(pin.model_key),
+        json!(req.tenant_id),
+        json!(nonblank(req.principal_id)),
+        json!(nonblank(req.session_id)),
+    ];
+    let mut rows = with_tenant_tx(client, req.tenant_id, |c| {
+        c.query(VECTOR_SETTINGS_SQL, &[])?;
+        c.query(&vector_sql(pin.dims), &params)
+    })?;
+    let similarity = |r: &Value| r["similarity"].as_f64().unwrap_or(0.0);
+    let newest = |r: &Value| r["created_at"].as_str().unwrap_or("").to_string();
+    rows.retain(|r| similarity(r) >= MIN_SIMILARITY);
+    // `relaxed_order` is only nearly sorted.
+    rows.sort_by(|a, b| similarity(b).total_cmp(&similarity(a)).then_with(|| newest(b).cmp(&newest(a))));
+    let mut ids = HashSet::new();
+    rows.retain(|r| ids.insert(r["id"].as_str().unwrap_or("").to_string()));
+    Ok(rows)
+}
+
+/// Items, and how the vector part went: `used` · `skipped` (nothing to search) · `not_configured` ·
+/// `unavailable`. A vector problem never costs the caller the other results.
 pub fn recall_items<C: PgClient>(
     client: &mut C,
     req: &RecallRequest<'_>,
-) -> Result<Vec<Value>, StoreError> {
-    let nonblank = |s: Option<&str>| s.map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
+    embedder: Option<&dyn Embedder>,
+) -> Result<(Vec<Value>, &'static str), StoreError> {
     let session = nonblank(req.session_id);
     let principal = nonblank(req.principal_id);
-    let tsq = if session.is_some() || principal.is_some() {
-        build_tsquery(req.query)
-    } else {
-        None
-    };
-    if session.is_none() && tsq.is_none() {
-        return Ok(vec![]);
+    if session.is_none() && principal.is_none() {
+        return Ok((vec![], "skipped"));
     }
+    let tsq = build_tsquery(req.query);
     let top_k = req.top_k.clamp(1, MAX_TOP_K);
 
     let (short, bm25) = with_tenant_tx(client, req.tenant_id, |c| {
-        let short = match &session {
+        let short = match session {
             Some(s) => c.query(RECALL_SHORT_TERM_SQL, &[json!(s), json!(SHORT_TERM_LIMIT)])?,
             None => vec![],
         };
@@ -258,49 +335,88 @@ pub fn recall_items<C: PgClient>(
         Ok((short, bm25))
     })?;
 
-    Ok(fuse(req.query, short, bm25, top_k))
+    let pin = ActivePin::from_env();
+    let (vector, state) = match embedder.map(|e| query_vector(req, &pin, e)) {
+        None => (vec![], "not_configured"),
+        Some(Ok(None)) => (vec![], "skipped"),
+        Some(Ok(Some(v))) => match search_vectors(client, req, &pin, &v) {
+            Ok(rows) => (rows, "used"),
+            Err(e) => {
+                eprintln!("recall: vector search failed: {e}");
+                (vec![], "unavailable")
+            }
+        },
+        Some(Err(e)) => {
+            eprintln!("recall: no query vector: {e}");
+            (vec![], "unavailable")
+        }
+    };
+    Ok((fuse(req.query, short, bm25, vector, top_k), state))
 }
 
-/// short_term block first, then BM25 by rank; drop query echoes and duplicate content.
-fn fuse(query: &str, short: Vec<Value>, bm25: Vec<Value>, top_k: usize) -> Vec<Value> {
-    let mut seen: HashSet<String> = HashSet::new();
-    let mut out: Vec<Value> = Vec::new();
-    for (source, rows) in [("short_term", short), ("bm25", bm25)] {
-        for (rank, row) in rows.into_iter().enumerate() {
-            if out.len() >= top_k {
-                return out;
+fn item(row: &Value, source: &str, score: f64) -> Value {
+    let get = |k: &str| row.get(k).cloned().unwrap_or(Value::Null);
+    json!({
+        "id": get("id"),
+        "memory_type": row.get("memory_type").cloned().unwrap_or(json!(source)),
+        "content": get("content"),
+        "session_id": get("session_id"),
+        "created_at": get("created_at"),
+        "source": source,
+        "score": score,
+    })
+}
+
+/// short_term block first, then BM25 and vector hits by summed reciprocal rank. Query echoes and
+/// repeated content are dropped before ranking, so they do not push the others down.
+fn fuse(query: &str, short: Vec<Value>, bm25: Vec<Value>, vector: Vec<Value>, top_k: usize) -> Vec<Value> {
+    let content = |r: &Value| r.get("content").and_then(Value::as_str).unwrap_or("").to_string();
+    let distinct = |rows: Vec<Value>, seen: &HashSet<String>| -> Vec<(String, Value)> {
+        let mut seen = seen.clone();
+        rows.into_iter()
+            .map(|r| (content(&r), r))
+            .filter(|(c, _)| !c.trim().is_empty() && !is_query_echo(c, query))
+            .map(|(c, r)| (dedupe_key(&c), r))
+            .filter(|(k, _)| seen.insert(k.clone()))
+            .collect()
+    };
+    let score = |rank: usize| 1.0 / (RRF_K + rank as f64 + 1.0);
+
+    let short = distinct(short, &HashSet::new());
+    let seen: HashSet<String> = short.iter().map(|(k, _)| k.clone()).collect();
+    let mut out: Vec<Value> = short.iter().enumerate().map(|(i, (_, r))| item(r, "short_term", score(i))).collect();
+
+    // Same content = same memory, whichever row each search found first.
+    let mut hits: Vec<(Value, &str, f64)> = Vec::new();
+    let mut at: HashMap<String, usize> = HashMap::new();
+    for (source, rows) in [("bm25", bm25), ("vector", vector)] {
+        for (rank, (key, row)) in distinct(rows, &seen).into_iter().enumerate() {
+            if let Some(&i) = at.get(&key) {
+                hits[i].1 = "bm25+vector";
+                hits[i].2 += score(rank);
+            } else {
+                at.insert(key, hits.len());
+                hits.push((row, source, score(rank)));
             }
-            let content = row.get("content").and_then(|v| v.as_str()).unwrap_or("");
-            if content.trim().is_empty() || is_query_echo(content, query) {
-                continue;
-            }
-            if !seen.insert(dedupe_key(content)) {
-                continue;
-            }
-            out.push(json!({
-                "id": row.get("id").cloned().unwrap_or(Value::Null),
-                "memory_type": row.get("memory_type").cloned().unwrap_or(json!(source)),
-                "content": content,
-                "session_id": row.get("session_id").cloned().unwrap_or(Value::Null),
-                "created_at": row.get("created_at").cloned().unwrap_or(Value::Null),
-                "source": source,
-                "score": 1.0 / (RRF_K + rank as f64 + 1.0),
-            }));
         }
     }
+    hits.sort_by(|a, b| b.2.total_cmp(&a.2));
+    out.extend(hits.iter().map(|(r, source, s)| item(r, source, *s)));
+    out.truncate(top_k);
     out
 }
 
 /// Live Pooler recall; Lab RecordingClient → empty items (stub status).
 pub fn recall_items_or_stub(
     req: &RecallRequest<'_>,
-) -> Result<(Vec<Value>, &'static str), StoreError> {
+) -> Result<(Vec<Value>, &'static str, &'static str), StoreError> {
     let mut client = crate::sqlx_client::open_pg_client()?;
     match &client {
-        OpenClient::Lab(_) => Ok((vec![], "accepted_stub")),
+        OpenClient::Lab(_) => Ok((vec![], "accepted_stub", "skipped")),
         OpenClient::Live(_) => {
-            let items = recall_items(&mut client, req)?;
-            Ok((items, "accepted"))
+            let embedder = GatewayEmbedder::from_env(EMBED_TIMEOUT);
+            let (items, vector) = recall_items(&mut client, req, embedder.as_ref().map(|e| e as &dyn Embedder))?;
+            Ok((items, "accepted", vector))
         }
     }
 }
@@ -327,6 +443,8 @@ mod tests {
     struct FakeRecall {
         short: Vec<Value>,
         bm25: Vec<Value>,
+        vector: Vec<Value>,
+        vector_down: bool,
         calls: Vec<(String, Vec<Value>)>,
     }
 
@@ -338,6 +456,12 @@ mod tests {
             }
             if sql.contains("to_tsquery") {
                 return Ok(self.bm25.clone());
+            }
+            if sql.contains("memory_embeddings") {
+                if self.vector_down {
+                    return Err(StoreError::QueryFailed("x".into()));
+                }
+                return Ok(self.vector.clone());
             }
             Ok(vec![])
         }
@@ -393,7 +517,7 @@ mod tests {
     #[test]
     fn short_term_needs_session_and_bm25_scoped_by_principal_or_session() {
         let mut c = FakeRecall::default();
-        recall_items(&mut c, &req(Some("s1"), Some("u1"), "평양냉면")).unwrap();
+        recall_items(&mut c, &req(Some("s1"), Some("u1"), "평양냉면"), None).unwrap();
         let st = calls_with(&c, "memory_type = 'short_term'");
         assert_eq!(st.len(), 1);
         assert_eq!(st[0].1[0], json!("s1"));
@@ -411,12 +535,12 @@ mod tests {
     #[test]
     fn no_session_skips_short_term_and_no_scope_skips_bm25() {
         let mut c = FakeRecall::default();
-        recall_items(&mut c, &req(None, Some("u1"), "평양냉면")).unwrap();
+        recall_items(&mut c, &req(None, Some("u1"), "평양냉면"), None).unwrap();
         assert!(calls_with(&c, "memory_type = 'short_term'").is_empty());
         assert_eq!(calls_with(&c, "to_tsquery").len(), 1);
 
         let mut c2 = FakeRecall::default();
-        let items = recall_items(&mut c2, &req(None, None, "평양냉면")).unwrap();
+        let items = recall_items(&mut c2, &req(None, None, "평양냉면"), None).unwrap().0;
         assert!(items.is_empty());
         assert!(calls_with(&c2, "memory_items").is_empty(), "no unscoped read");
     }
@@ -439,7 +563,7 @@ mod tests {
             short: vec![row("a", "short_term", "recent turn")],
             ..Default::default()
         };
-        let items = recall_items(&mut c, &req(Some("s1"), Some("u1"), "")).unwrap();
+        let items = recall_items(&mut c, &req(Some("s1"), Some("u1"), ""), None).unwrap().0;
         assert_eq!(items.len(), 1);
         assert!(calls_with(&c, "to_tsquery").is_empty());
     }
@@ -459,7 +583,7 @@ mod tests {
             ],
             ..Default::default()
         };
-        let items = recall_items(&mut c, &req(Some("s1"), Some("u1"), q)).unwrap();
+        let items = recall_items(&mut c, &req(Some("s1"), Some("u1"), q), None).unwrap().0;
         let ids: Vec<&str> = items.iter().map(|v| v["id"].as_str().unwrap()).collect();
         assert_eq!(ids, vec!["s-1", "b-1"], "{items:?}");
         assert_eq!(items[0]["source"], json!("short_term"));
@@ -473,7 +597,7 @@ mod tests {
         let mut c = FakeRecall { bm25, ..Default::default() };
         let mut r = req(Some("s1"), Some("u1"), "fact");
         r.top_k = 5;
-        assert_eq!(recall_items(&mut c, &r).unwrap().len(), 5);
+        assert_eq!(recall_items(&mut c, &r, None).unwrap().0.len(), 5);
     }
 
     #[test]
@@ -509,9 +633,71 @@ mod tests {
     fn stub_path_when_no_pooler_password() {
         let _g = crate::test_env_lock::lock();
         crate::test_env_lock::clear_database_env();
-        let (items, status) =
+        let (items, status, _) =
             recall_items_or_stub(&req(Some("s1"), None, "marker")).expect("stub ok");
         assert!(items.is_empty());
         assert_eq!(status, "accepted_stub");
+    }
+
+    struct Emb(bool);
+    impl Embedder for Emb {
+        fn embed(&self, _: &str, pin: &ActivePin, texts: &[String]) -> Result<Vec<Vec<f64>>, crate::embed::EmbedError> {
+            if self.0 { Ok(vec![vec![1.0; pin.dims]; texts.len()]) } else { Err(crate::embed::EmbedError::Unavailable("x".into())) }
+        }
+    }
+    fn near(id: &str, content: &str, similarity: f64) -> Value {
+        let mut r = row(id, "semantic", content);
+        r["similarity"] = json!(similarity);
+        r
+    }
+    fn ids(items: &[Value]) -> Vec<&str> {
+        items.iter().map(|v| v["id"].as_str().unwrap()).collect()
+    }
+
+    #[test]
+    fn found_by_both_ranks_first_and_far_vectors_are_not_memories() {
+        let mut c = FakeRecall {
+            short: vec![row("s", "short_term", "recent")],
+            bm25: vec![row("b1", "episodic", "only words"), row("b2", "semantic", "both ways")],
+            vector: vec![
+                near("v-low", "unrelated", MIN_SIMILARITY - 0.01),
+                near("v2", "only meaning", 0.5),
+                near("v-short", "recent", 0.6), // already in the short_term block
+                near("other-row", "both ways", 0.9), // same memory saved twice
+            ],
+            ..Default::default()
+        };
+        let (items, state) = recall_items(&mut c, &req(Some("s1"), Some("u1"), "질문 단어"), Some(&Emb(true))).unwrap();
+        assert_eq!((ids(&items), state), (vec!["s", "b2", "b1", "v2"], "used"));
+        let sources: Vec<&str> = items.iter().map(|i| i["source"].as_str().unwrap()).collect();
+        assert_eq!(sources, ["short_term", "bm25+vector", "bm25", "vector"]);
+        let v = calls_with(&c, "memory_embeddings");
+        assert!(v[0].1[2..] == [json!(T), json!("u1"), json!("s1")], "scoped like BM25: {:?}", &v[0].1[1..]);
+        assert_eq!(calls_with(&c, "hnsw.iterative_scan").len(), 1);
+    }
+
+    #[test]
+    fn vector_problems_keep_the_other_results() {
+        for (emb, vector_down) in [(Emb(false), false), (Emb(true), true)] {
+            let mut c = FakeRecall { bm25: vec![row("b", "episodic", "x")], vector_down, ..Default::default() };
+            let (items, state) = recall_items(&mut c, &req(None, Some("u1"), "질문"), Some(&emb)).unwrap();
+            assert_eq!((ids(&items), state), (vec!["b"], "unavailable"));
+        }
+    }
+
+    #[test]
+    fn nothing_to_search_asks_for_no_vector() {
+        // A failing embedder would show up as "unavailable".
+        for r in [req(Some("s1"), None, " "), req(None, None, "질문")] {
+            let mut c = FakeRecall::default();
+            assert_eq!(recall_items(&mut c, &r, Some(&Emb(false))).unwrap().1, "skipped");
+            assert!(calls_with(&c, "memory_embeddings").is_empty());
+        }
+    }
+
+    #[test]
+    fn vector_recall_applies_the_episodic_hot_window() {
+        let window = format!("interval '{} months'", crate::ttl::EPISODIC_HOT_MONTHS);
+        assert!(vector_sql(1024).contains(&format!("i.memory_type <> 'episodic' OR i.created_at > now() - {window}")));
     }
 }

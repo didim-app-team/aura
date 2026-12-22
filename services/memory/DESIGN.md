@@ -9,9 +9,9 @@ DDL: [`deploy/sql/`](../../deploy/sql/) · 활성 핀: [`deploy/docs/memory-embe
 캡처 통합: [`memory-capture-inline-pipeline.md`](../../deploy/docs/memory-capture-inline-pipeline.md).  
 Chat History: [`src/chat_history.rs`](src/chat_history.rs) · HTTP [`src/chat_http.rs`](src/chat_http.rs) (recall bin) · capture upsert(세션 행 + 원문 `memory_chat_messages`) in [`persist.rs`](src/persist.rs) · DDL [`deploy/sql/memory_chat_sessions.sql`](../../deploy/sql/memory_chat_sessions.sql) · [`memory_chat_messages.sql`](../../deploy/sql/memory_chat_messages.sql) · [`chat-history-memory.md`](../../deploy/docs/chat-history-memory.md). Resummarize=`POST /v1/chat/sessions/:id/resummarize`(recall bin).  
 Summarizer: [`src/summarizer.rs`](src/summarizer.rs) — 턴 전사(질문+답변+조각 메모) → LLM Gateway route/summary + triple(`AURA_LLM_GATEWAY_URL` · `AURA_MEMORY_SUMMARY_MODEL`) · 실패·미설정 시 결정적 폴백 ([`memory-capture-topic-ltm.md`](../../deploy/docs/memory-capture-topic-ltm.md)).  
-**Non-goals (본 슬라이스):** LLM extract 본문 · recall query 자동 embed · 파드→Ollama/TEI **직접** · live Gateway HTTP(벡터는 `embedding[]` 주입) · live 클러스터 smoke를 CI PASS 필수 조건으로 두지 않음 · Object Store 어플라이언스 · `WITH RECURSIVE` · AG-UI verbatim transcript.
+**Non-goals (본 슬라이스):** LLM extract 본문 · 파드→Ollama/TEI **직접** · live 클러스터 smoke를 CI PASS 필수 조건으로 두지 않음 · Object Store 어플라이언스 · `WITH RECURSIVE` · AG-UI verbatim transcript.
 
-수치·모델 발명 금지 — 생산 임베딩은 이미 `BAAI/bge-m3:1` 핀. store는 `memory_items` INSERT/UPSERT; embed는 `memory_embeddings` halfvec UPSERT(+ Gateway 벡터/`embedding[]`). 단독 store/embed Deployment **퇴역**.
+수치·모델 발명 금지 — 생산 임베딩은 이미 `BAAI/bge-m3:1` 핀. store는 `memory_items` INSERT/UPSERT; embed는 Gateway 벡터를 `memory_embeddings` halfvec로 UPSERT. 단독 store/embed Deployment **퇴역**.
 
 ---
 
@@ -45,30 +45,18 @@ Summarizer: [`src/summarizer.rs`](src/summarizer.rs) — 턴 전사(질문+답�
 
 ---
 
-## Embed 모듈 (Deployment 퇴역)
+## Embed 모듈
 
-코드: `services/memory/src/embed.rs` · `handle_embed_request` · Gateway 벡터는 `embedding[]`(live HTTP=후속).  
-단독 topic `aura.tasks.memory.embed` / `deploy/k8s/memory-embed` Deployment **제거**.  
+계약·판정 규칙·수치 = [`deploy/docs/memory-embedding.md`](../../deploy/docs/memory-embedding.md). 코드 `src/embed.rs`.
 
-| `memory_type` | 동작 |
-|---------------|------|
-| `short_term` | **스킵** — HTTP 2xx `payload.status=skipped_short_term`; PG/`set_config`/INSERT **미시도** (DDL CHECK + 앱 이중 가드) |
-| `episodic` / `long_term` / `semantic` | Gateway 벡터(`embedding[]`) → dims 검증 → `withTenantTx` + `INSERT … ON CONFLICT (item_id, model_key)` halfvec UPSERT; BM25는 store `content_tsv` GIN (`indexes.hnsw/bm25=true`, `via=llm_gateway`) |
-| 기타 | 400 `memory_type_not_embeddable` |
-
-| 항목 | 규칙 |
+| 항목 | 내용 |
 |------|------|
-| GUC | `with_tenant_tx` → `set_config('app.tenant_id', $1, true)` 만 |
-| 쓰기 | `INSERT INTO memory_embeddings … ON CONFLICT (item_id, model_key) DO UPDATE` · `$8::halfvec` |
-| 핀 | `AURA_EMBEDDING_MODEL`/`VERSION`/`DIMS` → `model_key=model:version` (기본 `BAAI/bge-m3:1` · 1024) |
-| 멱등 | 동일 `(item_id, model_key)` 재배달 → UPSERT (row 폭증 없음) |
-| 클라이언트 | lab=`RecordingClient` · live=`SqlxClient` · Gateway HTTP=후속 |
-| 금지 | stub `SELECT` 쓰기 경로 · `short_term` INSERT · capture 파일 내 SQL |
-
-활성 핀·dims 불일치 → 400 `embedding_dims_mismatch`.  
-입력: §8 + `payload.memory_type` · `payload.item_id` · `embedding[]`. 성공 본문 `type: memory.embedded` · `payload.status=accepted`.
-
----
+| 호출 | capture: `embed_captured`(커밋 뒤 · 실패해도 capture 성공) · 배치: `run_embed`(`aura-memory-embed` · `handle_embed_request` · CronJob [`memory-embed-job`](../../deploy/k8s/memory-embed-job/)) |
+| 공용 경로 | 둘 다 `embed_pending`: 최신 벡터가 없는 행 64건씩 → Gateway `/v1/embeddings` → 행 잠금·본문 해시 재확인 후 UPSERT |
+| 쓰기 | `INSERT INTO memory_embeddings … ON CONFLICT (item_id, model_key) DO UPDATE` · `with_tenant_tx` |
+| 핀 | `AURA_EMBEDDING_MODEL`/`VERSION`/`DIMS` → `model_key=model:version` (기본 `BAAI/bge-m3:1` · 1024) · 차원이 다른 응답은 저장하지 않는다 |
+| `short_term` | 대상 SQL과 `should_skip_embed`에서 제외 + DDL CHECK |
+| Deployment | 단독 `aura-memory-embed` Deployment·`aura.tasks.memory.embed` 큐는 **퇴역** |
 
 ## Capture Deployment (§3.2 · inline pipeline)
 
@@ -90,7 +78,7 @@ Summarizer: [`src/summarizer.rs`](src/summarizer.rs) — 턴 전사(질문+답�
 한 프로세스에서 **topic LTM**: load topics → summarize → triple → **`persist_capture_result`**(topic+items+graph 단일 TX) → embed (`short_term` 스킵).  
 정본: [`memory-capture-topic-ltm.md`](../../deploy/docs/memory-capture-topic-ltm.md).  
 입력: §8 envelope (`tenant_id` · `payload.session_id` · `text`|`recent_turns`|`messages` · 선택 `turn_id`/`existing_summaries`/`triples`).  
-성공: `type: memory.capture.done` · `payload.{topic,items,triples,graph,embedded}`.  
+성공: `type: memory.capture.done` · `payload.{topic,items,triples,graph,embedded,embedding}`(`embedded`=유형별 대상 여부 · `embedding`=실제 결과).  
 금지: capture 파일에 SQL 인라인 · 캡처 이미지에 ttl/archive/object_gc · Fission MQT · 유형 승격 CronJob.
 
 ---
@@ -203,8 +191,8 @@ capture는 `memory_items.metadata.turn_id`와 `memory_edges.props.turn_id`를 �
 | 트리거 | 브리지 → Service HTTP — **MQT 없음** · **JetStream lag ScaledObject 없음** · **서비스별 `*-rr` 없음** · **Fission Function 아님** |
 | 매니페스트 | [`deploy/k8s/memory-recall/`](../../deploy/k8s/memory-recall/) · 브리지 [`deploy/k8s/nats-rpc-bridge/`](../../deploy/k8s/nats-rpc-bridge/) |
 
-요청 envelope: ARCHITECTURE §6.3 (`tenant_id` · `query` · 선택 `types`/`top_k`/`session_id`/`principal_id` · 선택 `query_embedding[]`).  
-핸들러(`aura-memory-recall` / `handlers.rs`): `mode: hybrid_rrf` · `type: memory.recall.done`.
+요청 envelope: ARCHITECTURE §6.3 (`tenant_id` · `query` · 선택 `types`/`top_k`/`session_id`/`principal_id`).  
+핸들러(`aura-memory-recall` / `handlers.rs`): `mode: hybrid_rrf` · `type: memory.recall.done` · `payload.vector`(`used`·`skipped`·`unavailable`·`not_configured`).
 
 | 단계 | 동작 |
 |------|------|
@@ -214,10 +202,10 @@ capture는 `memory_items.metadata.turn_id`와 `memory_edges.props.turn_id`를 �
 | query 토큰 | 앱에서 생성(`recall::build_tsquery`): 영숫자 토큰 · 한글 **조사·어미 1회 제거**(`평양냉면을`→`평양냉면`) · 2자 미만·불용어 제거 · **접두 OR** 최대 8개. 사용자 문자열을 tsquery 연산자로 넘기지 않는다 |
 | 정리 | 현재 질문의 반복(`Q`/`Q: Q`/`Session notes Q`) 제외 · 정규화 내용 중복 제거 · 응답 item에 `source`(`short_term`/`bm25`)·`score` |
 | principal | capture가 `principal_id`를 모든 item에 기록(`payload.principal_id` 또는 `principal.id`). recall은 `principal_id` 또는 `principal.id`. 기록 전(principal 없음) 행은 같은 세션에서만 회상 |
-| vector | `query_embedding` 있을 때만 · 활성 `model_key` · `(embedding::halfvec(N)) <=> q` · tenant WHERE **동일 SQL**(앱 post-filter 금지) |
+| vector | 질문을 Gateway로 임베딩(1초 제한) · 활성 `model_key` · `(embedding::halfvec(N)) <=> q` · 테넌트·사용자·세션 WHERE **동일 SQL**(앱 post-filter 금지) · 유사도 0.45 미만 제외 · 실패 시 BM25만 ([`memory-embedding.md`](../../deploy/docs/memory-embedding.md)) |
 | graph | **walk**(읽기) — BM25/vector 시드 → 방어적 1–2홉(visited · per_hop_limit · supernode_degree_cap · 유효 predicate · out+in) · RRF 분기 weight 0.5 ([`memory-graph-traversal.md`](../../deploy/docs/memory-graph-traversal.md) · `GRAPH_*` caps in `lib.rs`) |
 | fuse | RRF `k=60` · BM25+vector(+graph weight 0.5) → short_term 블록 앞 + hybrid 나머지 = `top_k` |
-| 구현 상태 | short_term + BM25 + fuse = **live**. vector(`query_embedding`)·graph walk = 후속 — Gateway embeddings 미구현으로 랩 임베딩 0건 |
+| 구현 상태 | short_term + BM25 + vector + fuse = **live**. graph walk = 후속 |
 
 `AURA_DATABASE_HOST`는 `aura-pg-pooler`만(RO pooler OK). Agent는 이 RPC만 사용한다(§1 #9).
 

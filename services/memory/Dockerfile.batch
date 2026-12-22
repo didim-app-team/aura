@@ -17,6 +17,7 @@ RUN cargo build --release -p aura-memory \
       --bin aura-memory-ttl \
       --bin aura-memory-archive \
       --bin aura-memory-object-gc \
+      --bin aura-memory-embed \
       --bin aura-memory-batch-cron
 
 FROM gcr.io/distroless/cc-debian12:nonroot
@@ -24,6 +25,7 @@ COPY --from=builder /src/target/release/aura-memory-consolidate /aura-memory-con
 COPY --from=builder /src/target/release/aura-memory-ttl /aura-memory-ttl
 COPY --from=builder /src/target/release/aura-memory-archive /aura-memory-archive
 COPY --from=builder /src/target/release/aura-memory-object-gc /aura-memory-object-gc
+COPY --from=builder /src/target/release/aura-memory-embed /aura-memory-embed
 COPY --from=builder /src/target/release/aura-memory-batch-cron /aura-memory-batch-cron
 USER nonroot:nonroot
 LABEL org.opencontainers.image.logo="https://raw.githubusercontent.com/yoosungung/aura/main/services/admin-ui/public/aura-logo.jpg" \

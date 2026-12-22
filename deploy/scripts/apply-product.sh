@@ -100,6 +100,7 @@ PRODUCT=(
   memory-archive
   memory-ttl
   memory-object-gc
+  memory-embed-job
   control-resolve
   compliance-erase
 )

@@ -53,6 +53,7 @@ AURA_NS="$AURA_NS" bash "$ROOT/deploy/scripts/apply-memory-ddl.sh"
 echo "== memory batch CronJob + compliance-erase manifests =="
 kubectl apply -k "$ROOT/deploy/k8s/memory-ttl"
 kubectl apply -k "$ROOT/deploy/k8s/memory-object-gc"
+kubectl apply -k "$ROOT/deploy/k8s/memory-embed-job"
 kubectl apply -k "$ROOT/deploy/k8s/memory-archive"
 # ServiceAccount + env: without them the worker cannot delete secrets and stays idle.
 kubectl apply -k "$ROOT/deploy/k8s/compliance-erase"

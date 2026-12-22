@@ -36,6 +36,8 @@ mod test_env_lock;
 
 pub const STORE_TASK: &str = "aura.tasks.memory.store";
 pub const EMBED_TASK: &str = "aura.tasks.memory.embed";
+pub const EMBED_DONE_EVENT: &str = "aura.events.memory.embedded";
+pub const EMBED_ERROR_EVENT: &str = "aura.events.memory.embed.error";
 pub const RECALL_RPC: &str = "aura.rpc.memory.recall";
 pub const CONSOLIDATE_TASK: &str = "aura.tasks.memory.consolidate";
 /// Library/handler id for graph write (no separate CronJob — called from extract path).

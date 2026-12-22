@@ -18,7 +18,7 @@ for d in memory-capture memory-recall control-resolve compliance-erase; do
   fi
 done
 
-for d in memory-ttl memory-archive memory-object-gc; do
+for d in memory-ttl memory-archive memory-object-gc memory-embed-job; do
   [[ -f "$ROOT/deploy/k8s/$d/cronjob.yaml" ]] || fail "missing cronjob.yaml in $d"
   [[ ! -f "$ROOT/deploy/k8s/$d/deployment.yaml" ]] || fail "$d must not keep always-on Deployment"
   [[ -f "$ROOT/deploy/k8s/$d/kustomization.yaml" ]] || fail "missing kustomization in $d"
