@@ -51,7 +51,7 @@ NATS **subject 자체는 관리 대상이 아님**. 관리하는 것은 subject�
 | Tenant picker | `tenant_meta` ∪ `DISTINCT` ∪ UUID 입력 | PG |
 | `source_meta` | kind/name/version/runtime/entrypoint/bundle/checksum/config · pending→active→retired | PG |
 | Bundles | presign → Garage PUT → activate 서버 sha256 | Garage + PG |
-| `user_meta` overlays | principal `config` + `secrets_ref` only · 유지([`bundle-inputs-user-secrets.md`](bundle-inputs-user-secrets.md) §9.1) | PG |
+| `user_meta` overlays | 헤더(`visibility`·`owner_principal`·`group_id`) + 키별 값·시크릿 참조 `user_meta_items` · [`bundle-inputs-user-secrets.md`](bundle-inputs-user-secrets.md) §9 | PG |
 | `control_audit` | activate/retire/overlay append · **GET `/v1/audit`** | PG |
 | ACL | principals/groups/members · agent visibility · MCP grants | PG (`control_acl.sql`) · [`admin-acl-crud.md`](admin-acl-crud.md) |
 
@@ -205,7 +205,7 @@ append-only · FORCE RLS. activate / retire / overlay upsert·DELETE / source.cr
 | Quotas | 조회·리셋 (한도 수정 금지) |
 | Sources | kind/name/version/runtime/status · activate/retire(**confirm dialog**) · **Create → Bundles** |
 | Bundle 등록 | presign → PUT → sources pending → activate |
-| Overlays | upsert · delete(**confirm + reason**) · `secrets_ref`만 |
+| Overlays | upsert(`visibility` · 키별 값) · delete(**confirm + reason**) · 시크릿은 키별 참조만 |
 | ACL | principals/groups/members · agent visibility · MCP grants ([`admin-acl-crud.md`](admin-acl-crud.md)) |
 | Audit | 필터·커서 목록 (read-only) |
 
@@ -239,7 +239,7 @@ API·세션 값은 그대로 UUID / `bundle_uri` / checksum. UI 첫 줄만 사�
 | Source | 선택·목록 라벨 = `kind / name / version · status` · 값은 `id` |
 | Tenant | tenants DDL 없음 → 표시도 UUID 단축 · 직접 입력 유지 |
 | Bundle | **nodejs/python**: scaffold zip→로컬 개발→**소스 zip 업로드**(멀티파일 · `node_modules` 제외) · 단일 파일 하위호환. **custom**: `function`만 |
-| Overlay | source select · New=source Config **키 시드**(value 빈칸) · 저장 시 빈 value 키 삭제(상속) · `secrets_ref` **combobox**+Create/Rotate write-only · Edit drawer · Sources→`/overlays?source=` |
+| Overlay | source select · New=source Config **키 시드**(value 빈칸) · 저장 시 빈 value 키 삭제(상속) · `visibility`(`private`·`group`·`tenant`) 선택 · 키별 시크릿 참조는 목록에 키 이름만 표시하고 저장 시 유지 · Edit drawer · Sources→`/overlays?source=` |
 | Config | 키·값 행 폼 → 객체 · 빈 행=생략 · `runtime` 키 금지(스키마) |
 | 시크릿 | combobox=`GET /v1/secrets` · Create/Rotate=`PUT /v1/secrets/{name}` · PG 평문 금지 · at-rest=etcd · 값 재조회 금지 · [`secrets-k8s-ref.md`](secrets-k8s-ref.md) |
 
@@ -253,7 +253,7 @@ Chat UI 빌더는 Key를 받지 않는다. Admin **Secrets** 화면에서:
 | 생성/교체 | `PUT /v1/secrets/{name}` write-only |
 | 연결 테스트 | UI: 저장 성공=형식·upsert OK 표시 · **원격 MCP ping RPC는 후속**(없으면 안내 문구만) |
 
-Overlays의 `secrets_ref` combobox는 동일 list/put를 재사용.
+MCP 입력 항목의 공통 시크릿은 Bundles Config 표에서 공통(shared) Secret 키로 고른다([`bundle-inputs-user-secrets.md`](bundle-inputs-user-secrets.md) §6.1). Overlay에는 단일 `secrets_ref`가 없다.
 
 **후속(비 MVP):** 부서 ACL · 스케줄 · ops KPI 대시보드 · Session History.
 

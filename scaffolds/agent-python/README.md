@@ -33,7 +33,7 @@ Admin Bundles 기본 entrypoint=`aura:createAgent`(플랫폼 LLM cfg · **zip �
 | 주제 | 규칙 |
 |------|------|
 | **MCP 인라인 금지** | Naver/weather MCP 소스를 이 zip에 복사·import 하지 말 것 |
-| **시크릿** | Admin/Overlay는 **`secrets_ref`만** · plaintext 금지 |
+| **시크릿** | 번들 config·Overlay에 plaintext 금지 · 키는 MCP의 시크릿 입력 항목에 둔다 |
 | **tools allowlist** | `cfg.tools`에 없는 name → `tool_not_allowed` |
 | **PG** | 이 번들에서 `memory_*` SELECT 금지 · recall은 플랫폼 inject |
 | **deps** | `.venv`/site-packages 업로드 금지 |
@@ -46,7 +46,7 @@ Admin Bundles 기본 entrypoint=`aura:createAgent`(플랫폼 LLM cfg · **zip �
 
 | MCP source name | version | 비고 |
 |-----------------|---------|------|
-| `naver-search` | `1` | Bundles: kind=`mcp` · runtime=`nodejs` · 그 zip의 README대로 등록 · Overlay에 **`secrets_ref`** · egress `openapi.naver.com` |
+| `naver-search` | `1` | Bundles: kind=`mcp` · runtime=`nodejs` · 그 zip의 README대로 등록 · 시크릿 입력 항목 `client_id`·`client_secret` 연결 · egress `openapi.naver.com` |
 | `weather` | `1` | Bundles: kind=`mcp` · runtime=`python` · 그 zip의 README대로 등록 · egress `api.open-meteo.com` |
 
 (이 agent zip만 단독 등록해도 pending→active는 된다. tool 호출은 위 MCP+egress+서명 없이는 실패한다.)
@@ -85,7 +85,7 @@ Admin Bundles 기본 entrypoint=`aura:createAgent`(플랫폼 LLM cfg · **zip �
 
 ### 3) Overlays
 
-agent 자체 시크릿이 없으면 생략. Naver 키는 **MCP `naver-search` Overlay**에 둔다.
+agent 자체 시크릿이 없으면 생략. Naver 키는 **MCP `naver-search`의 시크릿 입력 항목**에 연결한다.
 
 ### 4) 라이브 호출 전
 

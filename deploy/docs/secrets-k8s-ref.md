@@ -18,11 +18,11 @@ Resolve wire: [`svc-control-resolve.md`](svc-control-resolve.md).
 |------|-----|
 | SoR | K8s Secret (`default` ns · Fission Function과 동일) · label `aura.secret/managed=true` |
 | at-rest | **etcd encryption** (클러스터 체크리스트 · 제품 YAML 비포함) — 앱 계층 encrypt/decrypt **안 함** |
-| Overlay | `user_meta.secrets_ref` **문자열만** · PG에 평문 금지 |
-| resolve | `secrets_ref` only · 평문 secrets 키 금지 |
+| Overlay | `user_meta_items.secret_ref` · `user_secret_id` **키별 참조만** · PG에 평문 금지 · 단일 `secrets_ref`는 `400 legacy_secrets_ref_removed` ([`bundle-inputs-user-secrets.md`](bundle-inputs-user-secrets.md) §9) |
+| resolve | 키별 `secret_refs`만 · 평문 secrets 키 금지 |
 | Materialize | `secrets-resolver` · `mcp_invoke` `factory` **직전** (마운트 파일 → map) |
 | 배송 | Function `spec.secrets` 파일 마운트 (`/secrets/<ns>/<name>/<key>`) |
-| Admin | Overlay combobox=`GET /v1/secrets`(이름·키 메타만) · Create/Rotate=`PUT /v1/secrets/{name}` write-only · 값 재표시 없음 |
+| Admin | Bundles Config 표의 공통 Secret 키 선택=`GET /v1/secrets?scope=shared`(이름·키 메타만) · Create/Rotate=`PUT /v1/secrets/{name}` write-only · 값 재표시 없음 |
 
 ---
 
@@ -60,11 +60,11 @@ k8s:secret/<name>
 | `PUT` | `/v1/secrets/{name}` | body `{ data: { key: value }, merge?: true }` · blank value=기존 유지 · 응답 `{ secret: { name, keys, secrets_ref } }` · audit `secret.upsert` |
 
 ```text
-Admin Overlay combobox / Create·Rotate
+Admin Secrets · Bundles Config 표
   → control-admin (K8s Secret · RBAC)
   → etcd encryption at rest
-Overlay secrets_ref = k8s:secret/<name>
-resolve → secrets_ref only
+source_meta.secret_refs · user_meta_items = 키별 k8s:secret/…#<key>
+resolve → secret_refs only
 secrets-resolver → mount/map (앱 decrypt 없음)
 ```
 
@@ -74,7 +74,7 @@ secrets-resolver → mount/map (앱 decrypt 없음)
 
 1. 클러스터: **etcd encryption at rest** 켜기 — [`../SETUP.md`](../SETUP.md).
 2. `kubectl apply -k deploy/k8s/mcp-secrets/` · `kubectl apply -k deploy/k8s/control-admin/` (SA+RBAC). 제품 적용은 `apply-product.sh` · `apply-admin-ui.sh` · `apply-ghcr-pin.sh`가 `rbac-control-admin-secrets.yaml`만 적용한다. `mcp-secrets` kustomize 전체 적용은 placeholder Secret 값을 다시 쓸 수 있어 배포 경로에 넣지 않는다.
-3. Admin Overlay: Secrets ref combobox에서 선택하거나 **Create secret**으로 write-only upsert · `secrets_ref` 자동 기입.
+3. Admin Bundles Config 표: 시크릿 입력 항목마다 공통 Secret 키를 고르거나 새로 만든다(write-only) → `secret_refs`에 키별로 기입.
 4. (대안) `kubectl`로 placeholder `REPLACE_ME_*` 교체 후 동일 ref 선택.
 
 ---

@@ -26,7 +26,7 @@ API: [`../control/DESIGN.md`](../control/DESIGN.md) 관리 HTTP · 이미지 `au
 ## 표시 규칙
 
 계약 정본: [`deploy/docs/admin-ui.md`](../../deploy/docs/admin-ui.md) 「표시 규칙」·「UX (Sprint A)」.  
-요약: 첫 줄=`kind/name/version`·`display_name` · Overlay=목록+drawer(**New**=source Config 키 시드·빈 value 생략 · `secrets_ref` combobox+Create/Rotate) · Bundle→Activate · Sources · Quotas · Audit · ConfirmDialog · toast.
+요약: 첫 줄=`kind/name/version`·`display_name` · Overlay=목록+drawer(**New**=source Config 키 시드·빈 value 생략 · `visibility` 선택) · Bundle→Activate · Sources · Quotas · Audit · ConfirmDialog · toast.
 
 ---
 
