@@ -391,9 +391,9 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 - [x] **그래프 구축(쓰기)** — `memory_nodes` / `memory_edges` INSERT·유효기간·엔티티 추출 경로 ([`deploy/docs/memory-graph-write.md`](deploy/docs/memory-graph-write.md) · `check-memory-graph-write.sh` · `services/memory/src/graph.rs`; RecordingClient; live sqlx=후속)
 - [x] 슈퍼노드 픽스처: 허브 1노드에 엣지 ≫ cap → 쿼리 시간/반환 상한 준수(폭발 없음) ([`deploy/docs/memory-graph-supernode-fixture.md`](deploy/docs/memory-graph-supernode-fixture.md) · `check-memory-graph-supernode.sh` · `services/memory/recall/supernode-fixture.js`) — **정정 2026-12-22:** `supernode-fixture.js`는 현재 없음 · walk 이식 때 재작성
 - [x] `aura.tasks.memory.ttl` — 만료 short_term/episodic/audit **월 파티션 DROP** — [`deploy/docs/memory-ttl-drop.md`](deploy/docs/memory-ttl-drop.md) · `services/memory/src/ttl.rs` · `deploy/k8s/memory-ttl/` · `check-memory-ttl.sh` (episodic cold=`needs_archive` until archive) · **실구현 2026-12-22**(카탈로그 기반 판정 · `lock_timeout` · 이벤트 발행 · `AURA_TTL_DRY_RUN`) · **보강 2026-12-22**(실제 부모·스키마·OID 확인 · 잠금 뒤 재검증 · 잘못된 dry-run 값 거부 · recall 14일 필터) · **랩 검증**: 임시 DB+실제 Pooler에서 DROP·재실행·이벤트 발행 확인(`smoke-memory-lifecycle.sh`). **제품 DB 미실행** — 랩 CronJob은 아직 구현 전 이미지(`sha-bfda542`)
-- [ ] `aura.tasks.memory.archive` — 콜드 episodic → Object Storage Parquet → DETACH/DROP + `aura.events.memory.archived` ([`deploy/docs/memory-archive.md`](deploy/docs/memory-archive.md) · `check-memory-archive.sh` · `services/memory/src/handlers.rs`) — **정정 2026-12-22:** 스텁(`accepted_stub`) — Parquet 적재·DETACH/DROP 미구현 · **완료 조건:** 아카이브가 참조하는 파일을 GC가 지우지 않음([`memory-archive.md`](deploy/docs/memory-archive.md#완료-조건-구현-pr의-필수-항목))
+- [x] `aura.tasks.memory.archive` — 콜드 episodic → Object Storage Parquet → DROP + `aura.events.memory.archived` ([`deploy/docs/memory-archive.md`](deploy/docs/memory-archive.md) · `services/memory/src/archive.rs` · `check-memory-archive.sh`) — **실구현 2026-12-22**(테넌트별 파일 · 다시 읽어 대조 · 행 해시가 같을 때만 DROP · `refs/` 참조 이전 · erase가 파일에서 본인 행 제거 · recall 24개월 필터 · `AURA_ARCHIVE_DRY_RUN`) · 잔여: 아카이브 파일 보존 기한 결정 · PG 복원 도구
 - [x] `aura.tasks.memory.object_gc` — 유예 90일 미참조 `content_ref` 삭제 ([`object-store-orphan-gc.md`](deploy/docs/object-store-orphan-gc.md) · [`memory-object-gc.md`](deploy/docs/memory-object-gc.md) · `check-object-store-orphan-gc.sh` · `services/memory/src/object_gc.rs`) · **실구현 2026-12-22**(`crates/aura-s3` · PG 참조 확인 + 테넌트 GUC 검증 · 삭제 100/테넌트/일 · `AURA_OBJECT_GC_DRY_RUN`) · 첨부 소유자 기록 `control_attachments` · **보강 2026-12-22**(삭제 대기 상태 + 참조 가드 트리거 · `If-Match` 삭제 · 하루 한도 실행 합산 · RLS 정책 확인 — [`content-object-lifecycle.md`](deploy/docs/content-object-lifecycle.md)) · **랩 검증**: 임시 DB+실제 Pooler+랩 RustFS 별도 버킷에서 고아 삭제·참조 보존·재실행·소유자 기록, GC 바이너리 이벤트 발행(버킷은 임시 RustFS). **`aura-content` 실삭제 미실행**
-- [x] **memory 배치 CronJob only** — consolidate/TTL/archive/object_gc · UTC 일 1회 **one-shot** · 상시 Deployment 없음 · 이미지 **`aura/memory-batch`** — [`deploy/docs/memory-batch-cronjobs.md`](deploy/docs/memory-batch-cronjobs.md) — **정정 2026-12-22:** 스케줄·이미지까지 완료 · archive 본문은 위 `[ ]`
+- [x] **memory 배치 CronJob only** — consolidate/TTL/archive/object_gc · UTC 일 1회 **one-shot** · 상시 Deployment 없음 · 이미지 **`aura/memory-batch`** — [`deploy/docs/memory-batch-cronjobs.md`](deploy/docs/memory-batch-cronjobs.md)
 - [x] object store 버킷/경로 계약(번들 스토어와 공유 가능) → 결정 로그 ([`object-store-content-ref.md`](deploy/docs/object-store-content-ref.md) · `check-object-store-content-ref.sh`)
 - [x] OTel (Function·NATS·PG) + 시크릿 마스킹 검증 — [`deploy/docs/otel-function-nats-pg.md`](deploy/docs/otel-function-nats-pg.md) · `check-otel-function-nats-pg.sh` · [`services/otel/`](services/otel/) — **정정 2026-12-22:** allowlist·스팬 빌더까지 완료 · 서비스 호출 없음 = [실구현·배선 잔여](#실구현배선-잔여-2026-12-22-코드-대조)
 - [x] `aura.tasks.compliance.erase` — 개인정보 파기 ([`compliance-erase.md`](deploy/docs/compliance-erase.md) · `check-compliance-erase.sh` · [`services/compliance/`](services/compliance/) · `services/control/erasures.js`) — **실구현 2026-12-22**: 관리자 계획→승인→24시간 유예(취소) · PG/`refs/`/JetStream/개인 시크릿 삭제 · 2회 실행 뒤 잔여 검증(보존/미삭제/확인 불가 구분) · 남으면 `.partial` · 작업 이력·이벤트 재발행(`job_runs` · TTL/GC 공용) · **랩 검증**: 임시 DB+실제 Pooler, 일회용 네임스페이스에 실제 이미지·K8s 시크릿·JetStream(10만 메시지) 배포. **제품 DB 미실행** · 키 파기=저장 암호화 도입 뒤 · 계정·자산 정리=[탈퇴·해지](#탈퇴해지)
@@ -430,7 +430,7 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 
 ## 실구현·배선 잔여 (2026-12-22 코드 대조)
 
-문서·스키마·헬퍼는 있으나 실행 경로에 없는 항목. 스텁 1종(archive)과 graph walk는 M4의 `[ ]` 행이 정본이다.
+문서·스키마·헬퍼는 있으나 실행 경로에 없는 항목. graph walk는 M4의 `[ ]` 행이 정본이다.
 
 - [ ] **임베딩 경로** — LLM Gateway `POST /v1/embeddings` · capture persist 뒤 embed 호출
 - [ ] **recall vector 분기** — `query_embedding` + `iterative_scan` · RRF 합류 (임베딩 경로 선행)
@@ -455,7 +455,7 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 설계: [`deploy/docs/offboarding.md`](deploy/docs/offboarding.md). `compliance.erase`와 **별도 기능**이고, 마지막 단계에서 erase를 부른다(`origin` · `origin_ref`). 마일스톤 미배정.
 
 - [ ] **사용자 탈퇴(User Offboarding)** — 접속 차단 · 권한 회수 · 개인/공유 에이전트·MCP 소유권 처리(이전 대상 미지정이면 승인 불가) · 감사 기록 비식별화 · 계정 삭제 → erase(`scope=user`)
-- [ ] **테넌트 해지(Tenant Offboarding)** — 테넌트 정지 · 유예 · 전체 자산/번들/시크릿/계정 정리 → erase(`scope=tenant`) · `archive/` 삭제
+- [ ] **테넌트 해지(Tenant Offboarding)** — 테넌트 정지 · 유예 · 전체 자산/번들/시크릿/계정 정리 → erase(`scope=tenant` · `archive/` 포함)
 - [ ] **선행 결정** — 시작 권한 · 이전 대상 기본값 · 감사 보존 기간 · 해지 유예·반출 · 재가입 차단([목록](deploy/docs/offboarding.md#구현-전에-정할-것))
 - [ ] **파기 화면** — Admin UI에서 계획·승인·결과(지금은 HTTP API만)
 

@@ -165,7 +165,7 @@ fn object_json(o: &Object) -> Value {
 }
 
 /// Tenants come from the bucket, so objects of tenants missing in `tenant_meta` are covered too.
-fn list_tenants<S: ObjectStore>(s3: &S) -> Result<Vec<String>, S3Error> {
+pub fn list_tenants<S: ObjectStore>(s3: &S) -> Result<Vec<String>, S3Error> {
     let mut out = Vec::new();
     let mut token = None;
     loop {

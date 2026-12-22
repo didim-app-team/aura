@@ -2,6 +2,7 @@
 //! (sqlx Pooler when `AURA_DATABASE_PASSWORD` set; else RecordingClient lab).
 
 use crate::{
+    archive::run_archive,
     embed::{embed_items, ActivePin},
     graph::apply_entity_extraction,
     object_gc,
@@ -509,23 +510,39 @@ pub fn handle_ttl_request(raw: &[u8]) -> Result<(u16, String), String> {
     }
 }
 
+fn s3_client() -> Option<S3Client> {
+    let env = s3_env_from_env()?;
+    Some(S3Client::new(
+        &env.endpoint,
+        &env.region,
+        &env.access_key_id,
+        &env.secret_access_key,
+        object_gc::BUCKET,
+    ))
+}
+
+/// Move cold `episodic` months to Parquet files. Any month that could not be moved → 500 with the
+/// full report; its rows are still in PG.
 pub fn handle_archive_request(raw: &[u8]) -> Result<(u16, String), String> {
     let v = parse(raw)?;
-    let tenant = tenant_id(&v);
-    Ok((
-        200,
-        json!({
-            "type": "memory.archived",
-            "id": req_id(&v),
-            "tenant_id": tenant,
-            "payload": {
-                "task": ARCHIVE_TASK,
-                "status": "accepted_stub",
-                "order": ["putObject", "DETACH PARTITION", "DROP TABLE"]
-            }
-        })
-        .to_string(),
-    ))
+    let call = match BatchCall::new(ARCHIVE_TASK, "memory.archive", &v) {
+        Ok(c) => c,
+        Err(r) => return r,
+    };
+    let Some(s3) = s3_client() else {
+        return call.error(503, "object_store_not_configured", json!({}));
+    };
+    let mut pg = match call.open_live_pg() {
+        Ok(c) => c,
+        Err(r) => return r,
+    };
+    match run_archive(&mut pg, &s3, call.now, call.dry_run, call.run_id.as_deref()) {
+        Ok(r) if r.failed.is_empty() => {
+            BatchCall { kind: "memory", ..call }.reply(200, "archived", r.to_json())
+        }
+        Ok(r) => call.error(500, "partition_archive_failed", r.to_json()),
+        Err(e) => call.store_error(e),
+    }
 }
 
 /// Delete expired, unreferenced `refs/` objects of every tenant. Any failure → 500 with counts.
@@ -535,20 +552,13 @@ pub fn handle_object_gc_request(raw: &[u8]) -> Result<(u16, String), String> {
         Ok(c) => c,
         Err(r) => return r,
     };
-    let Some(env) = s3_env_from_env() else {
+    let Some(s3) = s3_client() else {
         return call.error(503, "object_store_not_configured", json!({}));
     };
     let mut pg = match call.open_live_pg() {
         Ok(c) => c,
         Err(r) => return r,
     };
-    let s3 = S3Client::new(
-        &env.endpoint,
-        &env.region,
-        &env.access_key_id,
-        &env.secret_access_key,
-        object_gc::BUCKET,
-    );
     match object_gc::run_object_gc(&mut pg, &s3, call.now, call.dry_run) {
         Ok(r) => {
             // The event carries counts only; the job log is where individual keys are recorded.

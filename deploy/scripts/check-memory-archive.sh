@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# M4 static gate: archive task docs + Rust Deployment (DETACH/DROP live SQL = follow-up).
+# M4 static gate: archive docs + code + CronJob. Behaviour: smoke-memory-lifecycle.sh (live).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -21,22 +21,28 @@ ok() { echo "OK: $*"; }
 
 grep -q 'aura.tasks.memory.archive' "$DOC" || fail "doc must name archive task"
 grep -Eqi 'Parquet|parquet' "$DOC" || fail "doc must require Parquet"
-grep -Eqi 'DETACH' "$DOC" || fail "doc must require DETACH"
+grep -Eq 'DROP' "$DOC" || fail "doc must require DROP"
 grep -Eq 'archive/episodic|archive/' "$DOC" || fail "doc must use archive/ prefix"
 grep -Eqi 'needs_archive' "$TTL" || fail "ttl-drop doc must keep needs_archive handoff"
 grep -Eq 'archive/episodic|archive/' "$OBJ" || fail "object-store doc must define archive/ prefix"
 grep -q 'handle_archive_request' "$HANDLERS" || fail "handlers.rs must include handle_archive_request"
-grep -q 'DETACH PARTITION' "$HANDLERS" || fail "archive stub must mention DETACH order"
+if sed -n '/pub fn handle_archive_request/,/^}/p' "$HANDLERS" | grep -q 'stub'; then
+  fail "handle_archive_request must not be a stub"
+fi
+grep -q 'memory_archive_files.sql' "$ROOT/deploy/scripts/apply-memory-ddl.sh" || fail "archive DDL must be applied"
+grep -q "interval '24 months'" "$ROOT/services/memory/src/recall.rs" || fail "episodic recall must apply the 24-month hot window"
+grep -q 'k8s/memory-archive' "$ROOT/deploy/scripts/apply-ghcr-pin.sh" || fail "apply-ghcr-pin must apply the archive manifest (NATS_URL)"
 grep -Eq 'aura\.tasks\.memory\.archive' "$ARCH" || fail "ARCHITECTURE must name archive task"
 grep -Eq '\[[ x]\].*aura\.tasks\.memory\.archive' "$ROADMAP" || fail "ROADMAP must track M4 archive"
 
-(cd "$ROOT" && cargo test -p aura-memory --lib wire_handlers --offline) || fail "handler wire tests failed"
+(cd "$ROOT" && cargo test -p aura-memory --lib archive --offline) || fail "archive tests failed"
 
 CJ="$K8S_DIR/cronjob.yaml"
 [[ -f "$CJ" ]] || fail "missing cronjob.yaml"
 [[ ! -f "$K8S_DIR/deployment.yaml" ]] || fail "batch Deployment must be removed (CronJob-only)"
 grep -q '/aura-memory-archive' "$CJ" || fail "cronjob must run /aura-memory-archive"
 grep -Eq 'aura[/-]memory-batch' "$CJ" || fail "image aura/memory-batch"
+grep -q 'name: NATS_URL' "$CJ" || fail "cronjob must publish archive events (NATS_URL)"
 
 ok "memory archive docs + CronJob one-shot"
 echo "check-memory-archive: PASS"

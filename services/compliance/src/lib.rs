@@ -10,6 +10,8 @@ pub mod events;
 pub mod secrets;
 pub mod streams;
 
+use aura_memory::archive::{self, ArchiveStore};
+use aura_memory::archive_file::{self, Row};
 use aura_memory::job_runs;
 use aura_memory::object_gc::{live_refs, ObjectStore, LOCK_KEYS_SQL};
 use aura_memory::store::{with_tenant_tx, PgClient, StoreError};
@@ -18,7 +20,7 @@ use chrono::{DateTime, Utc};
 use events::{read_facts, EventStore, Owners, Subject, Verdict};
 use secrets::{personal_secret_name, SecretStore};
 use serde_json::{json, Map, Value};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 pub const JOB: &str = "compliance.erase";
 pub const DONE_SUBJECT: &str = "aura.events.compliance.erase.done";
@@ -366,6 +368,167 @@ fn erase_unattributed<C: PgClient>(c: &mut C, cutoff: &Value, t: &mut Tally) -> 
     Ok(())
 }
 
+/// Whose rows of the archive go. Same rule as in PG: the subject's own rows, and rows that name nobody
+/// in a conversation where nobody else took part.
+#[derive(Default)]
+struct ArchiveOwners {
+    subject: Option<String>,
+    by_session: BTreeMap<String, BTreeSet<String>>,
+    /// Conversations this request has erased from PG.
+    erased: HashSet<String>,
+}
+impl ArchiveOwners {
+    fn who(row: &Row) -> Option<&str> {
+        archive_file::text(row, "principal_id").filter(|p| !p.is_empty() && *p != "unknown")
+    }
+    fn others(&self, session: &str) -> bool {
+        self.by_session.get(session).is_some_and(|w| w.iter().any(|p| Some(p) != self.subject.as_ref()))
+    }
+    fn joined(&self, session: &str) -> bool {
+        self.erased.contains(session)
+            || self.by_session.get(session).is_some_and(|w| self.subject.as_ref().is_some_and(|p| w.contains(p)))
+    }
+    fn goes(&self, row: &Row) -> bool {
+        match (&self.subject, Self::who(row), archive_file::text(row, "session_id")) {
+            (None, ..) => true,
+            (Some(p), Some(who), _) => who == p,
+            (_, None, Some(s)) => self.joined(s) && !self.others(s),
+            (_, None, None) => false,
+        }
+    }
+    /// Names nobody, and nothing else says whose it is.
+    fn unowned(&self, row: &Row) -> bool {
+        Self::who(row).is_none()
+            && archive_file::text(row, "session_id")
+                .is_none_or(|s| !self.erased.contains(s) && !self.by_session.contains_key(s))
+    }
+}
+
+/// Take the subject's rows out of the archive files. A file is replaced by a new one, never changed.
+/// No cutoff here: archived rows are at least 24 months old, an approval is not.
+/// Runs after the PG rows are gone, so a file written meanwhile cannot bring them back
+/// (`aura_memory::archive`).
+fn erase_archive<C: PgClient, S: ArchiveStore>(pg: &mut C, s3: &S, req: &Request, t: &mut Tally) -> Result<()> {
+    while tx(pg, req, |c| archive::discard_some(c, s3))? > 0 {}
+    let files = tx(pg, req, |c| {
+        c.query(
+            "SELECT object_key, partition_name FROM memory_archive_files WHERE state = 'archived' ORDER BY object_key",
+            &[],
+        )
+    })?;
+    let mut who = ArchiveOwners { subject: req.principal.clone(), ..ArchiveOwners::default() };
+    if req.principal.is_some() && !files.is_empty() {
+        let mut sessions = BTreeSet::new();
+        for key in texts(&files, "object_key") {
+            for row in tx(pg, req, |c| archive::read_file(c, s3, &key))? {
+                let Some(s) = archive_file::text(&row, "session_id") else { continue };
+                sessions.insert(s.to_string());
+                if let Some(p) = ArchiveOwners::who(&row) {
+                    who.by_session.entry(s.into()).or_default().insert(p.into());
+                }
+            }
+        }
+        let sessions: Vec<String> = sessions.into_iter().collect();
+        for some in sessions.chunks(BATCH) {
+            let known = tx(pg, req, |c| owners(c, req, some))?;
+            for (s, w) in known.by_session {
+                who.by_session.entry(s).or_default().extend(w);
+            }
+            who.erased.extend(known.erased);
+        }
+        // Must be on record before the rows that show it are gone.
+        let shared: Vec<&String> = sessions.iter().filter(|s| who.joined(s) && who.others(s)).collect();
+        tx(pg, req, |c| {
+            c.query(
+                "UPDATE compliance_requests SET shared_sessions = shared_sessions || $2::jsonb WHERE request_id = $1::uuid",
+                &[json!(req.id), json!(shared)],
+            )
+        })?;
+    }
+    let mut unowned = 0;
+    for f in &files {
+        let old = f["object_key"].as_str().unwrap_or("");
+        let rows = tx(pg, req, |c| archive::read_file(c, s3, old))?;
+        let (gone, kept): (Vec<Row>, Vec<Row>) = rows.into_iter().partition(|r| who.goes(r));
+        unowned += kept.iter().filter(|r| who.unowned(r)).count();
+        if !gone.is_empty() {
+            replace_file(pg, s3, req, (old, f["partition_name"].as_str().unwrap_or("")), &gone, &kept, t)?;
+        }
+    }
+    while tx(pg, req, |c| archive::discard_some(c, s3))? > 0 {}
+    tx(pg, req, |c| {
+        c.query(
+            "UPDATE compliance_requests SET progress = progress || jsonb_build_object('archive_unowned', $2::bigint) \
+             WHERE request_id = $1::uuid",
+            &[json!(req.id), json!(unowned)],
+        )
+    })?;
+    Ok(())
+}
+
+/// What an archived row points to: (`refs/` key, encrypted).
+fn row_file(row: &Row) -> (Option<String>, bool) {
+    let meta: Value = archive_file::text(row, "metadata").and_then(|m| serde_json::from_str(m).ok()).unwrap_or_default();
+    let key = meta.pointer("/content_ref/key").and_then(Value::as_str).map(str::to_string);
+    (key, meta.pointer("/content_ref/enc").is_some())
+}
+
+fn replace_file<C: PgClient, S: ArchiveStore>(
+    pg: &mut C,
+    s3: &S,
+    req: &Request,
+    (old, partition): (&str, &str),
+    gone: &[Row],
+    kept: &[Row],
+    t: &mut Tally,
+) -> Result<()> {
+    let new = archive::new_key(&req.tenant, partition);
+    if !kept.is_empty() {
+        tx(pg, req, |c| archive::reserve(c, &req.tenant, &new, partition))?;
+    }
+    tx(pg, req, |c| {
+        let changed = || StoreError::QueryFailed("archive_file_changed".into());
+        // Someone else's erasure may have replaced it since it was read; then start over.
+        if !archive::hold(c, old, "archived")? {
+            return Err(changed());
+        }
+        if !kept.is_empty() {
+            if !archive::hold(c, &new, "writing")? {
+                return Err(changed());
+            }
+            archive::write_file(c, s3, &new, kept)?;
+            c.query(
+                "UPDATE memory_archive_files SET state = 'archived', archived_at = now() WHERE object_key = $1",
+                &[json!(new)],
+            )?;
+            // Moving a reference is not a new one: the files stay protected throughout.
+            c.query(
+                "UPDATE memory_content_refs SET ref_id = $2 WHERE ref_kind = 'archive' AND ref_id = $1",
+                &[json!(old), json!(new)],
+            )?;
+        }
+        let used: BTreeSet<String> = kept.iter().filter_map(|r| row_file(r).0).collect();
+        c.query(
+            "DELETE FROM memory_content_refs WHERE ref_kind = 'archive' AND ref_id IN ($1, $2) \
+             AND object_key NOT IN (SELECT jsonb_array_elements_text($3::jsonb))",
+            &[json!(old), json!(new), json!(used)],
+        )?;
+        c.query("UPDATE memory_archive_files SET state = 'discard' WHERE object_key = $1", &[json!(old)])?;
+        let items: Vec<Value> = gone
+            .iter()
+            .map(|r| json!({"id": archive_file::text(r, "id"), "encrypted": row_file(r).1}))
+            .collect();
+        erase_dependents(c, req, &items, &[], vec![], t)?;
+        // Marked for deletion in small batches by `recheck_shared`.
+        let files: BTreeSet<String> = gone.iter().filter_map(|r| row_file(r).0).collect();
+        c.query(
+            "UPDATE compliance_requests SET shared_keys = shared_keys || $2::jsonb WHERE request_id = $1::uuid",
+            &[json!(req.id), json!(files)],
+        )
+    })?;
+    Ok(())
+}
+
 /// Files that were in use when a row naming them was erased. Often the other user was just a later
 /// batch of the same request, so try again now that all rows are gone; the rest stays on the list.
 fn recheck_shared<C: PgClient>(pg: &mut C, req: &Request) -> Result<()> {
@@ -602,7 +765,7 @@ fn erase_events<C: PgClient, E: EventStore>(pg: &mut C, ev: &E, req: &Request, t
 }
 
 /// One store being down does not stop the others; the pass is then repeated as a whole.
-fn run_pass<C: PgClient, S: ObjectStore, E: EventStore, K: SecretStore>(
+fn run_pass<C: PgClient, S: ArchiveStore, E: EventStore, K: SecretStore>(
     pg: &mut C,
     s3: &S,
     ev: &E,
@@ -616,6 +779,7 @@ fn run_pass<C: PgClient, S: ObjectStore, E: EventStore, K: SecretStore>(
     }
     while erase_sessions(pg, req, t)? {}
     while erase_leftovers(pg, req, t)? {}
+    erase_archive(pg, s3, req, t)?;
     recheck_shared(pg, req)?;
     erase_attachments(pg, req, t)?;
     if req.principal.is_none() {
@@ -626,6 +790,26 @@ fn run_pass<C: PgClient, S: ObjectStore, E: EventStore, K: SecretStore>(
     secrets.and(files).and(events)
 }
 
+/// Objects under `archive/` that no `archived` record describes: nobody can say what is in them.
+fn unknown_archive_files<C: PgClient, S: ObjectStore>(pg: &mut C, s3: &S, req: &Request) -> Result<usize> {
+    let (prefix, mut token, mut unknown) = (format!("tenants/{}/archive/", req.tenant), None, 0);
+    loop {
+        let page = s3.list(&prefix, None, token.as_deref())?;
+        let keys: Vec<String> = page.objects.into_iter().map(|o| o.key).collect();
+        let known = tx(pg, req, |c| {
+            c.query(
+                &format!("SELECT 1 AS n FROM memory_archive_files WHERE state = 'archived' AND object_key {IN_1}"),
+                &[json!(keys)],
+            )
+        })?;
+        unknown += keys.len() - known.len();
+        token = page.next;
+        if token.is_none() {
+            return Ok(unknown);
+        }
+    }
+}
+
 /// Count again what is there, by why it is there. Zeroes are left out.
 fn verify<C: PgClient, S: ObjectStore>(pg: &mut C, s3: &S, req: &Request) -> Result<(&'static str, Value)> {
     let missing = || EraseError::State("counts_missing");
@@ -634,7 +818,8 @@ fn verify<C: PgClient, S: ObjectStore>(pg: &mut C, s3: &S, req: &Request) -> Res
             "SELECT compliance_erase_counts(NULLIF($1, ''), $2::timestamptz) AS n, encrypted_refs::bigint AS encrypted, \
              (SELECT count(DISTINCT k) FROM jsonb_array_elements_text(shared_keys) k) AS files, \
              (SELECT count(DISTINCT k) FROM jsonb_array_elements_text(shared_sessions) k) AS sessions, \
-             COALESCE((progress ->> 'unidentified')::bigint, 0) AS events \
+             COALESCE((progress ->> 'unidentified')::bigint, 0) AS events, \
+             COALESCE((progress ->> 'archive_unowned')::bigint, 0) AS archive_unowned \
              FROM compliance_requests WHERE request_id = $3::uuid",
             &[req.who(), json!(req.cutoff), json!(req.id)],
         )
@@ -651,7 +836,7 @@ fn verify<C: PgClient, S: ObjectStore>(pg: &mut C, s3: &S, req: &Request) -> Res
         })?;
         Ok(())
     })?;
-    let archive = s3.list(&format!("tenants/{}/archive/", req.tenant), None, None)?.objects.len();
+    let archive = unknown_archive_files(pg, s3, req)?;
     let of = |group: &str, extra: &[(&str, Value)]| -> Result<Map<String, Value>> {
         let base = row["n"][group].as_object().ok_or_else(missing)?;
         let mut out = Map::new();
@@ -671,7 +856,7 @@ fn verify<C: PgClient, S: ObjectStore>(pg: &mut C, s3: &S, req: &Request) -> Res
             ("encrypted_refs", row["encrypted"].clone()),
         ],
     )?;
-    let unverifiable = of("unverifiable", &[("unowned_files", json!(unowned)), ("unidentified_events", row["events"].clone())])?;
+    let unverifiable = of("unverifiable", &[("unowned_files", json!(unowned)), ("unidentified_events", row["events"].clone()), ("unowned_archived_items", row["archive_unowned"].clone())])?;
     let retained = of("retained", &[])?;
     let status = match (not_erased.is_empty() && unverifiable.is_empty(), retained.is_empty()) {
         (true, true) => "clean",
@@ -783,7 +968,7 @@ not_before = now() + make_interval(secs => $4::bigint::int), report = report || 
 WHERE run_id = $1::uuid AND lease_token = $2::uuid AND state = 'running'";
 
 /// Process one due request. `Ok(None)` = nothing to do; otherwise what happened to it.
-pub fn process_next<C: PgClient, S: ObjectStore, E: EventStore, K: SecretStore>(
+pub fn process_next<C: PgClient, S: ArchiveStore, E: EventStore, K: SecretStore>(
     pg: &mut C,
     s3: &S,
     ev: &E,

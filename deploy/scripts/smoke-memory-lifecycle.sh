@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Lab smoke: TTL drop · object GC · content_ref guard · compliance.erase, through the real Pooler, on throwaway data.
+# Lab smoke: TTL drop · archive · object GC · content_ref guard · compliance.erase, through the real Pooler, on throwaway data.
 # Creates its own database (aura_verify_<pid>) on the aura-pg cluster and drops it on exit.
 # Never touches the product database, the aura-content bucket or NATS (fakes in these tests).
 # Usage: bash deploy/scripts/smoke-memory-lifecycle.sh
@@ -57,5 +57,5 @@ for _ in $(seq 1 20); do (exec 3<>"/dev/tcp/localhost/${PORT}") 2>/dev/null && b
 echo "== live tests =="
 (cd "$ROOT" && AURA_DATABASE_HOST=aura-pg-pooler.localhost AURA_DATABASE_PORT="$PORT" \
   AURA_DATABASE_NAME="$DB" AURA_DATABASE_USER="$DBUSER" AURA_DATABASE_PASSWORD="$PASS" \
-  cargo test --no-fail-fast -p aura-memory -p aura-compliance-erase --test lifecycle_live --test erase_live -- --ignored --test-threads=1)
+  cargo test --no-fail-fast -p aura-memory -p aura-compliance-erase --test lifecycle_live --test archive_live --test erase_live -- --ignored --test-threads=1)
 echo "smoke-memory-lifecycle: PASS"

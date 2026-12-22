@@ -138,7 +138,7 @@ capture는 `memory_items.metadata.turn_id`와 `memory_edges.props.turn_id`를 �
 | 항목 | 규칙 |
 |------|------|
 | 대상 | 콜드 `memory_items_episodic_YYYY_MM` only |
-| 순서 | export → PutObject(`aura-content`/`archive/episodic/…`) → verify → DETACH → DROP RESTRICT |
+| 순서 | 예약 → Put → 다시 읽어 대조 → `refs/` 참조 등록 → (한 트랜잭션) 행 해시 비교 · `archived` · DROP RESTRICT |
 | 금지 | Put 전 DROP · CASCADE · Soft-delete-only · 비-episodic 이름 |
 
 성공 본문 `type: memory.archived`. TTL `needs_archive` 핸드오프.
@@ -245,7 +245,7 @@ capture는 `memory_items.metadata.turn_id`와 `memory_edges.props.turn_id`를 �
 
 `aura-tenant-tx` / memory lib — `set_config('app.tenant_id', $1, true)`.  
 store·embed·consolidate·graph는 `with_tenant_tx` + `open_pg_client`(sqlx|RecordingClient).  
-S3: `s3_env` (`AURA_S3_*` · archive/object_gc CronJob 배선; object_gc=`crates/aura-s3` List/Delete 동작 · archive PutObject는 stub).
+S3: `s3_env` (`AURA_S3_*` · archive/object_gc CronJob 배선; `crates/aura-s3`).
 
 ---
 
@@ -269,7 +269,7 @@ bash deploy/scripts/check-memory-graph-write.sh
 bash deploy/scripts/check-memory-archive.sh
 bash deploy/scripts/check-object-store-orphan-gc.sh
 bash deploy/scripts/check-memory-live-pooler-s3.sh
-# lab: TTL·GC·참조 가드를 임시 DB + 실제 Pooler로 (제품 DB·버킷 미접촉)
+# lab: TTL·아카이브·GC·참조 가드·erase를 임시 DB + 실제 Pooler로 (제품 DB·버킷 미접촉)
 bash deploy/scripts/smoke-memory-lifecycle.sh
 bash deploy/scripts/check-memory-control-hardcode.sh
 # lab inject E2E (Pooler seed → recall → Gateway)

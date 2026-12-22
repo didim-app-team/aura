@@ -43,7 +43,7 @@ flowchart LR
   GW -->|cancel/HITL| CTRL
   CTRL --> AI
   CAP -->|capture.done| EVENTS
-  MEM -->|consolidated/ttl/archive/gc| EVENTS
+  MEM -->|consolidated/ttl/archived/gc| EVENTS
   AI <-->|resolve/recall/mcp| RPC
   TASKS -.->|MaxDeliver Term| DLQ
   STREAM --> GW

@@ -24,6 +24,7 @@ ENSURE_FILES=(
   memory_partitions_ensure.sql
   agent_checkpoints.sql
   memory_content_objects.sql
+  memory_archive_files.sql
   job_runs.sql
   compliance_erase.sql
 )

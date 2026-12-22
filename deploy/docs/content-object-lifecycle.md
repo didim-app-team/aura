@@ -30,7 +30,7 @@ GC 알고리즘: [`object-store-orphan-gc.md`](object-store-orphan-gc.md) · 경
 | 메모리 | `memory_items.metadata.content_ref` (`valid_until` 무관) | 행이 있는 동안 + 최소 90일 | 현재 동작 |
 | 감사 | `memory_audit.detail.content_ref` | 12개월(TTL) | 표만 있음(기록 코드 없음) |
 | 체크포인트 | `agent_checkpoints.content_ref` | 행이 있는 동안 — **행의 보존 기간은 미정** | GC 쪽만 동작 |
-| 아카이브 | `memory_content_refs(ref_kind='archive', ref_id=<archive 객체 키>)` | 아카이브 파일이 있는 동안 | archive 구현의 완료 조건([`memory-archive.md`](memory-archive.md)) |
+| 아카이브 | `memory_content_refs(ref_kind='archive', ref_id=<archive 객체 키>)` | 아카이브 파일이 있는 동안 | 현재 동작([`memory-archive.md`](memory-archive.md)) |
 | 삭제 요청(erase) | 본인 참조는 **함께 삭제** · 다른 사용자의 참조가 있으면 보존하고 보고 | 유예 없음 | [`compliance-erase.md`](compliance-erase.md) |
 
 ---
