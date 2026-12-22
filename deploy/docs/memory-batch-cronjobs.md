@@ -3,7 +3,7 @@
 계약 현행: [ARCHITECTURE.md](../../ARCHITECTURE.md) §3.2 · §6.2.2 · [ROADMAP.md](../../ROADMAP.md) M4.  
 관련: [`memory-ttl-policy.md`](memory-ttl-policy.md) · [`memory-ttl-drop.md`](memory-ttl-drop.md) · [`object-store-orphan-gc.md`](object-store-orphan-gc.md) · [`memory-archive.md`](memory-archive.md) · [`memory-consolidate-promotion.md`](memory-consolidate-promotion.md).
 
-**이 문서 범위:** TTL / archive / object_gc를 **Kubernetes CronJob이 하루 1회 핸들러를 직접 실행**하는 형태.  
+**이 문서 범위:** TTL / archive / object_gc(하루 1회)와 embed(매시)를 **Kubernetes CronJob이 핸들러로 직접 실행**하는 형태.  
 **Non-goals:** NATS JetStream native schedule · 상시 Deployment consumer · Fission MQT · consolidate **유형 승격**(→ capture topic LTM · [`memory-capture-topic-ltm.md`](memory-capture-topic-ltm.md)).
 
 **결정:** 배치 = **CronJob only**. NATS 스케줄러 비채택. **상시 파드 없음** — Job이 `aura/memory-batch` 바이너리를 돌리고 종료한다.
@@ -12,7 +12,7 @@
 |--------|------|
 | **`aura/memory-capture`** | topic LTM capture (상시 Deployment) |
 | **`aura/memory-recall`** | recall sync (상시 Deployment) |
-| **`aura/memory-batch`** | ttl · archive · object_gc **one-shot** (consolidate promote **퇴역**) |
+| **`aura/memory-batch`** | ttl · archive · object_gc · embed **one-shot** (consolidate promote **퇴역**) |
 
 ---
 
@@ -30,6 +30,7 @@ Job Pod (수명=실행 시간만) → handler stub/실배선 → 종료
 | `aura-memory-ttl-cron` | `/aura-memory-ttl` |
 | `aura-memory-archive-cron` | `/aura-memory-archive` |
 | `aura-memory-object-gc-cron` | `/aura-memory-object-gc` |
+| `aura-memory-embed-cron` | `/aura-memory-embed` ([`memory-embedding.md`](memory-embedding.md)) |
 | ~~`aura-memory-consolidate-cron`~~ | **퇴역** (유형 승격 → capture persist) |
 | `aura-memory-partitions-cron` | `psql -f memory_partitions_ensure.sql` (`postgres:16-alpine` · 00:30 UTC · 월 창 −1…+3 생성만 · 만료된 `short_term` 월 제외, DROP=ttl) |
 
@@ -39,7 +40,7 @@ Job Pod (수명=실행 시간만) → handler stub/실배선 → 종료
 
 | 항목 | 값 |
 |------|-----|
-| 주기 | **일 1회** · **UTC** `0 0 * * *` |
+| 주기 | **일 1회** · **UTC** `0 0 * * *` · embed만 매시 20분 |
 | `concurrencyPolicy` | **`Forbid`** |
 | 네임스페이스 | **`aura`** |
 | 역할 | CronJob = **handler 실행** · Deployment consumer **없음** |
@@ -51,7 +52,7 @@ Job Pod (수명=실행 시간만) → handler stub/실배선 → 종료
 
 ## 작업 이력·이벤트 재발행
 
-TTL·object GC·[`compliance.erase`](compliance-erase.md)가 공용으로 쓴다. 표 [`job_runs`](../sql/job_runs.sql) · 코드 `services/memory/src/job_runs.rs`. 테넌트 행이 아니므로 **개인정보를 넣지 않는다**.
+TTL·object GC·embed·[`compliance.erase`](compliance-erase.md)가 공용으로 쓴다. 표 [`job_runs`](../sql/job_runs.sql) · 코드 `services/memory/src/job_runs.rs`. 테넌트 행이 아니므로 **개인정보를 넣지 않는다**.
 
 | 항목 | 동작 |
 |------|------|
@@ -70,7 +71,7 @@ TTL·object GC·[`compliance.erase`](compliance-erase.md)가 공용으로 쓴다
 
 | 경로 | 내용 |
 |------|------|
-| `deploy/k8s/memory-{consolidate,ttl,archive,object-gc}/cronjob.yaml` | one-shot CronJob |
+| `deploy/k8s/memory-{ttl,archive,object-gc,embed-job}/cronjob.yaml` | one-shot CronJob |
 | 각 `kustomization.yaml` | **cronjob만** (deployment.yaml 없음) |
 
 ---

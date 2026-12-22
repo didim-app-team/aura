@@ -30,7 +30,7 @@ Egress NP: [`deploy/docs/egress-block-verify.md`](../../deploy/docs/egress-block
 |--------|------|------|
 | `GET` | `/healthz` | readiness |
 | `POST` | `/v1/chat/completions` | 테넌트 쿼터 → (**`aura-auto`면 라우트**) → exact-match cache → **hard budget** → Fallback chain(circuit skip) → usage log |
-| `POST` | `/v1/embeddings` | ConfigMap `embeddings` → OpenAI `POST {baseUrl}/embeddings` (미설정 시 **503** `embeddings_not_configured`) · **Rust live 배선=후속** |
+| `POST` | `/v1/embeddings` | ConfigMap `embeddings` → OpenAI `POST {baseUrl}/embeddings` (미설정 시 **503** `embeddings_not_configured`) · 라우팅·Fallback 없음(모델이 다른 벡터를 섞지 않는다) · chat과 **별도** rate limit · 예산·과금은 공용 |
 | `GET` | `/v1/billing/usage` | 테넌트별 tokens/`cost_usd` 집계 (`recorded_at_ms` — budget window와 동일 SoR) |
 
 헤더: `X-Aura-Tenant-Id` (chat 필수). 선택 `X-Aura-Route-Pin: simple|medium|complex` (하향 금지).  
@@ -88,7 +88,7 @@ Deps: ConfigMap `providers[]` (또는 단일 `provider`) · `fallbackModels` · 
 
 `model`이 있으면 그 provider는 요청 model 대신 고정한다. 순서 = Fallback 순서.
 
-선택 키 `embeddings`: `{ name?, kind, model, baseUrl?, apiKeyEnv? }`. lab 기본은 `openai` / `BAAI/bge-m3` / `http://infra-embedding.infra.svc.cluster.local/v1` (TEI · 활성 임베딩 핀과 동일). **Rust Gateway는 아직 이 키를 읽지 않는다** (embeddings 엔드포인트 미구현).
+선택 키 `embeddings`: `{ name?, kind, model, baseUrl?, apiKeyEnv? }`. lab 기본은 `openai` / `BAAI/bge-m3` / `http://infra-embedding.infra.svc.cluster.local/v1` (TEI · 활성 임베딩 핀과 동일). 선택 `usdPerMillionTokens`(기본 0)로 과금 단가를 정한다. 코드 `src/embeddings.rs`.
 
 선택 키 `routing.tiers`: `{ simple, medium, complex }` → model id.
 

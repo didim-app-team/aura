@@ -3,7 +3,7 @@
 
 use crate::{
     archive::run_archive,
-    embed::{embed_items, ActivePin},
+    embed::{run_embed, ActivePin, GatewayEmbedder},
     graph::apply_entity_extraction,
     object_gc,
     promote::{promote_once, PromoteWriteError},
@@ -11,11 +11,12 @@ use crate::{
     sqlx_client::{open_pg_client, OpenClient, SqlxClient},
     store::{store_items, StoreError, StoreItem},
     ttl::run_ttl,
-    ARCHIVE_TASK, CONSOLIDATE_TASK, GRAPH_WRITE_TASK, OBJECT_GC_TASK, TTL_TASK,
+    ARCHIVE_TASK, CONSOLIDATE_TASK, EMBED_TASK, GRAPH_WRITE_TASK, OBJECT_GC_TASK, TTL_TASK,
 };
 use aura_s3::S3Client;
 use chrono::{DateTime, Utc};
 use serde_json::{json, Value};
+use std::time::Duration;
 
 fn tenant_id(v: &Value) -> &str {
     v.get("tenant_id").and_then(|x| x.as_str()).unwrap_or("")
@@ -134,113 +135,6 @@ pub fn handle_store_request(raw: &[u8]) -> Result<(u16, String), String> {
     }
 }
 
-/// embed module boundary — Gateway vector (`embedding[]`) → memory_embeddings UPSERT.
-/// Live Gateway HTTP = follow-up; Pooler via open_pg_client.
-pub fn handle_embed_request(raw: &[u8]) -> Result<(u16, String), String> {
-    let v = parse(raw)?;
-    let tenant = tenant_id(&v);
-    if tenant.is_empty() {
-        return Ok((
-            400,
-            json!({"type":"memory.embedded.error","error":"tenant_id_required"}).to_string(),
-        ));
-    }
-    let event_id = req_id(&v);
-    let has_items_key = v.pointer("/payload/items").and_then(|x| x.as_array()).is_some();
-    let mut raw_items = v
-        .pointer("/payload/items")
-        .and_then(|x| x.as_array())
-        .cloned()
-        .unwrap_or_default();
-    if raw_items.is_empty() && !has_items_key {
-        // single-item envelope (legacy MQT shape)
-        let mut one = v.get("payload").cloned().unwrap_or(json!({}));
-        if let Some(obj) = one.as_object_mut() {
-            if !obj.contains_key("id") && !event_id.is_empty() {
-                obj.insert("id".into(), json!(event_id));
-            }
-            if !obj.contains_key("item_id") {
-                if let Some(iid) = v.pointer("/payload/item_id").and_then(|x| x.as_str()) {
-                    obj.insert("item_id".into(), json!(iid));
-                } else if !event_id.is_empty() {
-                    obj.insert("item_id".into(), json!(event_id));
-                }
-            }
-        }
-        // empty payload with no memory_type → treat as empty batch
-        let has_type = one
-            .get("memory_type")
-            .or_else(|| one.get("kind"))
-            .and_then(|x| x.as_str())
-            .map(|s| !s.is_empty())
-            .unwrap_or(false);
-        if has_type {
-            raw_items.push(one);
-        }
-    }
-    let pin = ActivePin::from_env();
-    let mut client = match open_pg_client() {
-        Ok(c) => c,
-        Err(e) => {
-            return Ok((
-                e.status(),
-                json!({
-                    "type": "memory.embedded.error",
-                    "error": e.code(),
-                    "id": event_id,
-                    "tenant_id": tenant
-                })
-                .to_string(),
-            ));
-        }
-    };
-    match embed_items(
-        &mut client,
-        tenant,
-        &raw_items,
-        &pin,
-        Some(event_id).filter(|s| !s.is_empty()),
-    ) {
-        Ok(results) => {
-            let all_skip = !results.is_empty()
-                && results.iter().all(|r| {
-                    r.get("status").and_then(|s| s.as_str()) == Some("skipped_short_term")
-                });
-            let status = if all_skip {
-                "skipped_short_term"
-            } else {
-                "accepted"
-            };
-            Ok((
-                200,
-                json!({
-                    "type": "memory.embedded",
-                    "id": event_id,
-                    "tenant_id": tenant,
-                    "payload": {
-                        "status": status,
-                        "model_key": pin.model_key,
-                        "dims": pin.dims,
-                        "count": results.len(),
-                        "items": results
-                    }
-                })
-                .to_string(),
-            ))
-        }
-        Err(e) => Ok((
-            e.status(),
-            json!({
-                "type": "memory.embedded.error",
-                "error": e.code(),
-                "id": event_id,
-                "tenant_id": tenant
-            })
-            .to_string(),
-        )),
-    }
-}
-
 pub fn handle_recall_request(raw: &[u8]) -> Result<(u16, String), String> {
     let v = parse(raw)?;
     let id = req_id(&v);
@@ -261,7 +155,7 @@ pub fn handle_recall_request(raw: &[u8]) -> Result<(u16, String), String> {
     };
     let tenant = params.tenant_id.as_str();
     match crate::recall::recall_items_or_stub(&params.as_request()) {
-        Ok((items, status)) => Ok((
+        Ok((items, status, vector)) => Ok((
             200,
             json!({
                 "type": "memory.recall.done",
@@ -270,6 +164,7 @@ pub fn handle_recall_request(raw: &[u8]) -> Result<(u16, String), String> {
                 "payload": {
                     "mode": "hybrid_rrf",
                     "items": items,
+                    "vector": vector,
                     "status": status
                 }
             })
@@ -506,6 +401,28 @@ pub fn handle_ttl_request(raw: &[u8]) -> Result<(u16, String), String> {
     match run_ttl(&mut pg, call.now, call.dry_run, call.run_id.as_deref()) {
         Ok(r) if r.failed.is_empty() => call.reply(200, "done", r.to_json()),
         Ok(r) => call.error(500, "partition_drop_failed", r.to_json()),
+        Err(e) => call.store_error(e),
+    }
+}
+
+/// Vectors for every durable row that has none, or an outdated one. Any tenant that failed → 500 with
+/// the full report. Refused texts are reported, not failures: repeating them cannot help.
+pub fn handle_embed_request(raw: &[u8]) -> Result<(u16, String), String> {
+    let v = parse(raw)?;
+    let call = match BatchCall::new(EMBED_TASK, "memory.embed", &v) {
+        Ok(c) => c,
+        Err(r) => return r,
+    };
+    let Some(embedder) = GatewayEmbedder::from_env(Duration::from_secs(15)) else {
+        return call.error(503, "llm_gateway_not_configured", json!({}));
+    };
+    let mut pg = match call.open_live_pg() {
+        Ok(c) => c,
+        Err(r) => return r,
+    };
+    match run_embed(&mut pg, &embedder, &ActivePin::from_env(), call.dry_run) {
+        Ok(r) if r.failed.is_empty() => BatchCall { kind: "memory", ..call }.reply(200, "embedded", r.to_json()),
+        Ok(r) => call.error(500, "embed_failed", r.to_json()),
         Err(e) => call.store_error(e),
     }
 }

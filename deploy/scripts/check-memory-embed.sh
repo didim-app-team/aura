@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Gate: embed Rust module owns memory_embeddings UPSERT; standalone Deployment retired.
+# Gate: embed Rust module owns memory_embeddings UPSERT; hourly CronJob, no standalone Deployment.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -39,6 +39,13 @@ if grep -Eq '^\s*memory-embed\s*$' "$APPLY"; then
   fail "apply-product must not deploy memory-embed"
 fi
 [[ ! -d "$ROOT/deploy/k8s/memory-embed" ]] || fail "deploy/k8s/memory-embed must be removed"
+
+CJ="$ROOT/deploy/k8s/memory-embed-job/cronjob.yaml"
+grep -q '/aura-memory-embed"' "$CJ" || fail "cronjob must run /aura-memory-embed"
+grep -q 'AURA_LLM_GATEWAY_URL' "$CJ" || fail "embeddings go through the LLM Gateway only"
+grep -q 'release/aura-memory-embed ' "$ROOT/services/memory/Dockerfile.batch" || fail "batch image must contain aura-memory-embed"
+grep -q 'deploy/k8s/memory-embed-job' "$ROOT/deploy/scripts/apply-ghcr-pin.sh" || fail "CD must apply the embed CronJob"
+grep -q 'embed_captured' "$CAPTURE" || fail "capture must embed what it saved"
 
 (cd "$ROOT" && cargo test -p aura-memory --lib --offline) || fail "aura-memory lib tests failed"
 

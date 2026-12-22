@@ -288,6 +288,8 @@ sequenceDiagram
   Cap->>GW: POST /v1/embeddings (skip short_term)
   Cap->>Ev: aura.events.memory.capture.done
   Note over Cron: one-shot /aura-memory-{ttl,archive,object-gc} (UTC daily · no promote)
+  Cron->>GW: /aura-memory-embed hourly: POST /v1/embeddings (rows without a current vector)
+  Cron->>PG: upsert memory_embeddings
 ```
 
 대화 턴 중 **읽기**는 sync: `agent_invoke` → `aura.rpc.memory.recall` → bridge → `aura-memory-recall` → Pooler.
@@ -311,7 +313,8 @@ sequenceDiagram
   Bridge->>Router: POST /fission-function/name
   Router->>Fn: specialize_plus_invoke
   alt aura.rpc.memory.recall
-    Fn->>Pool: SELECT + iterative_scan
+    Fn->>Fn: query vector via llm-gateway /v1/embeddings (1s · 실패 시 BM25만)
+    Fn->>Pool: SELECT short_term + BM25 + vector
     Pool-->>Fn: rows
   else aura.rpc.control.resolve
     Fn->>Ctrl: HTTP read meta

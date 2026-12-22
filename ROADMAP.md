@@ -266,9 +266,9 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 - [x] `memory_capture` Deployment (JetStream · inline pipeline) → `aura.events.memory.capture.done` (`services/memory/DESIGN.md` · `deploy/k8s/memory-capture/` · `check-memory-capture.sh`)
 - [x] embed Deployment (JetStream) **스켈레톤** — **short_term 스킵**; Gateway `POST /v1/embeddings` + dims 가드 (`services/memory/embed/` · `deploy/k8s/memory-embed/` · `check-memory-embed.sh`) · **`memory_embeddings` UPSERT 아님**
 - [x] **capture inline pipeline** — in-process extract→embed→store · store/embed Deployment 퇴역 · 이미지=`aura/memory-capture`·`aura/memory-recall`·`aura/memory-batch` · agent publish · CronJob — [`deploy/docs/memory-capture-inline-pipeline.md`](deploy/docs/memory-capture-inline-pipeline.md) · [`memory-batch-cronjobs.md`](deploy/docs/memory-batch-cronjobs.md)
-- [x] **임베딩 PG 적재** — Gateway 벡터(`embedding[]`) → `memory_embeddings` `halfvec(N)` + `model_key` 실 UPSERT/멱등 (`services/memory/src/embed.rs` · RecordingClient; live Gateway HTTP/sqlx=후속) — **정정 2026-12-22:** UPSERT 함수까지 완료 · 호출 경로 없음(랩 0행) = [실구현·배선 잔여](#실구현배선-잔여-2026-12-22-코드-대조)
+- [x] **임베딩 PG 적재** — Gateway 벡터(`embedding[]`) → `memory_embeddings` `halfvec(N)` + `model_key` 실 UPSERT/멱등 (`services/memory/src/embed.rs` · RecordingClient; live Gateway HTTP/sqlx=후속) — **2026-12-22 호출 경로 완료**([`memory-embedding.md`](deploy/docs/memory-embedding.md))
 - [x] **recall RPC Function** 별도 배포: `minReplicas >= 2`, Core queue-group, MQT 없음 (`services/memory/recall/` · `deploy/k8s/memory-recall/` · `check-memory-recall.sh`)
-- [x] recall: short_term=최근순; 나머지 hybrid RRF (+ graph walk M4); iterative_scan + tenant WHERE (`services/memory/recall/` · `check-memory-recall.sh`) — **읽기 경로** (시드 데이터는 픽스처/수동) — **정정 2026-12-22:** Rust recall은 short_term+BM25만 · vector 분기 = [실구현·배선 잔여](#실구현배선-잔여-2026-12-22-코드-대조)
+- [x] recall: short_term=최근순; 나머지 hybrid RRF (+ graph walk M4); iterative_scan + tenant WHERE (`services/memory/recall/` · `check-memory-recall.sh`) — **읽기 경로** (시드 데이터는 픽스처/수동) — **정정 2026-12-22:** Rust recall은 short_term+BM25+vector · graph 분기 = [실구현·배선 잔여](#실구현배선-잔여-2026-12-22-코드-대조)
 - [x] Agent 주입 계약(프롬프트 슬롯·토큰 예산) — [`deploy/docs/agent-inject-contract.md`](deploy/docs/agent-inject-contract.md) · `check-agent-inject-contract.sh` (패킹 구현=M3)
 - [x] **Object Store 제품 확정** → **RustFS 단독**(Garage 제거) · [`deploy/docs/object-store-content-ref.md`](deploy/docs/object-store-content-ref.md) · [`object-store-rustfs-migration.md`](deploy/docs/object-store-rustfs-migration.md) · `check-object-store-content-ref.sh`
 - [x] **고아 객체 GC 설계**: 이벤트/메모리 TTL(예: 90일) 후 미참조 `content_ref` 삭제 배치·멱등 키 — [`deploy/docs/object-store-orphan-gc.md`](deploy/docs/object-store-orphan-gc.md) · `check-object-store-orphan-gc.sh` (구현=M4)
@@ -432,8 +432,8 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 
 문서·스키마·헬퍼는 있으나 실행 경로에 없는 항목. graph walk는 M4의 `[ ]` 행이 정본이다.
 
-- [ ] **임베딩 경로** — LLM Gateway `POST /v1/embeddings` · capture persist 뒤 embed 호출
-- [ ] **recall vector 분기** — `query_embedding` + `iterative_scan` · RRF 합류 (임베딩 경로 선행)
+- [x] **임베딩 경로** — LLM Gateway `POST /v1/embeddings` · capture 커밋 뒤 embed · CronJob `aura-memory-embed-cron`이 누락분·기존 행 채움 — [`deploy/docs/memory-embedding.md`](deploy/docs/memory-embedding.md)
+- [x] **recall vector 분기** — 질문 임베딩 + `iterative_scan` · 유사도 하한 0.45 · BM25와 RRF 합류 · 실패 시 BM25만
 - [ ] **체크포인트 live** — agent 배포에 Pooler DSN 주입 · Python writer/resume
 - [ ] **LLM Gateway Circuit Breaker 배선** — `main.rs` 비스트림·스트림 모두 `None` 전달 중
 - [ ] **OTel 계측** — 서비스에서 스팬 생성·전파·OTLP 송신

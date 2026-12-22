@@ -26,7 +26,7 @@
 | 메서드 | 경로 | 성공 | 거부 |
 |--------|------|------|------|
 | `POST` | `/v1/chat/completions` | **200** chat.completion | **400** validation · **429** `rate_limited` · **503** `circuit_open` · **502** provider |
-| `POST` | `/v1/embeddings` | **200** embeddings list | **400** `input_required` · **503** `embeddings_not_configured` · **502** provider |
+| `POST` | `/v1/embeddings` | **200** embeddings list | **400** `input_required`·`input_invalid`·`too_many_inputs`(64개 초과)·`model_not_available`(설정과 다른 모델) · **402** 예산 · **422** `input_rejected`(너무 긴 글 — 재시도 무의미) · **429** · **502** provider · **503** `embeddings_not_configured` |
 | `GET` | `/healthz` | **200** `ok` | — |
 
 기본 쿼터: rate **20**/s · burst **40**.
@@ -39,8 +39,8 @@
 |------|-----|
 | Service DNS | `aura-llm-gateway.aura.svc.cluster.local:8080` |
 | Deployment | `deploy/k8s/llm-gateway/` · **replicas ≥ 2** · label `app: aura-llm-gateway` |
-| Provider catalog | ConfigMap `aura-llm-gateway-providers` · kinds `stub` `ollama` `openai` `vllm` `sglang` · lab chat `vllm` `gemma-4-12b-it` @ `infra-llm-gemma.infra.svc:8000/v1` · lab `embeddings`=`BAAI/bge-m3` @ `infra-embedding.infra.svc/v1` (TEI; Gateway 미구현) |
-| Lab memory-embed | [`memory-embed-ollama-lab.md`](memory-embed-ollama-lab.md) (Function ConfigMap `aura-memory-embed-lab`) |
+| Provider catalog | ConfigMap `aura-llm-gateway-providers` · kinds `stub` `ollama` `openai` `vllm` `sglang` · lab chat `vllm` `gemma-4-12b-it` @ `infra-llm-gemma.infra.svc:8000/v1` · lab `embeddings`=`BAAI/bge-m3` @ `infra-embedding.infra.svc/v1` (TEI) |
+| 메모리 임베딩 | [`memory-embedding.md`](memory-embedding.md) |
 | PG / MQT | 없음 |
 
 ---

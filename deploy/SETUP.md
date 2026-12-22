@@ -332,7 +332,7 @@ bash deploy/scripts/build-hardcoded-memory-images.sh
 | 런북 | [`docs/memory-control-hardcode.md`](docs/memory-control-hardcode.md) · [`docs/memory-capture-inline-pipeline.md`](docs/memory-capture-inline-pipeline.md) · [`docs/memory-batch-cronjobs.md`](docs/memory-batch-cronjobs.md) |
 | capture | Deployment `aura-memory-capture` · 이미지 `aura/memory-capture` · JetStream `aura.tasks.memory.capture` · inline extract→embed→store · **replicas=1** |
 | recall | Deployment+Service `aura-memory-recall` · 이미지 `aura/memory-recall` · rpc-bridge → Service HTTP · lab **replicas=1** |
-| batch | CronJob only (`consolidate`/`ttl`/`archive`/`object_gc`) · 이미지 `aura/memory-batch` · **상시 Deployment 없음** · UTC 일 1회 |
+| batch | CronJob only (`ttl`/`archive`/`object_gc`/`embed`) · 이미지 `aura/memory-batch` · **상시 Deployment 없음** · UTC 일 1회(embed만 매시 · [`docs/memory-embedding.md`](docs/memory-embedding.md)) |
 | store/embed | 단독 Deployment **퇴역** (capture in-process 모듈) |
 | 테넌트 GUC | `crates/aura-tenant-tx` · `set_config('app.tenant_id', $1, true)` |
 | Non-goals | live sqlx UPSERT · Fission MQT for memory · NATS 스케줄러 |

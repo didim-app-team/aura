@@ -1,0 +1,66 @@
+# CronJob makes vectors for memory rows that have none (capture could not reach the Gateway, or the model
+# changed) — no always-on Deployment. Count only: run /aura-memory-embed with AURA_EMBED_DRY_RUN=1
+# (deploy/docs/memory-embedding.md).
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: aura-memory-embed-cron
+  namespace: aura
+  labels:
+    aura.runtime/class: batch-cron
+    aura.service: memory
+    app.kubernetes.io/part-of: aura
+    app.kubernetes.io/name: aura-memory-embed-cron
+spec:
+  schedule: "20 * * * *"
+  timeZone: "UTC"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 3000
+      backoffLimit: 1
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: aura-memory-embed-cron
+        spec:
+          restartPolicy: OnFailure
+          imagePullSecrets:
+            - name: ghcr-pull
+          containers:
+            - name: embed
+              image: ghcr.io/didim-app-team/aura-memory-batch:sha-0c08a52
+              imagePullPolicy: IfNotPresent
+              command: ["/aura-memory-embed"]
+              env:
+                - name: NATS_URL
+                  value: nats://nats.aura.svc.cluster.local:4222
+                - name: AURA_LLM_GATEWAY_URL
+                  value: http://aura-llm-gateway.aura.svc.cluster.local:8080
+                - name: AURA_DATABASE_HOST
+                  valueFrom:
+                    configMapKeyRef:
+                      name: aura-pg-dsn
+                      key: AURA_DATABASE_HOST
+                - name: AURA_DATABASE_PORT
+                  valueFrom:
+                    configMapKeyRef:
+                      name: aura-pg-dsn
+                      key: AURA_DATABASE_PORT
+                - name: AURA_DATABASE_NAME
+                  valueFrom:
+                    configMapKeyRef:
+                      name: aura-pg-dsn
+                      key: AURA_DATABASE_NAME
+                - name: AURA_DATABASE_USER
+                  valueFrom:
+                    configMapKeyRef:
+                      name: aura-pg-dsn
+                      key: AURA_DATABASE_USER
+                - name: AURA_DATABASE_PASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: aura-pg-app
+                      key: password

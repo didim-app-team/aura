@@ -34,6 +34,14 @@ pub fn build_batch_payload(subject: &str, tenant_id: &str, now: chrono::DateTime
             "occurred_at": occurred,
             "payload": { "now": occurred }
         })),
+        // Runs hourly, so the id names the minute.
+        "aura.tasks.memory.embed" => Ok(json!({
+            "id": format!("embed:{}", now.format("%Y-%m-%dT%H:%M")),
+            "type": "memory.embed",
+            "tenant_id": tenant_id,
+            "occurred_at": occurred,
+            "payload": { "now": occurred }
+        })),
         "aura.tasks.memory.consolidate" => Ok(json!({
             "id": format!("consolidate:{tenant_id}:{day}"),
             "type": "memory.consolidate",

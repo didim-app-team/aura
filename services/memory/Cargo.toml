@@ -26,6 +26,10 @@ name = "aura-memory-archive"
 path = "src/bin/aura-memory-archive.rs"
 
 [[bin]]
+name = "aura-memory-embed"
+path = "src/bin/aura-memory-embed.rs"
+
+[[bin]]
 name = "aura-memory-object-gc"
 path = "src/bin/aura-memory-object-gc.rs"
 

@@ -63,42 +63,10 @@ fn wire_handlers_stub_ok() {
     assert!(body.contains("\"status\":\"accepted\""));
     assert!(!body.contains("accepted_stub"));
 
-    // short_term embed: no PG, skipped
-    let (st, body) = handle_embed_request(
-        br#"{"id":"e1","tenant_id":"22222222-2222-2222-2222-222222222222","payload":{"items":[{"id":"1","kind":"short_term"}]}}"#,
-    )
-    .unwrap();
-    assert_eq!(st, 200);
-    assert!(body.contains("skipped_short_term"));
-    assert!(!body.contains("accepted_stub"));
-
-    // dims mismatch vs active pin (1024) → 400
-    let (st, body) = handle_embed_request(
-        br#"{"id":"e2","tenant_id":"22222222-2222-2222-2222-222222222222","payload":{"items":[{"id":"2","kind":"episodic","embedding":[0.1,0.2,0.3]}]}}"#,
-    )
-    .unwrap();
-    assert_eq!(st, 400);
-    assert!(body.contains("embedding_dims_mismatch"));
-
-    // Gateway vector (1024) → UPSERT accepted
-    let emb: Vec<f64> = (0..1024).map(|i| (i as f64) * 0.001).collect();
-    let req = json!({
-        "id": "e3",
-        "tenant_id": "22222222-2222-2222-2222-222222222222",
-        "payload": {
-            "items": [{
-                "id": "33333333-3333-3333-3333-333333333333",
-                "kind": "episodic",
-                "embedding": emb
-            }]
-        }
-    });
-    let (st, body) = handle_embed_request(&serde_json::to_vec(&req).unwrap()).unwrap();
-    assert_eq!(st, 200);
-    assert!(body.contains("memory.embedded"));
-    assert!(body.contains("\"status\":\"accepted\""));
-    assert!(body.contains("BAAI/bge-m3:1"));
-    assert!(!body.contains("accepted_stub"));
+    // The embed job must not look successful without a Gateway or a database.
+    let (st, body) = handle_embed_request(br#"{"id":"e1"}"#).unwrap();
+    assert_eq!(st, 503);
+    assert!(body.contains("memory.embed.error"), "{body}");
 
     let (st, body) = handle_recall_request(br#"{"tenant_id":"t","query":"hi"}"#).unwrap();
     assert_eq!(st, 200);
