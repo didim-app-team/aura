@@ -383,6 +383,19 @@ async fn fair_queue_noisy_quiet_and_release() {
     assert!(ok2 && !released2);
 }
 
+#[test]
+fn inflight_is_held_while_the_task_will_be_retried() {
+    let error = |will_retry: bool| {
+        json!({"ok": false, "error": "fission_invoke_failed", "will_retry": will_retry,
+               "tenant_id": "t", "payload": {"run_id": "r1"}})
+    };
+    assert_eq!(event_release_target(&error(true)), None);
+    assert_eq!(event_release_target(&error(false)), Some(("t", "r1")));
+    let done = json!({"tenant_id": "t", "payload": {"run_id": "r1"}});
+    assert_eq!(event_release_target(&done), Some(("t", "r1")));
+    assert_eq!(event_release_target(&json!({"error": "x"})), None);
+}
+
 #[tokio::test]
 async fn quota_rpc_get_and_reset() {
     assert_eq!(RPC_GATEWAY_QUOTA, "aura.rpc.gateway.quota");

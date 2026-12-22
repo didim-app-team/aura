@@ -1,7 +1,7 @@
 //! aura-gateway — HTTP surface with JetStream publish + Core SSE pump.
 
 use aura_gateway::{
-    authorize_ws, build_resolve_request, connect_with_retry, handle_quota_rpc,
+    authorize_ws, build_resolve_request, connect_with_retry, event_release_target, handle_quota_rpc,
     handle_submit_http_with_runtime, handle_control_http, is_terminal_ag_ui,
     is_terminal_invoke_event, normalize_stream_to_ag_ui, prepare_control_uplink,
     release_inflight_from_event, runtime_stamp_from_resolve, stamp_missing_seqs,
@@ -171,14 +171,7 @@ fn spawn_done_error_release(nats: async_nats::Client, limiter: TenantRateLimiter
                 let Ok(body) = serde_json::from_slice::<Value>(&msg.payload) else {
                     continue;
                 };
-                let Some(tenant_id) = body.get("tenant_id").and_then(|v| v.as_str()) else {
-                    continue;
-                };
-                let run_id = body
-                    .get("run_id")
-                    .or_else(|| body.pointer("/payload/run_id"))
-                    .and_then(|v| v.as_str());
-                let Some(run_id) = run_id else {
+                let Some((tenant_id, run_id)) = event_release_target(&body) else {
                     continue;
                 };
                 let _ = release_inflight_from_event(msg.subject.as_str(), tenant_id, run_id, &lim)

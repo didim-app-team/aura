@@ -624,6 +624,16 @@ pub async fn handle_sse_http(
     }
 }
 
+/// (tenant, run) to release for a done|error event. `None` = the event names no run, or
+/// the task-bridge will deliver the task again.
+pub fn event_release_target(body: &Value) -> Option<(&str, &str)> {
+    if body["will_retry"] == true {
+        return None;
+    }
+    let run_id = body.get("run_id").or_else(|| body.pointer("/payload/run_id"))?;
+    Some((body["tenant_id"].as_str()?, run_id.as_str()?))
+}
+
 pub async fn release_inflight_from_event(
     subject: &str,
     tenant_id: &str,
