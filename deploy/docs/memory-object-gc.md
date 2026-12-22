@@ -20,7 +20,7 @@
 5. 아니면 **삭제 대기 등록** — 키 lock → 참조 재확인 → `memory_object_deletions` `pending` 커밋. 이때부터 새 참조는 DB가 거부한다([`content-object-lifecycle.md`](content-object-lifecycle.md))
 6. HEAD로 판정한 객체와 같은지 확인 → `DeleteObject`(`If-Match` · 404=성공) → `deleted`. 바뀌었으면 보존하고 대기를 푼다(`replaced`)
 7. 한도: 테넌트·**UTC 하루 100건**(`claimed_at` 집계 — 수동 실행·재시도를 합쳐서). 참조 있는 객체는 한도를 쓰지 않는다. 이전 실행이 남긴 `pending`은 한도와 무관하게 먼저 마무리한다
-8. `aura.events.memory.object_gc.done` / `.error` (`NATS_URL` · JetStream ack 확인 · 발행 실패는 경고)
+8. `aura.events.memory.object_gc.done` / `.error` (`NATS_URL` · JetStream ack 확인 · 발행 실패는 다음 실행이 재발행 — [작업 이력](memory-batch-cronjobs.md#작업-이력이벤트-재발행))
 
 **실패 = 삭제 없음:** PG 조회 실패 → 그 테넌트는 아무것도 지우지 않고 다음 테넌트로. S3·DB 미설정은 503. 오류가 하나라도 있으면 `.error` · exit 1.  
 **RLS·권한:** 참조 테이블 중 하나라도 정책이 알려진 테넌트 정책 하나와 **글자 그대로** 같지 않으면 `live_refs_rls_policy_unexpected`로 중단한다 — 정책이 행을 숨기면 참조가 없는 것처럼 보인다. 권한이 없으면 쿼리가 실패한다. 둘 다 삭제 0건.  

@@ -47,6 +47,7 @@ aura-envelope = { path = "crates/aura-envelope" }
 aura-nats = { path = "crates/aura-nats" }
 aura-js-worker = { path = "crates/aura-js-worker" }
 aura-s3 = { path = "crates/aura-s3" }
+aura-memory = { path = "services/memory" }
 aura-tenant-tx = { path = "crates/aura-tenant-tx" }
 aura-otel = { path = "crates/aura-otel" }
 aura-principal = { path = "crates/aura-principal" }

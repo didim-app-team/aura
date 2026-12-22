@@ -14,6 +14,7 @@ COPY services/control/admin-entrypoint.js \
      services/control/favorites.js \
      services/control/attachments.js \
      services/control/feedback.js \
+     services/control/erasures.js \
      services/control/self-service.js \
      services/control/acl-admin.js \
      services/control/tenant-tx.js \

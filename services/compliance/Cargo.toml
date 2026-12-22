@@ -10,13 +10,15 @@ name = "aura-compliance-erase"
 path = "src/main.rs"
 
 [dependencies]
-aura-envelope = { workspace = true }
-aura-js-worker = { workspace = true }
-bytes = { workspace = true }
-serde = { workspace = true }
+aura-memory = { workspace = true }
+aura-nats = { workspace = true }
+aura-s3 = { workspace = true }
+async-nats = { workspace = true }
+chrono = { workspace = true }
+futures-util = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true }
 
 [dev-dependencies]
-serde_json = { workspace = true }
+uuid = { workspace = true }

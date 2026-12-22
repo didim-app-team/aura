@@ -15,6 +15,7 @@ ENSURE_FILES=(
   control_chat_feedback.sql
   control_user_secrets.sql
   control_attachments.sql
+  control_local_auth.sql
 )
 
 fail() { echo "FAIL: $*" >&2; exit 1; }

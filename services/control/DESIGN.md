@@ -76,6 +76,7 @@ ACL 평가: [`src/acl.rs`](src/acl.rs) · DDL [`deploy/sql/control_acl.sql`](../
 | audit | `GET /v1/audit` · limit·cursor·`action`(optional) · RLS SELECT |
 | favorites | `GET/PUT/DELETE /v1/favorites` · `control_favorites` · principal 스코프([`chat-favorites.md`](../../deploy/docs/chat-favorites.md)) |
 | attachments | `POST /v1/attachments/presign` · `refs/` SigV4 PUT · 소유자 기록 `control_attachments`([`chat-attachments.md`](../../deploy/docs/chat-attachments.md)) |
+| erasures | `GET/POST /v1/erasures` · `GET /v1/erasures/{id}` · `POST /v1/erasures/{id}/approve` · ops만 · 승인 시 개인 시크릿 삭제 + `job_runs` 등록 · audit에는 `request_id`만([`compliance-erase.md`](../../deploy/docs/compliance-erase.md)) |
 | feedback | `GET/PUT/DELETE /v1/feedback` · `control_chat_feedback` + audit([`chat-feedback.md`](../../deploy/docs/chat-feedback.md)) |
 | tenants | `tenant_meta` ∪ DISTINCT · POST(`display_name`, `id?` 자동 UUID) · PATCH rename |
 | 콘텐츠 | UPDATE 경로 없음 |
@@ -99,6 +100,7 @@ bash deploy/scripts/check-admin-ui.sh
 bash deploy/scripts/check-admin-ui-mvp.sh
 node services/control/secrets-store.selftest.js
 node services/control/inputs-schema.selftest.js     # bundle inputs schema
+node services/control/erasures.selftest.js          # 파기 계획·승인
 node services/control/inputs-admin.selftest.js      # /v1/me/secrets · /v1/me/inputs
 node services/control/bundle-identity.selftest.js   # name_taken (bundle-identity.md)
 node services/control/retire-dependents.selftest.js # retire source_in_use (bundle-identity.md §6)

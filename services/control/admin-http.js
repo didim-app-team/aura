@@ -21,6 +21,7 @@ const {
   principalFromHeaders,
 } = require('./favorites');
 const { presignAttachment } = require('./attachments');
+const { createErasure, getErasure, listErasures, approveErasure } = require('./erasures');
 const { listFeedback, upsertFeedback, clearFeedback } = require('./feedback');
 const {
   getMe,
@@ -244,6 +245,20 @@ function createAdminHandlers(opts = {}) {
       }
       if (method === 'PUT') {
         return inputsAdmin.putMyInputs(client, tenantId, selfPrincipal, sourceId, req.body || {});
+      }
+    }
+
+    // Personal-data erase (compliance-erase.md). Ops only: not in isChatUserPath.
+    if (path === '/v1/erasures') {
+      if (method === 'GET') return listErasures(client, tenantId);
+      if (method === 'POST') return createErasure(client, tenantId, actor, req.body || {});
+    }
+    const erasure = path.match(/^\/v1\/erasures\/([^/]+)(\/approve)?$/);
+    if (erasure) {
+      const requestId = decodeURIComponent(erasure[1]);
+      if (method === 'GET' && !erasure[2]) return getErasure(client, tenantId, requestId);
+      if (method === 'POST' && erasure[2]) {
+        return approveErasure(client, inputSecretsStore, tenantId, actor, requestId, req.body || {});
       }
     }
 

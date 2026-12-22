@@ -24,24 +24,32 @@ ok() { echo "OK: $*"; }
 [[ -f "$KUST" ]] || fail "missing $KUST"
 [[ ! -f "$ROOT/services/compliance/erase/handler.js" ]] || fail "Node erase handler must be removed"
 
-grep -q 'openbao-transit' "$LIB" || fail "lib must lock openbao-transit"
-grep -q 'shred_keys' "$LIB" || fail "lib steps must include shred_keys"
-python3 - <<'PY' || fail "shred_keys must precede delete_objects in STEPS"
-from pathlib import Path
-import re
-text = Path("services/compliance/src/lib.rs").read_text()
-m = re.search(r"pub const STEPS: &\[&str\] = &\[([^\]]+)\]", text, re.S)
-assert m, "STEPS missing"
-steps = [s.strip().strip('"') for s in m.group(1).split(",") if s.strip()]
-assert steps.index("shred_keys") < steps.index("pg_redact")
-assert steps.index("shred_keys") < steps.index("delete_objects")
-print("order-ok")
+# The database approval is the only authority, and "done" needs an empty residual list.
+grep -q 'request_not_approved' "$LIB" || fail "worker must refuse unapproved requests"
+grep -q 'if left.is_empty() { "completed" } else { "partial" }' "$LIB" || fail "verdict must come from the residual counts"
+! grep -q 'accepted_stub' "$LIB" || fail "stub reply is back"
+grep -q 'erasures.js' "$ROOT/services/control/Dockerfile" || fail "control-admin image must ship erasures.js"
+# Counting function reads control_* and memory_* tables, so it must be the last DDL.
+python3 - "$ROOT" <<'PY' || fail "DDL order"
+import re, sys
+root = sys.argv[1]
+def files(s):
+    t = open(f"{root}/deploy/scripts/{s}").read()
+    return re.search(r"^ENSURE_FILES=\(\n(.*?)^\)", t, re.S | re.M).group(1).split()
+mem = files("apply-memory-ddl.sh")
+assert mem[-1] == "compliance_erase.sql" and "job_runs.sql" in mem
+assert "control_local_auth.sql" in files("apply-control-ddl.sh")
+p = open(f"{root}/deploy/scripts/apply-product.sh").read()
+assert p.index("apply-control-ddl.sh") < p.index("apply-memory-ddl.sh")
 PY
 
 grep -q 'kind: Deployment' "$DEP" || fail "deployment.yaml must be Deployment"
 grep -q 'aura-compliance-erase' "$DEP" || fail "deployment name aura-compliance-erase"
 grep -q 'aura.tasks.compliance.erase' "$DEP" || fail "TASK_SUBJECT"
-grep -q 'aura/compliance-erase' "$DEP" || fail "deployment image must be aura/compliance-erase"
+grep -q 'aura-compliance-erase:' "$DEP" || fail "deployment image must be aura-compliance-erase"
+for k in AURA_DATABASE_PASSWORD AURA_S3_ENDPOINT ACCESS_SECRET_KEY NATS_URL; do
+  grep -q "$k" "$DEP" || fail "deployment needs $k"
+done
 grep -q 'aura.service: compliance' "$DEP" || fail "must label aura.service=compliance"
 if grep -qE 'function\.yaml|mqt\.yaml|package\.yaml' "$KUST"; then
   fail "kustomization must not list Fission resources"
@@ -56,6 +64,8 @@ grep -Eqi 'compliance\.erase|compliance-erase|services/compliance' "$AGENTS" \
   || fail "AGENTS must mention compliance erase"
 grep -Eqi 'crypto-shred|enc\.kid|erase' "$CONTENT_REF" || fail "content-ref doc must mention erase"
 
+[[ -f "$ROOT/deploy/docs/offboarding.md" ]] || fail "missing offboarding design"
+node "$ROOT/services/control/erasures.selftest.js" || fail "erasures selftest"
 (cd "$ROOT" && cargo test -p aura-compliance-erase --offline) || fail "aura-compliance-erase tests failed"
 
 ok "compliance.erase Rust binary + Deployment"

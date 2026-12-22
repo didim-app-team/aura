@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Lab smoke: TTL drop · object GC · content_ref guard, through the real Pooler, on throwaway data.
+# Lab smoke: TTL drop · object GC · content_ref guard · compliance.erase, through the real Pooler, on throwaway data.
 # Creates its own database (aura_verify_<pid>) on the aura-pg cluster and drops it on exit.
-# Never touches the product database or the aura-content bucket (S3 is a fake in these tests).
+# Never touches the product database, the aura-content bucket or NATS (fakes in these tests).
 # Usage: bash deploy/scripts/smoke-memory-lifecycle.sh
 set -euo pipefail
 
@@ -14,8 +14,10 @@ POD="aura-lifecycle-smoke-$$"
 fail() { echo "FAIL: $*" >&2; exit 1; }
 for c in kubectl cargo python3; do command -v "$c" >/dev/null 2>&1 || fail "need $c"; done
 
-# DDL list and order = what apply-memory-ddl.sh really applies.
-mapfile -t FILES < <(sed -n '/^ENSURE_FILES=(/,/^)/p' "$ROOT/deploy/scripts/apply-memory-ddl.sh" | grep '\.sql' | tr -d ' ')
+# DDL lists and order = what apply-control-ddl.sh, then apply-memory-ddl.sh really apply.
+mapfile -t FILES < <(for s in control memory; do
+  sed -n '/^ENSURE_FILES=(/,/^)/p' "$ROOT/deploy/scripts/apply-$s-ddl.sh"
+done | grep '\.sql' | tr -d ' ')
 [[ "${#FILES[@]}" -gt 5 ]] || fail "cannot read ENSURE_FILES"
 
 PASS="$(kubectl -n "$NS" get secret aura-pg-app -o jsonpath='{.data.password}' | python3 -c 'import sys,base64; print(base64.b64decode(sys.stdin.read()).decode())')"
@@ -41,7 +43,7 @@ kubectl -n "$NS" run "$POD" --restart=Never --image="${AURA_PSQL_IMAGE:-postgres
 kubectl -n "$NS" wait --for=condition=Ready "pod/$POD" --timeout=90s >/dev/null
 # Twice: the ensure must be repeatable.
 for _ in 1 2; do
-  for f in "${FILES[@]}" control_attachments.sql; do
+  for f in "${FILES[@]}"; do
     kubectl -n "$NS" exec -i "$POD" -- env PGOPTIONS= PGCLIENTENCODING=UTF8 \
       psql -h "$HOST" -U "$DBUSER" -d "$DB" -v ON_ERROR_STOP=1 -q < "$ROOT/deploy/sql/$f" 2>&1 \
       | { grep -v NOTICE || true; }
@@ -55,5 +57,5 @@ for _ in $(seq 1 20); do (exec 3<>"/dev/tcp/localhost/${PORT}") 2>/dev/null && b
 echo "== live tests =="
 (cd "$ROOT" && AURA_DATABASE_HOST=aura-pg-pooler.localhost AURA_DATABASE_PORT="$PORT" \
   AURA_DATABASE_NAME="$DB" AURA_DATABASE_USER="$DBUSER" AURA_DATABASE_PASSWORD="$PASS" \
-  cargo test -p aura-memory --test lifecycle_live -- --ignored --test-threads=1)
+  cargo test --no-fail-fast -p aura-memory -p aura-compliance-erase --test lifecycle_live --test erase_live -- --ignored --test-threads=1)
 echo "smoke-memory-lifecycle: PASS"

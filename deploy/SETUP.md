@@ -426,7 +426,7 @@ bash deploy/scripts/check-high-risk-tenant-nodepool.sh  # 고위험 RuntimeClass
 bash deploy/scripts/check-dlq-replay.sh                 # DLQ Replay 런북 + plan selftest (no live NATS)
 bash deploy/scripts/check-nats-mtls-secrets.sh  # NATS mTLS overlay + secrets mask/TTL cache (no live cert)
 bash deploy/scripts/check-otel-function-nats-pg.sh  # OTel Function·NATS·PG attrs + allowlist (no live collector)
-bash deploy/scripts/check-compliance-erase.sh       # compliance.erase crypto-shred draft (no live OpenBao)
+bash deploy/scripts/check-compliance-erase.sh       # compliance.erase (개인정보 파기)
 bash deploy/scripts/check-service-rust-phase0.sh    # Rust Phase 0 workspace · envelope/mTLS · clippy (live NATS optional)
 ```
 
@@ -441,7 +441,7 @@ bash deploy/scripts/check-service-rust-phase0.sh    # Rust Phase 0 workspace · 
 | LLM | Function → `aura-llm-gateway`만 ([`docs/llm-gateway.md`](docs/llm-gateway.md) · `check-llm-gateway.sh`) · M5 Fallback/과금 [`docs/llm-gateway-fallback-billing.md`](docs/llm-gateway-fallback-billing.md) · `check-llm-gateway-fallback-billing.sh` · M5.1 라우터 [`docs/llm-gateway-router.md`](docs/llm-gateway-router.md) · `check-llm-gateway-router.sh` · M5 exact-match cache [`docs/llm-gateway-cache.md`](docs/llm-gateway-cache.md) · `check-llm-gateway-cache.sh` · M5 hard $ budget [`docs/llm-gateway-budget.md`](docs/llm-gateway-budget.md) · `check-llm-gateway-budget.sh` |
 | NATS TLS | overlay [`k8s/nats-mtls/`](k8s/nats-mtls/) · mask/TTL [`docs/nats-mtls-secrets.md`](docs/nats-mtls-secrets.md) · `check-nats-mtls-secrets.sh` |
 | OTel (M4) | Function·NATS·PG attrs + mask [`docs/otel-function-nats-pg.md`](docs/otel-function-nats-pg.md) · `check-otel-function-nats-pg.sh` · [`../services/otel/`](../services/otel/) |
-| erase (M4) | crypto-shred + content_ref [`docs/compliance-erase.md`](docs/compliance-erase.md) · `check-compliance-erase.sh` · [`../services/compliance/`](../services/compliance/) · `k8s/compliance-erase/` |
+| erase (M4) | 개인정보 파기 [`docs/compliance-erase.md`](docs/compliance-erase.md) · `check-compliance-erase.sh` · [`../services/compliance/`](../services/compliance/) · `k8s/compliance-erase/` |
 | Non-goals | CNI FQDN/egress-proxy **라이브 프로브** · live provider 키 CI · SPA 과금 UI · live NATS SDK · full MCP initialize (Streamable HTTP client: `streamable-http.js`) · **live cert apply CI 필수** (mTLS 매니페스트·selftest만) · **OTel Collector live apply CI 필수** |
 
 ### Gateway · `run_id` · SSE/WS · principal (M3)
@@ -495,7 +495,7 @@ bash deploy/scripts/check-gateway-inflight-release.sh   # terminal release + ens
 bash deploy/scripts/check-object-store-content-ref.sh   # doc gate: RustFS + 256KB ref-only + schema
 bash deploy/scripts/check-object-store-rustfs.sh         # aura-content 매니페스트 · Function Secret · activate 리더
 bash deploy/scripts/check-object-store-orphan-gc.sh  # 90d + object_gc CronJob ([docs/memory-object-gc.md](docs/memory-object-gc.md))
-bash deploy/scripts/check-compliance-erase.sh          # OpenBao Transit crypto-shred + refs/ erase draft
+bash deploy/scripts/check-compliance-erase.sh          # compliance.erase static + unit
 ```
 
 | 항목 | M2 고정 |
@@ -507,7 +507,7 @@ bash deploy/scripts/check-compliance-erase.sh          # OpenBao Transit crypto-
 | 규칙 | >256KB 또는 PII → `content_ref` only · public ACL 금지 · `enc.kid` |
 | 번들 읽기 | agent/mcp 기본 `loadBundle`=Pod LRU→`GetObject` · activate는 캐시 없음 |
 | 고아 GC | grace **90일** · `aura.tasks.memory.object_gc` · live 참조 시 스킵 · 미리보기 `AURA_OBJECT_GC_DRY_RUN=1` |
-| erase 초안 | KMS=**OpenBao Transit** · [`docs/compliance-erase.md`](docs/compliance-erase.md) · `check-compliance-erase.sh` · shred→PG redact→`refs/` Delete |
+| erase | 계획→승인 `/v1/erasures` · [`docs/compliance-erase.md`](docs/compliance-erase.md) · DDL 순서 control → memory · 탈퇴/해지=[`docs/offboarding.md`](docs/offboarding.md) |
 | Non-goals | CI 라이브 RustFS · SDK 업로드 · live OpenBao destroy CI |
 
 ### memory TTL 정책 + 월 파티션 DROP (M1 수치 · M4 job)

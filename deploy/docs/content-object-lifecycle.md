@@ -15,7 +15,7 @@ GC 알고리즘: [`object-store-orphan-gc.md`](object-store-orphan-gc.md) · 경
 |------|------|---------|-------------|
 | 누가 올렸나 | `control_attachments` (업로드 시점 · 변하지 않음) | svc-control | **아니오** |
 | 누가 쓰고 있나 | 사용하는 행 자체(`memory_items` · `memory_audit` · `agent_checkpoints`) 또는 `memory_content_refs` | 각 행의 소유 서비스 · `memory_content_refs`=svc-memory | **예** |
-| 지우는 중/지웠나 | `memory_object_deletions` (`pending` → `deleted`) | svc-memory GC | 새 참조를 **거부** |
+| 지우는 중/지웠나 | `memory_object_deletions` (`pending` → `deleted`) | svc-memory GC · `compliance.erase`(`reason=<request_id>`) | 새 참조를 **거부** |
 
 `memory_content_refs`는 PG에 사용하는 행이 **없는** 참조 전용이다(아카이브 파일 · 앞으로의 채팅 재열람). 이미 행이 있는 참조를 여기에 중복 기록하지 않는다.
 
@@ -31,7 +31,7 @@ GC 알고리즘: [`object-store-orphan-gc.md`](object-store-orphan-gc.md) · 경
 | 감사 | `memory_audit.detail.content_ref` | 12개월(TTL) | 표만 있음(기록 코드 없음) |
 | 체크포인트 | `agent_checkpoints.content_ref` | 행이 있는 동안 — **행의 보존 기간은 미정** | GC 쪽만 동작 |
 | 아카이브 | `memory_content_refs(ref_kind='archive', ref_id=<archive 객체 키>)` | 아카이브 파일이 있는 동안 | archive 구현의 완료 조건([`memory-archive.md`](memory-archive.md)) |
-| 삭제 요청(erase) | 참조를 **무시**하고 삭제 | 유예 없음 | 미구현(아래 요구 사항) |
+| 삭제 요청(erase) | 본인 참조는 **함께 삭제** · 다른 사용자의 참조가 있으면 보존하고 보고 | 유예 없음 | [`compliance-erase.md`](compliance-erase.md) |
 
 ---
 
@@ -64,17 +64,17 @@ DB와 S3는 한 트랜잭션으로 묶이지 않는다. 그래서 S3 삭제 **�
 - 소유자 미상 = `refs/` 객체인데 `control_attachments`에 행이 없는 것. 추정값을 넣지 않는다.
 - 보존은 다른 파일과 같다(참조가 없으면 90일 → 랩 10개는 **2027-03-17** 이후 GC 대상).
 - **테넌트** 단위 erase는 접두사로 지우므로 포함된다.
-- **사용자** 단위 erase는 소유자 미상 파일을 찾을 수 없다 → 완료로 숨기지 말고 **개수를 결과에 보고**한다.
+- **사용자** 단위 erase는 소유자 미상 파일을 찾을 수 없다 → **개수를 결과에 보고**하고(`unowned_files`) 완료로 표시하지 않는다.
 
 ---
 
-## erase가 지켜야 할 것 (구현 전 요구 사항)
+## erase가 지키는 것
 
 1. 대상 = `control_attachments`의 소유 파일 + 삭제할 행이 참조하던 파일.
 2. 같은 `memory_object_deletions`를 쓴다 — `pending` 등록 → S3 삭제 → `deleted`. 등록된 뒤에는 새 참조가 들어올 수 없다.
 3. 다른 사용자의 행이 같은 파일을 참조하면 조용히 지우지 말고 결과에 보고한다.
-4. 하루 한도·90일 유예는 적용하지 않는다. 한도 집계가 `memory_object_deletions.claimed_at` 기준이므로, erase가 이 표를 쓰기 시작할 때 GC 한도에서 erase 몫을 빼는 구분 컬럼을 추가한다.
-5. 완료 기록은 이벤트만으로 충분하지 않다([작업 이력](memory-batch-cronjobs.md#작업-이력이벤트-재발행-설계)).
+4. 하루 한도·90일 유예는 적용하지 않는다. `memory_object_deletions.reason`으로 구분해 GC 한도에서 erase 몫을 뺀다.
+5. 완료 기록은 이벤트만으로 충분하지 않다([작업 이력](memory-batch-cronjobs.md#작업-이력이벤트-재발행)).
 
 ---
 

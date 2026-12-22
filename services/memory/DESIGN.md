@@ -95,6 +95,12 @@ Summarizer: [`src/summarizer.rs`](src/summarizer.rs) — 턴 전사(질문+답�
 
 ---
 
+## 작업 이력 (`src/job_runs.rs`)
+
+TTL·object GC는 `batch_event::run_job`으로 실행한다: 이력 시작 → 작업 → 결과+이벤트 기록 → 밀린 이벤트 발행. 동작은 [`memory-batch-cronjobs.md`](../../deploy/docs/memory-batch-cronjobs.md#작업-이력이벤트-재발행). `compliance.erase`도 같은 표를 쓴다.
+
+---
+
 ## Object GC CronJob (§3.2 · §8 · M4)
 
 | 필드 | 값 |

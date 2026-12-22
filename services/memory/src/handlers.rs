@@ -426,6 +426,8 @@ struct BatchCall {
     tenant_id: String,
     now: DateTime<Utc>,
     dry_run: bool,
+    /// `job_runs` row of this run.
+    run_id: Option<String>,
 }
 
 type HandlerReply = Result<(u16, String), String>;
@@ -439,6 +441,7 @@ impl BatchCall {
             tenant_id: tenant_id(v).to_string(),
             now: Utc::now(),
             dry_run: false,
+            run_id: v.pointer("/payload/run_id").and_then(Value::as_str).map(str::to_string),
         };
         // Absent means a real run; anything present must be a real boolean.
         match v.pointer("/payload/dry_run") {
@@ -499,7 +502,7 @@ pub fn handle_ttl_request(raw: &[u8]) -> Result<(u16, String), String> {
         Ok(c) => c,
         Err(r) => return r,
     };
-    match run_ttl(&mut pg, call.now, call.dry_run) {
+    match run_ttl(&mut pg, call.now, call.dry_run, call.run_id.as_deref()) {
         Ok(r) if r.failed.is_empty() => call.reply(200, "done", r.to_json()),
         Ok(r) => call.error(500, "partition_drop_failed", r.to_json()),
         Err(e) => call.store_error(e),
