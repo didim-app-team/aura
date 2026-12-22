@@ -116,7 +116,7 @@ CREATE TABLE IF NOT EXISTS control_user_secrets (
 );
 
 -- 사용자 개인 항목은 user_meta(헤더) + user_meta_items(키·값)에 저장 (§9 · ARCHITECTURE §6.1.1)
--- control_input_bindings 는 제거됨 (ensure SQL 이 DROP)
+-- control_input_bindings 는 제거됨 (ensure SQL 은 테이블을 지우지 않음 · 옛 클러스터는 값을 옮긴 뒤 수동 DROP)
 -- control_user_secrets · user_meta_items 모두 ENABLE + FORCE RLS · tenant_id = current_setting('app.tenant_id')
 ```
 
