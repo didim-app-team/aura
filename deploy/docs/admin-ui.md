@@ -223,7 +223,7 @@ append-only · FORCE RLS. activate / retire / overlay upsert·DELETE / source.cr
 | 규칙 | 내용 |
 |------|------|
 | Bundles | runtime 분기 · **Download scaffold** · Entrypoint selector: **`aura:createAgent`**=플랫폼 cfg 시드·무업로드 · **`aura:streamableHttp`**(mcp only)=`transport`/`mcp_endpoint` 시드·무업로드 · **`main:factory`**=Upload→zip `config.defaults.json` · Custom · Config pretty JSON · **`?from=`** · overlay copy |
-| Sources | status·kind 필터 · 타임라인 · **Create → `/bundles`** · **New version → `/bundles?from={id}`** |
+| Sources | status·kind 필터 · 이름 검색(부분 일치) · 타임라인 · **Create → `/bundles`** · **New version → `/bundles?from={id}`** |
 | Overlays | 목록 중심 · New/Edit **drawer** · Delete는 ConfirmDialog 유지 |
 | Audit | `GET /v1/audit?action=` 서버 필터 · source/overlay 리소스 딥링크 |
 | Tenant alias | `tenant_meta` DDL + POST/PATCH · 헤더/목록에 `display_name` |
