@@ -175,11 +175,15 @@ def _present(v: Any) -> bool:
     return v is not None and v != ""
 
 
+def _is_personal_ref(ref: Any) -> bool:
+    parsed = parse_secret_ref(ref)
+    return bool(parsed and not parsed["mount"] and str(parsed["name"]).startswith("aus-"))
+
+
 async def select_inputs(
     inputs: list[dict] | None,
     cfg: dict | None = None,
     secret_refs: dict | None = None,
-    bindings: dict | None = None,
     deps: dict | None = None,
 ) -> dict[str, Any]:
     if not isinstance(inputs, list):
@@ -187,34 +191,30 @@ async def select_inputs(
     d = deps or {}
     out_cfg = dict(cfg or {})
     refs = secret_refs or {}
-    binds = bindings or {}
     secrets: dict[str, Any] = {}
     missing: list[str] = []
 
     for item in inputs:
         name = item["name"]
-        b = binds.get(name) if item.get("user_editable") or (binds.get(name) or {}).get("overlay") is True else None
         if item.get("secret"):
             value = None
-            if b and b.get("secret_ref"):
+            ref = refs.get(name)
+            if ref:
                 try:
-                    value = await _read_ref(b["secret_ref"], d)
+                    value = await _read_ref(ref, d)
                 except InputsError as exc:
-                    code = "secrets_ref_unsupported" if exc.code == "secrets_ref_unsupported" else "secrets_personal_unresolved"
-                    raise InputsError(code, [name]) from exc
-            elif refs.get(name):
-                try:
-                    value = await _read_ref(refs[name], d)
-                except InputsError as exc:
-                    code = "secrets_ref_unsupported" if exc.code == "secrets_ref_unsupported" else "secrets_unresolved"
+                    if exc.code == "secrets_ref_unsupported":
+                        code = "secrets_ref_unsupported"
+                    elif _is_personal_ref(ref):
+                        code = "secrets_personal_unresolved"
+                    else:
+                        code = "secrets_unresolved"
                     raise InputsError(code, [name]) from exc
             if _present(value):
                 secrets[name] = value
             elif item.get("required"):
                 missing.append(name)
         else:
-            if b and "value" in b and _present(b["value"]):
-                out_cfg[name] = b["value"]
             if item.get("required") and not _present(out_cfg.get(name)):
                 missing.append(name)
 

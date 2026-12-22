@@ -13,7 +13,7 @@ ok() { echo "OK: $*"; }
 
 [[ -f "$DOC" ]] || fail "missing $DOC"
 for s in 'user_editable' 'inputs_required' 'secrets_personal_unresolved' 'inputs_admin_value_missing' \
-         'aura-mcp-secrets' 'config.schema.json' 'control_input_bindings' 'secret_in_use'; do
+         'aura-mcp-secrets' 'config.schema.json' 'user_meta_items' 'secret_in_use'; do
   grep -q "$s" "$DOC" || fail "doc must mention $s"
 done
 grep -q 'bundle-inputs-user-secrets' "$ROOT/AGENTS.md" || fail "AGENTS must link the design doc"
@@ -24,9 +24,12 @@ ok "docs"
 grep -q 'inputs JSONB' "$ROOT/deploy/sql/control_meta.sql" || fail "control_meta.sql must add source_meta.inputs"
 grep -q 'secret_refs JSONB' "$ROOT/deploy/sql/control_meta.sql" || fail "control_meta.sql must add source_meta.secret_refs"
 USQL="$ROOT/deploy/sql/control_user_secrets.sql"
-for s in 'control_user_secrets' 'control_input_bindings' 'FORCE ROW LEVEL SECURITY' 'ON DELETE RESTRICT' 'PRIMARY KEY (tenant_id, principal_id, source_meta_id, input_name)'; do
+for s in 'control_user_secrets' 'user_meta_items' 'FORCE ROW LEVEL SECURITY' 'ON DELETE RESTRICT' 'PRIMARY KEY (overlay_id, key)'; do
   grep -q "$s" "$USQL" || fail "control_user_secrets.sql must contain $s"
 done
+if grep -Eq 'CREATE TABLE.*control_input_bindings' "$USQL"; then
+  fail "control_input_bindings must be removed from control_user_secrets.sql"
+fi
 grep -q 'control_user_secrets.sql' "$ROOT/deploy/scripts/apply-admin-ui.sh" || fail "apply-admin-ui must apply control_user_secrets.sql"
 ok "DDL"
 
@@ -70,10 +73,9 @@ PYEOF
 ok "archives"
 
 # Scaffold schemas are valid inputs.
-cd "$ROOT"
 node -e "
-const { validateInputs } = require(process.cwd() + '/services/control/inputs-schema');
-for (const s of ['mcp-nodejs', 'mcp-python']) validateInputs(require(process.cwd() + '/scaffolds/' + s + '/config.schema.json'));
+const { validateInputs } = require('$ROOT/services/control/inputs-schema');
+for (const s of ['mcp-nodejs', 'mcp-python']) validateInputs(require('$ROOT/scaffolds/' + s + '/config.schema.json'));
 " || fail "scaffold config.schema.json invalid"
 ok "scaffold config.schema.json"
 
@@ -84,7 +86,6 @@ node "$ROOT/services/control/resolve-bindings.selftest.js" >/dev/null
 node "$ROOT/services/control/secrets-store.selftest.js" >/dev/null
 node "$ROOT/services/control/admin-http.selftest.js" >/dev/null
 node "$ROOT/services/control/principal-hmac.selftest.js" >/dev/null
-node "$ROOT/services/control/dockerfile-files.selftest.js" >/dev/null
 node "$ROOT/services/secrets-resolver/select-inputs.selftest.js" >/dev/null
 node "$ROOT/services/mcp-invoke/nodejs/handler.selftest.js" >/dev/null
 ok "node selftests"

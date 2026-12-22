@@ -311,24 +311,14 @@ function createStore() {
         audits.push({ action: params[2], resource_id: params[4] });
         return { rows: [] };
       }
-      if (/to_regclass\('control_principal_delegations'\)/.test(text)) return { rows: [{ ok: true }] };
-      if (/FROM control_principal_delegations WHERE principal_id = \$1/.test(text)) {
-        return { rows: params[0] === DELEGATED ? [{ principal_id: DELEGATED, on_behalf_of: 'alice' }] : [] };
-      }
       throw new Error(`unexpected SQL: ${text}`);
     },
   };
   return { client, principals, groups, members, acls, audits };
 }
 
-const DELEGATED = '7f3c0000-0000-4000-8000-000000000001';
-
 async function main() {
   const { client } = createStore();
-
-  // A delegated principal's id is reserved: no ordinary principal or member may take it.
-  const reserved = await upsertPrincipal(client, TENANT, 'ops', { principal_id: DELEGATED });
-  assert.deepStrictEqual([reserved.status, reserved.body.error], [409, 'principal_reserved']);
 
   const up = await upsertPrincipal(client, TENANT, 'ops', {
     principal_id: 'alice',

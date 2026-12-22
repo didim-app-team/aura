@@ -107,15 +107,17 @@ async def expand_server_tools(mcp_tool, principal, allowlist):
             continue
         if not callable(mcp_tool):
             continue
+        overlay_id = spec.get("overlay_id") if isinstance(spec.get("overlay_id"), str) and spec["overlay_id"] else None
         try:
-            listed = await mcp_tool(
-                {
-                    "action": "list",
-                    "server": spec["server"],
-                    "version": spec["version"],
-                    "principal": principal,
-                }
-            )
+            list_req: dict[str, Any] = {
+                "action": "list",
+                "server": spec["server"],
+                "version": spec["version"],
+                "principal": principal,
+            }
+            if overlay_id:
+                list_req["overlay_id"] = overlay_id
+            listed = await mcp_tool(list_req)
         except Exception:
             continue
         if not isinstance(listed, dict) or listed.get("ok") is False:
@@ -126,7 +128,9 @@ async def expand_server_tools(mcp_tool, principal, allowlist):
         for t in tools:
             if not isinstance(t, dict) or not isinstance(t.get("name"), str) or not t["name"]:
                 continue
-            entry = {"server": spec["server"], "version": spec["version"], "name": t["name"]}
+            entry: dict[str, Any] = {"server": spec["server"], "version": spec["version"], "name": t["name"]}
+            if overlay_id:
+                entry["overlay_id"] = overlay_id
             if isinstance(t.get("description"), str) and t["description"]:
                 entry["description"] = t["description"]
             if _json_object_schema(t.get("inputSchema")):
@@ -289,16 +293,18 @@ def _bind_mcp_plain(mcp_tool, principal, publish, run_id, stream, spec) -> dict[
         if stream and publish:
             await publish(run_id, started)
         if callable(mcp_tool):
-            out = await mcp_tool(
-                {
-                    "action": "call",
-                    "server": call_server,
-                    "version": call_version,
-                    "tool": call_tool,
-                    "arguments": args,
-                    "principal": principal,
-                }
-            )
+            call_overlay = (inp.get("overlay_id") if isinstance(inp, dict) else None) or spec.get("overlay_id")
+            call_req: dict[str, Any] = {
+                "action": "call",
+                "server": call_server,
+                "version": call_version,
+                "tool": call_tool,
+                "arguments": args,
+                "principal": principal,
+            }
+            if isinstance(call_overlay, str) and call_overlay:
+                call_req["overlay_id"] = call_overlay
+            out = await mcp_tool(call_req)
         else:
             out = {"ok": False, "error": "mcp_tool_required"}
         if stream and publish:
@@ -354,6 +360,7 @@ def _bind_mcp_lc(mcp_tool, principal, publish, run_id, stream, spec):
     tool_name = spec["name"]
     server = spec["server"]
     version = spec["version"]
+    overlay_id = spec.get("overlay_id") if isinstance(spec.get("overlay_id"), str) and spec["overlay_id"] else None
     description = spec.get("description") or f"MCP {server}@{version} {tool_name}"
 
     async def _run(**kwargs: Any) -> str:
@@ -362,16 +369,17 @@ def _bind_mcp_lc(mcp_tool, principal, publish, run_id, stream, spec):
         if stream and publish:
             await publish(run_id, started)
         if callable(mcp_tool):
-            out = await mcp_tool(
-                {
-                    "action": "call",
-                    "server": server,
-                    "version": version,
-                    "tool": tool_name,
-                    "arguments": args,
-                    "principal": principal,
-                }
-            )
+            call_req: dict[str, Any] = {
+                "action": "call",
+                "server": server,
+                "version": version,
+                "tool": tool_name,
+                "arguments": args,
+                "principal": principal,
+            }
+            if overlay_id:
+                call_req["overlay_id"] = overlay_id
+            out = await mcp_tool(call_req)
         else:
             out = {"ok": False, "error": "mcp_tool_required"}
         if stream and publish:
@@ -546,8 +554,7 @@ def sub_agent_tools(ctx: dict[str, Any], stack: list[str], depth: int, opts: dic
                 "memory": ctx.get("memory"),
                 "stream": ctx.get("stream"),
                 "publish_stream": ctx.get("publish_stream"),
-                "mcp_tool": ctx["bind_mcp"](resolved) if ctx.get("bind_mcp") else ctx.get("mcp_tool"),
-                "bind_mcp": ctx.get("bind_mcp"),
+                "mcp_tool": ctx.get("mcp_tool"),
                 "resolve": resolve,
                 "depth": depth + 1,
                 "agent_stack": list(stack),

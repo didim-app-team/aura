@@ -85,8 +85,6 @@ export type ListAgentsOpts = {
   fetchImpl?: typeof fetch;
   /** Include ephemeral=true rows (builder). Default gallery = false. */
   includeEphemeral?: boolean;
-  /** Overlay tenant: only the MCP versions this agent declares. */
-  agentId?: string;
 };
 
 function headers(opts: {
@@ -153,7 +151,7 @@ export async function listActiveMcpSources(
   const base = baseUrl(opts.sourcesBase);
   const fetchImpl = opts.fetchImpl ?? fetch;
   try {
-    const res = await fetchImpl(`${base}/sources?kind=mcp${opts.agentId ? `&agent=${encodeURIComponent(opts.agentId)}` : ''}`, {
+    const res = await fetchImpl(`${base}/sources?kind=mcp`, {
       headers: headers(opts),
     });
     if (!res.ok) throw await apiErrorFromHttp(res);
@@ -176,7 +174,8 @@ export async function listActiveMcpSources(
 }
 
 /** Server-level MCP ref: agent-invoke expands it via tools/list at turn start. */
-export type McpToolRef = { server: string; version: string };
+/** `overlay_id` = my `user_meta` overlay of that MCP version (resolve merges its items). */
+export type McpToolRef = { server: string; version: string; overlay_id?: string };
 
 export type CreateAgentBody = {
   /** Lineage key (builder slug) — bundle-identity.md §2.1. */

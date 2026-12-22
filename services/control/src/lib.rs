@@ -18,6 +18,7 @@ mod parity_tests;
 
 const RUNTIMES: &[&str] = &["nodejs", "python", "custom"];
 const DEFAULT_RUNTIME: &str = "nodejs";
+const DEFAULT_USER_SECRETS_NS: &str = "aura-mcp-secrets";
 
 fn is_plain_object(v: &Value) -> bool {
     v.is_object()
@@ -30,7 +31,7 @@ pub fn normalize_runtime(v: Option<&Value>) -> String {
         .to_string()
 }
 
-/// 1-depth section merge; user wins. Source/user are not mutated.
+/// 1-depth section merge; user/overlay wins. Source/overlay are not mutated.
 pub fn merge_configs(source_cfg: &Value, user_cfg: &Value) -> Value {
     let mut base: Map<String, Value> = source_cfg.as_object().cloned().unwrap_or_default();
     let Some(user) = user_cfg.as_object() else {
@@ -74,6 +75,11 @@ pub fn validate_resolve_request(req: &Value) -> Result<(), String> {
     if req.get("version").and_then(|v| v.as_str()).unwrap_or("").is_empty() {
         return Err("version_required".into());
     }
+    if let Some(ov) = req.get("overlay_id") {
+        if !ov.is_null() && !ov.is_string() {
+            return Err("overlay_id_invalid".into());
+        }
+    }
     let principal = req.get("principal").ok_or_else(|| "principal_id_required".to_string())?;
     let pid = principal.get("id").and_then(|v| v.as_str()).unwrap_or("");
     if pid.is_empty() {
@@ -116,27 +122,74 @@ fn public_user(user: Option<&Value>) -> Value {
     let Some(user) = user else {
         return Value::Null;
     };
+    let visibility = user
+        .get("visibility")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or("private");
     json!({
         "id": user.get("id"),
         "tenant_id": user.get("tenant_id"),
         "source_meta_id": user.get("source_meta_id"),
         "principal_id": user.get("principal_id"),
-        "config": user.get("config").cloned().unwrap_or_else(|| json!({})),
-        "secrets_ref": user.get("secrets_ref").cloned().unwrap_or(Value::Null),
+        "visibility": visibility,
+        "owner_principal": user.get("owner_principal").cloned().unwrap_or(Value::Null),
+        "group_id": user.get("group_id").cloned().unwrap_or(Value::Null),
         "updated_at": user.get("updated_at"),
     })
 }
 
-/// Build resolve RPC response from rows (already tenant-scoped). Node parity.
-pub fn build_resolve_response(source: &Value, user: Option<&Value>) -> Value {
-    build_resolve_response_with_bindings(source, user, &Value::Null)
+/// Split `user_meta_items` rows into `(cfg_overrides, secret_ref_overrides)`.
+pub fn overlay_items_from_rows(rows: &[Value], namespace: &str) -> (Value, Value) {
+    let ns = if namespace.trim().is_empty() {
+        DEFAULT_USER_SECRETS_NS
+    } else {
+        namespace.trim()
+    };
+    let mut cfg = Map::new();
+    let mut secret_refs = Map::new();
+    for row in rows {
+        let Some(key) = row.get("key").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        let has_user_secret = row
+            .get("user_secret_id")
+            .and_then(|v| v.as_str())
+            .is_some_and(|s| !s.is_empty());
+        if has_user_secret {
+            let k8s = row
+                .get("k8s_name")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+                .unwrap_or("aus-missing");
+            secret_refs.insert(
+                key.to_string(),
+                Value::String(format!("k8s:secret/{ns}/{k8s}#value")),
+            );
+        } else if let Some(sref) = row
+            .get("secret_ref")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+        {
+            secret_refs.insert(key.to_string(), Value::String(sref.to_string()));
+        } else if let Some(val) = row.get("value").filter(|v| !v.is_null()) {
+            cfg.insert(key.to_string(), val.clone());
+        }
+    }
+    (Value::Object(cfg), Value::Object(secret_refs))
 }
 
-/// `inputs`/`secret_refs` come from source_meta; `bindings` = caller's (refs/values only).
-pub fn build_resolve_response_with_bindings(
+/// Build resolve RPC response without overlay items (or base bundle only).
+pub fn build_resolve_response(source: &Value, user: Option<&Value>) -> Value {
+    build_resolve_response_with_overlay(source, user, &[], DEFAULT_USER_SECRETS_NS)
+}
+
+/// Build resolve RPC response merging optional `user_meta` header + `user_meta_items` onto `source`.
+pub fn build_resolve_response_with_overlay(
     source: &Value,
     user: Option<&Value>,
-    bindings: &Value,
+    items: &[Value],
+    namespace: &str,
 ) -> Value {
     let status = source.get("status").and_then(|v| v.as_str()).unwrap_or("");
     if status != "active" {
@@ -147,11 +200,27 @@ pub fn build_resolve_response_with_bindings(
     }
     let src = public_source(source);
     let usr = public_user(user);
-    let cfg = merge_configs(
-        src.get("config").unwrap_or(&json!({})),
-        usr.get("config").unwrap_or(&Value::Null),
-    );
-    let secrets_ref = usr.get("secrets_ref").cloned().unwrap_or(Value::Null);
+    let (cfg_overrides, secret_overrides) = if user.is_some() {
+        overlay_items_from_rows(items, namespace)
+    } else {
+        (json!({}), json!({}))
+    };
+    let cfg = merge_configs(src.get("config").unwrap_or(&json!({})), &cfg_overrides);
+    let base_secret_refs = source.get("secret_refs").and_then(|v| v.as_object());
+    let over_secret_refs = secret_overrides.as_object();
+    let secret_refs = match (base_secret_refs, over_secret_refs) {
+        (None, Some(ov)) if ov.is_empty() => Value::Null,
+        (None, None) => Value::Null,
+        (base, ov) => {
+            let mut merged = base.cloned().unwrap_or_default();
+            if let Some(o) = ov {
+                for (k, v) in o {
+                    merged.insert(k.clone(), v.clone());
+                }
+            }
+            Value::Object(merged)
+        }
+    };
     let runtime = src.get("runtime").cloned().unwrap_or_else(|| json!(DEFAULT_RUNTIME));
     let function = src.get("function").cloned().unwrap_or(Value::Null);
     let mut out = json!({
@@ -159,16 +228,10 @@ pub fn build_resolve_response_with_bindings(
         "source": src,
         "user": usr,
         "cfg": cfg,
-        "secrets_ref": secrets_ref,
         "runtime": runtime,
         "function": function,
         "inputs": source.get("inputs").filter(|v| v.is_array()).cloned().unwrap_or(Value::Null),
-        "secret_refs": source
-            .get("secret_refs")
-            .filter(|v| v.is_object())
-            .cloned()
-            .unwrap_or(Value::Null),
-        "bindings": bindings.clone(),
+        "secret_refs": secret_refs,
     });
     if let Some(obj) = out.as_object_mut() {
         obj.remove("secrets");
@@ -190,18 +253,21 @@ pub trait PoolerLookup {
         name: &str,
         version: &str,
     ) -> Result<Option<Value>, String>;
-    fn lookup_user(
+    fn lookup_overlay(
         &self,
         tenant_id: &str,
         source_id: &str,
-        principal_id: &str,
-    ) -> Result<Option<Value>, String>;
+        overlay_id: &str,
+    ) -> Result<Option<(Value, Vec<Value>)>, String> {
+        let _ = (tenant_id, source_id, overlay_id);
+        Ok(None)
+    }
 }
 
 #[derive(Default)]
 pub struct StubPooler {
     sources: Vec<Value>,
-    user: Option<Value>,
+    overlays: Vec<(Value, Vec<Value>)>,
     last_guc_local: Cell<Option<bool>>,
 }
 
@@ -213,7 +279,7 @@ impl StubPooler {
     pub fn with_source(source: Value) -> Self {
         Self {
             sources: vec![source],
-            user: None,
+            overlays: Vec::new(),
             last_guc_local: Cell::new(None),
         }
     }
@@ -221,7 +287,7 @@ impl StubPooler {
     pub fn with_sources(sources: Vec<Value>) -> Self {
         Self {
             sources,
-            user: None,
+            overlays: Vec::new(),
             last_guc_local: Cell::new(None),
         }
     }
@@ -266,20 +332,26 @@ impl PoolerLookup for StubPooler {
         {
             return Ok(Some(hit.clone()));
         }
-        // Single-source lab stub: ignore kind/name/version (legacy).
         if self.sources.len() == 1 {
             return Ok(Some(self.sources[0].clone()));
         }
         Ok(None)
     }
 
-    fn lookup_user(
+    fn lookup_overlay(
         &self,
         _tenant_id: &str,
-        _source_id: &str,
-        _principal_id: &str,
-    ) -> Result<Option<Value>, String> {
-        Ok(self.user.clone())
+        source_id: &str,
+        overlay_id: &str,
+    ) -> Result<Option<(Value, Vec<Value>)>, String> {
+        Ok(self
+            .overlays
+            .iter()
+            .find(|(ov, _)| {
+                ov.get("id").and_then(|v| v.as_str()) == Some(overlay_id)
+                    && ov.get("source_meta_id").and_then(|v| v.as_str()) == Some(source_id)
+            })
+            .cloned())
     }
 }
 
@@ -301,9 +373,32 @@ pub fn resolve_with_pooler(
             "error": "source_not_found",
         }));
     };
+    let overlay_id = req
+        .get("overlay_id")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty());
+    let Some(ov_id) = overlay_id else {
+        return Ok(build_resolve_response(&source, None));
+    };
     let source_id = source.get("id").and_then(|v| v.as_str()).unwrap_or("");
-    let user = pooler.lookup_user(tenant_id, source_id, principal_id)?;
-    Ok(build_resolve_response(&source, user.as_ref()))
+    let Some((ov, items)) = pooler.lookup_overlay(tenant_id, source_id, ov_id)? else {
+        return Ok(json!({
+            "type": "control.resolve.error",
+            "error": "overlay_not_found",
+        }));
+    };
+    if !acl::overlay_allowed(principal_id, &HashSet::new(), &ov) {
+        return Ok(json!({
+            "type": "control.resolve.error",
+            "error": "acl_denied",
+        }));
+    }
+    Ok(build_resolve_response_with_overlay(
+        &source,
+        Some(&ov),
+        &items,
+        DEFAULT_USER_SECRETS_NS,
+    ))
 }
 
 pub fn admin_list_tenants_stub() -> (u16, Value) {

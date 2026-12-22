@@ -14,7 +14,7 @@ _LEGACY = object()
 
 
 async def _select_resolved_inputs(resolved: dict | None, cfg: dict, d: dict) -> tuple[dict, Any]:
-    """inputs → caller binding / admin value (bundle-inputs-user-secrets.md §4.2). Legacy → unchanged."""
+    """inputs → merged cfg / secret_refs (bundle-inputs-user-secrets.md §9.2). Legacy → unchanged."""
     if not isinstance(resolved, dict) or not isinstance(resolved.get("inputs"), list):
         return cfg, _LEGACY
     _ensure_secrets_resolver_path()
@@ -24,7 +24,6 @@ async def _select_resolved_inputs(resolved: dict | None, cfg: dict, d: dict) -> 
         resolved["inputs"],
         cfg,
         resolved.get("secret_refs"),
-        resolved.get("bindings"),
         {"reader": d.get("inputs_reader"), "mount_root": d.get("secrets_mount_root")},
     )
     return out["cfg"], out["secrets"]
@@ -77,17 +76,22 @@ async def invoke_tool_once(req: dict[str, Any], deps: dict[str, Any] | None = No
     resolved_runtime = "python"
     cfg: dict[str, Any] = {}
     if callable(resolve):
-        resolved = await resolve(
-            {
-                "tenant_id": req["principal"]["tenant_id"],
-                "kind": "mcp",
-                "name": req["server"],
-                "version": req["version"],
-                "principal": req["principal"],
+        resolve_req: dict[str, Any] = {
+            "tenant_id": req["principal"]["tenant_id"],
+            "kind": "mcp",
+            "name": req["server"],
+            "version": req["version"],
+            "principal": req["principal"],
+        }
+        if isinstance(req.get("overlay_id"), str) and req["overlay_id"]:
+            resolve_req["overlay_id"] = req["overlay_id"]
+        resolved = await resolve(resolve_req)
+        if isinstance(resolved, dict) and resolved.get("type") == "control.resolve.error":
+            return {
+                "type": "mcp.invoke.error",
+                "ok": False,
+                "error": resolved.get("error") or "resolve_failed",
             }
-        )
-        if not isinstance(resolved, dict) or resolved.get("type") == "control.resolve.error":
-            return {"type": "mcp.invoke.error", "ok": False, "error": (resolved or {}).get("error", "resolve_failed")}
         if isinstance(resolved, dict) and resolved.get("secrets"):
             return {
                 "type": "mcp.invoke.error",
@@ -202,7 +206,7 @@ async def main(request: Request, deps: dict[str, Any] | None = None) -> Response
     if not isinstance(req, dict):
         req = {}
     d = dict(deps or {})
-    if not callable(d.get("resolve")):
+    if (deps is None or "resolve" not in deps) and not callable(d.get("resolve")):
         try:
             from nats_deps import get_resolve
 

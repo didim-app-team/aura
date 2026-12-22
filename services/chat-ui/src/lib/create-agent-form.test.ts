@@ -5,6 +5,7 @@ import {
   isMcpToolSelected,
   createAgentFormFingerprint,
   formFromAgentConfig,
+  buildToolRefs,
 } from './create-agent-form';
 
 describe('createAgentFormFingerprint', () => {
@@ -127,5 +128,30 @@ describe('MCP tool selection keys (same name, different versions)', () => {
 
   it('legacy bare-name selection still shows as checked', () => {
     expect(isMcpToolSelected(['notion'], v1)).toBe(true);
+  });
+});
+
+describe('buildToolRefs', () => {
+  const opts = [
+    { id: 'n-1', name: 'notion', version: '1' },
+    { id: 'w-1', name: 'weather', version: '1' },
+    { id: 's-2', name: 'slack', version: '2' },
+  ];
+  it('adds overlay_id for selected tools that have my overlay', () => {
+    expect(
+      buildToolRefs(opts, ['notion@1', 'weather@1'], { 'n-1': 'ov-9', 's-2': 'ov-x' }),
+    ).toEqual([
+      { server: 'notion', version: '1', overlay_id: 'ov-9' },
+      { server: 'weather', version: '1' },
+    ]);
+  });
+});
+
+describe('createAgentFormFingerprint overlays', () => {
+  it('changes when an overlay id is attached', () => {
+    const base = { goal: 'g', instructions: 'i', temperature: 1, tools: ['notion@1'], visibility: 'private' };
+    expect(createAgentFormFingerprint(base)).not.toBe(
+      createAgentFormFingerprint({ ...base, overlays: { 'n-1': 'ov-9' } }),
+    );
   });
 });

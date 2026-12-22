@@ -59,11 +59,11 @@ cleanup_data() {
   uris="$(psql_lab -c "SELECT bundle_uri FROM source_meta WHERE name LIKE '${like}' AND bundle_uri LIKE 's3://%'" || true)"
   psql_lab <<SQL >/dev/null || echo "WARN: PG cleanup failed for run $RUN_ID" >&2
 BEGIN;
-DELETE FROM control_input_bindings
+DELETE FROM user_meta
  WHERE principal_id LIKE '${like}'
     OR source_meta_id IN (SELECT id FROM source_meta WHERE name LIKE '${like}');
-DELETE FROM source_meta WHERE name LIKE '${like}';
 DELETE FROM control_user_secrets WHERE principal_id LIKE '${like}';
+DELETE FROM source_meta WHERE name LIKE '${like}';
 COMMIT;
 SQL
   # shellcheck disable=SC2086
@@ -140,22 +140,14 @@ async function api(method, p, body, principal) {
   return { status: res.status, body: json };
 }
 
-// Overlay tenant: a call made through an agent runs as the delegated principal P(principal, agent)
-// — the same id the agent resolve hands its executor (overlay.md §4). Admin issues/looks it up.
-async function actingPrincipal(principal, agent) {
-  if (!agent) return principal;
-  const d = await api('POST', '/v1/principals/delegations', { on_behalf_of: principal, agent_source_id: agent });
-  assert(d.status === 200, `delegation ${d.status} ${JSON.stringify(d.body)}`);
-  return d.body.principal_id;
-}
-
-async function call(server, principal, version = '1', agent) {
+async function call(server, principal, version = '1', overlayId = null) {
   const res = await fetch(`${ROUTER}/fission-function/${FN}`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({
       server, version, action: 'call', tool: 'whoami', input: {},
-      principal: { id: await actingPrincipal(principal, agent), tenant_id: T },
+      ...(overlayId ? { overlay_id: overlayId } : {}),
+      principal: { id: principal, tenant_id: T },
     }),
   });
   const raw = await res.json().catch(() => ({}));
@@ -200,9 +192,7 @@ async function register(name, extra, version = '1') {
     inputs: [{ name: 'token', type: 'string', secret: true, required: true }],
   });
   const lockedAct = await api('POST', `/v1/sources/${lockedId}/activate`);
-  const scoped = (await api('GET', '/v1/sources/' + lockedId + '/overlays')).body.overlay_mode === true;
-  if (scoped) assert(lockedAct.status === 200,'pending admin setup');
-  else assert(lockedAct.status === 422 && lockedAct.body.error === 'inputs_admin_value_missing', `locked activate ${lockedAct.status}`);
+  assert(lockedAct.status === 422 && lockedAct.body.error === 'inputs_admin_value_missing', `locked activate ${lockedAct.status}`);
   console.log('OK_ACTIVATE_GATE');
 
   const mcp = `e2e-inputs-${RUN}`;
@@ -220,32 +210,20 @@ async function register(name, extra, version = '1') {
 
   const mine = await api('POST', '/v1/me/secrets', { name: 'my e2e token', value: 'a-personal' }, A);
   assert(mine.status === 201, `personal secret ${mine.status}`);
-  async function draft(principal,suffix) {
-    const created=await api('POST','/v1/sources',{
-      kind:'agent',name:'e2e-draft-'+suffix+'-'+RUN,version:'1',entrypoint:'aura:createAgent',
-      runtime:'nodejs',ephemeral:true,config:{tools:[{server:mcp,version:'1'}]}
-    },principal);
-    const key=created.body.source.id;
-    assert((await api('POST','/v1/sources/'+key+'/activate',null,principal)).status===200,'activate draft');
-    return key;
-  }
-  const ctx=scoped ? await draft(A,'first') : undefined;
-  const bind = await api('PUT', `/v1/me/inputs/${id}${ctx ? '?agent=' + ctx : ''}`, {
-    bindings: { token: { user_secret_id: mine.body.secret.id }, region: { value: 'eu' } },
+  const bind = await api('PUT', `/v1/me/inputs/${id}`, {
+    items: { token: { user_secret_id: mine.body.secret.id }, region: { value: 'eu' } },
   }, A);
-  assert(bind.status === 200, `bind ${bind.status} ${JSON.stringify(bind.body)}`);
-  if (scoped) {
-    const other=await draft(A,'second');
-    const key=await api('POST','/v1/me/secrets',{name:'second',value:'a-second'},A);
-    const put=await api('PUT','/v1/me/inputs/'+id+'?agent='+other,{bindings:{token:{user_secret_id:key.body.secret.id}}},A);
-    assert(put.status===200 && (await call(mcp,A,'1',other)).token_fp===fp('a-second'),'second agent');
-    assert((await call(mcp,A)).token_fp===fp('admin-value'),'direct MCP must skip overlays');
-  }
-  r = await call(mcp, A,'1',ctx);
-  assert(r.token_fp === fp('a-personal') && r.region === 'eu', `binding wins: ${JSON.stringify(r.body)}`);
+  assert(bind.status === 200 && bind.body.overlay_id, `bind ${bind.status} ${JSON.stringify(bind.body)}`);
+  const overlayId = bind.body.overlay_id;
+
+  // Without overlay_id -> bundle admin value; with overlay_id -> personal overlay wins.
+  r = await call(mcp, A, '1', null);
+  assert(r.token_fp === fp('admin-value') && r.region === 'us', `no overlay_id uses bundle: ${JSON.stringify(r.body)}`);
+  r = await call(mcp, A, '1', overlayId);
+  assert(r.token_fp === fp('a-personal') && r.region === 'eu', `overlay wins: ${JSON.stringify(r.body)}`);
   console.log('OK_BINDING_WINS');
 
-  // Bindings are per version id: v2 of the same MCP starts from the admin value; v1 keeps mine.
+  // Overlays are per version id: v2 rejects v1's overlay_id (overlay_not_found) and uses admin value without it; v1 keeps mine.
   const idV2 = await register(mcp, {
     inputs: INPUTS, config: { region: 'us' },
     secret_refs: { token: `k8s:secret/aura-mcp-secrets/${shared}#token` },
@@ -253,25 +231,28 @@ async function register(name, extra, version = '1') {
   assert((await api('POST', `/v1/sources/${idV2}/activate`)).status === 200, 'activate v2');
   r = await call(mcp, A, '2');
   assert(r.token_fp === fp('admin-value') && r.region === 'us', `v2 no carry-over: ${JSON.stringify(r.body)}`);
-  r = await call(mcp, A, '1',ctx);
-  assert(r.token_fp === fp('a-personal') && r.region === 'eu', `v1 keeps binding: ${JSON.stringify(r.body)}`);
+  r = await call(mcp, A, '1', overlayId);
+  assert(r.token_fp === fp('a-personal') && r.region === 'eu', `v1 keeps overlay: ${JSON.stringify(r.body)}`);
   console.log('OK_BINDING_PER_VERSION');
 
+  // Other principal cannot use A's private overlay_id (acl_denied), and gets bundle without overlay_id.
+  r = await call(mcp, B, '1', overlayId);
+  assert(r.body.error === 'acl_denied', `private overlay acl: ${JSON.stringify(r.body)}`);
   r = await call(mcp, B);
   assert(r.token_fp === fp('admin-value') && r.region === 'us', `other principal: ${JSON.stringify(r.body)}`);
   console.log('OK_OTHER_PRINCIPAL_ADMIN');
 
-  const stolen = await api('PUT', `/v1/me/inputs/${id}${scoped ? '?agent=' + (await draft(B,'third')) : ''}`, { bindings: { token: { user_secret_id: mine.body.secret.id } } }, B);
+  const stolen = await api('PUT', `/v1/me/inputs/${id}`, { items: { token: { user_secret_id: mine.body.secret.id } } }, B);
   assert(stolen.status === 403 && stolen.body.error === 'secret_forbidden', `foreign secret ${stolen.status}`);
   console.log('OK_SECRET_FORBIDDEN');
 
   const del = await api('DELETE', `/v1/me/secrets/${mine.body.secret.id}`, null, A);
   assert(del.status === 409 && del.body.error === 'secret_in_use', `delete in use ${del.status}`);
   const delForce = await api('DELETE', `/v1/me/secrets/${mine.body.secret.id}?force=true`, null, A);
-  assert(delForce.status === (scoped ? 409 : 200), `delete force ${delForce.status}`);
-  r = await call(mcp, A,'1',ctx);
-  assert(r.token_fp === fp(scoped ? 'a-personal':'admin-value') && r.region === 'eu', `after unbind: ${JSON.stringify(r.body)}`);
-  console.log('OK_DELETE_POLICY');
+  assert(delForce.status === 200, `delete force ${delForce.status}`);
+  r = await call(mcp, A, '1', overlayId);
+  assert(r.token_fp === fp('admin-value') && r.region === 'eu', `after unbind: ${JSON.stringify(r.body)}`);
+  console.log('OK_DELETE_FORCE_FALLBACK');
 
   // No admin value + user_editable → runs only with a binding.
   const mcp2 = `e2e-inputs-req-${RUN}`;
@@ -314,7 +295,7 @@ OUT=$(kubectl -n "$NS" exec "$POD" -- env \
 RUN_ID="$(sed -n 's/^RUN_ID=//p' <<<"$OUT" | head -1)"
 printf '%s\n' "$OUT"
 for m in OK_SHARED_SECRET OK_ACTIVATE_GATE OK_REGISTER_INPUTS OK_ADMIN_VALUE OK_BINDING_WINS OK_BINDING_PER_VERSION \
-         OK_OTHER_PRINCIPAL_ADMIN OK_SECRET_FORBIDDEN OK_DELETE_POLICY OK_INPUTS_REQUIRED OK_PRECHAT_CHECK; do
+         OK_OTHER_PRINCIPAL_ADMIN OK_SECRET_FORBIDDEN OK_DELETE_FORCE_FALLBACK OK_INPUTS_REQUIRED OK_PRECHAT_CHECK; do
   grep -q "$m" <<<"$OUT" || fail "missing $m"
 done
 echo "smoke-bundle-inputs-e2e: PASS"

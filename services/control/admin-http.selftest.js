@@ -11,6 +11,7 @@ const TENANT_B = '22222222-2222-4222-8222-222222222222';
 function createMemoryStore() {
   const sources = [];
   const overlays = [];
+  const overlayItems = [];
   const audits = [];
   const tenants = [];
   const favorites = [];
@@ -20,6 +21,7 @@ function createMemoryStore() {
   const client = {
     sources,
     overlays,
+    overlayItems,
     audits,
     tenants,
     favorites,
@@ -366,7 +368,7 @@ function createMemoryStore() {
         );
         return { rows: row ? [row] : [] };
       }
-      if (/INSERT INTO user_meta/.test(text)) {
+      if (/INSERT INTO user_meta\b/.test(text)) {
         const existing = overlays.find(
           (o) => o.source_meta_id === params[1] && o.principal_id === params[2]
         );
@@ -375,8 +377,10 @@ function createMemoryStore() {
           tenant_id: params[0],
           source_meta_id: params[1],
           principal_id: params[2],
-          config: JSON.parse(params[3]),
-          secrets_ref: params[4],
+          visibility: params[3] != null ? params[3] : existing ? existing.visibility : 'private',
+          owner_principal:
+            params[4] != null ? params[4] : existing ? existing.owner_principal : params[2],
+          group_id: params[5] !== undefined ? params[5] : existing ? existing.group_id : null,
           updated_at: new Date().toISOString(),
         };
         if (existing) {
@@ -402,7 +406,7 @@ function createMemoryStore() {
         );
         return { rows: row ? [row] : [] };
       }
-      if (/DELETE FROM user_meta/.test(text)) {
+      if (/DELETE FROM user_meta\b/.test(text)) {
         const idx = overlays.findIndex(
           (o) =>
             o.tenant_id === params[0] &&
@@ -411,7 +415,72 @@ function createMemoryStore() {
         );
         if (idx < 0) return { rows: [] };
         const [removed] = overlays.splice(idx, 1);
+        for (let i = overlayItems.length - 1; i >= 0; i--) {
+          if (overlayItems[i].overlay_id === removed.id) overlayItems.splice(i, 1);
+        }
         return { rows: [{ id: removed.id }] };
+      }
+      if (/FROM user_meta_items\b/.test(text) && /overlay_id = ANY\(\$2::uuid\[\]\)/.test(text)) {
+        const ids = new Set(params[1] || []);
+        return {
+          rows: overlayItems.filter((i) => i.tenant_id === params[0] && ids.has(i.overlay_id)),
+        };
+      }
+      if (/FROM user_meta_items\b/.test(text)) {
+        return {
+          rows: overlayItems.filter(
+            (i) => i.tenant_id === params[0] && i.overlay_id === params[1]
+          ),
+        };
+      }
+      if (/DELETE FROM user_meta_items\b/.test(text) && /value IS NOT NULL/.test(text)) {
+        for (let i = overlayItems.length - 1; i >= 0; i--) {
+          const it = overlayItems[i];
+          if (it.tenant_id === params[0] && it.overlay_id === params[1] && it.value != null) {
+            overlayItems.splice(i, 1);
+          }
+        }
+        return { rows: [] };
+      }
+      if (/DELETE FROM user_meta_items\b/.test(text) && /secret_ref IS NOT NULL/.test(text)) {
+        for (let i = overlayItems.length - 1; i >= 0; i--) {
+          const it = overlayItems[i];
+          if (it.tenant_id === params[0] && it.overlay_id === params[1] && it.secret_ref != null) {
+            overlayItems.splice(i, 1);
+          }
+        }
+        return { rows: [] };
+      }
+      if (/DELETE FROM user_meta_items\b/.test(text)) {
+        for (let i = overlayItems.length - 1; i >= 0; i--) {
+          const it = overlayItems[i];
+          if (
+            it.tenant_id === params[0] &&
+            it.overlay_id === params[1] &&
+            it.key === params[2]
+          ) {
+            overlayItems.splice(i, 1);
+          }
+        }
+        return { rows: [] };
+      }
+      if (/INSERT INTO user_meta_items\b/.test(text)) {
+        const parsedVal = params[3] != null ? JSON.parse(params[3]) : null;
+        const existing = overlayItems.find(
+          (i) => i.overlay_id === params[1] && i.key === params[2]
+        );
+        const row = {
+          tenant_id: params[0],
+          overlay_id: params[1],
+          key: params[2],
+          value: parsedVal,
+          user_secret_id: params[4] || null,
+          secret_ref: params[5] || null,
+          updated_at: new Date().toISOString(),
+        };
+        if (existing) Object.assign(existing, row);
+        else overlayItems.push(row);
+        return { rows: [row] };
       }
       if (/FROM control_audit/.test(text)) {
         assert.strictEqual(guc, params[0]);
@@ -681,9 +750,27 @@ async function main() {
     ...auth,
     method: 'PUT',
     path: `/v1/sources/${sourceId}/overlays/user-1`,
-    body: { config: { llm: { model: 'b' } }, secrets_ref: 'k8s:secret/demo' },
+    body: {
+      visibility: 'tenant',
+      config: { llm: { model: 'b' } },
+      secret_refs: { api_key: 'k8s:secret/demo#key' },
+    },
   });
   assert.strictEqual(overlay.status, 200);
+  assert.strictEqual(overlay.body.overlay.visibility, 'tenant');
+  assert.deepStrictEqual(overlay.body.overlay.config, { llm: { model: 'b' } });
+  assert.deepStrictEqual(overlay.body.overlay.secret_refs, { api_key: 'k8s:secret/demo#key' });
+  assert.strictEqual(store.overlayItems.length, 2, 'decomposed into per-key user_meta_items rows');
+
+  // visibility=group without group_id rejected
+  const badGroupOverlay = await dispatch({
+    ...auth,
+    method: 'PUT',
+    path: `/v1/sources/${sourceId}/overlays/group-eng`,
+    body: { visibility: 'group', config: { region: 'eu' } },
+  });
+  assert.strictEqual(badGroupOverlay.status, 400);
+  assert.strictEqual(badGroupOverlay.body.error, 'group_id_required');
 
   // Must not be stolen by GET /v1/sources/:kind/:name (kind=uuid, name=overlays).
   const overlayList = await dispatch({
@@ -693,10 +780,11 @@ async function main() {
   });
   assert.strictEqual(overlayList.status, 200);
   assert.ok(Array.isArray(overlayList.body.overlays), 'GET overlays must return {overlays:[]}');
-  assert.ok(
-    overlayList.body.overlays.some((r) => r.principal_id === 'user-1'),
-    'listed overlay must include upserted principal'
-  );
+  const listedOv = overlayList.body.overlays.find((r) => r.principal_id === 'user-1');
+  assert.ok(listedOv, 'listed overlay must include upserted principal');
+  assert.strictEqual(listedOv.visibility, 'tenant');
+  assert.deepStrictEqual(listedOv.config, { llm: { model: 'b' } });
+  assert.deepStrictEqual(listedOv.secret_refs, { api_key: 'k8s:secret/demo#key' });
   assert.strictEqual(
     overlayList.body.sources,
     undefined,
@@ -1454,13 +1542,26 @@ async function bundleInputsCases() {
   const got = await dispatch({ ...auth, method: 'GET', path: `/v1/sources/${sid}` });
   assert.deepStrictEqual(got.body.source.secret_refs, { admin_token: 'k8s:secret/aura-mcp-secrets/notion-admin#token' });
 
-  // Overlay secrets_ref refused for input bundles; plain cfg overlay still fine.
+  // Legacy top-level secrets_ref column is removed; overlays use user_meta_items (secret_refs / items).
   const ov = await dispatch({
     ...auth, method: 'PUT', path: `/v1/sources/${sid}/overlays/alice`,
     body: { secrets_ref: 'k8s:secret/aura-naver-search' },
   });
   assert.strictEqual(ov.status, 400);
-  assert.strictEqual(ov.body.error, 'overlay_secrets_ref_inputs');
+  assert.strictEqual(ov.body.error, 'legacy_secrets_ref_removed');
+
+  const ovShared = await dispatch({
+    ...auth, method: 'PUT', path: `/v1/sources/${sid}/overlays/vendor-acme`,
+    body: {
+      visibility: 'tenant',
+      secret_refs: { admin_token: 'k8s:secret/aura-mcp-secrets/notion-admin#token' },
+    },
+  });
+  assert.strictEqual(ovShared.status, 200);
+  assert.strictEqual(ovShared.body.overlay.visibility, 'tenant');
+  assert.deepStrictEqual(ovShared.body.overlay.secret_refs, {
+    admin_token: 'k8s:secret/aura-mcp-secrets/notion-admin#token',
+  });
 }
 
 /** Bundle identity: name = lineage · agent owner · input contract (bundle-identity.md §2). */

@@ -922,7 +922,6 @@ export function App() {
                     adminBearer={adminBearer}
                     server={m.server}
                     sourceId={m.source_id as string}
-                    agentId={m.agent_source_id}
                     onlyNeeded
                     onChanged={() => void refreshMissingInputs()}
                   />

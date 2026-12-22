@@ -1,8 +1,7 @@
 {
   "store": {
     "aura-mcp-secrets/notion-admin": { "token": "secret_admin" },
-    "aura-mcp-secrets/aus-alice": { "value": "secret_alice" },
-    "aura-mcp-secrets/aus-alice-page": { "value": "page-alice" }
+    "aura-mcp-secrets/aus-alice": { "value": "secret_alice" }
   },
   "inputs": [
     { "name": "api_base", "type": "url", "required": true },
@@ -12,78 +11,51 @@
   ],
   "cases": [
     {
-      "name": "admin overlay can bind locked fields",
-      "cfg": {"api_base":"https://api.notion.com"},
-      "secret_refs": {"notion_token":"k8s:secret/aura-mcp-secrets/notion-admin#token"},
-      "bindings": {"locked_key":{"overlay":true,"secret_ref":"k8s:secret/aura-mcp-secrets/aus-alice#value"}},
-      "expect": {"cfg":{"api_base":"https://api.notion.com"},"secrets":{"notion_token":"secret_admin","locked_key":"secret_alice"}}
-    },
-    {
-      "name": "admin values only",
+      "name": "bundle base values only",
       "cfg": { "api_base": "https://api.notion.com", "other": 1 },
       "secret_refs": { "notion_token": "k8s:secret/aura-mcp-secrets/notion-admin#token" },
-      "bindings": null,
       "expect": {
         "cfg": { "api_base": "https://api.notion.com", "other": 1 },
         "secrets": { "notion_token": "secret_admin" }
       }
     },
     {
-      "name": "user binding wins over admin",
-      "cfg": { "api_base": "https://api.notion.com" },
-      "secret_refs": { "notion_token": "k8s:secret/aura-mcp-secrets/notion-admin#token" },
-      "bindings": {
-        "notion_token": { "secret_ref": "k8s:secret/aura-mcp-secrets/aus-alice#value" },
-        "root_page_id": { "value": "p-1" }
-      },
+      "name": "overlay merged cfg and personal secret_ref",
+      "cfg": { "api_base": "https://api.notion.com", "root_page_id": "p-1" },
+      "secret_refs": { "notion_token": "k8s:secret/aura-mcp-secrets/aus-alice#value" },
       "expect": {
         "cfg": { "api_base": "https://api.notion.com", "root_page_id": "p-1" },
         "secrets": { "notion_token": "secret_alice" }
       }
     },
     {
-      "name": "binding for locked item is ignored",
-      "cfg": { "api_base": "https://api.notion.com" },
-      "secret_refs": { "notion_token": "k8s:secret/aura-mcp-secrets/notion-admin#token" },
-      "bindings": { "api_base": { "value": "https://evil.example" } },
-      "expect": {
-        "cfg": { "api_base": "https://api.notion.com" },
-        "secrets": { "notion_token": "secret_admin" }
-      }
-    },
-    {
       "name": "required missing",
       "cfg": {},
       "secret_refs": null,
-      "bindings": null,
       "error": { "code": "inputs_required", "inputs": ["api_base", "notion_token"] }
     },
     {
-      "name": "dangling personal ref does not fall back",
+      "name": "dangling personal aus-* ref reports secrets_personal_unresolved",
       "cfg": { "api_base": "https://api.notion.com" },
-      "secret_refs": { "notion_token": "k8s:secret/aura-mcp-secrets/notion-admin#token" },
-      "bindings": { "notion_token": { "secret_ref": "k8s:secret/aura-mcp-secrets/aus-gone#value" } },
+      "secret_refs": { "notion_token": "k8s:secret/aura-mcp-secrets/aus-gone#value" },
       "error": { "code": "secrets_personal_unresolved", "inputs": ["notion_token"] }
     },
     {
-      "name": "dangling admin ref",
+      "name": "dangling shared ref reports secrets_unresolved",
       "cfg": { "api_base": "https://api.notion.com" },
       "secret_refs": { "notion_token": "k8s:secret/aura-mcp-secrets/missing#token" },
-      "bindings": null,
       "error": { "code": "secrets_unresolved", "inputs": ["notion_token"] }
     },
     {
-      "name": "missing key in admin secret",
+      "name": "missing key in shared secret",
       "cfg": { "api_base": "https://api.notion.com" },
       "secret_refs": { "notion_token": "k8s:secret/aura-mcp-secrets/notion-admin#nope" },
-      "bindings": null,
       "error": { "code": "secrets_unresolved", "inputs": ["notion_token"] }
     },
     {
       "name": "ref outside allowed namespace",
       "cfg": { "api_base": "https://api.notion.com" },
       "secret_refs": { "notion_token": "k8s:secret/kube-system/x#y" },
-      "bindings": null,
       "error": { "code": "secrets_ref_unsupported", "inputs": ["notion_token"] }
     },
     {
@@ -91,7 +63,6 @@
       "inputs": [{ "name": "api_base", "type": "url" }],
       "cfg": {},
       "secret_refs": null,
-      "bindings": null,
       "expect": { "cfg": {}, "secrets": null }
     }
   ]

@@ -135,7 +135,7 @@ describe('schemas', () => {
     const result = overlaySchema.safeParse({
       principal_id: 'user-1',
       config: {},
-      secrets_ref: 'vault:path',
+      visibility: 'tenant',
       secret_value: 'nope',
     });
     expect(result.success).toBe(false);

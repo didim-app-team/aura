@@ -24,6 +24,6 @@ grep -Eq 'onSetVisibility|onRetire|ownerPrincipalId' \
   || fail "Gallery must expose owner visibility/retire"
 
 (cd "$ROOT" && node services/control/self-service.selftest.js) || fail "self-service.selftest"
-(cd "$ROOT/services/chat-ui" && npx vitest run src/lib/self-service.test.ts src/lib/my-inputs.test.ts --reporter=dot) \
+(cd "$ROOT/services/chat-ui" && npx vitest run src/lib/self-service.test.ts --reporter=dot) \
   || fail "chat-ui self-service vitest"
 ok "chat-self-service"

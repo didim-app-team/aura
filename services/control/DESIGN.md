@@ -71,8 +71,7 @@ ACL 평가: [`src/acl.rs`](src/acl.rs) · DDL [`deploy/sql/control_acl.sql`](../
 | streamableHttp create | `entrypoint=aura:streamableHttp` · mcp only · `config.mcp_endpoint` 필수 · `runtime=nodejs|python` · `function` NULL · `platform://streamable-http/…` 마커 · 업로드 금지 · 호출=공유 `aura-mcp-invoke-rpc` |
 | bundle download | `GET …/sources/{id}/bundle` · s3 only · custom/`platform://` 거부 · base64 ≤8MiB · audit |
 | retire | `active→retired` + `reason` + audit |
-| overlays (현행) | PUT upsert · DELETE+reason · audit |
-| [Overlay 전환](../../deploy/docs/overlay.md) | 위임 Principal의 유일한 발급자다(Agent resolve의 `tool_principal` · 설정 저장). 실행 Principal과 대상 버전으로 Overlay를 찾고, 위임 Principal의 권한은 위임자 권한 ∩ Agent 유효성·도구 선언으로 계산한다. 관리자 대리 변경과 사용자 최초 등록에 같은 Overlay를 사용한다. |
+| overlays | PUT upsert · DELETE+reason · audit |
 | secrets | `GET /v1/secrets` 이름·키 메타 · `PUT /v1/secrets/{name}` write-only · injectable `secretsStore`(live=K8s) · audit `secret.upsert` |
 | audit | `GET /v1/audit` · limit·cursor·`action`(optional) · RLS SELECT |
 | favorites | `GET/PUT/DELETE /v1/favorites` · `control_favorites` · principal 스코프([`chat-favorites.md`](../../deploy/docs/chat-favorites.md)) |
@@ -104,7 +103,6 @@ node services/control/inputs-admin.selftest.js      # /v1/me/secrets · /v1/me/i
 node services/control/bundle-identity.selftest.js   # name_taken (bundle-identity.md)
 node services/control/retire-dependents.selftest.js # retire source_in_use (bundle-identity.md §6)
 node services/control/resolve-bindings.selftest.js
-node services/control/dockerfile-files.selftest.js  # Dockerfile COPYs every module admin + overlay-migration need
 node services/control/quota-rpc.selftest.js
 node services/control/favorites.selftest.js
 node services/control/attachments.selftest.js

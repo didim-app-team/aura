@@ -71,9 +71,7 @@ npm test
 - **Activate now** (또는 Sources에서 Activate) → `active`.
 - 수정이 필요하면 기존 행을 고치지 말고 **새 Version**으로 다시 등록.
 
-### 3) Overlays (입력 명세 없이 등록한 레거시 번들만)
-
-`inputs`를 사용하는 경우 아래 단일 `secrets_ref` 절차를 건너뛰고 필드별 참조를 사용한다.
+### 3) Overlays (필수 · 시크릿)
 
 1. **Sources** → kind=`mcp` · name=`naver-search` · version=`1`.
 2. **Overlays** → principal 선택/입력.

@@ -31,7 +31,7 @@ This file provides guidance to AI coding assistants (Claude Code, Codex, Gemini,
 | `deploy/sql/` | 메모리·컨트롤·런타임 PG DDL (… · **`control_meta.sql` ensure**(+`ephemeral`) · **`control_meta_reset.sql` 랩 wipe** · **memory_*·`agent_checkpoints` ensure**(DROP 금지) · **`memory_partitions_ensure.sql`**(월 창 −1…+3 · 활성 임베딩 리프) · **`memory_reset.sql` 랩 wipe**) | `deploy/sql/` |
 | `deploy/k8s/control-ephemeral-gc/` | ephemeral source **CronJob** (7일 retire · ns `aura`) | `deploy/k8s/control-ephemeral-gc/` |
 | `deploy/docs/source-ephemeral.md` | `source_meta.ephemeral` · publish · GC | `deploy/docs/` |
-| `deploy/docs/bundle-identity.md` | 번들 정체성 = 이름(버전 묶음) · agent 소유자 `name_taken` · 버전별 입력 명세 · [Overlay](deploy/docs/overlay.md) · 빌더 slug+`display_name` · retire 고정 검사 `409 source_in_use` | `deploy/docs/` |
+| `deploy/docs/bundle-identity.md` | 번들 정체성 = 이름(버전 묶음) · agent 소유자 `name_taken` · 바인딩 키=`source_meta.id`(버전별 · 미리 채우기 없음) · 빌더 slug+`display_name` · retire 고정 검사 `409 source_in_use` | `deploy/docs/` |
 | `deploy/k8s/` | **제품** 매니페스트 (NATS base · PG · memory/agent/mcp/gateway …) — 프로덕션 후보 | `deploy/k8s/` |
 | `deploy/k8s/base/` | NATS JetStream Kustomize | `deploy/k8s/base/` |
 | `deploy/k8s/runtime-envs/` | Fission 런타임×계급 공용 Environment — `aura-nodejs-async|sync` · `aura-python-async|sync` (후속 custom) | `deploy/k8s/runtime-envs/` |
@@ -79,9 +79,7 @@ This file provides guidance to AI coding assistants (Claude Code, Codex, Gemini,
 | `deploy/sql/control_chat_feedback.sql` | Chat feedback DDL (FORCE RLS) | `deploy/sql/` |
 | `deploy/sql/control_acl.sql` | ACL/membership DDL (FORCE RLS) | `deploy/sql/` |
 | `deploy/sql/control_local_auth.sql` | 로컬 AuthN `local_auth_credentials` (bcrypt hash · RLS) | `deploy/sql/` |
-| `deploy/sql/control_user_secrets.sql` | 번들 입력값 — 개인 시크릿 메타 `control_user_secrets` + 바인딩 `control_input_bindings` (값은 K8s만 · FORCE RLS) | `deploy/sql/` |
-| `deploy/sql/control_overlays.sql` | Overlay `control_overlays` + Binding `control_overlay_bindings` + 위임 Principal `control_principal_delegations` (FORCE RLS · PR 55 형태 제자리 변환 포함 · ensure) — 코드 `services/control/overlays.js` · 이관 `overlay-migration.js` · PG 자체 테스트 `overlay-postgres.selftest.cjs` | `deploy/sql/` |
-| `deploy/docs/overlay.md` | Overlay 설계 — Principal × 대상 버전 · 위임 Principal `P(S, A)` · 실행 Principal 일치 조회 · 테넌트 전환·이관 | `deploy/docs/` |
+| `deploy/sql/control_user_secrets.sql` | 번들 입력값 — 개인 시크릿 메타 `control_user_secrets` + 오버레이 하위 항목 `user_meta_items`(구 `control_input_bindings` 대체 · 제거 · 값은 K8s만 · FORCE RLS) | `deploy/sql/` |
 | `deploy/sql/memory_chat_sessions.sql` | Chat History 카탈로그 DDL | `deploy/sql/` |
 | `crates/aura-principal` | 공유 `verify_principal` → Principal | `crates/` |
 | `services/auth/` | `aura-auth` 엣지 (local bcrypt · oidc claims exchange · HMAC mint · `Dockerfile`) | `services/auth/` |

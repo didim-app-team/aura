@@ -188,34 +188,27 @@ async function main() {
           const sub = args.tools.find((t) => t.name === 'subagent_researcher');
           return sub.invoke({ text: 'look up' });
         }
-        await args.tools.find(t => t.name === 'fetch').invoke({});
         return { content: 'child-out' };
       },
     };
   };
   const nestedFrames = [];
-  const directCallers = [];
   const nestedOut = await createAgentRunTurn(
     baseCtx({
       cfg: specs.support,
       agent: 'support',
       version: '1.0.0',
       stream: true,
-      bindMcp: child => async () => {
-        directCallers.push(child.source.id);
-        return {ok:true,result:'S2'};
-      },
       publishStream: async (_id, frame) => nestedFrames.push(frame),
       resolve: async (req) => {
         resolves.push(req);
         assert.strictEqual(req.kind, 'agent');
         assert.strictEqual(req.tenant_id, 't');
-        return { type: 'control.resolve.done', source:{id:'B'}, cfg: specs.researcher };
+        return { type: 'control.resolve.done', cfg: specs.researcher };
       },
     }),
     { createAgent: nestedAgent },
   );
-  assert.deepEqual(directCallers,['B']);
   assert.strictEqual(nestedOut.text, 'child-out');
   assert.strictEqual(resolves.length, 1);
   assert.strictEqual(resolves[0].name, 'researcher');
@@ -503,6 +496,33 @@ async function main() {
       ? JSON.parse(tempCalls[0].body)
       : tempCalls[0].body;
   assert.strictEqual(tempBody.temperature, 0.2);
+
+  // cfg.tools overlay_id propagates through tools/list expansion AND tool call.
+  const ovMcpCalls = [];
+  let ovBoundTools = [];
+  await createAgentRunTurn(
+    baseCtx({
+      cfg: { tools: [{ server: 'notion', version: '1.0.0', overlay_id: 'ov-123' }] },
+      mcpTool: async (req) => {
+        ovMcpCalls.push(req);
+        if (req.action === 'list') {
+          return { ok: true, tools: [{ name: 'search_pages', inputSchema: { type: 'object', properties: { q: { type: 'string' } } } }] };
+        }
+        return { ok: true, result: 'done' };
+      },
+    }),
+    {
+      createAgent: (args) => {
+        ovBoundTools = args.tools.filter((t) => t.name !== 'emit_a2ui');
+        return { async invoke() { return { content: 'ok' }; } };
+      },
+    },
+  );
+  assert.strictEqual(ovMcpCalls[0].action, 'list');
+  assert.strictEqual(ovMcpCalls[0].overlay_id, 'ov-123');
+  await ovBoundTools[0].invoke({ q: 'hello' });
+  assert.strictEqual(ovMcpCalls[1].action, 'call');
+  assert.strictEqual(ovMcpCalls[1].overlay_id, 'ov-123');
 
   console.log('OK: run-turn-create-agent.selftest');
 }

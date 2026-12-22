@@ -197,8 +197,13 @@ function present(v) {
   return v !== undefined && v !== null && v !== '';
 }
 
+function isPersonalRef(ref) {
+  const parsed = parseSecretRef(ref);
+  return Boolean(parsed && !parsed.mount && parsed.name && parsed.name.startsWith('aus-'));
+}
+
 /**
- * @param {{ inputs: Array<object>, cfg?: object, secretRefs?: object, bindings?: object }} args
+ * @param {{ inputs: Array<object>, cfg?: object, secretRefs?: object }} args
  * @param {{ reader?: { read(ns, name): Promise<object> }, resolveMount?: Function, mountRoot?: string }} [deps]
  * @returns {Promise<{ cfg: object, secrets: object|null }>}
  */
@@ -207,36 +212,29 @@ async function selectInputs(args, deps = {}) {
   if (!Array.isArray(inputs)) throw new Error('inputs_required_for_select');
   const cfg = { ...((args && args.cfg) || {}) };
   const secretRefs = (args && args.secretRefs) || {};
-  const bindings = (args && args.bindings) || {};
   const secrets = {};
   const missing = [];
 
   for (const item of inputs) {
-    const b = item.user_editable || bindings[item.name]?.overlay === true ? bindings[item.name] : null;
     if (item.secret) {
       let value = null;
-      if (b && b.secret_ref) {
+      const ref = secretRefs[item.name];
+      if (ref) {
         try {
-          value = await readRef(b.secret_ref, deps);
+          value = await readRef(ref, deps);
         } catch (err) {
-          throw fail(
-            err.code === 'secrets_ref_unsupported' ? 'secrets_ref_unsupported' : 'secrets_personal_unresolved',
-            [item.name]
-          );
-        }
-      } else if (secretRefs[item.name]) {
-        try {
-          value = await readRef(secretRefs[item.name], deps);
-        } catch (err) {
-          throw fail(err.code === 'secrets_ref_unsupported' ? 'secrets_ref_unsupported' : 'secrets_unresolved', [
-            item.name,
-          ]);
+          const code =
+            err.code === 'secrets_ref_unsupported'
+              ? 'secrets_ref_unsupported'
+              : isPersonalRef(ref)
+                ? 'secrets_personal_unresolved'
+                : 'secrets_unresolved';
+          throw fail(code, [item.name]);
         }
       }
       if (present(value)) secrets[item.name] = value;
       else if (item.required) missing.push(item.name);
     } else {
-      if (b && Object.prototype.hasOwnProperty.call(b, 'value') && present(b.value)) cfg[item.name] = b.value;
       if (item.required && !present(cfg[item.name])) missing.push(item.name);
     }
   }

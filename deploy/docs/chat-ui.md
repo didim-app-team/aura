@@ -115,9 +115,7 @@ Settings=`aura.chat.settings` localStorage — **lab only** (`import.meta.env.DE
 **local Prod:** Login(Tenant **name** 또는 UUID · username/password) → `aura.chat.session`(`token`·`tenant_id` UUID·`principal_id`) · API=`Authorization: Bearer <JWT>`.  
 **oidc:** local Login/비밀번호 UI 비노출 · 미인증 시 `oauth2_path` · 로그아웃=`oauth2_path`.  
 계정 생성·비밀번호 초기화는 Admin ACL([`admin-acl-crud.md`](admin-acl-crud.md)) — Chat 비포함.
-**MCP 입력값.** 전환 전 `McpInputsPanel`은 `/v1/me/inputs/{source_id}`로 같은 MCP 버전에 즉시 저장한다. [Overlay 전환](overlay.md) 후에는 기존 화면을 유지하고 생성 중 입력과 Secret ID는 Draft에 둔다. 적용·테스트·배포 시 확보한 Agent 버전으로 `?agent=`를 지정해 저장하며, Control이 이를 위임 Principal의 Overlay로 바꾼다. 기존 Agent 상세와 채팅 전 누락 검사도 같은 위임 Principal을 사용한다. 프로필의 Secret 원본은 재사용할 수 있다.
-
-**선택 목록.** Principal별 Active·ACL 조건과 관리자 필수값 충족 여부를 먼저 확인한다. 사용자가 최초 입력할 수 있는 값은 비어 있어도 된다. 동일 Bundle에서 남은 버전 중 `created_at`이 가장 최근인 하나만 표시하고 기존 연결은 유지한다. 공유 Agent의 누락된 사용자 필수값은 최초 등록만 가능하다. 신규 Agent의 MCP 선택 시 다른 Agent의 Binding으로 관리자 필수값을 충족할 수 없다.
+**MCP 입력값:** 헤더 메뉴 **시크릿 관리**(`MySecretsPanel` · `/v1/me/secrets` · 값 write-only) · 빌더에서 고른 MCP 아래 **내 값** 패널(`McpInputsPanel` · `/v1/me/inputs/{source_id}` · 내 바인딩=같은 MCP **버전**을 쓰는 내 에이전트 전체 · 새 버전은 다시 입력) · 채팅 전 점검(`/v1/me/inputs/check` · 빠진 필수 항목 배너) · 도구 카드 `inputs_required`/`secrets_personal_unresolved` 안내 — [`bundle-inputs-user-secrets.md`](bundle-inputs-user-secrets.md) §6.2–6.4.
 
 ---
 

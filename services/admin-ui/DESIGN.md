@@ -26,9 +26,7 @@ API: [`../control/DESIGN.md`](../control/DESIGN.md) 관리 HTTP · 이미지 `au
 ## 표시 규칙
 
 계약 정본: [`deploy/docs/admin-ui.md`](../../deploy/docs/admin-ui.md) 「표시 규칙」·「UX (Sprint A)」.  
-[Overlay 전환](../../deploy/docs/overlay.md) 시 목록과 New/Edit drawer를 유지한다. Overlay는 Principal 하나로 지정한다. Agent를 통한 사용에는 "Principal · Agent 버전"으로 위임 Principal을 발급받아 고르고, 목록은 위임 Principal을 `S · via A`로 표시한다. 각 입력값과 Secret 참조를 Binding으로 관리한다.
-
-현행 요약: 첫 줄=`kind/name/version`·`display_name` · Overlay=목록+drawer(**New**=source Config 키 시드·빈 value 생략 · `secrets_ref` combobox+Create/Rotate) · Bundle→Activate · Sources · Quotas · Audit · ConfirmDialog · toast.
+요약: 첫 줄=`kind/name/version`·`display_name` · Overlay=목록+drawer(**New**=source Config 키 시드·빈 value 생략 · `secrets_ref` combobox+Create/Rotate) · Bundle→Activate · Sources · Quotas · Audit · ConfirmDialog · toast.
 
 ---
 

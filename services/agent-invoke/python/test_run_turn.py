@@ -100,13 +100,6 @@ async def test_sub_agent_reenter_and_depth_cap():
     specs = _specs()
     nested = []
     resolves = []
-    callers = []
-
-    def bind_mcp(child):
-        async def invoke(_request):
-            callers.append(child["source"]["id"])
-            return {"ok": True, "result": "S2"}
-        return invoke
 
     def create_agent(args):
         nested.append(args)
@@ -116,8 +109,6 @@ async def test_sub_agent_reenter_and_depth_cap():
                 if len(nested) == 1:
                     sub = next(t for t in args["tools"] if t["name"] == "subagent_researcher")
                     return await sub["invoke"]({"text": "look up"})
-                tool = next(t for t in args["tools"] if t["name"] == "fetch")
-                await tool["invoke"]({})
                 return {"content": "child-out"}
 
         return Agent()
@@ -129,7 +120,7 @@ async def test_sub_agent_reenter_and_depth_cap():
 
     async def resolve(req):
         resolves.append(req)
-        return {"type": "control.resolve.done", "cfg": specs["researcher"], "source": {"id": "B"}}
+        return {"type": "control.resolve.done", "cfg": specs["researcher"]}
 
     out = await run_agent_turn(
         _ctx(
@@ -138,12 +129,10 @@ async def test_sub_agent_reenter_and_depth_cap():
             version="1.0.0",
             stream=True,
             publish_stream=publish,
-            bind_mcp=bind_mcp,
             resolve=resolve,
         ),
         {"create_agent": create_agent},
     )
-    assert callers == ["B"]
     assert out["text"] == "child-out"
     assert resolves[0]["name"] == "researcher"
     assert resolves[0]["version"] == "1.0.0"
@@ -648,3 +637,26 @@ async def test_attachments_reach_agent_and_gateway_parts():
     msgs = _to_openai_messages([HumanMessage(content=last["content"])])
     assert msgs[0]["content"] == last["content"]
     assert _to_openai_messages([HumanMessage(content=[{"type": "text", "text": "a"}])])[0]["content"] == "a"
+
+
+@pytest.mark.asyncio
+async def test_tools_overlay_id_propagates_to_list_and_call():
+    from run_turn import expand_server_tools, wrap_mcp_tools
+
+    calls = []
+
+    async def mcp_tool(req):
+        calls.append(req)
+        if req.get("action") == "list":
+            return {"ok": True, "tools": [{"name": "search_pages", "inputSchema": {"type": "object", "properties": {"q": {"type": "string"}}}}]}
+        return {"ok": True, "result": "done"}
+
+    principal = {"id": "u1", "tenant_id": "t1"}
+    specs = await expand_server_tools(mcp_tool, principal, [{"server": "notion", "version": "1.0.0", "overlay_id": "ov-123"}])
+    assert calls[0]["action"] == "list"
+    assert calls[0]["overlay_id"] == "ov-123"
+    assert specs[0]["overlay_id"] == "ov-123"
+    tools = wrap_mcp_tools(mcp_tool, principal, None, "r1", False, specs, prefer_lc=False)
+    await tools[0]["invoke"]({"q": "hi"})
+    assert calls[1]["action"] == "call"
+    assert calls[1]["overlay_id"] == "ov-123"

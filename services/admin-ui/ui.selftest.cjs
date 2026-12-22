@@ -42,7 +42,8 @@ assert.ok(
     /aura:streamableHttp/.test(entrypointPresets),
   'entrypoint presets include streamableHttp'
 );
-assert.ok(/secrets_ref/.test(overlays), 'secrets_ref field');
+assert.ok(/ov-visibility/.test(overlays) && /visibility/.test(overlays), 'overlay visibility field');
+assert.ok(!/SecretsRefField/.test(overlays), 'overlay has no legacy secrets_ref field');
 assert.ok(!/secret_value|plaintext|api_key/.test(overlays), 'no plaintext secret inputs');
 assert.ok(!/type="password"[^>]*id="ov-/.test(overlays), 'no overlay secret value password field');
 assert.ok(/ov-source/.test(overlays) && /select/.test(overlays), 'overlay source is select');

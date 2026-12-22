@@ -17,13 +17,13 @@ Aura의 **컴포넌트 간 계약**과 그 계약을 구현하는 **인터페이
 3. **단일 PostgreSQL + 필수 Connection Pooler.** 관계형 + pgvector + BM25(전문) + 그래프 엣지를 한 클러스터 ACID로 다룬다. 메모리 전용 외부 DB를 두지 않는다. 임베딩 인덱스는 **`halfvec` + `(model, version)` LIST 파티션** 패턴만 쓴다(§6.2.1). 차원 미지정 컬럼에 HNSW를 직접 걸지 않는다. FaaS/런타임 파드는 PG에 **직접 붙지 않고** **CloudNativePG `Pooler`**(transaction)만 경유한다(§2.1). standalone PgBouncer는 CNPG 미도입 폴백만.
 4. **RLS 테넌트 GUC는 트랜잭션 로컬만.** `SELECT set_config('app.tenant_id', $1, true)` (세 번째 인자 `is_local = true`)만 허용한다. 세션 수명 `SET`/`set_config(..., false)` 금지 — transaction pooling에서 커넥션 재사용 시 테넌트 오염을 막는다.
 5. **`svc-memory`가 메모리 PG 유일 쓰기 소유자.** `memory_items`·`memory_topic_summaries`·임베딩/BM25 문서·`memory_nodes`/`memory_edges`·메모리 감사에 INSERT/UPDATE/DELETE 하는 프로세스는 `svc-memory` **persist/store/graph/embed 모듈**뿐이다. capture는 오케스트레이션만 하고 SQL을 인라인하지 않는다.
-6. **`svc-control`이 컨트롤 메타 유일 쓰기 소유자.** `source_meta`/`user_meta`/테넌트·**ACL/membership**(유저·그룹·agent 가시성·MCP grant) 등 메타 쓰기는 `svc-control`만. 런타임 Function은 resolve **read**만. **AuthN(로그인/OIDC)은 엣지 분리** — Gateway/`control-admin`에 IdP 클라이언트 내장 금지; 서비스는 `verify_principal` → `Principal{tenant_id,principal_id}`만 소비. repo 기본 AuthN=`local`(PG `local_auth_credentials`+bcrypt · `aura-auth`); 실고객 SSO=`oidc`(고객 IdP) — [`deploy/docs/chat-authn-edge.md`](deploy/docs/chat-authn-edge.md) · [`deploy/docs/chat-identity-acl.md`](deploy/docs/chat-identity-acl.md).
+6. **`svc-control`이 컨트롤 메타 유일 쓰기 소유자.** `source_meta`/`user_meta`/`user_meta_items`/테넌트·**ACL/membership**(유저·그룹·agent 가시성·MCP grant·오버레이 공개 범위) 등 메타 쓰기는 `svc-control`만. 런타임 Function은 resolve **read**만. **AuthN(로그인/OIDC)은 엣지 분리** — Gateway/`control-admin`에 IdP 클라이언트 내장 금지; 서비스는 `verify_principal` → `Principal{tenant_id,principal_id}`만 소비. repo 기본 AuthN=`local`(PG `local_auth_credentials`+bcrypt · `aura-auth`); 실고객 SSO=`oidc`(고객 IdP) — [`deploy/docs/chat-authn-edge.md`](deploy/docs/chat-authn-edge.md) · [`deploy/docs/chat-identity-acl.md`](deploy/docs/chat-identity-acl.md).
 7. **4유형 메모리 (topic LTM).** `short_term` / `episodic` / `long_term` / `semantic` ENUM·LIST 파티션은 유지하되 의미는 topic 계층이다: `short_term`=세션 활성 topic 스냅샷(embed 금지) · `episodic`=topic 누적 서사 · `long_term`=원자 사실 · `semantic` 정본=`memory_nodes`/`memory_edges`(item은 파생 verbalization). 유사도만으로 유형을 바꾸지 않는다. CronJob 승격 사다리 금지(§5 · [`memory-capture-topic-ltm.md`](deploy/docs/memory-capture-topic-ltm.md)).
 8. **메모리 수명주기·파티셔닝.** `memory_items`는 **`memory_type` LIST(+ 단기 유형은 `created_at` RANGE)** 로 물리 분리한다. `memory_audit`는 **`created_at` RANGE(월)** 파티션이다. `short_term`은 내구 HNSW에 넣지 않으며 파티션 DROP/TTL로 제거한다. Soft delete(`valid_until`)만으로 단기·에피소딕 대량을 방치하지 않는다(§6.2.2). 콜드 에피소딕은 Object Storage(Parquet 등) 아카이브 후 파티션 DETACH/DROP.
 9. **메모리 파이프라인.** capture(인라인 topic-summarize→triple→**persist** items+graph→embed) → retrieve. 유형 승격 consolidate CronJob **퇴역**. 배치 TTL/archive/object_gc는 CronJob 유지. Agent는 `aura.rpc.memory.recall`만 사용하고, 원문 전량을 프롬프트에 덤프하지 않는다([`memory-capture-topic-ltm.md`](deploy/docs/memory-capture-topic-ltm.md)).
 10. **Zero Direct Write (런타임).** `agent_invoke` / `mcp_invoke`는 도메인 메모리를 PG에 쓰지 않는다 — NATS 태스크만 발행. `memory_capture`는 JetStream 핸들러로서 **persist 모듈만** 경유해 쓴다(capture 파일 인라인 SQL 금지). 세션 체크포인트 등 런타임 예외 테이블은 §6에 명시한 것만 허용한다.
 11. **번들 계약.** invoke payload는 식별자만 담는다. 코드·config는 `svc-control` resolve로 얻는다. factory 시그니처는 `(cfg, secrets) -> instance` (하위호환 zero-arg·1-arg 허용). **func-env 권위는 `source_meta.runtime`**(nodejs|python|custom; 기본 nodejs) — `svc-control`만 쓰기. 메시지 `runtime`은 Gateway 스탬프일 뿐이며 Function·이미지는 resolve로 재검증한다. `runtime=custom`일 때 Router 이름은 **`source_meta.function`**(entrypoint와 분리)이며 Gateway는 resolve의 그 값을 payload `function`으로 스탬프한다. 클라이언트가 `runtime`/`function`을 만들지 않는다. `user_meta`/`cfg`에 runtime·function을 두지 않는다. **nodejs/python 테넌트 번들**은 Garage 객체 1개 = **소스 zip(멀티파일)** 또는 하위호환 단일 소스 파일. `entrypoint`=`path/to/module:attr`(zip 루트 기준, 확장자 생략) · zip 안 상대 import/require 허용 · `node_modules`/site-packages 업로드 금지(공유 Function deps만). 상세: [`deploy/docs/tenant-bundle-scaffold.md`](deploy/docs/tenant-bundle-scaffold.md).
-12. **MCP 대칭.** agent→mcp는 NATS Request-Reply다. Aura 컴포넌트 사이에는 MCP 프로토콜을 두지 않는다. 제3자 MCP의 Streamable HTTP는 `mcp_invoke` Function 안에서만 연다. 공유 Function은 `cfg.mcp_endpoint`면 그 HTTP를, `module.path:attr`이면서 `sig_uri`와 checksum이 맞으면 `factory(cfg, secrets_ref)`를 호출한다. 둘 다 없으면 `mcp_backend_missing`이다. 미서명 번들은 공유 풀에 로드하지 않는다. **MCP 입력 항목**: 번들이 `source_meta.inputs`(이름·type·secret·required·`user_editable`)로 필요한 값을 선언하고 관리자 값(`config`·`secret_refs`)을 함께 등록한다. 개인 설정은 §1 #20의 Context 범위로 조회한다. 사용자 본인은 허용된 `user_editable` 항목만 최초 등록하며, 관리자가 같은 Overlay에 대리 등록한 값도 실행에 적용한다. 개인 값과 시크릿을 에이전트 정의에 복사하지 않는다. **외부 RAG**(벡터·GraphRAG 등)는 이 제3자 MCP로만 붙이며 다수 등록을 허용한다 — 턴 시작 inject/`aura.rpc.memory.recall`을 대체하지 않는다([`deploy/docs/external-rag-mcp.md`](deploy/docs/external-rag-mcp.md) · [`external_rags/`](external_rags/)).
+12. **MCP 대칭 · 오버레이(`user_meta` + `user_meta_items`).** agent→mcp는 NATS Request-Reply다. Aura 컴포넌트 사이에는 MCP 프로토콜을 두지 않는다. 제3자 MCP의 Streamable HTTP는 `mcp_invoke` Function 안에서만 연다. 공유 Function은 `cfg.mcp_endpoint`면 그 HTTP를, `module.path:attr`이면서 `sig_uri`와 checksum이 맞으면 `factory(cfg, secrets)`를 호출한다. 둘 다 없으면 `mcp_backend_missing`이다. 미서명 번들은 공유 풀에 로드하지 않는다. **MCP 입력 항목 · 오버레이**: 번들이 `source_meta.inputs`(이름·type·secret·required·`user_editable`)로 필요한 값을 선언하고 관리자 기본값(`config`·`secret_refs`)을 함께 등록한다. 오버레이 헤더 `user_meta`(`id`, `source_meta_id`, `principal_id`, `visibility`=`private|group|tenant`, `owner_principal`, `group_id`)와 하위 키·값 `user_meta_items`(`overlay_id`, `key`, `value | user_secret_id | secret_ref`)로 옵션·시크릿 참조를 항목 단위로 덮어쓴다(기존 `user_meta.config`·`secrets_ref`·`control_input_bindings` 대체). 실행 시 **`overlay_id` 지정이면** 번들 공개 범위 + 오버레이 공개 범위를 모두 검사한 뒤 `user_meta_items` → 번들 기본값 순으로 값을 고르고, **`overlay_id` 미지정이면** 번들 공개 범위만 검사하고 번들 기본값만 쓴다 — [`deploy/docs/bundle-inputs-user-secrets.md`](deploy/docs/bundle-inputs-user-secrets.md). **외부 RAG**(벡터·GraphRAG 등)는 이 제3자 MCP로만 붙이며 다수 등록을 허용한다 — 턴 시작 inject/`aura.rpc.memory.recall`을 대체하지 않는다([`deploy/docs/external-rag-mcp.md`](deploy/docs/external-rag-mcp.md) · [`external_rags/`](external_rags/)).
 13. **Agent UX = AG-UI 풀스택(B+) · 양방향.** 대화형 `agent_invoke`는 `aura.stream.<run_id>`(NATS Core)에 **AG-UI 이벤트**를 직접 publish한다(`RUN_*` · `TEXT_MESSAGE_{START,CONTENT,END}` · `TOOL_CALL_{START,ARGS,END,RESULT}` · `CUSTOM` · `STATE_SNAPSHOT` + 단조 `seq`). Gateway는 **검증·pass-through**만 하고(레거시 Aura 프레임은 이행기 번역), per-run buffer로 `after_seq` replay를 제공한다. 업링크(cancel · HITL · frontend tool result · A2UI action)는 소유 principal만 · exact **`aura.control.<run_id>`**. **`run_id`는 Gateway 발급.** invoke HTTP는 Aura **202 + SSE/WS**가 SoR(Fair Queue·콜드스타트); AG-UI `RunAgentInput` 필드(`messages`/`tools`/`context`/`state`/`forwardedProps`)는 호환 normalize하며 단일 POST 즉시 SSE façade는 **non-SoR 선택**. GenUI는 **A2UI**를 `CUSTOM name=a2ui`로 · Chat catalog 밖 거부. 제품 대화면: [`deploy/docs/chat-ui.md`](deploy/docs/chat-ui.md). **Chat History 목록·이름·요약**은 `svc-memory` `memory_chat_sessions`, **대화 원문**은 `memory_chat_messages`(텍스트+턴 조각 `parts`=text·tool-call·a2ui — `agent_invoke` 핸들러가 번들 밖 AG-UI 발행 경로에서 축약 · capture TX 적재 · AG-UI 이벤트 로그 아님); UI hydrate=원문을 라이브 렌더러로 복원(A2UI 보기 전용 · 없으면 요약+최근 턴); HITL/그래프 resume=`agent_checkpoints`([`deploy/docs/chat-history-memory.md`](deploy/docs/chat-history-memory.md)).
 14. **멀티테넌트 HNSW는 post-filter 함정을 계약으로 막는다.** 공유 `model_key` HNSW에서 `tenant_id` 필터만 걸고 전역 Top-K를 자르면 소형 테넌트 Recall이 0에 수렴할 수 있다. recall 트랜잭션은 **pgvector 0.8+ `hnsw.iterative_scan`을 켠 상태**에서 테넌트 조건과 ANN을 함께 평가한다(§6.2.3). M1에서 왜곡 테넌트 픽스처로 검증하고, 실패 시 테넌트 해시/대형 테넌트 분리 파티션으로 승격한다.
 15. **그래프 순회는 방어적으로만.** `memory_edges` 1–2홉은 **유효 엣지만**, **출·입 방향 인덱스**, **홉/팬아웃 LIMIT**, **visited 사이클 방지**, **슈퍼노드 차수 캡**을 지킨다(§6.2.4). 무제한 재귀·무제한 JOIN 금지.
@@ -31,7 +31,7 @@ Aura의 **컴포넌트 간 계약**과 그 계약을 구현하는 **인터페이
 17. **보안·비용·컴플라이언스 최소선(§9).** 테넌트 코드 샌드박스·Egress 격리, NATS mTLS·시크릿 마스킹·단기 캐시, GDPR 잊힐 권리(비식별화+crypto-shredding), **중앙 LLM Gateway**, 동기 경로 Warm Pool SLA, PG HA/DR 수치, JetStream **MaxDeliver+DLQ** — 출시 전 로드맵에 포함한다.
 18. **공유 agent Function, 에이전트별 cfg.** `aura-agent-invoke` / `aura-agent-invoke-py`는 하나다. 차이는 resolve된 `cfg`(`system_prompt`, `model`, MCP `tools` allowlist, `sub_agents` 참조)다. 서브에이전트는 같은 `run_id`·같은 Function에서 깊이 2까지이고, `token` / `tool.*` 프레임에 `agent` 이름을 싣는다. payload에 스펙을 넣지 않는다. 코드 선별은 #11이다.
 19. **에이전트의 MCP 버전은 생성 시 고정(pinned).** `cfg.tools[]`는 `{server, version}`을 **정확한 버전**으로 담고, `source_meta.config` 불변(§6.1.1)에 따라 그 에이전트 version이 사는 동안 바뀌지 않는다. `latest`·범위 지정 같은 floating 참조는 두지 않는다 — 같은 agent `(name, version)`은 언제 실행해도 같은 도구 코드를 부른다(재현성·감사). **대가:** 사용자는 버전을 모른 채 MCP를 이름으로 고르므로, 같은 구성으로 보이는 두 에이전트가 서로 다른 MCP 버전에 묶여 다르게 동작할 수 있다. 새 MCP 버전은 기존 에이전트에 반영되지 않는다(새 agent version 필요). **고정된 버전은 retire를 막는다** — active·non-ephemeral 에이전트가 `cfg.tools`(MCP)나 `cfg.sub_agents`(agent)로 그 `(name, version)`을 고정하고 있으면 retire는 `409 source_in_use { dependents }`다(platform 행은 전 테넌트를 본다). 관리자만 `force`로 넘길 수 있고, 그때 MCP는 그 서버의 툴이 0개가 된 채 턴이 진행되며(`agent_invoke` list 실패 규칙) 서브에이전트는 `sub_agent_not_active`다 — [`deploy/docs/bundle-identity.md`](deploy/docs/bundle-identity.md) §6. 이 차이를 사용자에게 드러내는 것은 Chat 쪽 책임이다 — [`deploy/docs/chat-ui.md`](deploy/docs/chat-ui.md) §MCP 버전 고정.
-20. **번들 정체성 = 이름.** `(tenant_id, kind, name)`은 번들 하나의 버전 묶음이다(별도 계보 id 없음). 같은 이름의 새 행은 그 번들의 새 버전뿐이며 **소유자만** 올린다 — agent=`config.owner_principal_id`(다르면 `409 name_taken`) · mcp=테넌트. **설정은 Principal에 귀속한다.** Principal은 사람·서비스 계정 등을 구분하지 않는 행위 주체 식별자이며 구분 필드를 두지 않는다. [Overlay](deploy/docs/overlay.md)는 `(테넌트, Principal, 대상 Bundle 버전)`마다 하나이고 그 아래에 필드별 Binding을 둔다. 실행 시에는 실행 Principal과 정확히 일치하는 Overlay만 쓰며 다른 Principal의 값으로 대체하지 않는다. 최초 주체 S가 Agent 버전 A를 통해 MCP를 실행하면 실행 Principal은 **위임 Principal `P(S, A)`**다(A=MCP를 직접 호출한 Agent 버전 · 위임 중첩 없음). Agent 실행 자체와 run 소유는 S다. 위임 Principal은 `svc-control`만 발급하고, 권한은 S의 권한 ∩ A의 유효성·도구 선언으로 계산하며 ACL을 따로 받지 않는다. 공통 Overlay는 두지 않는다. 새 MCP·Agent 버전에 이전 값을 자동 연결하지 않는다. 빌더는 표시 이름(`config.display_name`)과 식별자(slug `name`)를 분리한다 — [`deploy/docs/bundle-identity.md`](deploy/docs/bundle-identity.md).
+20. **번들 정체성 = 이름.** `(tenant_id, kind, name)`은 번들 하나의 버전 묶음이다(별도 계보 id 없음). 같은 이름의 새 행은 그 번들의 새 버전뿐이며 **소유자만** 올린다 — agent=`config.owner_principal_id`(다르면 `409 name_taken`) · mcp=테넌트. 오버레이(`user_meta` + `user_meta_items`)는 **버전(`source_meta.id`) 기준**이다 — 입력 정의와 오버레이 항목이 같은 버전에 묶여 버전 간 항목 계약을 비교하지 않으며, 에이전트는 `cfg.tools[]`에 `{server, version, overlay_id?}`로 참조한다. 빌더는 표시 이름(`config.display_name`)과 식별자(slug `name`)를 분리한다 — [`deploy/docs/bundle-identity.md`](deploy/docs/bundle-identity.md).
 21. **A2A 대칭.** Aura 에이전트끼리(서브에이전트 포함)는 #18의 같은 Function·NATS다 — Aura 컴포넌트 사이에 A2A를 두지 않는다. 제3자 에이전트는 **A2A v1.0 JSON-RPC**로만 붙이며 HTTP는 `agent_invoke` Function 안에서만 연다. 등록은 `entrypoint=aura:a2a` + `cfg.a2a_endpoint`(agent only · 업로드 없음)이고 루트 또는 `cfg.sub_agents` 참조로 실행한다(깊이·순환 규칙 동일). 원격 이벤트는 `aura.stream`의 AG-UI로 번역하고 완료 정본은 `aura.events.agent.invoke.*` 그대로다. cancel은 `CancelTask`로 전달한다. 원격 에이전트는 자기 LLM을 쓰며 LLM Gateway에 A2A를 흡수하지 않는다. 브리지에 A2A 로직을 두지 않는다. Aura 에이전트를 A2A 서버로 노출(inbound)하는 것은 미결정이다([`deploy/docs/agent-a2a.md`](deploy/docs/agent-a2a.md)).
 22. **도구 실행 승인(HITL)은 플랫폼이 강제한다.** MCP 도구별 실행 모드(`auto` / `required` / `deny`)는 에이전트 밖의 정책(`control_tool_policies` — 플랫폼·테넌트, `svc-control`만 쓰기)이 정하고, 에이전트 `cfg`는 **조이기만** 한다. 유효 모드는 가장 엄격한 값이며 미등록 도구는 `auto`, 정책 **조회 실패는 거부**다. 게이트는 `agent_invoke`의 플랫폼 MCP 호출 경로(1차)와 `mcp_invoke`(2차)에 둔다. 사람의 결정은 Gateway가 받아 **인자 해시에 결속된 단기 서명 증명**(Ed25519 · 비밀키=Gateway만)으로 만들고, `mcp_invoke`는 실제 인자로 이를 검증한다. 거부·타임아웃은 런 오류가 아니라 도구 결과다. 요청·결정·만료는 `aura.events.agent.hitl.*`로 발행하고 `svc-control`이 `control_audit`에 남긴다 — [`deploy/docs/hitl-approval.md`](deploy/docs/hitl-approval.md).
 
@@ -60,7 +60,7 @@ Aura의 **컴포넌트 간 계약**과 그 계약을 구현하는 **인터페이
 - **recall 응답 외 memory 원문·`content_ref` 본문을 프롬프트에 덤프하지 말 것** — 슬롯·토큰 예산은 §6.3 · [`deploy/docs/agent-inject-contract.md`](deploy/docs/agent-inject-contract.md).
 - 헬프데스크 FSM·옴니채널 게이트웨이·L0–L3 Semantic Pyramid 계약을 이 저장소에 되살리지 말 것.
 - **`cfg.tools[].version`에 `latest`·범위 같은 floating 참조를 두거나, 게시된 에이전트의 MCP 버전을 조용히 갈아끼우지 말 것** — 갱신은 새 agent version으로만(§1 #19).
-- **사용자 입력 바인딩을 MCP 이름으로 키잉하지 말 것** — 버전마다 입력 정의가 달라 옛 값이 바뀐 정의로 들어가고, platform·테넌트 같은 이름이 섞인다. §1 #20대로 실행 Principal과 대상 버전으로 조회하며, Agent 경유 호출에 사람 Principal의 설정을 대신 쓰지 않는다. **MCP 요청의 principal을 번들·요청 본문이 정하게 두지 말 것** — 플랫폼이 부여한 실행 Principal로 덮어쓴다.
+- **사용자 입력 바인딩을 MCP 이름으로 키잉하지 말 것** — 버전마다 입력 정의가 달라 옛 값이 바뀐 정의로 들어가고, platform·테넌트 같은 이름이 섞인다. 키는 `source_meta.id`(§1 #20).
 - **에이전트마다 Fission Function을 두지 말 것** — 플랫폼 경로는 공유 `createAgent`와 resolve `cfg`다. 서브에이전트 프롬프트·툴을 부모 cfg에 인라인하지 말 것.
 - **도구 승인 여부를 번들 코드·MCP `annotations`·LLM 판단에 맡기지 말 것** — 정책은 §1 #22대로 에이전트 밖에서 정하고 플랫폼이 강제한다. 에이전트 `cfg`로 `required`·`deny`를 낮추지 말 것.
 - **승인 서명 키를 `agent_invoke`·`mcp_invoke`에 두지 말 것** — 번들이 같은 프로세스에서 실행된다. 검증은 공개키만. 승인 증명 없이 `required` 도구를 실행하거나, 에이전트가 보낸 인자 해시를 그대로 믿지 말 것.
@@ -73,11 +73,7 @@ Aura의 **컴포넌트 간 계약**과 그 계약을 구현하는 **인터페이
 - **Aura Chat (`/chat/`)**에서는 사용자가 에이전트 생성 화면에서 MCP를 선택하고 그 자리에서 개인 값과 시크릿을 연결한다. 기존 화면 구성과 적용·테스트·배포 흐름을 유지한다. 설정을 입력하기 위해 에이전트를 먼저 등록하거나 별도 Overlay 화면을 방문하게 하지 않는다.
 - **공통 설계**에서는 각 화면의 입력을 플랫폼의 번들·설정 모델에 연결하는 처리를 UI 내부 또는 API에서 맡는다. Overlay·Binding의 저장 단위나 실행 시 조회 방식을 변경할 때도 위 두 경로를 함께 검증한다.
 
-**설계 검토 예시.** Chat에서 사용자가 MCP를 선택해 시크릿을 연결할 때는 아직 Agent Source ID가 없을 수 있다. 테스트 후 프롬프트를 수정하고 다시 적용하면 새 임시 버전이 생성될 수도 있다. 이때 사용자가 같은 설정을 다시 입력하지 않고 배포할 수 있어야 한다. 동시에 Admin에서는 `cfg.tools[]`가 없는 커스텀 ZIP도 자체 명세로 등록할 수 있어야 한다.
-
-[기존 Bundle 입력과 Secret](deploy/docs/bundle-inputs-user-secrets.md)은 전환 전 테넌트에 적용한다.
-
-**개인 설정의 목표 계약.** 같은 사람이 같은 MCP 버전을 여러 Agent에서 사용할 때, 각 Agent를 통한 사용은 서로 다른 위임 Principal이므로 설정이 독립적이다. 플랫폼이 Agent의 MCP 호출에 위임 Principal을 부여하며, 설정 저장·실행 전 검사·실행에 같은 Principal을 쓴다. [Overlay 설계](deploy/docs/overlay.md)에 결정 근거와 현행 구현에서의 전환 기준을 정리한다.
+**설계 검토 예시.** Chat에서 사용자가 MCP를 선택해 시크릿을 연결할 때는 아직 Agent Source ID가 없을 수 있다. 테스트 후 프롬프트를 수정하고 다시 적용하면 새 임시 버전이 생성될 수도 있다. 이때 사용자가 같은 설정을 다시 입력하지 않고 배포할 수 있어야 한다. 동시에 Admin에서는 `cfg.tools[]`가 없는 커스텀 ZIP도 자체 명세로 등록할 수 있어야 한다. 이 조건만으로 개인 설정의 저장 범위(MCP 공통 또는 Agent별)를 결정하지 않는다.
 
 ---
 
@@ -361,12 +357,10 @@ topic LTM 계층. ENUM 이름은 유지 · 의미 재정의. 정본 [`deploy/doc
 | 테이블 | 쓰기 소유 |
 |--------|-----------|
 | `memory_items`, `memory_topic_summaries`, `memory_chat_sessions`, `memory_chat_messages`, `memory_embeddings`, `memory_nodes`, `memory_edges`, `memory_audit` | **`svc-memory`만** |
-| `tenant_meta`, `source_meta`, `user_meta`, `control_audit`, **ACL/membership** (DDL·resolve/admin: [`deploy/docs/svc-control-resolve.md`](deploy/docs/svc-control-resolve.md) · [`deploy/docs/admin-ui.md`](deploy/docs/admin-ui.md) · [`deploy/docs/chat-identity-acl.md`](deploy/docs/chat-identity-acl.md) · [`deploy/sql/control_meta.sql`](deploy/sql/control_meta.sql) · [`deploy/sql/control_acl.sql`](deploy/sql/control_acl.sql)) | **`svc-control`만** |
+| `tenant_meta`, `source_meta`, `user_meta`, `user_meta_items`, `control_user_secrets`, `control_audit`, **ACL/membership** (DDL·resolve/admin: [`deploy/docs/svc-control-resolve.md`](deploy/docs/svc-control-resolve.md) · [`deploy/docs/admin-ui.md`](deploy/docs/admin-ui.md) · [`deploy/docs/chat-identity-acl.md`](deploy/docs/chat-identity-acl.md) · [`deploy/sql/control_meta.sql`](deploy/sql/control_meta.sql) · [`deploy/sql/control_acl.sql`](deploy/sql/control_acl.sql)) | **`svc-control`만** |
 | `agent_checkpoints` (DDL·소유: [`deploy/docs/agent-checkpoints.md`](deploy/docs/agent-checkpoints.md) · [`deploy/sql/agent_checkpoints.sql`](deploy/sql/agent_checkpoints.sql)) | **`agent_invoke`만** (예외) |
 
-### 6.1.1 컨트롤 메타 DDL (`tenant_meta` / `source_meta` / `user_meta` / `control_audit`)
-
-> 아래 DDL과 resolve 응답은 현행 구현이다. 목표 모델에서 `user_meta`의 JSON 병합과 기존 `control_input_bindings` 조회는 Principal × 대상 버전 [Overlay](deploy/docs/overlay.md)로 통합한다.
+### 6.1.1 컨트롤 메타 DDL (`tenant_meta` / `source_meta` / `user_meta` / `user_meta_items` / `control_audit`)
 
 정본 DDL: [`deploy/sql/control_meta.sql`](deploy/sql/control_meta.sql). resolve: [`deploy/docs/svc-control-resolve.md`](deploy/docs/svc-control-resolve.md). 관리 HTTP·Admin UI: [`deploy/docs/admin-ui.md`](deploy/docs/admin-ui.md) (MVP 스냅샷 [`admin-ui-mvp.md`](deploy/docs/admin-ui-mvp.md)).
 
@@ -412,14 +406,28 @@ CREATE TABLE source_meta (
 );
 
 CREATE TABLE user_meta (
-  id UUID PRIMARY KEY,
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   tenant_id UUID NOT NULL,
   source_meta_id UUID NOT NULL REFERENCES source_meta(id) ON DELETE CASCADE,
-  principal_id TEXT NOT NULL,
-  config JSONB NOT NULL DEFAULT '{}',
-  secrets_ref TEXT,            -- 참조만; plaintext 금지 · 레거시(inputs NULL 번들만)
+  principal_id TEXT NOT NULL,            -- 오버레이 구분 키 (사용자·그룹·업체·프리셋 식별자)
+  visibility TEXT NOT NULL DEFAULT 'private', -- 'private' | 'group' | 'tenant'
+  owner_principal TEXT,                  -- visibility='private' 소유·권한 주체
+  group_id UUID REFERENCES control_groups(id) ON DELETE CASCADE, -- visibility='group' 대상
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   UNIQUE (source_meta_id, principal_id)
+);
+
+-- 오버레이 하위 키·값 항목 (기존 user_meta.config / secrets_ref / control_input_bindings 대체)
+CREATE TABLE user_meta_items (
+  tenant_id UUID NOT NULL,
+  overlay_id UUID NOT NULL REFERENCES user_meta(id) ON DELETE CASCADE,
+  key TEXT NOT NULL,
+  value JSONB,                           -- 일반 값 (시크릿 참조와 배타)
+  user_secret_id UUID REFERENCES control_user_secrets(id) ON DELETE RESTRICT,
+  secret_ref TEXT,                       -- k8s:secret/aura-mcp-secrets/<name>#<key> 참조만; plaintext 금지
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (overlay_id, key),
+  CHECK (((value IS NOT NULL)::int + (user_secret_id IS NOT NULL)::int + (secret_ref IS NOT NULL)::int) = 1)
 );
 
 -- append-only audit (UPDATE/DELETE 앱 경로 금지)
@@ -438,7 +446,7 @@ CREATE TABLE control_audit (
 
 도구 실행 정책 `control_tool_policies`(`(tenant_id, server, version NULL=전 버전, tool '*'=서버 전체)` → `mode`·`risk`·`timeout_s`·`approver`) DDL·합성 규칙: [`deploy/docs/hitl-approval.md`](deploy/docs/hitl-approval.md) §3. `kind=mcp` resolve 응답은 합성된 `tool_policies`를 담는다(조회 실패=`status: unavailable`).
 
-resolve 성공 응답 `type=control.resolve.done` 은 `source`(incl. `runtime`) + `user`(nullable) + `cfg`(1-depth merge, user wins) + `secrets_ref`(`user_meta` · 레거시) + `inputs`·`secret_refs`·`bindings`(현행 호출 principal · 대상 버전) + top-level **`runtime`**(=`source.runtime`) 을 담는다. [Overlay 전환](deploy/docs/overlay.md#72-api-형태) 테넌트의 Agent resolve는 도구 실행용 위임 Principal `tool_principal`을 함께 돌려준다. `aura.rpc.control.resolve` 브리지 Warm(minReplicas ≥ 2): [`deploy/docs/control-resolve-bridge.md`](deploy/docs/control-resolve-bridge.md) · `deploy/k8s/control-resolve/`. Pooler SELECT: [`services/control/src/pooler_select.rs`](services/control/src/pooler_select.rs) (Rust · RecordingClient) · live [`sqlx_pooler`](services/control/src/sqlx_pooler.rs)/[`pg_dsn`](services/control/src/pg_dsn.rs) · Node 참고 [`services/control/pooler-lookup.js`](services/control/pooler-lookup.js).
+resolve 요청은 선택적 `overlay_id`(UUID)를 받을 수 있다. **`overlay_id` 미지정**이면 번들(`source_meta`) 공개 범위(`control_source_acl`)만 검사하고 번들의 기본 `config`·`secret_refs`만 반환한다(`user = null`). **`overlay_id` 지정**이면 번들 공개 범위 + 해당 `user_meta`(`id = overlay_id`, `source_meta_id = source.id`)의 공개 범위(`visibility`: `private`·`group`·`tenant`)를 모두 검사(`acl_denied`)한 뒤, `user_meta_items`를 번들 기본값 위에 1-depth 키 단위로 병합(overlay wins)해 `type=control.resolve.done` (`source` + `user` + `cfg` + `inputs` + `secret_refs` + top-level `runtime`)으로 반환한다(기존 `user_meta.config`·`secrets_ref`·`bindings` 대체 · 설계 확정, 구현 전환 대상). `aura.rpc.control.resolve` 브리지 Warm(minReplicas ≥ 2): [`deploy/docs/control-resolve-bridge.md`](deploy/docs/control-resolve-bridge.md) · `deploy/k8s/control-resolve/`. Pooler SELECT: [`services/control/src/pooler_select.rs`](services/control/src/pooler_select.rs) (Rust · RecordingClient) · live [`sqlx_pooler`](services/control/src/sqlx_pooler.rs)/[`pg_dsn`](services/control/src/pg_dsn.rs) · Node 참고 [`services/control/pooler-lookup.js`](services/control/pooler-lookup.js).
 
 ### 6.1.2 런타임 체크포인트 DDL (`agent_checkpoints`)
 
@@ -776,15 +784,14 @@ AND (valid_until IS NULL OR valid_until > now())
 {
   "server": "name",
   "version": "1.2.3",
+  "overlay_id": "optional-uuid",
   "tool": "tool_name",
   "arguments": {},
   "principal": { "id": "...", "tenant_id": "..." }
 }
 ```
 
-MCP 요청의 `principal`은 **실행 Principal**이다. 직접 실행이면 인증된 Principal, Agent 경유면 플랫폼이 부여한 위임 Principal이며 Agent를 구분하는 별도 필드는 없다([Overlay](deploy/docs/overlay.md) §2.3).
-
-현행 구현: Function은 `aura.rpc.control.resolve` 브리지로 `source_meta`+`user_meta`를 받고 `factory(cfg, secrets)`를 호출한다. 메타 쓰기는 `svc-control`만. 시크릿 취급은 §9.2. wire·DDL: [`deploy/docs/svc-control-resolve.md`](deploy/docs/svc-control-resolve.md). 브리지 Warm: [`deploy/docs/control-resolve-bridge.md`](deploy/docs/control-resolve-bridge.md). agent invoke 태스크·스트림 프레임: [`deploy/docs/agent-invoke-mqt.md`](deploy/docs/agent-invoke-mqt.md) · 외부 A2A 에이전트: [`deploy/docs/agent-a2a.md`](deploy/docs/agent-a2a.md). MCP MQT·RPC: [`deploy/docs/mcp-invoke-dual.md`](deploy/docs/mcp-invoke-dual.md) · 외부 Streamable HTTP: [`deploy/docs/mcp-streamable-http.md`](deploy/docs/mcp-streamable-http.md) · [`services/mcp-invoke/`](services/mcp-invoke/).
+Function은 `aura.rpc.control.resolve` 브리지로 `source_meta`(+`overlay_id` 지정 시 `user_meta`/`user_meta_items`)를 받고 `factory(cfg, secrets)`를 호출한다. 메타 쓰기는 `svc-control`만. 시크릿 취급은 §9.2. wire·DDL: [`deploy/docs/svc-control-resolve.md`](deploy/docs/svc-control-resolve.md). 브리지 Warm: [`deploy/docs/control-resolve-bridge.md`](deploy/docs/control-resolve-bridge.md). agent invoke 태스크·스트림 프레임: [`deploy/docs/agent-invoke-mqt.md`](deploy/docs/agent-invoke-mqt.md) · 외부 A2A 에이전트: [`deploy/docs/agent-a2a.md`](deploy/docs/agent-a2a.md). MCP MQT·RPC: [`deploy/docs/mcp-invoke-dual.md`](deploy/docs/mcp-invoke-dual.md) · 외부 Streamable HTTP: [`deploy/docs/mcp-streamable-http.md`](deploy/docs/mcp-streamable-http.md) · [`services/mcp-invoke/`](services/mcp-invoke/).
 
 **테넌트 번들 바이트:** checksum은 **객체 전체**(zip이면 zip 파일). 로드 시 PK zip이면 해제 후 `entrypoint` 모듈을 엔트리로 하고, 아니면 단일 소스 파일로 `attr`만 사용(하위호환). zip slip(`..`) 거부. 플랫폼 Function archive(`build-*-archive.sh`)와 별개.
 

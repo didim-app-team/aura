@@ -16,8 +16,7 @@
 | `resolve_secrets.py` | Python 패리티 |
 | `resolve-secrets.selftest.js` | Node TDD |
 | `test_resolve_secrets.py` | Python TDD |
-| `select-inputs.js` · `select_inputs.py` | 입력 항목 값 선택(현행 사용자 바인딩 → 관리자 값) · ref 파서 · K8s Secret reader(GET·TTL) |
-| [Overlay 전환](../../deploy/docs/overlay.md) | `user_editable`은 쓰기 권한이다. 선택된 관리자 대리 등록값도 적용하고, 잘못된 개인 참조는 공용 인증 정보로 대체하지 않는다. |
+| `select-inputs.js` · `select_inputs.py` | 입력 항목 값 선택(사용자 바인딩 → 관리자 값) · ref 파서 · K8s Secret reader(GET·TTL) |
 | `testdata/select-inputs.cases.json` | Node·Python 공유 케이스 |
 | `select-inputs.selftest.js` · `test_select_inputs.py` | TDD |
 

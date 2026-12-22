@@ -51,7 +51,6 @@ async function selectResolvedInputs(resolved, d) {
         inputs: resolved.inputs,
         cfg,
         secretRefs: resolved.secret_refs,
-        bindings: resolved.bindings,
       },
       { reader: d.inputsReader, mountRoot: d.secretsMountRoot }
     );
@@ -151,13 +150,17 @@ async function invokeToolOnce(req, deps) {
   }
 
   const tenantId = req.principal.tenant_id;
-  const resolved = await resolve({
+  const resolveReq = {
     tenant_id: tenantId,
     kind: 'mcp',
     name: req.server,
     version: req.version,
     principal: req.principal,
-  });
+  };
+  if (typeof req.overlay_id === 'string' && req.overlay_id) {
+    resolveReq.overlay_id = req.overlay_id;
+  }
+  const resolved = await resolve(resolveReq);
   if (
     resolved &&
     (resolved.error === 'acl_denied' ||
@@ -167,8 +170,7 @@ async function invokeToolOnce(req, deps) {
     err.status = 403;
     throw err;
   }
-  if (!resolved) throw new Error('resolve_failed');
-  if (resolved.type === 'control.resolve.error') {
+  if (resolved && resolved.type === 'control.resolve.error') {
     const err = new Error(resolved.error || 'resolve_failed');
     err.status = 404;
     throw err;

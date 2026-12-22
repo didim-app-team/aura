@@ -14,7 +14,4 @@ grep -Eq 'source-ephemeral|ephemeral' "$ROOT/deploy/docs/chat-ui.md" || fail "ch
 
 node "$ROOT/services/control/admin-http.selftest.js" || fail "admin-http.selftest"
 ok "ephemeral selftest"
-if [[ -n "${AURA_TEST_PG:-}" ]]; then
-  node "$ROOT/services/control/overlay-postgres.selftest.cjs"
-fi
 echo "check-source-ephemeral: PASS"

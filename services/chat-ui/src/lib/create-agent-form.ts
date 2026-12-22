@@ -6,6 +6,8 @@ export type CreateAgentFormSlice = {
   temperature: number;
   tools: string[];
   visibility: string;
+  /** MCP version id → my overlay id (attached to cfg.tools[]). */
+  overlays?: Record<string, string>;
 };
 
 export function createAgentFormFingerprint(f: CreateAgentFormSlice): string {
@@ -16,6 +18,7 @@ export function createAgentFormFingerprint(f: CreateAgentFormSlice): string {
     temperature: Number(f.temperature),
     tools,
     visibility: f.visibility,
+    overlays: Object.entries(f.overlays ?? {}).sort(([a], [b]) => a.localeCompare(b)),
   });
 }
 
@@ -88,4 +91,19 @@ export function formFromAgentConfig(
     tools: Array.isArray(c.tools) ? toolKeys(c.tools) : [],
     visibility,
   };
+}
+
+/** cfg.tools[] from the selected MCP cards; attaches my overlay id when I have one for that version. */
+export function buildToolRefs(
+  options: { id: string; name: string; version: string }[],
+  selection: string[],
+  overlayIds: Record<string, string>,
+): { server: string; version: string; overlay_id?: string }[] {
+  return options
+    .filter((m) => isMcpToolSelected(selection, m))
+    .map((m) => ({
+      server: m.name,
+      version: m.version,
+      ...(overlayIds[m.id] ? { overlay_id: overlayIds[m.id] } : {}),
+    }));
 }

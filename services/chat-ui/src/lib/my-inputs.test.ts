@@ -4,7 +4,6 @@ import {
   createMySecret,
   deleteMySecret,
   getMyInputs,
-  flushInputDrafts,
   inputErrorFromResult,
   inputErrorText,
   inputStatus,
@@ -34,34 +33,6 @@ function recorder(responses: Array<[number, unknown]>) {
 }
 
 describe('my-inputs client', () => {
-  it('retries a partial draft, skips removed tools and rebinds only to the new version', async () => {
-    const { calls, opts } = recorder([[200, {}], [403, { error: 'secret_forbidden' }]]);
-    const drafts = { m: { token: { user_secret_id: 'S1' } }, n: { limit: { value: 0 } } };
-    await expect(flushInputDrafts(opts, 'A1', ['m', 'n'], drafts)).rejects.toMatchObject({status: 403});
-    await flushInputDrafts(opts, 'A1', ['m', 'n'], drafts);
-    await flushInputDrafts(opts, 'A2', ['m', 'm'], drafts);
-    expect(calls).toHaveLength(5);
-    expect(calls[0].body).toEqual(calls[2].body);
-    expect(calls[4].url).toBe('/v1/me/inputs/m?agent=A2');
-    expect(calls[4].body).toEqual({bindings: drafts.m});
-  });
-  it('addresses values through the agent and sends only the secret id', async () => {
-    const {calls,opts}=recorder([[200,{overlay_mode:true,items:[]}]]);
-    let mode = false;
-    await getMyInputs({...opts,sourceId:'mcp',agentId:'B',onMode:(m)=>{mode=m;}});
-    await putMyInputs({...opts,sourceId:'mcp',agentId:'B',bindings:{token:{user_secret_id:'S2'}}});
-    expect(mode).toBe(true);
-    expect(calls[0].url).toBe('/v1/me/inputs/mcp?agent=B');
-    expect(calls[1].url).toBe('/v1/me/inputs/mcp?agent=B');
-    expect(calls[1].body).toEqual({bindings:{token:{user_secret_id:'S2'}}});
-  });
-  it('labels a use with the agent it is set through', () => {
-    expect(secretUseLabels([
-      {kind:'mcp',source_name:'notion',input_name:'token',via_name:'helper'},
-      {kind:'mcp',source_name:'notion',input_name:'token',via_name:'helper'},
-      {kind:'mcp',source_name:'notion',input_name:'token'},
-    ])).toEqual(['notion · token (helper)','notion · token']);
-  });
   it('lists, creates, rotates and deletes personal secrets', async () => {
     const r = recorder([
       [200, { items: [{ id: 's1', name: 'n', used_by: [] }] }],
@@ -90,20 +61,21 @@ describe('my-inputs client', () => {
   it('reads and writes bindings, checks agent', async () => {
     const item: EditableInput = { name: 'notion_token', type: 'string', secret: true, required: true, admin_value_set: false, binding: null };
     const r = recorder([
-      [200, { items: [item] }],
-      [200, { items: [{ ...item, binding: { user_secret_id: 's1' } }] }],
+      [200, { overlay_id: null, items: [item] }],
+      [200, { overlay_id: 'ov-1', items: [{ ...item, binding: { user_secret_id: 's1' } }] }],
       [200, { missing: [{ server: 'notion', input: 'notion_token', label: 'Notion 토큰' }] }],
     ]);
-    expect(await getMyInputs({ ...r.opts, sourceId: 'src-1' })).toEqual([item]);
-    const after = await putMyInputs({ ...r.opts, sourceId: 'src-1', bindings: { notion_token: { user_secret_id: 's1' } } });
-    expect(after[0].binding).toEqual({ user_secret_id: 's1' });
+    expect(await getMyInputs({ ...r.opts, sourceId: 'src-1' })).toEqual({ overlayId: null, items: [item] });
+    const after = await putMyInputs({ ...r.opts, sourceId: 'src-1', items: { notion_token: { user_secret_id: 's1' } } });
+    expect(after.overlayId).toBe('ov-1');
+    expect(after.items[0].binding).toEqual({ user_secret_id: 's1' });
     expect((await checkMyInputs({ ...r.opts, agent: 'helper', version: '0.1' }))[0].label).toBe('Notion 토큰');
     expect(r.calls.map((c) => c.url)).toEqual([
       '/v1/me/inputs/src-1',
       '/v1/me/inputs/src-1',
       '/v1/me/inputs/check?agent=helper&version=0.1',
     ]);
-    expect(r.calls[1].body).toEqual({ bindings: { notion_token: { user_secret_id: 's1' } } });
+    expect(r.calls[1].body).toEqual({ items: { notion_token: { user_secret_id: 's1' } } });
   });
 });
 
@@ -111,9 +83,9 @@ describe('input helpers', () => {
   it('groups secret uses by name across versions', () => {
     expect(
       secretUseLabels([
-        { source_meta_id: 'a', kind: 'mcp', source_name: 'notion', input_name: 'token' },
-        { source_meta_id: 'b', kind: 'mcp', source_name: 'notion', input_name: 'token' },
-        { source_meta_id: 'c', kind: 'mcp', source_name: 'slack', input_name: 'token' },
+        { source_meta_id: 'a', kind: 'mcp', source_name: 'notion', key: 'token' },
+        { source_meta_id: 'b', kind: 'mcp', source_name: 'notion', key: 'token' },
+        { source_meta_id: 'c', kind: 'mcp', source_name: 'slack', key: 'token' },
       ]),
     ).toEqual(['notion · token', 'slack · token']);
   });

@@ -30,7 +30,6 @@ type SourceRow = {
   version: string;
   runtime: string;
   status: string;
-  admin_required?: string[];
   checksum?: string;
   created_at?: string;
 };
@@ -248,11 +247,7 @@ export function SourcesPage() {
                     </td>
                     <td>{s.version}</td>
                     <td>{s.runtime}</td>
-                    <td>{s.status}{!!s.admin_required?.length && (
-                      <div className="text-xs text-amber-800" title={s.admin_required.join(', ')}>
-                        Admin setup required
-                      </div>
-                    )}</td>
+                    <td>{s.status}</td>
                     <td>
                       <CopyableId value={s.id} />
                     </td>

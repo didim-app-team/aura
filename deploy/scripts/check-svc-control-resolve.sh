@@ -28,7 +28,13 @@ grep -q "current_setting('app.tenant_id'" "$SQL" || fail "RLS must use app.tenan
 grep -q 'UNIQUE (tenant_id, kind, name, version)' "$SQL" \
   || fail "source_meta UNIQUE (tenant_id, kind, name, version)"
 grep -q 'REFERENCES source_meta' "$SQL" || fail "user_meta must FK source_meta"
-grep -Eqi 'secrets_ref' "$SQL" || fail "user_meta must have secrets_ref"
+grep -Eq 'chk_user_meta_visibility' "$SQL" || fail "user_meta must enforce visibility CHECK"
+if grep -Eq '^[[:space:]]*secrets_ref[[:space:]]+TEXT' "$SQL"; then
+  fail "user_meta.secrets_ref removed — moved to user_meta_items"
+fi
+if grep -Eq '^[[:space:]]*config[[:space:]]+JSONB.*principal' "$SQL"; then
+  fail "user_meta.config removed — moved to user_meta_items"
+fi
 grep -Eq 'runtime' "$SQL" || fail "source_meta must have runtime (M3.6 func-env)"
 grep -Eq 'chk_source_meta_runtime|nodejs.*python.*custom' "$SQL" \
   || fail "source_meta.runtime CHECK missing"

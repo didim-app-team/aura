@@ -369,18 +369,18 @@ async function main() {
   assert.strictEqual(callB.result.cfg_flag, 'b');
   assert.strictEqual(objectFetches, 1);
 
-  // Bundle inputs (bundle-inputs-user-secrets.md §4.2): caller binding → admin value.
+  // Bundle inputs + overlay_id forwarding (bundle-inputs-user-secrets.md §9.2).
+  const seenResolveReqs = [];
   const inputsResolved = {
     type: 'control.resolve.done',
-    cfg: { flag: 'admin' },
+    cfg: { flag: 'overlay-flag' },
     secrets_ref: 'k8s:secret/legacy-should-be-ignored',
     source: bundleSource,
     inputs: [
       { name: 'flag', type: 'string', required: true, user_editable: true },
       { name: 'token', type: 'string', secret: true, required: true, user_editable: true },
     ],
-    secret_refs: { token: 'k8s:secret/aura-mcp-secrets/admin#token' },
-    bindings: { token: { secret_ref: 'k8s:secret/aura-mcp-secrets/aus-me#value' } },
+    secret_refs: { token: 'k8s:secret/aura-mcp-secrets/aus-me#value' },
   };
   const store = {
     'aura-mcp-secrets/admin': { token: 'admin-token' },
@@ -397,21 +397,28 @@ async function main() {
       return hit;
     },
   };
-  const inputsCall = await invokeToolOnce(base, {
-    resolve: async () => inputsResolved,
-    loadBundle: async () => bundleBytes,
-    inputsReader,
-    resolveSecrets: () => {
-      throw new Error('legacy secrets_ref must not be read when inputs exist');
-    },
-  });
+  const inputsCall = await invokeToolOnce(
+    { ...base, overlay_id: 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb' },
+    {
+      resolve: async (r) => {
+        seenResolveReqs.push(r);
+        return inputsResolved;
+      },
+      loadBundle: async () => bundleBytes,
+      inputsReader,
+      resolveSecrets: () => {
+        throw new Error('legacy secrets_ref must not be read when inputs exist');
+      },
+    }
+  );
+  assert.strictEqual(seenResolveReqs[0].overlay_id, 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb');
   assert.deepStrictEqual(inputsCall.result.secrets_ref, { token: 'my-token' });
-  assert.strictEqual(inputsCall.result.cfg_flag, 'admin');
+  assert.strictEqual(inputsCall.result.cfg_flag, 'overlay-flag');
 
   await assert.rejects(
     () =>
       invokeToolOnce(base, {
-        resolve: async () => ({ ...inputsResolved, cfg: {}, secret_refs: {}, bindings: {} }),
+        resolve: async () => ({ ...inputsResolved, cfg: {}, secret_refs: {} }),
         loadBundle: async () => bundleBytes,
         inputsReader,
       }),
@@ -424,7 +431,7 @@ async function main() {
   const rpcErr = await handleRpc(base, {
     resolve: async () => ({
       ...inputsResolved,
-      bindings: { token: { secret_ref: 'k8s:secret/aura-mcp-secrets/aus-gone#value' } },
+      secret_refs: { token: 'k8s:secret/aura-mcp-secrets/aus-gone#value' },
     }),
     loadBundle: async () => bundleBytes,
     inputsReader,
@@ -435,7 +442,7 @@ async function main() {
   assert.deepStrictEqual(inputsRpcBody.inputs, ["token"]);
 
   const taskErr = await handleTask(base, {
-    resolve: async () => ({ ...inputsResolved, cfg: {}, secret_refs: {}, bindings: {} }),
+    resolve: async () => ({ ...inputsResolved, cfg: {}, secret_refs: {} }),
     loadBundle: async () => bundleBytes,
     inputsReader,
   });
