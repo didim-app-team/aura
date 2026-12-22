@@ -888,8 +888,6 @@ M5.1 콘텐츠 라우터(휴리스틱): [`deploy/docs/llm-gateway-router.md`](de
 M5 response exact-match cache: [`deploy/docs/llm-gateway-cache.md`](deploy/docs/llm-gateway-cache.md) · `check-llm-gateway-cache.sh`.  
 M5 테넌트 하드 $ budget: [`deploy/docs/llm-gateway-budget.md`](deploy/docs/llm-gateway-budget.md) · `check-llm-gateway-budget.sh`. live provider 배선 고도화·학습형 분류기·NATS KV 본배선·Admin 한도 UI는 후속.
 
-> **구현 상태 (2026-12-22):** Circuit Breaker는 라이브러리·테스트에만 있고 서버에 배선되지 않았다. 잔여 = [ROADMAP 「실구현·배선 잔여」](ROADMAP.md#실구현배선-잔여-2026-12-22-코드-대조).
-
 ### 9.5 콜드스타트 · Warm Pool SLA
 
 | 경로 | 목표 |

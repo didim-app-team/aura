@@ -70,6 +70,7 @@ Egress NP: [`deploy/docs/egress-block-verify.md`](../../deploy/docs/egress-block
 | `clients/client.js` / `clients/client.py` | Function egress 가드 · `chatCompletions` / `chat_completions` · `X-Aura-Route-Pin` · 기본 transport=js `fetch` / py `httpx.AsyncClient`(sync http 금지) · `stream`+`onDelta`/`on_delta` SSE 수신(`consumeChatSse`/`consume_chat_sse`) · `client.selftest.js` · `client-stream.selftest.js` · `test_client.py` |
 
 기본 쿼터: rate **20**/s · burst **40** (`DEFAULT_RATE_PER_SEC` / `DEFAULT_BURST`).  
+Circuit: provider별 연속 장애 **5**회 → **30**초 차단 (`DEFAULT_CIRCUIT_FAILURES` / `DEFAULT_CIRCUIT_COOLDOWN_MS`) · 성공하면 0으로 · 차단이 끝나면 다시 호출하고 또 실패하면 바로 다시 차단(동시 시험 요청 수 제한 없음). 스트림·비스트림 공용 · 파드별 메모리 상태 · embeddings 미적용. 장애 = 연결 실패·타임아웃·5xx·408·429·응답 해석 실패·스트림 끊김. 그 밖의 4xx(`provider_rejected`)는 그 요청만의 문제라 세지 않는다(한 테넌트의 잘못된 요청이 모두를 막지 않게). 상태 키는 provider `name`(없으면 `kind`)이므로 이름이 겹치면 차단도 함께 걸린다.  
 Deps: ConfigMap `providers[]` (또는 단일 `provider`) · `fallbackModels` · `routing` (`tiers`) · 선택 `budget` (`max_budget`/`budget_duration`/`tenants`).
 
 ---

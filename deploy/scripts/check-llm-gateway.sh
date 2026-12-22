@@ -69,6 +69,8 @@ grep -Eqi 'Fallback|fallback_used|all_providers_failed' "$RS_LIB" \
   || fail "Rust must implement provider Fallback"
 grep -q '/v1/chat/completions' "$RS_MAIN" || fail "Rust main must expose chat completions"
 grep -q '/v1/embeddings' "$RS_MAIN" || fail "Rust main must expose embeddings"
+[[ "$(grep -c 'Some(&st.circuit)' "$RS_MAIN")" == 2 ]] \
+  || fail "Rust main must pass the circuit breaker to both chat paths"
 grep -q '/v1/billing/usage' "$RS_MAIN" || fail "Rust main must expose billing usage"
 
 grep -Eqi 'Non-goals' "$DOC" || fail "doc must state Non-goals"

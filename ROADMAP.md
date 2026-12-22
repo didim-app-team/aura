@@ -435,7 +435,7 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 - [x] **임베딩 경로** — LLM Gateway `POST /v1/embeddings` · capture 커밋 뒤 embed · CronJob `aura-memory-embed-cron`이 누락분·기존 행 채움 — [`deploy/docs/memory-embedding.md`](deploy/docs/memory-embedding.md)
 - [x] **recall vector 분기** — 질문 임베딩 + `iterative_scan` · 유사도 하한 0.45 · BM25와 RRF 합류 · 실패 시 BM25만
 - [ ] **체크포인트 live** — agent 배포에 Pooler DSN 주입 · Python writer/resume
-- [ ] **LLM Gateway Circuit Breaker 배선** — `main.rs` 비스트림·스트림 모두 `None` 전달 중
+- [x] **LLM Gateway Circuit Breaker 배선** — 비스트림·스트림 공용 · 연속 장애 5회 → 30초 차단 · 4xx 거절은 제외 — [`services/llm-gateway/DESIGN.md`](services/llm-gateway/DESIGN.md)
 - [ ] **OTel 계측** — 서비스에서 스팬 생성·전파·OTLP 송신
 - [ ] **NATS mTLS 적용** — 서비스 연결을 `connect_options_with_mtls`로 · 인증서 · overlay 적용
 - [ ] **샌드박스 적용** — agent/mcp 파드에 `aura.swfactory.io/sandbox` label + `runtimeClassName` · live Egress 차단 확인
