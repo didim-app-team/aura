@@ -13,13 +13,14 @@ CREATE TABLE IF NOT EXISTS job_runs (
   attempts       INTEGER NOT NULL DEFAULT 0,
   not_before     TIMESTAMPTZ NOT NULL DEFAULT now(),
   lease_until    TIMESTAMPTZ,
+  lease_token    UUID,                          -- changes with every claim: a worker that lost its lease cannot write
   started_at     TIMESTAMPTZ,
   finished_at    TIMESTAMPTZ,
   report         JSONB NOT NULL DEFAULT '{}',
   event_subject  TEXT,
   event_body     JSONB,
   published_at   TIMESTAMPTZ,
-  CONSTRAINT chk_job_runs_state CHECK (state IN ('queued', 'running', 'succeeded', 'failed'))
+  CONSTRAINT chk_job_runs_state CHECK (state IN ('queued', 'running', 'succeeded', 'failed', 'cancelled'))
 );
 CREATE INDEX IF NOT EXISTS idx_job_runs_open ON job_runs (job, not_before) WHERE state IN ('queued', 'running');
 CREATE INDEX IF NOT EXISTS idx_job_runs_unpublished ON job_runs (finished_at)

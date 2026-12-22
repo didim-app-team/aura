@@ -16,7 +16,9 @@ aura-s3 = { workspace = true }
 async-nats = { workspace = true }
 chrono = { workspace = true }
 futures-util = { workspace = true }
+reqwest = { workspace = true }
 serde_json = { workspace = true }
+sha2 = "0.10"
 thiserror = { workspace = true }
 tokio = { workspace = true }
 

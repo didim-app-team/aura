@@ -285,7 +285,7 @@ RBAC: control-admin SA → `aura-mcp-secrets` secrets get/create/update/patch/de
 | 오버레이 헤더 upsert/삭제(Admin) | `overlay.upsert` · `overlay.delete` | `<source_id>:<principal>` |
 
 - 값·ref는 audit·OTel attribute에 넣지 않는다.
-- `compliance.erase` 승인 시 control-admin이 개인 시크릿의 K8s 값 → 그것을 쓰는 `user_meta_items` → `control_user_secrets` 행 순으로 지운다. `user_meta`(자산 설정)는 지우지 않고 잔여로 보고한다([`compliance-erase.md`](compliance-erase.md)).
+- `compliance.erase`는 승인 24시간 뒤 작업자(삭제 권한만 가진 SA `aura-compliance-erase`)가 개인 시크릿의 K8s 값 → 그것을 쓰는 `user_meta_items` → `control_user_secrets` 행 순으로 지운다. `user_meta`(자산 설정)는 지우지 않고 잔여로 보고한다([`compliance-erase.md`](compliance-erase.md)).
 
 ---
 

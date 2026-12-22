@@ -26,7 +26,17 @@ ok() { echo "OK: $*"; }
 
 # The database approval is the only authority, and "done" needs an empty residual list.
 grep -q 'request_not_approved' "$LIB" || fail "worker must refuse unapproved requests"
-grep -q 'if left.is_empty() { "completed" } else { "partial" }' "$LIB" || fail "verdict must come from the residual counts"
+grep -q '(not_erased.is_empty() && unverifiable.is_empty(), retained.is_empty())' "$LIB" || fail "verdict must come from the residual counts"
+# Approval only schedules; the grace period is enforced by the database and by the worker.
+! grep -Eq "control_user_secrets|DELETE FROM (memory|control)_" "$ROOT/services/control/erasures.js" || fail "control-admin must not erase"
+grep -q "execute_after >= approved_at + interval '24 hours'" "$ROOT/deploy/sql/compliance_erase.sql" || fail "DDL must enforce the 24 h grace"
+grep -q 'execute_after <= now()' "$LIB" || fail "worker must check the grace period"
+grep -q 'serviceAccountName: aura-compliance-erase' "$DEP" || fail "worker needs its ServiceAccount"
+python3 - "$ROOT/deploy/k8s/mcp-input-secrets/rbac-compliance-erase.yaml" <<'PY' || fail "worker RBAC must be delete-only"
+import re, sys
+assert re.findall(r"verbs: (.*)", open(sys.argv[1]).read()) == ['["delete"]']
+PY
+grep -q 'deploy/k8s/compliance-erase' "$ROOT/deploy/scripts/apply-ghcr-pin.sh" || fail "CD must apply the worker manifest, not only its image"
 ! grep -q 'accepted_stub' "$LIB" || fail "stub reply is back"
 grep -q 'erasures.js' "$ROOT/services/control/Dockerfile" || fail "control-admin image must ship erasures.js"
 # Counting function reads control_* and memory_* tables, so it must be the last DDL.

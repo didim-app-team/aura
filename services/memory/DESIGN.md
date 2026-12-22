@@ -99,6 +99,8 @@ Summarizer: [`src/summarizer.rs`](src/summarizer.rs) — 턴 전사(질문+답�
 
 TTL·object GC는 `batch_event::run_job`으로 실행한다: 이력 시작 → 작업 → 결과+이벤트 기록 → 밀린 이벤트 발행. 동작은 [`memory-batch-cronjobs.md`](../../deploy/docs/memory-batch-cronjobs.md#작업-이력이벤트-재발행). `compliance.erase`도 같은 표를 쓴다.
 
+capture는 `memory_items.metadata.turn_id`와 `memory_edges.props.turn_id`를 남긴다 — erase가 "언제 요청한 대화인가"를 판정하는 근거다. 파기 유예 중에는 승인 전후의 턴을 한 topic으로 합치지 않는다(`LIST_TOPICS_BY_SESSION_SQL`).
+
 ---
 
 ## Object GC CronJob (§3.2 · §8 · M4)

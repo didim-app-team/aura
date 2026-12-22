@@ -507,7 +507,7 @@ bash deploy/scripts/check-compliance-erase.sh          # compliance.erase static
 | 규칙 | >256KB 또는 PII → `content_ref` only · public ACL 금지 · `enc.kid` |
 | 번들 읽기 | agent/mcp 기본 `loadBundle`=Pod LRU→`GetObject` · activate는 캐시 없음 |
 | 고아 GC | grace **90일** · `aura.tasks.memory.object_gc` · live 참조 시 스킵 · 미리보기 `AURA_OBJECT_GC_DRY_RUN=1` |
-| erase | 계획→승인 `/v1/erasures` · [`docs/compliance-erase.md`](docs/compliance-erase.md) · DDL 순서 control → memory · 탈퇴/해지=[`docs/offboarding.md`](docs/offboarding.md) |
+| erase | 계획→승인→24시간 유예(취소) `/v1/erasures` · [`docs/compliance-erase.md`](docs/compliance-erase.md) · DDL 순서 control → memory · 탈퇴/해지=[`docs/offboarding.md`](docs/offboarding.md) |
 | Non-goals | CI 라이브 RustFS · SDK 업로드 · live OpenBao destroy CI |
 
 ### memory TTL 정책 + 월 파티션 DROP (M1 수치 · M4 job)

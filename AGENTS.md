@@ -100,14 +100,14 @@ This file provides guidance to AI coding assistants (Claude Code, Codex, Gemini,
 | `services/llm-gateway/` | LLM Gateway 내부 DESIGN + client egress 가드 + Fallback/과금 집계 + **`aura-auto` 휴리스틱 라우터** + **exact-match `ResponseCache`**([`llm-gateway-cache.md`](deploy/docs/llm-gateway-cache.md)) + **하드 $ budget**([`llm-gateway-budget.md`](deploy/docs/llm-gateway-budget.md)) (`aura-llm-gateway`만) | `services/llm-gateway/` |
 | `services/otel/` | OTel attribute 허용 목록 + Function·NATS·PG span 빌더 (**서비스 미배선** · 의존하는 `services/control/secrets-mask.js`가 없어 현재 로드 불가) | `services/otel/` |
 | `services/compliance/` | `compliance.erase` 작업자 (Rust · 승인된 요청의 개인정보 파기 + 잔여 집계 · `.done`/`.partial`/`.error`) | `services/compliance/` |
-| `services/control/erasures.js` · `deploy/docs/compliance-erase.md` | 파기 계획·승인 API `/v1/erasures`(ops) · 동작/결과 해석 정본 | `services/control/` · `deploy/docs/` |
+| `services/control/erasures.js` · `deploy/docs/compliance-erase.md` | 파기 계획·승인·취소 API `/v1/erasures`(ops · 승인 뒤 24시간 유예) · 동작/결과 해석 정본 | `services/control/` · `deploy/docs/` |
 | `deploy/docs/offboarding.md` | 사용자 탈퇴·테넌트 해지 **설계**(미구현 · 마지막에 erase 호출) | `deploy/docs/` |
-| `deploy/sql/compliance_erase.sql` · `job_runs.sql` | 파기 요청·집계 함수·지운 대화 재기록 차단 / 작업 이력+이벤트 재발행(TTL·GC·erase 공용) — control DDL **뒤에** 적용 | `deploy/sql/` |
+| `deploy/sql/compliance_erase.sql` · `job_runs.sql` | 파기 요청(유예·상호 배제)·집계 함수·지운 대화에 옛 데이터 재기록 차단 / 작업 이력+이벤트 재발행(TTL·GC·erase 공용) — control DDL **뒤에** 적용 | `deploy/sql/` |
 | `deploy/k8s/compliance-erase/` | `aura.tasks.compliance.erase` **별도 Deployment** (memory 파드 비포함 · durable `aura_compliance_erase` · ns `aura`) | `deploy/k8s/compliance-erase/` |
 | `services/mcp-invoke/` | `mcp_invoke` DESIGN + `nodejs/` · `python/` (async+RPC 공유 tool path · PG 금지) | `services/mcp-invoke/` |
 | `services/secrets-resolver/` | `secrets_ref` → map (`k8s:secret/<name>` · Fission mount) · mcp-invoke factory 직전 | `services/secrets-resolver/` |
 | `deploy/k8s/mcp-secrets/` | 랩 `aura-naver-search` Secret placeholder + SA/RBAC (`resourceNames`) | `deploy/k8s/mcp-secrets/` |
-| `deploy/k8s/mcp-input-secrets/` | 번들 입력 시크릿 ns **`aura-mcp-secrets`**(공통+개인) + RBAC (mcp-invoke=전용 리더 SA `aura-mcp-input-reader` 토큰 마운트·get만 · control-admin CRUD) | `deploy/k8s/mcp-input-secrets/` |
+| `deploy/k8s/mcp-input-secrets/` | 번들 입력 시크릿 ns **`aura-mcp-secrets`**(공통+개인) + RBAC (mcp-invoke=전용 리더 SA `aura-mcp-input-reader` 토큰 마운트·get만 · control-admin CRUD · compliance-erase delete만) | `deploy/k8s/mcp-input-secrets/` |
 | `services/object-store/` | 번들 `GetObject` + Pod LRU (`get-object` · `bundle-cache`) · activate는 캐시 없음 | `services/object-store/` |
 | `deploy/k8s/rustfs/` | **RustFS 단독** · 버킷 `aura-content` · Secret `aura-object-store-creds` (Barman `aura-pg` 제외 · CI 라이브 비의존) | `deploy/k8s/rustfs/` |
 | `deploy/docs/object-store-rustfs-migration.md` | Garage 제거 · RustFS 단독 이관 요건 (서비스 Rust 전환과 별개) | `deploy/docs/` |

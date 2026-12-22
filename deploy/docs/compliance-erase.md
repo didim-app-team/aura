@@ -1,10 +1,10 @@
 # 개인정보 파기 `compliance.erase`
 
 계약: [ARCHITECTURE.md](../../ARCHITECTURE.md) §1 #17 · §9.3.  
-코드: [`services/compliance/`](../../services/compliance/)(작업자) · [`services/control/erasures.js`](../../services/control/erasures.js)(계획·승인 API) · DDL [`compliance_erase.sql`](../sql/compliance_erase.sql) · [`job_runs.sql`](../sql/job_runs.sql) · 매니페스트 [`../k8s/compliance-erase/`](../k8s/compliance-erase/).
+코드: [`services/compliance/`](../../services/compliance/)(작업자) · [`services/control/erasures.js`](../../services/control/erasures.js)(계획·승인·취소 API) · DDL [`compliance_erase.sql`](../sql/compliance_erase.sql) · [`job_runs.sql`](../sql/job_runs.sql) · 매니페스트 [`../k8s/compliance-erase/`](../k8s/compliance-erase/).
 
 **이 문서 범위:** 사용자 한 명 또는 테넌트 하나의 **개인정보를 지우고, 남은 것을 세어 보고**하는 기능.  
-**Non-goals:** 계정 삭제 · 권한 회수 · 에이전트/MCP의 삭제나 소유권 이전 → [`offboarding.md`](offboarding.md) · 고아 파일 회수 → [`memory-object-gc.md`](memory-object-gc.md) · PG 백업·로그·LLM 제공자 쪽 사본.
+**Non-goals:** 계정 삭제 · 권한 회수 · 에이전트/MCP의 삭제나 소유권 이전 → [`offboarding.md`](offboarding.md) · 고아 파일 회수 → [`memory-object-gc.md`](memory-object-gc.md) · [확인하지 않는 범위](#확인하지-않는-범위-not_checked).
 
 ---
 
@@ -20,22 +20,66 @@
 
 ## 흐름
 
-1. **계획** `POST /v1/erasures` — 지울 것(`erase`)과 남을 것(`remain`)을 센다. 아무것도 지우지 않는다.
-2. **승인** `POST /v1/erasures/{id}/approve` — `confirm`에 사용자 ID(테넌트면 테넌트 ID)를 다시 적는다. 계획 후 24시간이 지났으면 거부. **되돌릴 수 없다.**
-   개인 시크릿은 K8s에 접근할 수 있는 control-admin이 여기서 지운다(K8s 값 → 행). 실패하면 승인되지 않는다.
-3. **1차 파기** — 작업자가 승인된 요청을 집어 실행한다.
-4. **2차 파기** — 20분 뒤 같은 일을 반복한다. 승인 순간 처리 중이던 대화 저장과, 이미 발급된 업로드 주소(15분)로 늦게 올라온 파일을 잡는다.
-5. **판정** — "오류가 없었다"가 아니라 **남은 것을 다시 세어** 정한다.
+1. **계획** `POST /v1/erasures` — 지울 것(`erase`) · 남길 것(`retained`) · 확인할 수 없는 것(`unverifiable`)을 센다. 아무것도 지우지 않는다. 테넌트에 그런 사용자의 흔적이 없으면 `404 principal_not_found`.
+2. **승인** `POST /v1/erasures/{id}/approve` — `confirm`에 사용자 ID(테넌트면 테넌트 ID)를 다시 적는다. 승인·작업 등록·감사 기록이 **한 트랜잭션**이며 여기서는 아무것도 지우지 않는다(개인 시크릿 포함).
+3. **유예 24시간** — `execute_after = 승인 시각 + 24시간`. 그 전에는 작업을 억지로 깨워도 삭제하지 않는다. `POST /v1/erasures/{id}/cancel`로 취소할 수 있고, 작업이 시작되면 `409 erasure_not_cancellable`.
+4. **1차 파기** — 작업자가 유예가 끝난 요청을 집어 실행한다.
+5. **2차 파기** — 20분 뒤 반복한다. 처리 중이던 대화 저장과, 이미 발급된 업로드 주소(15분)로 늦게 올라온 파일을 잡는다.
+6. **판정** — 남은 것을 **다시 세어** 정한다.
 
-| 상태 | 뜻 | 이벤트 `aura.events.compliance.erase.*` |
-|------|----|------|
-| `completed` | 남은 개인정보 0 | `.done` |
-| `partial` | 끝났지만 남은 것이 있음(`report.left`) | `.partial` |
-| `failed` | 8회 재시도 후 포기 | `.error` |
+**24시간이 두 개다.** 서로 무관하다.
 
-`.partial`은 파기 완료가 **아니다**. **계정이 남아 있으면 항상 `partial`이다**(`account_records`) — erase는 계정을 지우지 않기 때문이다. `completed`는 탈퇴·해지가 계정·권한·자산을 먼저 정리한 뒤 호출했을 때 나온다.
+| 규칙 | 시작 | 위치 |
+|------|------|------|
+| 계획 유효기간 | 계획 시각. 지나면 `409 plan_expired` | `erasures.js` `PLAN_MAX_AGE` |
+| 삭제 유예 | 승인 시각. 지나야 삭제 시작 | `erasures.js` `ERASE_GRACE` · DB 제약 `chk_compliance_requests_grace`(더 짧은 값은 저장 불가) |
 
-**기준 시각 = 승인 시각.** 계정이 살아 있으므로 그 뒤에 만든 데이터는 지우지 않는다. 지운 대화 ID는 `memory_erased_sessions`에 남고, 같은 대화에 다시 쓰면 `session_erased`로 거부된다 — 사용자는 새 대화를 시작해야 한다.
+**동시 실행:** 테넌트 전체 요청과 그 테넌트의 사용자 요청은 함께 진행될 수 없고, 같은 사용자의 요청도 하나뿐이다. DB 트리거가 잠금을 잡고 막는다(`409 erasure_already_running`).
+
+---
+
+## 결과 읽는 법
+
+"작업을 끝냈다"와 "남은 개인정보가 없다"는 다른 값이다.
+
+| 필드 | 값 | 뜻 |
+|------|----|----|
+| `status` | `planned` `approved` `running` `finished` `failed` `cancelled` | 작업 진행. `failed`=8회 재시도 후 포기 |
+| `verification` | `clean` | 남은 것 0 |
+| | `retained` | 지울 것은 모두 지움. **정책상 남긴** 계정·권한만 있음 |
+| | `residual` | 지우지 못했거나 확인할 수 없는 개인정보가 있음 |
+
+| `report` | 내용 |
+|----------|------|
+| `execution` | 성공/실패 · 지운 개수(작업자가 도중에 죽었으면 그 실행분이 빠진 값) |
+| `verification.not_erased` | 지웠어야 하는데 남은 것 |
+| `verification.unverifiable` | 누구 것인지 알 수 없는 것 |
+| `verification.retained` | 정책상 남긴 것(탈퇴·해지의 일) |
+| `not_checked` | 이 기능이 **보지 않는** 범위(아래) — `clean`이어도 항상 붙는다 |
+
+이벤트: `clean`만 `aura.events.compliance.erase.done`, `retained`·`residual`은 `.partial`, 실패는 `.error`. 계정이 남아 있으면 `clean`이 될 수 없다. `clean`은 탈퇴·해지가 계정·권한·자산을 먼저 정리한 뒤 호출했을 때 나온다.
+
+---
+
+## 승인 이후 데이터의 보호
+
+기준 시각은 **승인 시각**이고, 저장된 시각이 아니라 **사용자가 요청한 시각**과 비교한다. 실행 ID(UUIDv7 · Gateway 발급)에 요청 시각이 들어 있어, 늦게 저장된 옛 작업과 새 작업을 구분할 수 있다(`memory_source_time`). ID가 없으면 저장 시각을 쓴다.
+
+- 삭제는 **행 단위**다. 같은 대화에서 승인 뒤 생긴 메시지·메모리·그래프·체크포인트는 남는다. 대화 목록의 옛 제목·요약은 남은 주제의 것으로 바꾼다.
+- 유예 기간의 새 대화는 옛 주제에 합치지 않고 **새 주제**로 요약한다(`memory_same_erase_side`) — 한 요약에 섞이면 지울 수도 남길 수도 없다. 그래도 섞인 주제는 남기고 `mixed_topics`로 보고한다.
+- 지운 대화에 **기준 시각 전** 데이터를 다시 쓰면 `session_erased`로 거부된다. 이후 데이터는 쓸 수 있어, 사용자는 같은 대화를 계속할 수 있다.
+
+## NATS 메시지의 소유 판정
+
+메시지 종류(subject)마다 정해진 필드만 읽는다(`services/compliance/src/events.rs` `RULES`). **본문에 등장하는 ID는 근거가 아니다.** DLQ는 원래 subject의 규칙으로 한 번 풀어 판정한다.
+
+| 판정 | 조건 | 처리 |
+|------|------|------|
+| 삭제 | 테넌트가 같고, 적힌 사용자와 DB의 대화 참여자가 서로 맞고, 요청 시각이 기준 이전 | 덮어써 삭제 |
+| 보존 | 다른 테넌트·다른 사용자 또는 기준 이후 요청 | 그대로 |
+| 불명 | 사용자·대화가 안 적힘 · 공유 대화인데 사용자가 안 적힘 · 적힌 사용자와 대화가 안 맞음 · 모르는 종류 | **지우지 않고** `unidentified_events`로 보고 |
+
+요청 시각이 없는 메시지는 승인 1시간 뒤부터 새 메시지로 본다.
 
 ---
 
@@ -43,59 +87,87 @@
 
 | 저장소 | 대상 |
 |--------|------|
-| PG 대화·메모리 | 본인만 참여한 대화의 `memory_chat_sessions/messages` · `memory_items` · `memory_embeddings` · `memory_audit` · `memory_topic_summaries` · `memory_edges` · `agent_checkpoints` · 피드백 + 대화 밖의 본인 행 |
+| PG 대화·메모리 | (모두 기준 시각 전 행) 본인만 참여한 대화의 `memory_chat_sessions/messages` · `memory_items` · `memory_embeddings` · `memory_audit` · `memory_topic_summaries` · `memory_edges` · `agent_checkpoints` · 피드백 + 대화 밖의 본인 행 |
 | PG 그래프 노드 | 위 관계가 사라져 아무도 가리키지 않게 된 노드(노드는 테넌트 공용이라 남이 쓰면 보존) |
 | PG 기타 | 즐겨찾기 · 첨부 소유 기록 |
 | `refs/` 파일 | 첨부 + 지운 행이 쓰던 파일. 테넌트 범위는 `refs/` 전체 |
-| NATS | `AURA_EVENTS` · `AURA_TASKS` · `AURA_DLQ`에서 본인 대화·ID가 적힌 메시지 |
-| K8s | 개인 시크릿 값 + 그것을 쓰는 입력 항목 |
+| NATS | `AURA_EVENTS` · `AURA_TASKS` · `AURA_DLQ`에서 위 규칙으로 본인 것이 확인된 메시지 |
+| K8s | 개인 시크릿 값(ns `aura-mcp-secrets`) → 그것을 쓰는 입력 항목 → 행. 공유 시크릿은 건드리지 않는다 |
 
-## 남기고 보고하는 것 (`report.left`)
+## 남기고 보고하는 것
 
-| 키 | 이유 |
-|----|------|
-| `account_records` · `group_memberships` | 계정 — 탈퇴의 일 |
-| `asset_permissions` · `asset_settings` | 에이전트·MCP의 소유자·공유·개인 설정 — 탈퇴의 일 |
-| `audit_records` | 감사 기록의 행위자. 계정이 있는 동안 바꾸지 않는다 |
-| `shared_sessions` · `shared_files` | 다른 사용자도 쓰는 대화·파일. 그 대화 안의 본인 메시지·메모리는 지운다 |
-| `unowned_items/topics/edges/nodes/audit/embeddings` · `unowned_files` | 누구 것인지 기록이 없음 |
-| `unidentified_events` | 본문은 있으나 누구 것인지 적혀 있지 않은 메시지(`agent.invoke.error` 등 · 최대 90일 뒤 만료) |
-| `archive_files` | 아카이브 파일 — 읽고 고쳐 쓰는 기능이 아직 없음 |
-| `encrypted_refs` | 암호화 키를 파기할 수 없었던 파일 수 |
+| 구분 | 키 | 이유 |
+|------|----|------|
+| `retained` | `account_records` · `group_memberships` | 계정 — 탈퇴의 일 |
+| | `asset_permissions` · `asset_settings` | 에이전트·MCP의 소유자·공유·개인 설정 — 탈퇴의 일 |
+| | `audit_records` | 감사 기록의 행위자. 계정이 있는 동안 바꾸지 않는다 |
+| `not_erased` | `shared_sessions` · `shared_files` | 다른 사용자도 쓰는 대화·파일. 그 대화 안의 본인 메시지·메모리는 지운다 |
+| | `archive_files` · `encrypted_refs` | 아카이브 처리 없음 · 파기할 키 없음 |
+| | 그 밖의 표 이름 | 지우지 못한 행(예: 이름이 규칙과 다른 `personal_secrets`) |
+| `unverifiable` | `unowned_*` | 누구 것인지 기록이 없음 |
+| | `unidentified_events` | 위 「불명」 메시지(최대 90일 뒤 만료) |
+| | `mixed_topics` | 승인 전후가 섞인 요약 |
 
-`unowned_*`와 `unidentified_events`는 **테넌트 전체에서 센 값**이다. "이 사용자의 것일 수 있다"는 뜻이지 확정이 아니다.  
-번들 zip **안**에 적힌 개인정보는 검사하지 않는다.
+`unverifiable`은 **테넌트 전체에서 센 값**이다(NATS는 테넌트가 안 적힌 메시지도 포함). "이 사용자의 것일 수 있다"는 뜻이지 확정이 아니다.
 
-**닿지 않는 곳:** PG 백업/WAL(보존 기간 뒤 만료) · 컨테이너 로그 · LLM 제공자. 결과에 숫자로 나오지 않으므로 고지문에는 별도로 적는다.
+## 확인하지 않는 범위 (`not_checked`)
+
+전체 개인정보 파기가 끝났다고 고지하려면 아래를 따로 확인해야 한다. 후속 작업은 [ROADMAP](../../ROADMAP.md#실구현배선-잔여-2026-12-22-코드-대조).
+
+| 키 | 남는 것 |
+|----|---------|
+| `encryption_keys` | 키 파기 — 저장 암호화가 없어 파기할 키도 없다 |
+| `backups` | PG 백업/WAL. 보존 기간 뒤 만료되며, **복구하면 지운 데이터가 돌아온다** → 복구 뒤 완료된 요청을 다시 실행해야 한다(미구현) |
+| `logs` | 컨테이너 로그 · OTel |
+| `external_providers` | LLM 제공자 · 외부 MCP가 보관하는 사본 |
+| `bundle_contents` | 번들 zip 안에 적힌 개인정보 |
 
 ---
 
 ## 키 파기(crypto-shredding)
 
-§9.3은 암호화 키 파기를 요구하지만 **지금은 파기할 키가 없다.** OpenBao가 설치돼 있지 않고 암호화된 참조(`content_ref.enc`)도 없다. 그래서 평문을 직접 지우며, "키를 파기했다"고 보고하지 않는다. `enc`가 붙은 참조를 지우면 `encrypted_refs`로 세어 `partial`이 된다. 저장 암호화가 들어올 때 키 파기 단계를 1차 파기 **앞에** 넣는다(kid 형식: `tenant:{tenant_id}:user:{user_id}:v{N}` · 마스터 키에서 유도한 키는 금지).
+§9.3은 암호화 키 파기를 요구하지만 **지금은 파기할 키가 없다.** OpenBao가 설치돼 있지 않고 암호화된 참조(`content_ref.enc`)도 없다. 그래서 평문을 직접 지우며, "키를 파기했다"고 보고하지 않는다. `enc`가 붙은 참조를 지우면 `encrypted_refs`로 세어 `residual`이 된다. 저장 암호화가 들어올 때 키 파기 단계를 1차 파기 **앞에** 넣는다(kid 형식: `tenant:{tenant_id}:user:{user_id}:v{N}` · 마스터 키에서 유도한 키는 금지).
 
 ---
 
 ## 안전장치
 
 - **권한의 근거는 DB의 승인 행뿐이다.** NATS는 인증이 없으므로 `aura.tasks.compliance.erase` 메시지는 "지금 확인하라"는 신호로만 쓰고 내용은 읽지 않는다. 메시지가 없어도 30초마다 확인한다.
-- 승인과 작업 등록은 한 트랜잭션. 같은 대상의 진행 중 요청은 하나뿐(`erasure_already_running`).
-- 모든 단계가 반복 가능하다. 작업자가 죽으면 30분 뒤 다른 실행이 이어받고, 실패는 간격을 늘리며 8회까지 재시도한다.
-- 파일은 삭제 대상 등록(`memory_object_deletions.reason=<request_id>`)을 행 삭제와 같은 트랜잭션에서 한다 — 행만 지워지고 파일이 잊히는 틈이 없다. GC의 하루 한도에는 들어가지 않는다.
-- 결과와 이벤트는 한 트랜잭션으로 저장하고, 발행에 실패하면 다음 확인 때 다시 보낸다([작업 이력](memory-batch-cronjobs.md#작업-이력이벤트-재발행)).
-- 요청이 끝나면 사용자 ID를 지우고 `subject_hash = sha256(request_id:사용자 ID)`만 남긴다. 감사 기록·이벤트에는 `request_id`만 적는다.
+- **시크릿은 삭제 권한만 갖는다.** 작업자 ServiceAccount는 ns `aura-mcp-secrets`에서 `delete`만 할 수 있어 값을 읽지 못한다. 공유 시크릿도 같은 ns에 있으므로, 개인 시크릿 이름을 다시 계산해 정확히 같을 때만 지운다. K8s 삭제가 실패하면 행을 남기고 재시도한다.
+- **한 작업자만 쓴다.** 임대는 10분이고 모든 트랜잭션이 연장한다. 집을 때마다 `lease_token`이 바뀌어, 임대를 잃은 작업자의 쓰기는 거부된다. 죽은 작업자의 일은 10분 안에 다른 실행이 이어받는다. 실패는 간격을 늘리며 8회까지 재시도한다.
+- 모든 단계가 반복 가능하다. 저장소 하나가 멈춰도 나머지는 지우고 전체를 다시 시도한다.
+- 파일은 삭제 대상 등록(`memory_object_deletions.reason=<request_id>`)을 행 삭제와 같은 트랜잭션에서 한다. GC의 하루 한도에는 들어가지 않는다.
+- 결과와 이벤트는 한 트랜잭션으로 저장하고, 발행에 실패하면 다시 보낸다([작업 이력](memory-batch-cronjobs.md#작업-이력이벤트-재발행)).
+- 요청이 끝나거나 취소되면 사용자 ID를 지우고 `subject_hash = sha256(request_id:사용자 ID)`만 남긴다. 감사 기록·이벤트에는 `request_id`만 적는다.
+
+**알려진 틈:** control-admin이 개인 시크릿을 만드는 도중(K8s 저장 후 · 행 기록 전) 죽으면 행 없는 값이 K8s에 남는다. 작업자는 목록 권한이 없어 찾지도 보고하지도 못한다.
+
+### 개인 시크릿이 사라진 뒤의 에이전트
+
+| 상황 | 결과 |
+|------|------|
+| 필수 입력이고 공통값 없음 | 그 사용자만 `422 inputs_required` — 다시 입력하면 동작 |
+| 공통값 있음 | 그 사용자도 **공통값으로** 계속 동작 |
+| 다른 사용자 | 영향 없음 |
+| 삭제 직전에 이미 시작된 실행 | mcp-invoke 캐시로 **최대 60초** 더 동작 |
+
+## 부하
+
+스트림은 500개씩 읽고(동시 16) 사이마다 20ms 쉰다. 만료·소비된 빈 구간은 건너뛴다. 읽은 위치를 페이지마다 저장하므로 1·2차와 재시도를 통틀어 **각 메시지를 한 번만** 읽는다.
+
+격리 환경 실측(2026-12-22 · 단일 NATS · 파일 저장 · 약 2KB × 10만 개): 초당 약 1.6만 개. 읽는 동안 다른 발행의 지연은 p50 0.4ms로 같고 p99가 0.7 → 2.5ms. 1천만 개면 10분쯤으로 추정한다. 도중에 작업자를 죽이면 저장된 위치에서 이어갔다.
 
 ---
 
 ## 탈퇴·해지에서 부르는 법
 
-`createErasure` → `approveErasure`(또는 같은 HTTP API)에 `origin`=`user_offboarding`|`tenant_offboarding`, `origin_ref`=탈퇴/해지 요청 ID를 넣는다. 끝났는지는 `GET /v1/erasures/{id}` 또는 이벤트의 `origin_ref`로 안다. `origin_ref`는 이벤트에 그대로 실리므로 **사용자 ID를 넣지 않는다**.
+`createErasure` → `approveErasure`(또는 같은 HTTP API)에 `origin`=`user_offboarding`|`tenant_offboarding`, `origin_ref`=탈퇴/해지 요청 ID를 넣는다. 끝났는지는 `GET /v1/erasures/{id}` 또는 이벤트의 `origin_ref`로 안다. `origin_ref`는 이벤트에 그대로 실리므로 **사용자 ID를 넣지 않는다**. 승인 뒤 24시간 유예가 있으므로 탈퇴·해지는 그만큼 기다린다.
 
 ---
 
 ## 배포
 
-`aura-compliance-erase` Deployment(replicas=1 · memory 파드와 분리 · PG·NATS·S3 접속 정보 필요). 순서: control DDL → memory DDL → control-admin·작업자 이미지. 작업자는 `memory_*`·`control_*`에 DELETE하는 유일한 외부 컴포넌트다(ARCHITECTURE §9.3 예외).
+`aura-compliance-erase` Deployment(replicas=1 · memory 파드와 분리 · PG·NATS·S3 접속 정보 + ServiceAccount). 순서: control DDL → memory DDL → RBAC([`rbac-compliance-erase.yaml`](../k8s/mcp-input-secrets/rbac-compliance-erase.yaml)) → control-admin·memory-capture·작업자 이미지. memory-capture는 새 SQL 함수를 부르므로 **DDL보다 먼저 올리면 안 된다**. 작업자는 `memory_*`·`control_*`에 DELETE하는 유일한 외부 컴포넌트다(ARCHITECTURE §9.3 예외).
 
 ## 검증
 

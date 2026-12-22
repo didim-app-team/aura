@@ -280,13 +280,15 @@ async function createMySecret(client, store, tenantId, principalId, body) {
   }
 }
 
+/** Locked: a value written while compliance.erase deletes the row would be left behind in K8s. */
 async function loadMySecret(c, tenantId, principalId, id) {
   if (!UUID_RE.test(String(id || ''))) return null;
   const res = await c.query(
     `SELECT id::text AS id, name, description, k8s_name, created_at, updated_at
        FROM control_user_secrets
       WHERE tenant_id = $1::uuid AND principal_id = $2 AND id = $3::uuid
-      LIMIT 1`,
+      LIMIT 1
+      FOR UPDATE`,
     [tenantId, principalId, id]
   );
   return (res.rows && res.rows[0]) || null;

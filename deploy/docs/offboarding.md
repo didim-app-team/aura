@@ -11,7 +11,7 @@
 
 - 절차마다 자기 요청 행을 갖는다(`planned → approved → running → completed|partial|failed`). 실행 이력·재발행은 `job_runs`를 그대로 쓴다.
 - 계획 화면에서 **무엇이 삭제되고 무엇이 누구에게 넘어가는지** 보여 준 뒤 승인받는다.
-- 마지막 단계는 항상 erase다. erase가 `partial`이면 탈퇴·해지도 `partial`이다.
+- 마지막 단계는 항상 erase다. erase의 `verification`이 `clean`이 아니면 탈퇴·해지도 `partial`이다. erase는 승인 뒤 24시간을 기다리므로 절차 전체도 그만큼 길다.
 - erase는 사용자 ID 문자열만 있으면 되므로 계정 행을 먼저 지워도 동작한다. 순서가 반대면 `account_records`가 남아 완료가 되지 않는다.
 
 ---

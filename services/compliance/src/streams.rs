@@ -1,6 +1,6 @@
 //! JetStream side: message sweep, wake-up subscription, event publishing.
 
-use crate::events::EventStore;
+use crate::events::{EventStore, Message};
 use async_nats::jetstream::{
     self,
     consumer::{pull, AckPolicy},
@@ -9,13 +9,17 @@ use async_nats::jetstream::{
 };
 use aura_memory::batch_event::Publisher;
 use aura_nats::{connect, connect_options_insecure_for_lab};
+use chrono::DateTime;
 use futures_util::StreamExt;
 use std::time::Duration;
 use tokio::runtime::Runtime;
 
 /// Every stream that may hold conversation text.
 const STREAMS: &[&str] = &["AURA_EVENTS", "AURA_TASKS", "AURA_DLQ"];
-const PARALLEL_READS: usize = 64;
+const PAGE: u64 = 500;
+const PARALLEL_READS: usize = 16;
+/// Between pages, so that live traffic keeps most of the server (compliance-erase.md «부하»).
+const PAUSE: Duration = Duration::from_millis(20);
 
 pub struct Nats {
     rt: Runtime,
@@ -68,43 +72,76 @@ impl Nats {
     }
 }
 
+impl Nats {
+    fn stream(&self, name: &str) -> Result<Stream, String> {
+        self.rt.block_on(self.js.get_stream(name)).map_err(|e| format!("{name}: {e}"))
+    }
+}
+
+fn gone(e: &async_nats::jetstream::stream::LastRawMessageError) -> bool {
+    e.kind() == LastRawMessageErrorKind::NoMessageFound
+}
+
 impl EventStore for Nats {
-    fn sweep(&self, theirs: &mut dyn FnMut(&str, &[u8]) -> bool) -> Result<usize, String> {
-        let mut deleted = 0;
-        for name in STREAMS {
-            self.rt.block_on(async {
-                let stream: Stream = self.js.get_stream(*name).await.map_err(|e| format!("{name}: {e}"))?;
-                let state = stream.get_info().await.map_err(|e| format!("{name}: {e}"))?.state;
-                if state.messages == 0 {
-                    return Ok::<_, String>(());
+    fn streams(&self) -> &'static [&'static str] {
+        STREAMS
+    }
+
+    fn last_seq(&self, name: &str) -> Result<u64, String> {
+        let stream = self.stream(name)?;
+        let info = self.rt.block_on(stream.get_info()).map_err(|e| format!("{name}: {e}"))?;
+        Ok(if info.state.messages == 0 { 0 } else { info.state.last_sequence })
+    }
+
+    fn read(&self, name: &str, from: u64, end: u64) -> Result<(Vec<Message>, Option<u64>), String> {
+        let stream = self.stream(name)?;
+        let page = self.rt.block_on(async {
+            // Jump over expired and consumed ranges: a work queue can be millions of numbers long and empty.
+            let first = match stream.get_first_raw_message_by_subject(">", from).await {
+                Ok(m) => m.sequence,
+                Err(e) if gone(&e) => return Ok((vec![], None)),
+                Err(e) => return Err(format!("{name}: {e}")),
+            };
+            if first > end {
+                return Ok((vec![], None));
+            }
+            let last = end.min(first + PAGE - 1);
+            let stream = &stream;
+            let mut reads = futures_util::stream::iter(first..=last)
+                .map(|seq| async move { stream.get_raw_message(seq).await })
+                .buffered(PARALLEL_READS);
+            let mut out = Vec::new();
+            while let Some(read) = reads.next().await {
+                match read {
+                    Ok(m) => out.push(Message {
+                        seq: m.sequence,
+                        subject: m.subject.to_string(),
+                        time: DateTime::from_timestamp(m.time.unix_timestamp(), m.time.nanosecond())
+                            .ok_or_else(|| format!("{name}: message without a time"))?,
+                        data: m.payload.to_vec(),
+                    }),
+                    Err(e) if gone(&e) => {}
+                    Err(e) => return Err(format!("{name}: {e}")),
                 }
-                let mut reads = futures_util::stream::iter(state.first_sequence..=state.last_sequence)
-                    .map(|seq| {
-                        let stream = &stream;
-                        async move { stream.get_raw_message(seq).await }
-                    })
-                    .buffered(PARALLEL_READS);
-                while let Some(read) = reads.next().await {
-                    let m = match read {
-                        Ok(m) => m,
-                        // Expired, consumed or already deleted.
-                        Err(e) if e.kind() == LastRawMessageErrorKind::NoMessageFound => continue,
-                        Err(e) => return Err(format!("{name}: {e}")),
-                    };
-                    if theirs(&m.subject, &m.payload) {
-                        match stream.delete_message(m.sequence).await {
-                            Ok(_) => deleted += 1,
-                            // A queued task may be consumed between the read and the delete.
-                            Err(_) if matches!(stream.get_raw_message(m.sequence).await,
-                                Err(e) if e.kind() == LastRawMessageErrorKind::NoMessageFound) => {}
-                            Err(e) => return Err(format!("{name}: delete {e}")),
-                        }
-                    }
-                }
-                Ok(())
-            })?;
-        }
-        Ok(deleted)
+            }
+            Ok((out, (last < end).then_some(last + 1)))
+        })?;
+        std::thread::sleep(PAUSE);
+        Ok(page)
+    }
+
+    fn delete(&self, name: &str, seq: u64) -> Result<(), String> {
+        let stream = self.stream(name)?;
+        self.rt.block_on(async {
+            match stream.delete_message(seq).await {
+                Ok(_) => Ok(()),
+                // A queued task may be consumed between the read and the delete.
+                Err(e) => match stream.get_raw_message(seq).await {
+                    Err(m) if gone(&m) => Ok(()),
+                    _ => Err(format!("{name}: delete {e}")),
+                },
+            }
+        })
     }
 }
 

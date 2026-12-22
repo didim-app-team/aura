@@ -50,9 +50,11 @@ AURA_NS="$AURA_NS" bash "$ROOT/deploy/scripts/apply-control-ddl.sh"
 AURA_NS="$AURA_NS" bash "$ROOT/deploy/scripts/apply-memory-ddl.sh"
 
 # Pinning patches images only; env changes (NATS_URL for the done/error events) come from the manifest.
-echo "== memory batch CronJob manifests =="
+echo "== memory batch CronJob + compliance-erase manifests =="
 kubectl apply -k "$ROOT/deploy/k8s/memory-ttl"
 kubectl apply -k "$ROOT/deploy/k8s/memory-object-gc"
+# ServiceAccount + env: without them the worker cannot delete secrets and stays idle.
+kubectl apply -k "$ROOT/deploy/k8s/compliance-erase"
 
 echo "== pin workloads to tag ${TAG} =="
 while IFS='|' read -r kind name container leaf; do

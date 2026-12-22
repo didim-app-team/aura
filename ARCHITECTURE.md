@@ -117,7 +117,7 @@ Aura의 **컴포넌트 간 계약**과 그 계약을 구현하는 **인터페이
 | `svc-memory` batch | ttl/archive/object_gc | **CronJob** one-shot (`aura/memory-batch`) | 메모리 **쓰기**/DDL → **Pooler** |
 | `svc-memory` recall | hybrid Top-K → Service `aura-memory-recall` | **sync** Deployment (lab replicas=1 · 목표≥2) | 메모리 SELECT → **Pooler** |
 | `svc-control` + resolve | 메타 쓰기(HTTP); `aura.rpc.control.resolve` → Service `aura-control-resolve` | 관리 HTTP + **sync** Deployment (lab replicas=1 · 목표≥2) | 컨트롤 메타 **유일 쓰기** → **Pooler** |
-| `compliance.erase` | 개인정보 파기 + 잔여 보고 | **async** **별도** Deployment (memory 파드 금지) | Pooler · `refs/` · JetStream 메시지 삭제 |
+| `compliance.erase` | 개인정보 파기 + 잔여 보고 | **async** **별도** Deployment (memory 파드 금지) | Pooler · `refs/` · JetStream 메시지 · 개인 시크릿 삭제 |
 | **`aura-control-admin`** | ops 관리 HTTP (`/v1/sources`·bundles·overlays·`/v1/audit`) · **ns `aura`** · Admin UI 전용 · Phase 2 quota는 NATS RR로 Gateway만 호출(KV 직접 금지) · `aura.events.agent.hitl.*` durable `aura_control_hitl_audit` → `control_audit`(§9.8) | 상시 ≥2 | 컨트롤 메타 쓰기 + `control_audit` → **Pooler**; RustFS GetObject(activate checksum) |
 | **Admin UI** | 플랫폼 ops 콘솔(소스·번들·overlay·audit). Chat **기능/탭**·테넌트 self-serve **비범위** · ops→Gateway HTTP 금지 | Vite SPA → `aura-control-admin`만 | 없음(API 경유) |
 | **Chat UI** | Aura Chat · **갤러리+CreateAgent 빌더**+대화 · Gateway **AG-UI**(+A2UI) · nginx `/chat/` bake · AuthN=엣지 · AuthZ=control ACL · History=`memory_chat_sessions` · secrets=**프로필 개인 시크릿(write-only)+MCP 입력 바인딩**만(번들 입력 항목·공통 시크릿=Admin) | Vite SPA → Gateway + control-admin `/v1` (+엣지 AuthN) | 없음 |
@@ -866,11 +866,11 @@ M4 OTel (Function·NATS·PG) attribute allowlist + 상관 ID + `maskSecrets` 재
 |------|------|
 | 핫 경로 | 대화/메모리 본문은 가능하면 **`content_ref` + 객체 암호화**; 이벤트 payload 최소화 |
 | 삭제 | 개인정보 파기(`compliance.erase`)와 계정·자산 정리(사용자 탈퇴 · 테넌트 해지)는 **별도 기능**이다. 탈퇴·해지가 파기를 호출한다([`offboarding.md`](deploy/docs/offboarding.md)). 암호화된 데이터는 **crypto-shredding**(키 파기) + PG 행 삭제 + object 삭제 |
-| 완료 판정 | 처리되지 않은 개인정보가 하나라도 남으면 완료(`.done`)로 표시하지 않는다 — `.partial` + 종류별 개수 |
-| 권한 | 승인된 `compliance_requests` 행만 파기를 시작한다. NATS 메시지는 근거가 아니다 |
+| 완료 판정 | **작업 성공**과 **잔여 검증**은 별도 값이다. 하나라도 남으면 완료(`.done`)로 표시하지 않는다 — `.partial` + 정책상 보존 / 미삭제 / 확인 불가를 구분한 개수. 키·백업·로그·외부 제공자·번들 내부는 검사하지 않으며 결과에 항상 명시 |
+| 권한 | 승인된 `compliance_requests` 행만 파기를 시작한다. NATS 메시지는 근거가 아니다. 승인 뒤 **24시간 유예**(취소 가능) 전에는 아무것도 지우지 않으며, 승인 이후 요청된 데이터는 지우지 않는다. 테넌트 파기와 사용자 파기는 동시에 진행하지 않는다 |
 | `AURA_EVENTS` 90일 | 보관 중에도 PII 원문 최소화. 키 파기 후 잔존 ciphertext는 복호 불가 |
 | `memory_audit` | 무기한 원문 금지 — 요약/해시·ref만 또는 TTL 파티션(§6.2.2)과 정합 |
-| 작업 | `aura.tasks.compliance.erase` (**별도** Deployment · memory 파드 비포함 · `erase≠object_gc`) · [`deploy/docs/compliance-erase.md`](deploy/docs/compliance-erase.md) · [`services/compliance/`](services/compliance/). 이 작업자는 `memory_*`·`agent_checkpoints`·`control_*`의 개인정보 행을 **삭제할 수 있는 예외**다(쓰기 소유권 규칙의 유일한 예외 · 삭제만) |
+| 작업 | `aura.tasks.compliance.erase` (**별도** Deployment · memory 파드 비포함 · `erase≠object_gc`) · [`deploy/docs/compliance-erase.md`](deploy/docs/compliance-erase.md) · [`services/compliance/`](services/compliance/). 이 작업자는 `memory_*`·`agent_checkpoints`·`control_*`의 개인정보 행을 **삭제할 수 있는 예외**다(쓰기 소유권 규칙의 유일한 예외 · 삭제와 대화 목록의 옛 제목 정리만). ns `aura-mcp-secrets`에는 `delete` 권한만 갖는다 |
 
 > **구현 상태 (2026-12-22):** `compliance.erase`는 평문 데이터를 직접 지운다. 저장 암호화와 OpenBao가 없어 **키 파기는 아직 없다**(암호화된 참조를 만나면 잔여로 보고). 사용자 탈퇴·테넌트 해지는 설계만 있다. `memory_audit`는 DDL만 있고 기록 경로가 없다. 잔여 = [ROADMAP 「실구현·배선 잔여」](ROADMAP.md#실구현배선-잔여-2026-12-22-코드-대조).
 

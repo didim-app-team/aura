@@ -1,0 +1,32 @@
+# compliance.erase deletes personal input secrets after the 24 h grace period.
+# delete only: it can never read a value. RBAC cannot tell shared from personal names, so the worker
+# recomputes the personal name (aus-<hash>) and refuses anything else (services/compliance/src/secrets.rs).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: aura-compliance-erase-input-secrets
+  namespace: aura-mcp-secrets
+  labels:
+    app.kubernetes.io/part-of: aura
+    app.kubernetes.io/name: aura-compliance-erase
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: aura-compliance-erase-input-secrets
+  namespace: aura-mcp-secrets
+  labels:
+    app.kubernetes.io/part-of: aura
+    app.kubernetes.io/name: aura-compliance-erase
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: aura-compliance-erase-input-secrets
+subjects:
+  - kind: ServiceAccount
+    name: aura-compliance-erase
+    namespace: aura
