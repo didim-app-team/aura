@@ -35,13 +35,14 @@
 | 상시 파드 | **없음** |
 
 대상: DB 카탈로그(`pg_inherits`)에서 세 부모(`short_term` · `episodic` · `audit`)의 월 파티션을 읽는다 — 이름을 추정하지 않는다.  
-이름 허용: `memory_items_short_term_YYYY_MM` · `memory_items_episodic_YYYY_MM` · `memory_audit_YYYY_MM`. 이름의 월과 카탈로그 경계가 정확히 같아야 한다. 아니면 건드리지 않고 `skipped`로 보고.  
+이름 허용: `memory_items_short_term_YYYY_MM` · `memory_items_episodic_YYYY_MM` · `memory_audit_YYYY_MM`. 이름의 월·**실제 부모**·스키마(`public`)·경계가 모두 맞아야 한다. 아니면 건드리지 않고 `skipped`로 보고.  
 성공 본문 `type: memory.ttl.done` · `payload.{dropped[{name,kind,rows}],needs_archive,kept,skipped,failed}`.  
 실패: 파티션 하나의 실패가 나머지를 막지 않는다. `failed`가 있으면 `memory.ttl.error` · exit 1. DB 미설정 = 503 · exit 1(성공으로 끝나지 않음).  
-잠금: 파티션마다 한 트랜잭션 · `SET LOCAL lock_timeout = '5s'` · 못 얻으면 다음 실행에서 재시도.  
+잠금: 파티션마다 한 트랜잭션 · `SET LOCAL lock_timeout = '5s'` · 부모→파티션 순으로 `ACCESS EXCLUSIVE` → 같은 **OID**를 다시 읽어 이름·부모·경계가 그대로일 때만 DROP(`partition_changed_since_listing`). 못 얻으면 다음 실행에서 재시도.  
+RLS·권한: DROP은 테이블 소유자여야 하고, 아니면 `failed`. `rows`는 전 테넌트 합계 — 파티션에 RLS가 켜져 행이 가려지면 틀린 수 대신 `null`. 부모의 파티션이 하나도 안 보이면 `no_partitions_visible`로 실패한다(엉뚱한 DB를 "할 일 없음"으로 넘기지 않음).  
 이벤트: `NATS_URL`로 JetStream 발행(ack 확인). 발행 실패는 경고 로그 — DROP은 이미 커밋됐고 Job 로그가 기록이다.  
-미리보기: `AURA_TTL_DRY_RUN=1` → `would_drop`만 보고(DROP·이벤트 없음).  
-파티션 ensure(`memory_partitions_ensure.sql`)는 같은 14일 조건으로 만료된 `short_term` 월을 다시 만들지 않는다.  
+미리보기: `AURA_TTL_DRY_RUN=1` → `would_drop`만 보고(DROP·이벤트 없음). 값은 `1/true/yes/on`·`0/false/no/off`(대소문자·앞뒤 공백 무시) — 그 밖의 값은 빈 값도 포함해 아무것도 하지 않고 exit 2.  
+파티션 ensure(`memory_partitions_ensure.sql`)는 같은 14일 조건으로 만료된 `short_term` 월을 다시 만들지 않는다. **배포 순서:** 이 SQL이 이미지보다 먼저 — `apply-ghcr-pin.sh`가 DDL → CronJob 매니페스트(`NATS_URL`) → 이미지 순으로 적용한다.  
 PG: **Pooler only**. DDL은 테넌트 RLS 밖(파티션 공유 스키마).
 
 Subject 이름 `aura.tasks.memory.ttl`는 이벤트/문서 식별용으로 유지(JetStream durable consumer **아님**).
@@ -53,4 +54,5 @@ Subject 이름 `aura.tasks.memory.ttl`는 이벤트/문서 식별용으로 유�
 ```bash
 bash deploy/scripts/check-memory-ttl.sh
 cargo test -p aura-memory --lib ttl
+bash deploy/scripts/smoke-memory-lifecycle.sh   # 랩 · 임시 DB · 실제 Pooler
 ```

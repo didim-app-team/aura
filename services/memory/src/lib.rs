@@ -14,6 +14,7 @@ pub mod chat_http;
 pub mod embed;
 pub mod graph;
 pub mod handlers;
+pub mod object_gc;
 pub mod persist;
 pub mod pg_dsn;
 pub mod promote;
@@ -41,6 +42,8 @@ pub const TTL_DONE_EVENT: &str = "aura.events.memory.ttl.done";
 pub const TTL_ERROR_EVENT: &str = "aura.events.memory.ttl.error";
 pub const ARCHIVE_TASK: &str = "aura.tasks.memory.archive";
 pub const OBJECT_GC_TASK: &str = "aura.tasks.memory.object_gc";
+pub const OBJECT_GC_DONE_EVENT: &str = "aura.events.memory.object_gc.done";
+pub const OBJECT_GC_ERROR_EVENT: &str = "aura.events.memory.object_gc.error";
 
 /// Supernode fixture contract (ARCHITECTURE §6.2.4) — hub ≫ walk caps.
 pub const SUPERNODE_HUB_DEGREE: u32 = 500;
@@ -63,17 +66,8 @@ pub fn should_skip_embed(kind: &str) -> bool {
     kind == "short_term"
 }
 
-/// Skip Delete when content_ref still referenced.
-pub fn should_skip_object_gc(ref_still_linked: bool) -> bool {
-    ref_still_linked
-}
-
 pub fn idempotency_key(task: &str, tenant_id: &str, request_id: &str) -> String {
     format!("{task}:{tenant_id}:{request_id}")
-}
-
-pub fn object_gc_batch_key(scope: &str, yyyy_mm_dd: &str) -> String {
-    format!("object-gc:{scope}:{yyyy_mm_dd}")
 }
 
 pub fn store_item_kind(item: &Value) -> Option<&str> {

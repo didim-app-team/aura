@@ -65,7 +65,7 @@ GHCR 자동 보존 없음 → 워크플로 cleanup:
 1. 매니페스트(`deploy/k8s/**`)는 `ghcr.io/<owner>/aura-*:sha-<short>` + `imagePullSecrets: [ghcr-pull]` + `IfNotPresent`.
 2. Secret `ghcr-pull` (ns `aura`) = docker-registry → `ghcr.io`. 없으면 ImagePullBackOff(노드에 해당 태그 캐시가 없을 때).
 3. factory TA `tenant_cd`: `.factory/cd.yaml`은 `driver: host` · `script: deploy/scripts/apply-ghcr-pin.sh` · `image_input: image_tag`. `workflow:` 키는 없다(Actions dispatch 아님).
-4. 서버에서 호스트 kubectl로 `bash deploy/scripts/apply-ghcr-pin.sh <git-sha|sha-short>` 를 실행한다. 태그는 GHCR에 있는 `sha-<short>`만. 롤아웃과 `/healthz`는 같은 호스트에서 확인한다. 노드 DNS가 `*.svc.cluster.local`을 못 풀면 Service ClusterIP로 스모크한다.
+4. 서버에서 호스트 kubectl로 `bash deploy/scripts/apply-ghcr-pin.sh <git-sha|sha-short>` 를 실행한다. 이미지보다 **먼저** control·memory DDL(추가만)과 memory 배치 매니페스트를 적용한다 — 새 이미지가 아직 없는 표에 쓰지 않게. 태그는 GHCR에 있는 `sha-<short>`만. 롤아웃과 `/healthz`는 같은 호스트에서 확인한다. 노드 DNS가 `*.svc.cluster.local`을 못 풀면 Service ClusterIP로 스모크한다.
 5. `ghcr-pull`이 이미 있으면 `GHCR_READ_TOKEN`은 필요 없다. 없으면 스크립트가 그 토큰으로 secret을 만들고, 토큰도 없으면 ImagePullBackOff 경고만 낸다.
 
 ---

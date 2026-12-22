@@ -75,7 +75,7 @@ ACL 평가: [`src/acl.rs`](src/acl.rs) · DDL [`deploy/sql/control_acl.sql`](../
 | secrets | `GET /v1/secrets` 이름·키 메타 · `PUT /v1/secrets/{name}` write-only · injectable `secretsStore`(live=K8s) · audit `secret.upsert` |
 | audit | `GET /v1/audit` · limit·cursor·`action`(optional) · RLS SELECT |
 | favorites | `GET/PUT/DELETE /v1/favorites` · `control_favorites` · principal 스코프([`chat-favorites.md`](../../deploy/docs/chat-favorites.md)) |
-| attachments | `POST /v1/attachments/presign` · `refs/` SigV4 PUT([`chat-attachments.md`](../../deploy/docs/chat-attachments.md)) |
+| attachments | `POST /v1/attachments/presign` · `refs/` SigV4 PUT · 소유자 기록 `control_attachments`([`chat-attachments.md`](../../deploy/docs/chat-attachments.md)) |
 | feedback | `GET/PUT/DELETE /v1/feedback` · `control_chat_feedback` + audit([`chat-feedback.md`](../../deploy/docs/chat-feedback.md)) |
 | tenants | `tenant_meta` ∪ DISTINCT · POST(`display_name`, `id?` 자동 UUID) · PATCH rename |
 | 콘텐츠 | UPDATE 경로 없음 |

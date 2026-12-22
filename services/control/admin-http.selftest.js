@@ -15,6 +15,7 @@ function createMemoryStore() {
   const audits = [];
   const tenants = [];
   const favorites = [];
+  const attachments = [];
   const chatFeedback = [];
   let guc = null;
 
@@ -25,6 +26,7 @@ function createMemoryStore() {
     audits,
     tenants,
     favorites,
+    attachments,
     chatFeedback,
     async query(text, params = []) {
       if (text === 'BEGIN' || text === 'COMMIT' || text === 'ROLLBACK') {
@@ -155,6 +157,11 @@ function createMemoryStore() {
       if (/SELECT id::text AS id, kind FROM source_meta/.test(text)) {
         const row = sources.find((s) => s.tenant_id === params[0] && s.id === params[1]);
         return { rows: row ? [{ id: row.id, kind: row.kind }] : [] };
+      }
+      if (/INSERT INTO control_attachments/.test(text)) {
+        assert.strictEqual(guc, params[0]);
+        attachments.push({ object_key: params[1], principal_id: params[2] });
+        return { rows: [] };
       }
       if (/INSERT INTO control_favorites/.test(text)) {
         const [tenantId, principalId, sourceMetaId] = params;
@@ -1373,8 +1380,9 @@ async function main() {
       },
     },
   });
+  const attachAuth = { ...auth, headers: { ...auth.headers, 'x-aura-principal-id': 'attach-user' } };
   const attachPre = await dispatchAttach({
-    ...auth,
+    ...attachAuth,
     method: 'POST',
     path: '/v1/attachments/presign',
     body: {
@@ -1386,8 +1394,11 @@ async function main() {
   assert.strictEqual(attachPre.status, 200);
   assert.ok(attachPre.body.content_ref.key.includes('/refs/'));
   assert.strictEqual(attachPre.body.upload_url, 'https://example.invalid/ref-put');
+  assert.deepStrictEqual(store.attachments, [
+    { object_key: attachPre.body.content_ref.key, principal_id: 'attach-user' },
+  ]);
   const attachBad = await dispatchAttach({
-    ...auth,
+    ...attachAuth,
     method: 'POST',
     path: '/v1/attachments/presign',
     body: { name: 'x.bin', content_type: 'application/octet-stream', size_bytes: 1 },

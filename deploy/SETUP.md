@@ -506,7 +506,7 @@ bash deploy/scripts/check-compliance-erase.sh          # OpenBao Transit crypto-
 | 매니페스트 | [`k8s/rustfs/`](k8s/rustfs/) 단일 노드 · Secret `aura-object-store-creds` · ConfigMap `aura-s3` · 랩 `bootstrap.sh` |
 | 규칙 | >256KB 또는 PII → `content_ref` only · public ACL 금지 · `enc.kid` |
 | 번들 읽기 | agent/mcp 기본 `loadBundle`=Pod LRU→`GetObject` · activate는 캐시 없음 |
-| 고아 GC | grace **90일** · `aura.tasks.memory.object_gc` · live 참조 시 스킵 (구현=M4) |
+| 고아 GC | grace **90일** · `aura.tasks.memory.object_gc` · live 참조 시 스킵 · 미리보기 `AURA_OBJECT_GC_DRY_RUN=1` |
 | erase 초안 | KMS=**OpenBao Transit** · [`docs/compliance-erase.md`](docs/compliance-erase.md) · `check-compliance-erase.sh` · shred→PG redact→`refs/` Delete |
 | Non-goals | CI 라이브 RustFS · SDK 업로드 · live OpenBao destroy CI |
 

@@ -8,6 +8,7 @@ members = [
   "crates/aura-principal",
   "crates/aura-nats-smoke",
   "crates/aura-js-worker",
+  "crates/aura-s3",
   "services/nats-rpc-bridge",
   "services/nats-task-bridge",
   "services/gateway",
@@ -25,6 +26,7 @@ default-members = [
   "crates/aura-principal",
   "crates/aura-nats-smoke",
   "crates/aura-js-worker",
+  "crates/aura-s3",
   "services/nats-rpc-bridge",
   "services/nats-task-bridge",
   "services/gateway",
@@ -44,6 +46,7 @@ rust-version = "1.94"
 aura-envelope = { path = "crates/aura-envelope" }
 aura-nats = { path = "crates/aura-nats" }
 aura-js-worker = { path = "crates/aura-js-worker" }
+aura-s3 = { path = "crates/aura-s3" }
 aura-tenant-tx = { path = "crates/aura-tenant-tx" }
 aura-otel = { path = "crates/aura-otel" }
 aura-principal = { path = "crates/aura-principal" }

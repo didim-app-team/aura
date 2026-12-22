@@ -14,6 +14,8 @@ const MAX_QUERY_TERMS: usize = 8;
 const RRF_K: f64 = 60.0;
 
 /// Session-scoped recent short_term block (no query filter · RLS via tenant GUC).
+/// Hot window = `ttl::SHORT_TERM_HOT_DAYS`: the monthly partition is dropped only 14 days after the
+/// month ends, so rows up to ~45 days old still exist and must be filtered here.
 const RECALL_SHORT_TERM_SQL: &str = r#"
 SELECT id::text AS id,
        memory_type::text AS memory_type,
@@ -23,6 +25,7 @@ SELECT id::text AS id,
   FROM memory_items
  WHERE memory_type = 'short_term'
    AND valid_until IS NULL
+   AND created_at > now() - interval '14 days'
    AND session_id = $1
  ORDER BY created_at DESC
  LIMIT $2
@@ -413,6 +416,12 @@ mod tests {
         let items = recall_items(&mut c2, &req(None, None, "평양냉면")).unwrap();
         assert!(items.is_empty());
         assert!(calls_with(&c2, "memory_items").is_empty(), "no unscoped read");
+    }
+
+    #[test]
+    fn short_term_recall_applies_the_hot_window() {
+        let window = format!("interval '{} days'", crate::ttl::SHORT_TERM_HOT_DAYS);
+        assert!(RECALL_SHORT_TERM_SQL.contains(&format!("created_at > now() - {window}")));
     }
 
     #[test]

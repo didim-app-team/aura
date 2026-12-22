@@ -43,6 +43,17 @@ if ! kubectl -n "$AURA_NS" get secret "$GHCR_PULL_SECRET" >/dev/null 2>&1; then
   fi
 fi
 
+# Before the images: new code may write tables or read columns that only these scripts create.
+# Additive ensures, so pinning an older tag afterwards stays safe.
+echo "== DDL ensure (control + memory) =="
+AURA_NS="$AURA_NS" bash "$ROOT/deploy/scripts/apply-control-ddl.sh"
+AURA_NS="$AURA_NS" bash "$ROOT/deploy/scripts/apply-memory-ddl.sh"
+
+# Pinning patches images only; env changes (NATS_URL for the done/error events) come from the manifest.
+echo "== memory batch CronJob manifests =="
+kubectl apply -k "$ROOT/deploy/k8s/memory-ttl"
+kubectl apply -k "$ROOT/deploy/k8s/memory-object-gc"
+
 echo "== pin workloads to tag ${TAG} =="
 while IFS='|' read -r kind name container leaf; do
   [[ -n "$kind" ]] || continue

@@ -12,6 +12,8 @@ DROP TABLE IF EXISTS memory_chat_messages CASCADE;
 DROP TABLE IF EXISTS memory_chat_sessions CASCADE;
 DROP TABLE IF EXISTS memory_audit CASCADE;
 DROP TABLE IF EXISTS memory_items CASCADE;
+DROP TABLE IF EXISTS memory_content_refs CASCADE;
+DROP TABLE IF EXISTS memory_object_deletions CASCADE;
 DROP TYPE IF EXISTS memory_type CASCADE;
 
 COMMIT;
