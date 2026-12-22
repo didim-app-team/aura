@@ -1,16 +1,16 @@
 //! Live sqlx Pooler path for `aura.rpc.control.resolve`.
 //! Transaction-local GUC (Node `withTenantTx` parity) + `pooler_select` SQL + ACL gate.
 
-use crate::acl::{enforce_from_env, platform_tenant_id_from_env};
+use crate::acl::{enforce_from_env, overlay_allowed, platform_tenant_id_from_env};
 use crate::acl_gate::{
     gate_source_access, granted_mcp_names, member_group_set, SELECT_MEMBER_GROUPS_SQL,
     SELECT_MCP_ACL_WITH_NAME_SQL, SELECT_SOURCE_ACL_SQL,
 };
 use crate::pooler_select::{
-    bindings_from_rows, platform_catalog_eligible, user_secrets_namespace, PoolerSelectError,
-    SELECT_INPUT_BINDINGS_SQL, SELECT_SOURCE_META_SQL, SELECT_USER_META_SQL,
+    platform_catalog_eligible, user_secrets_namespace, PoolerSelectError,
+    SELECT_SOURCE_META_SQL, SELECT_USER_META_BY_ID_SQL, SELECT_USER_META_ITEMS_SQL,
 };
-use crate::{build_resolve_response_with_bindings, validate_resolve_request};
+use crate::{build_resolve_response_with_overlay, validate_resolve_request};
 use aura_tenant_tx::SET_TENANT_GUC_SQL;
 use chrono::{DateTime, Utc};
 use serde_json::{json, Value};
@@ -60,59 +60,6 @@ fn row_opt_json(row: &PgRow, col: &str) -> Value {
     }
 }
 
-/// Caller-tenant bindings in their own TX (platform fallback ran under another GUC).
-/// Errors (e.g. table not yet applied) degrade to "no bindings" — admin values still apply.
-async fn load_bindings(
-    pool: &PgPool,
-    tenant_id: &str,
-    principal_id: Option<&str>,
-    source: &Value,
-) -> Value {
-    let inputs = source.get("inputs").cloned().unwrap_or(Value::Null);
-    if !inputs.is_array() {
-        return Value::Null;
-    }
-    let ns = user_secrets_namespace();
-    let Some(pid) = principal_id.filter(|p| !p.is_empty()) else {
-        return bindings_from_rows(&inputs, &[], &ns);
-    };
-    // Bindings are keyed by the resolved version row (bundle-inputs-user-secrets.md §2).
-    let source_id = source.get("id").and_then(|v| v.as_str()).unwrap_or("");
-    if source_id.is_empty() {
-        return bindings_from_rows(&inputs, &[], &ns);
-    }
-    let rows: Vec<Value> = async {
-        let mut tx = pool.begin().await.ok()?;
-        sqlx::query(SET_TENANT_GUC_SQL)
-            .bind(tenant_id)
-            .execute(&mut *tx)
-            .await
-            .ok()?;
-        let rows = sqlx::query(SELECT_INPUT_BINDINGS_SQL)
-            .bind(tenant_id)
-            .bind(pid)
-            .bind(source_id)
-            .fetch_all(&mut *tx)
-            .await
-            .ok()?;
-        tx.commit().await.ok()?;
-        Some(
-            rows.iter()
-                .map(|r| {
-                    json!({
-                        "input_name": r.try_get::<String, _>("input_name").unwrap_or_default(),
-                        "value": row_opt_json(r, "value"),
-                        "k8s_name": row_opt_str(r, "k8s_name"),
-                    })
-                })
-                .collect(),
-        )
-    }
-    .await
-    .unwrap_or_default();
-    bindings_from_rows(&inputs, &rows, &ns)
-}
-
 fn row_to_user(row: &PgRow) -> Result<Value, PoolerSelectError> {
     let id: Uuid = row
         .try_get("id")
@@ -123,18 +70,15 @@ fn row_to_user(row: &PgRow) -> Result<Value, PoolerSelectError> {
     let source_meta_id: Uuid = row
         .try_get("source_meta_id")
         .map_err(|e| PoolerSelectError::Query(e.to_string()))?;
-    let config: Value = row
-        .try_get::<sqlx::types::Json<Value>, _>("config")
-        .map(|j| j.0)
-        .unwrap_or_else(|_| json!({}));
     let updated_at: Option<DateTime<Utc>> = row.try_get("updated_at").ok();
     Ok(json!({
         "id": id.to_string(),
         "tenant_id": tenant_id.to_string(),
         "source_meta_id": source_meta_id.to_string(),
         "principal_id": row.try_get::<String, _>("principal_id").unwrap_or_default(),
-        "config": config,
-        "secrets_ref": row_opt_str(row, "secrets_ref"),
+        "visibility": row.try_get::<String, _>("visibility").unwrap_or_else(|_| "private".into()),
+        "owner_principal": row_opt_str(row, "owner_principal"),
+        "group_id": row_opt_str(row, "group_id"),
         "updated_at": updated_at.map(|t| t.to_rfc3339()),
     }))
 }
@@ -153,8 +97,7 @@ pub async fn connect_pool(database_url: &str) -> Result<PgPool, PoolerSelectErro
         .map_err(|e| PoolerSelectError::Query(e.to_string()))
 }
 
-/// Full resolve: BEGIN → GUC → source_meta → user_meta → COMMIT (Node withTenantTx).
-/// Miss on caller tenant → platform catalog TX (`global` only).
+/// Full resolve: BEGIN → GUC → source_meta (+ platform fallback) → bundle ACL → optional overlay_id TX + ACL + items.
 pub async fn resolve_with_sqlx_pool(
     pool: &PgPool,
     req: &Value,
@@ -165,10 +108,14 @@ pub async fn resolve_with_sqlx_pool(
     let name = req.get("name").and_then(|v| v.as_str()).unwrap();
     let version = req.get("version").and_then(|v| v.as_str()).unwrap();
     let principal_id = req["principal"]["id"].as_str();
+    let overlay_id = req
+        .get("overlay_id")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty());
 
-    let (source, user, from_platform) =
-        match lookup_in_tenant(pool, tenant_id, kind, name, version, principal_id).await? {
-            Some((s, u)) => (s, u, false),
+    let (source, from_platform) =
+        match lookup_source_in_tenant(pool, tenant_id, kind, name, version).await? {
+            Some(s) => (s, false),
             None => {
                 let platform_id = platform_tenant_id_from_env();
                 if platform_id == tenant_id {
@@ -177,8 +124,8 @@ pub async fn resolve_with_sqlx_pool(
                         "error": "source_not_found",
                     }));
                 }
-                match lookup_in_tenant(pool, &platform_id, kind, name, version, None).await? {
-                    Some((s, _)) => (s, None, true),
+                match lookup_source_in_tenant(pool, &platform_id, kind, name, version).await? {
+                    Some(s) => (s, true),
                     None => {
                         return Ok(json!({
                             "type": "control.resolve.error",
@@ -220,11 +167,10 @@ pub async fn resolve_with_sqlx_pool(
         }));
     }
 
+    let pid = principal_id.filter(|p| !p.is_empty()).unwrap_or("");
     let enforce = enforce_from_env();
-    let (source, user) = if enforce {
-        let pid = principal_id.filter(|p| !p.is_empty()).unwrap_or("");
-        // Membership is caller-tenant scoped; for platform fallback use empty groups
-        // (global ACL does not need them). Re-bind caller GUC for group lookup when not platform.
+    let mut caller_groups: Option<HashSet<String>> = None;
+    let source = if enforce {
         let groups = if from_platform || pid.is_empty() {
             HashSet::new()
         } else {
@@ -237,7 +183,7 @@ pub async fn resolve_with_sqlx_pool(
         } else {
             granted_mcp_names(pid, &groups, &mcp_acl_rows)
         };
-        let gated = match gate_source_access(
+        match gate_source_access(
             true,
             kind,
             principal_id,
@@ -246,7 +192,12 @@ pub async fn resolve_with_sqlx_pool(
             &groups,
             &granted,
         ) {
-            Ok(s) => s,
+            Ok(s) => {
+                if !from_platform {
+                    caller_groups = Some(groups);
+                }
+                s
+            }
             Err(deny) => {
                 tx.commit()
                     .await
@@ -256,28 +207,111 @@ pub async fn resolve_with_sqlx_pool(
                     "error": deny.as_error(),
                 }));
             }
-        };
-        (gated, user)
+        }
     } else {
-        (source, user)
+        source
     };
 
     tx.commit()
         .await
         .map_err(|e| PoolerSelectError::Query(e.to_string()))?;
 
-    let bindings = load_bindings(pool, tenant_id, principal_id, &source).await;
-    Ok(build_resolve_response_with_bindings(&source, user.as_ref(), &bindings))
+    let ns = user_secrets_namespace();
+    let Some(ov_id) = overlay_id else {
+        return Ok(build_resolve_response_with_overlay(&source, None, &[], &ns));
+    };
+
+    // Overlay + items live in caller's tenant_id (even when source came from platform catalog).
+    let mut ov_tx = pool
+        .begin()
+        .await
+        .map_err(|e| PoolerSelectError::Query(e.to_string()))?;
+    sqlx::query(SET_TENANT_GUC_SQL)
+        .bind(tenant_id)
+        .execute(&mut *ov_tx)
+        .await
+        .map_err(|e| PoolerSelectError::Query(e.to_string()))?;
+    let ov_row = sqlx::query(SELECT_USER_META_BY_ID_SQL)
+        .bind(tenant_id)
+        .bind(ov_id)
+        .bind(&source_id)
+        .fetch_optional(&mut *ov_tx)
+        .await
+        .map_err(|e| PoolerSelectError::Query(e.to_string()))?;
+    let Some(ov_row) = ov_row else {
+        ov_tx
+            .commit()
+            .await
+            .map_err(|e| PoolerSelectError::Query(e.to_string()))?;
+        return Ok(json!({
+            "type": "control.resolve.error",
+            "error": "overlay_not_found",
+        }));
+    };
+    let overlay = row_to_user(&ov_row)?;
+
+    let groups_for_ov = match caller_groups {
+        Some(g) => g,
+        None => {
+            if overlay.get("visibility").and_then(|v| v.as_str()) == Some("group") && !pid.is_empty()
+            {
+                let member_rows = load_member_group_rows(&mut ov_tx, pid).await?;
+                member_group_set(&member_rows)
+            } else {
+                HashSet::new()
+            }
+        }
+    };
+    if !overlay_allowed(pid, &groups_for_ov, &overlay) {
+        ov_tx
+            .commit()
+            .await
+            .map_err(|e| PoolerSelectError::Query(e.to_string()))?;
+        return Ok(json!({
+            "type": "control.resolve.error",
+            "error": "acl_denied",
+        }));
+    }
+
+    let raw_items = sqlx::query(SELECT_USER_META_ITEMS_SQL)
+        .bind(tenant_id)
+        .bind(ov_id)
+        .fetch_all(&mut *ov_tx)
+        .await
+        .map_err(|e| PoolerSelectError::Query(e.to_string()))?;
+    ov_tx
+        .commit()
+        .await
+        .map_err(|e| PoolerSelectError::Query(e.to_string()))?;
+
+    let items: Vec<Value> = raw_items
+        .iter()
+        .map(|r| {
+            json!({
+                "key": r.try_get::<String, _>("key").unwrap_or_default(),
+                "value": row_opt_json(r, "value"),
+                "user_secret_id": row_opt_str(r, "user_secret_id"),
+                "secret_ref": row_opt_str(r, "secret_ref"),
+                "k8s_name": row_opt_str(r, "k8s_name"),
+            })
+        })
+        .collect();
+
+    Ok(build_resolve_response_with_overlay(
+        &source,
+        Some(&overlay),
+        &items,
+        &ns,
+    ))
 }
 
-async fn lookup_in_tenant(
+async fn lookup_source_in_tenant(
     pool: &PgPool,
     tenant_id: &str,
     kind: &str,
     name: &str,
     version: &str,
-    principal_id: Option<&str>,
-) -> Result<Option<(Value, Option<Value>)>, PoolerSelectError> {
+) -> Result<Option<Value>, PoolerSelectError> {
     let mut tx = pool
         .begin()
         .await
@@ -295,37 +329,14 @@ async fn lookup_in_tenant(
         .fetch_optional(&mut *tx)
         .await
         .map_err(|e| PoolerSelectError::Query(e.to_string()))?;
-    let Some(source_row) = source_row else {
-        tx.commit()
-            .await
-            .map_err(|e| PoolerSelectError::Query(e.to_string()))?;
-        return Ok(None);
-    };
-    let source = row_to_source(&source_row)?;
-    let source_id = source
-        .get("id")
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .to_string();
-    let user = if let Some(pid) = principal_id.filter(|p| !p.is_empty()) {
-        let user_row = sqlx::query(SELECT_USER_META_SQL)
-            .bind(tenant_id)
-            .bind(&source_id)
-            .bind(pid)
-            .fetch_optional(&mut *tx)
-            .await
-            .map_err(|e| PoolerSelectError::Query(e.to_string()))?;
-        match user_row {
-            Some(r) => Some(row_to_user(&r)?),
-            None => None,
-        }
-    } else {
-        None
+    let source = match source_row {
+        Some(r) => Some(row_to_source(&r)?),
+        None => None,
     };
     tx.commit()
         .await
         .map_err(|e| PoolerSelectError::Query(e.to_string()))?;
-    Ok(Some((source, user)))
+    Ok(source)
 }
 
 async fn load_acl_json_rows(
@@ -400,6 +411,7 @@ mod tests {
         assert!(SET_TENANT_GUC_SQL.contains(", true)"));
         assert!(!SET_TENANT_GUC_SQL.contains(", false)"));
         assert!(SELECT_SOURCE_META_SQL.contains("FROM source_meta"));
-        assert!(SELECT_USER_META_SQL.contains("FROM user_meta"));
+        assert!(SELECT_USER_META_BY_ID_SQL.contains("FROM user_meta"));
+        assert!(SELECT_USER_META_ITEMS_SQL.contains("FROM user_meta_items"));
     }
 }

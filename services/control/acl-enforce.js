@@ -144,6 +144,27 @@ function filterSourcesForPrincipal(rows, principalId, memberGroupIds, aclBySourc
   });
 }
 
+function overlayAllowed(principalId, memberGroupIds, overlay) {
+  if (!principalId || !overlay) return false;
+  const groups = memberGroupIds instanceof Set ? memberGroupIds : new Set(memberGroupIds || []);
+  const vis = normalizeVisibility(overlay.visibility || 'private');
+  if (!vis) return false;
+  switch (vis) {
+    case 'public':
+    case 'tenant':
+    case 'global':
+      return true;
+    case 'private': {
+      const owner = overlay.owner_principal || overlay.principal_id || null;
+      return Boolean(owner && owner === principalId);
+    }
+    case 'group':
+      return Boolean(overlay.group_id && groups.has(overlay.group_id));
+    default:
+      return false;
+  }
+}
+
 module.exports = {
   DEFAULT_PLATFORM_TENANT_ID,
   enforceFromEnv,
@@ -152,6 +173,7 @@ module.exports = {
   normalizeVisibility,
   agentAllowed,
   mcpToolAllowed,
+  overlayAllowed,
   agentAclFromConfig,
   agentAclFromRows,
   isPlatformCatalogRow,

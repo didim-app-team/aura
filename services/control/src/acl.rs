@@ -195,6 +195,39 @@ pub fn agent_acl_from_config(config: &serde_json::Value) -> AgentAclRow {
     }
 }
 
+/// Overlay (`user_meta`) access gate when `overlay_id` is requested at resolve time.
+/// `private` checks `owner_principal` (fallback: `principal_id`); `group` checks `group_id`; `tenant` allows caller tenant.
+pub fn overlay_allowed(
+    principal_id: &str,
+    member_group_ids: &HashSet<String>,
+    overlay: &serde_json::Value,
+) -> bool {
+    if principal_id.is_empty() {
+        return false;
+    }
+    let vis_raw = overlay
+        .get("visibility")
+        .and_then(|v| v.as_str())
+        .unwrap_or("private");
+    let Some(vis) = Visibility::parse(vis_raw).map(|v| v.normalize()) else {
+        return false;
+    };
+    match vis {
+        Visibility::Tenant | Visibility::Public | Visibility::Global => true,
+        Visibility::Private => overlay
+            .get("owner_principal")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .or_else(|| overlay.get("principal_id").and_then(|v| v.as_str()))
+            .is_some_and(|owner| owner == principal_id),
+        Visibility::Group => overlay
+            .get("group_id")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .is_some_and(|gid| member_group_ids.contains(gid)),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

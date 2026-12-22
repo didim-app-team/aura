@@ -86,6 +86,7 @@ function bindMcpToolPlain(mcpTool, principal, publish, runId, stream, spec) {
   const tool = spec.name;
   const server = spec.server;
   const version = spec.version;
+  const overlayId = typeof spec.overlay_id === 'string' && spec.overlay_id ? spec.overlay_id : null;
   return {
     _auraPlainMcp: true,
     name: tool,
@@ -95,6 +96,7 @@ function bindMcpToolPlain(mcpTool, principal, publish, runId, stream, spec) {
       const callTool = (input && (input.tool || input.name)) || tool;
       const callServer = (input && input.server) || server;
       const callVersion = (input && input.version) || version;
+      const callOverlayId = (input && input.overlay_id) || overlayId;
       const args =
         input && input.arguments && typeof input.arguments === 'object'
           ? input.arguments
@@ -109,6 +111,7 @@ function bindMcpToolPlain(mcpTool, principal, publish, runId, stream, spec) {
               action: 'call',
               server: callServer,
               version: callVersion,
+              ...(callOverlayId ? { overlay_id: callOverlayId } : {}),
               tool: callTool,
               arguments: args,
               principal,
@@ -155,6 +158,7 @@ function bindMcpToolLc(toolFn, mcpTool, principal, publish, runId, stream, spec)
   const toolName = spec.name;
   const server = spec.server;
   const version = spec.version;
+  const overlayId = typeof spec.overlay_id === 'string' && spec.overlay_id ? spec.overlay_id : null;
   const description =
     spec.description || `MCP ${server}@${version} ${toolName}`;
   return toolFn(
@@ -171,6 +175,7 @@ function bindMcpToolLc(toolFn, mcpTool, principal, publish, runId, stream, spec)
               action: 'call',
               server,
               version,
+              ...(overlayId ? { overlay_id: overlayId } : {}),
               tool: toolName,
               arguments: args,
               principal,
@@ -276,11 +281,13 @@ async function expandServerTools(mcpTool, principal, allowlist) {
     }
     if (typeof mcpTool !== 'function') continue;
     let listed;
+    const overlayId = typeof spec.overlay_id === 'string' && spec.overlay_id ? spec.overlay_id : null;
     try {
       listed = await mcpTool({
         action: 'list',
         server: spec.server,
         version: spec.version,
+        ...(overlayId ? { overlay_id: overlayId } : {}),
         principal,
       });
     } catch (_) {
@@ -292,6 +299,7 @@ async function expandServerTools(mcpTool, principal, allowlist) {
       out.push({
         server: spec.server,
         version: spec.version,
+        ...(overlayId ? { overlay_id: overlayId } : {}),
         name: t.name,
         ...(typeof t.description === 'string' && t.description
           ? { description: t.description }

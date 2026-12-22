@@ -390,7 +390,15 @@ function createAdminHandlers(opts = {}) {
       const sourceId = overlay[1];
       const principalId = decodeURIComponent(overlay[2]);
       if (method === 'PUT') {
-        return upsertOverlay(client, tenantId, actor, sourceId, principalId, req.body || {});
+        return upsertOverlay(
+          client,
+          tenantId,
+          actor,
+          sourceId,
+          principalId,
+          req.body || {},
+          inputSecretsStore
+        );
       }
       if (method === 'DELETE') {
         return deleteOverlay(client, tenantId, actor, sourceId, principalId, req.body || req.query || {});
@@ -1327,33 +1335,171 @@ async function gcEphemeralSources(client, tenantId, actor, body) {
   });
 }
 
+const OVERLAY_VISIBILITIES = new Set(['private', 'group', 'tenant']);
+
+function formatOverlayRow(ov, itemRows) {
+  const config = {};
+  const secret_refs = {};
+  const items = [];
+  for (const it of itemRows || []) {
+    if (it.user_secret_id != null) {
+      items.push({
+        key: it.key,
+        user_secret_id: String(it.user_secret_id),
+        updated_at: it.updated_at,
+      });
+    } else if (it.secret_ref != null) {
+      secret_refs[it.key] = String(it.secret_ref);
+      items.push({
+        key: it.key,
+        secret_ref: String(it.secret_ref),
+        updated_at: it.updated_at,
+      });
+    } else {
+      const val = jsonField(it.value, it.value);
+      config[it.key] = val;
+      items.push({
+        key: it.key,
+        value: val,
+        updated_at: it.updated_at,
+      });
+    }
+  }
+  return {
+    id: ov.id,
+    principal_id: ov.principal_id,
+    visibility: ov.visibility || 'private',
+    owner_principal: ov.owner_principal || null,
+    group_id: ov.group_id || null,
+    items,
+    config,
+    secret_refs,
+    updated_at: ov.updated_at,
+  };
+}
+
 async function listOverlays(client, tenantId, sourceId) {
   const rows = await withTenantTx(client, tenantId, async (c) => {
     const res = await c.query(
-      `SELECT id, principal_id, config, secrets_ref, updated_at
+      `SELECT id::text AS id, principal_id, visibility, owner_principal,
+              group_id::text AS group_id, updated_at
          FROM user_meta
         WHERE tenant_id = $1::uuid AND source_meta_id = $2::uuid
         ORDER BY principal_id`,
       [tenantId, sourceId]
     );
-    return res.rows;
+    const ovs = res.rows || [];
+    if (!ovs.length) return [];
+    const ids = ovs.map((o) => o.id);
+    const itemsRes = await c.query(
+      `SELECT overlay_id::text AS overlay_id, key, value,
+              user_secret_id::text AS user_secret_id, secret_ref, updated_at
+         FROM user_meta_items
+        WHERE tenant_id = $1::uuid AND overlay_id = ANY($2::uuid[])
+        ORDER BY key`,
+      [tenantId, ids]
+    );
+    const byOverlay = new Map();
+    for (const it of itemsRes.rows || []) {
+      if (!byOverlay.has(it.overlay_id)) byOverlay.set(it.overlay_id, []);
+      byOverlay.get(it.overlay_id).push(it);
+    }
+    return ovs.map((ov) => formatOverlayRow(ov, byOverlay.get(ov.id) || []));
   });
   return { status: 200, body: { overlays: rows } };
 }
 
-async function upsertOverlay(client, tenantId, actor, sourceId, principalId, body) {
-  const config = body.config && typeof body.config === 'object' ? body.config : {};
-  if (rejectPlatformKeysInConfig(config)) {
-    return { status: 400, body: { error: 'runtime_in_config_forbidden' } };
-  }
+async function upsertOverlay(
+  client,
+  tenantId,
+  actor,
+  sourceId,
+  principalId,
+  body,
+  inputSecretsStore = null
+) {
   if (body.secrets != null || body.secret_value != null) {
     return { status: 400, body: { error: 'plaintext_secrets_forbidden' } };
   }
-  const secrets_ref = body.secrets_ref != null ? String(body.secrets_ref) : null;
+  if (body.secrets_ref != null && String(body.secrets_ref).trim() !== '') {
+    return { status: 400, body: { error: 'legacy_secrets_ref_removed' } };
+  }
+
+  let visibility = null;
+  let groupId = null;
+  if (body.visibility != null) {
+    visibility = String(body.visibility);
+    if (!OVERLAY_VISIBILITIES.has(visibility)) {
+      return { status: 400, body: { error: 'visibility_invalid' } };
+    }
+    if (visibility === 'group') {
+      if (!UUID_RE.test(String(body.group_id || ''))) {
+        return { status: 400, body: { error: 'group_id_required' } };
+      }
+      groupId = String(body.group_id);
+    }
+  }
+  const ownerPrincipal =
+    body.owner_principal != null && String(body.owner_principal).trim()
+      ? String(body.owner_principal).trim()
+      : null;
+
+  const hasConfig = body.config !== undefined;
+  const config =
+    hasConfig && body.config && typeof body.config === 'object' && !Array.isArray(body.config)
+      ? body.config
+      : {};
+  const hasSecretRefs = body.secret_refs !== undefined;
+  const secretRefs =
+    hasSecretRefs &&
+    body.secret_refs &&
+    typeof body.secret_refs === 'object' &&
+    !Array.isArray(body.secret_refs)
+      ? body.secret_refs
+      : {};
+  const hasItems =
+    body.items != null && typeof body.items === 'object' && !Array.isArray(body.items);
+
+  if (
+    rejectPlatformKeysInConfig(config) ||
+    rejectPlatformKeysInConfig(secretRefs) ||
+    (hasItems && rejectPlatformKeysInConfig(body.items))
+  ) {
+    return { status: 400, body: { error: 'runtime_in_config_forbidden' } };
+  }
+
+  const sharedRefsToCheck = { ...secretRefs };
+  if (hasItems) {
+    for (const [k, entry] of Object.entries(body.items)) {
+      if (entry === null) continue;
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+        return { status: 400, body: { error: 'overlay_item_invalid', key: k } };
+      }
+      const count =
+        (Object.prototype.hasOwnProperty.call(entry, 'value') && entry.value !== undefined ? 1 : 0) +
+        (entry.user_secret_id != null ? 1 : 0) +
+        (entry.secret_ref != null ? 1 : 0);
+      if (count !== 1) {
+        return { status: 400, body: { error: 'overlay_item_invalid', key: k } };
+      }
+      if (entry.secret_ref != null) {
+        sharedRefsToCheck[k] = String(entry.secret_ref);
+      }
+    }
+  }
+
+  if (Object.keys(sharedRefsToCheck).length > 0 && inputSecretsStore) {
+    const refErr = await inputsAdmin.verifySharedRefs(
+      inputSecretsStore,
+      tenantId,
+      sharedRefsToCheck
+    );
+    if (refErr) return refErr;
+  }
 
   const row = await withTenantTx(client, tenantId, async (c) => {
     const src = await c.query(
-      `SELECT id, inputs FROM source_meta WHERE tenant_id = $1::uuid AND id = $2::uuid LIMIT 1`,
+      `SELECT id FROM source_meta WHERE tenant_id = $1::uuid AND id = $2::uuid LIMIT 1`,
       [tenantId, sourceId]
     );
     if (!src.rows || !src.rows[0]) {
@@ -1361,22 +1507,88 @@ async function upsertOverlay(client, tenantId, actor, sourceId, principalId, bod
       err.code = 'SOURCE_NOT_FOUND';
       throw err;
     }
-    // Bundles with input items take secrets from bindings / secret_refs, not overlays (§9).
-    if (secrets_ref && Array.isArray(jsonField(src.rows[0].inputs, null))) {
-      const err = new Error('overlay_secrets_ref_inputs');
-      err.code = 'OVERLAY_SECRETS_REF_INPUTS';
-      throw err;
-    }
+
     const upsert = await c.query(
-      `INSERT INTO user_meta (tenant_id, source_meta_id, principal_id, config, secrets_ref)
-       VALUES ($1::uuid, $2::uuid, $3, $4::jsonb, $5)
+      `INSERT INTO user_meta (tenant_id, source_meta_id, principal_id, visibility, owner_principal, group_id)
+       VALUES ($1::uuid, $2::uuid, $3, COALESCE($4, 'private'), COALESCE($5, $3), $6::uuid)
        ON CONFLICT (source_meta_id, principal_id)
-       DO UPDATE SET config = EXCLUDED.config,
-                     secrets_ref = EXCLUDED.secrets_ref,
+       DO UPDATE SET visibility = COALESCE($4, user_meta.visibility),
+                     owner_principal = COALESCE($5, user_meta.owner_principal),
+                     group_id = CASE WHEN $4 IS NULL THEN user_meta.group_id
+                                     WHEN $4 = 'group' THEN $6::uuid
+                                     ELSE NULL END,
                      updated_at = now()
-       RETURNING id, principal_id, config, secrets_ref, updated_at`,
-      [tenantId, sourceId, principalId, JSON.stringify(config), secrets_ref]
+       RETURNING id::text AS id, principal_id, visibility, owner_principal,
+                 group_id::text AS group_id, updated_at`,
+      [tenantId, sourceId, principalId, visibility, ownerPrincipal, groupId]
     );
+    const ov = upsert.rows[0];
+
+    const upsertItem = async (key, valueJson, userSecretId, secretRef) => {
+      await c.query(
+        `INSERT INTO user_meta_items (tenant_id, overlay_id, key, value, user_secret_id, secret_ref)
+         VALUES ($1::uuid, $2::uuid, $3, $4::jsonb, $5::uuid, $6)
+         ON CONFLICT (overlay_id, key)
+         DO UPDATE SET value = EXCLUDED.value,
+                       user_secret_id = EXCLUDED.user_secret_id,
+                       secret_ref = EXCLUDED.secret_ref,
+                       updated_at = now()`,
+        [tenantId, ov.id, key, valueJson, userSecretId, secretRef]
+      );
+    };
+
+    if (hasConfig) {
+      await c.query(
+        `DELETE FROM user_meta_items
+          WHERE tenant_id = $1::uuid AND overlay_id = $2::uuid AND value IS NOT NULL`,
+        [tenantId, ov.id]
+      );
+      for (const [k, v] of Object.entries(config)) {
+        await upsertItem(k, JSON.stringify(v), null, null);
+      }
+    }
+
+    if (hasSecretRefs) {
+      await c.query(
+        `DELETE FROM user_meta_items
+          WHERE tenant_id = $1::uuid AND overlay_id = $2::uuid AND secret_ref IS NOT NULL`,
+        [tenantId, ov.id]
+      );
+      for (const [k, ref] of Object.entries(secretRefs)) {
+        if (ref != null && String(ref).trim() !== '') {
+          await upsertItem(k, null, null, String(ref));
+        }
+      }
+    }
+
+    if (hasItems) {
+      for (const [k, entry] of Object.entries(body.items)) {
+        if (entry === null) {
+          await c.query(
+            `DELETE FROM user_meta_items
+              WHERE tenant_id = $1::uuid AND overlay_id = $2::uuid AND key = $3`,
+            [tenantId, ov.id, k]
+          );
+          continue;
+        }
+        if (entry.user_secret_id != null) {
+          await upsertItem(k, null, String(entry.user_secret_id), null);
+        } else if (entry.secret_ref != null) {
+          await upsertItem(k, null, null, String(entry.secret_ref));
+        } else {
+          await upsertItem(k, JSON.stringify(entry.value), null, null);
+        }
+      }
+    }
+
+    const itemsRes = await c.query(
+      `SELECT key, value, user_secret_id::text AS user_secret_id, secret_ref, updated_at
+         FROM user_meta_items
+        WHERE tenant_id = $1::uuid AND overlay_id = $2::uuid
+        ORDER BY key`,
+      [tenantId, ov.id]
+    );
+
     await insertAudit(c, {
       tenantId,
       actor,
@@ -1385,13 +1597,10 @@ async function upsertOverlay(client, tenantId, actor, sourceId, principalId, bod
       resource_id: `${sourceId}:${principalId}`,
       reason: body.reason || null,
     });
-    return upsert.rows[0];
+    return formatOverlayRow(ov, itemsRes.rows || []);
   }).catch((err) => {
     if (err.code === 'SOURCE_NOT_FOUND') {
       return { __http: { status: 404, body: { error: 'source_not_found' } } };
-    }
-    if (err && err.code === 'OVERLAY_SECRETS_REF_INPUTS') {
-      return { __http: { status: 400, body: { error: 'overlay_secrets_ref_inputs' } } };
     }
     throw err;
   });

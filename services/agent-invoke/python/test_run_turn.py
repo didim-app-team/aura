@@ -637,3 +637,26 @@ async def test_attachments_reach_agent_and_gateway_parts():
     msgs = _to_openai_messages([HumanMessage(content=last["content"])])
     assert msgs[0]["content"] == last["content"]
     assert _to_openai_messages([HumanMessage(content=[{"type": "text", "text": "a"}])])[0]["content"] == "a"
+
+
+@pytest.mark.asyncio
+async def test_tools_overlay_id_propagates_to_list_and_call():
+    from run_turn import expand_server_tools, wrap_mcp_tools
+
+    calls = []
+
+    async def mcp_tool(req):
+        calls.append(req)
+        if req.get("action") == "list":
+            return {"ok": True, "tools": [{"name": "search_pages", "inputSchema": {"type": "object", "properties": {"q": {"type": "string"}}}}]}
+        return {"ok": True, "result": "done"}
+
+    principal = {"id": "u1", "tenant_id": "t1"}
+    specs = await expand_server_tools(mcp_tool, principal, [{"server": "notion", "version": "1.0.0", "overlay_id": "ov-123"}])
+    assert calls[0]["action"] == "list"
+    assert calls[0]["overlay_id"] == "ov-123"
+    assert specs[0]["overlay_id"] == "ov-123"
+    tools = wrap_mcp_tools(mcp_tool, principal, None, "r1", False, specs, prefer_lc=False)
+    await tools[0]["invoke"]({"q": "hi"})
+    assert calls[1]["action"] == "call"
+    assert calls[1]["overlay_id"] == "ov-123"

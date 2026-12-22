@@ -59,7 +59,7 @@ cleanup_data() {
   uris="$(psql_lab -c "SELECT bundle_uri FROM source_meta WHERE name LIKE '${like}' AND bundle_uri LIKE 's3://%'" || true)"
   psql_lab <<SQL >/dev/null || echo "WARN: PG cleanup failed for run $RUN_ID" >&2
 BEGIN;
-DELETE FROM control_input_bindings
+DELETE FROM user_meta
  WHERE principal_id LIKE '${like}'
     OR source_meta_id IN (SELECT id FROM source_meta WHERE name LIKE '${like}');
 DELETE FROM control_user_secrets WHERE principal_id LIKE '${like}';
@@ -140,12 +140,13 @@ async function api(method, p, body, principal) {
   return { status: res.status, body: json };
 }
 
-async function call(server, principal, version = '1') {
+async function call(server, principal, version = '1', overlayId = null) {
   const res = await fetch(`${ROUTER}/fission-function/${FN}`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({
       server, version, action: 'call', tool: 'whoami', input: {},
+      ...(overlayId ? { overlay_id: overlayId } : {}),
       principal: { id: principal, tenant_id: T },
     }),
   });
@@ -210,14 +211,19 @@ async function register(name, extra, version = '1') {
   const mine = await api('POST', '/v1/me/secrets', { name: 'my e2e token', value: 'a-personal' }, A);
   assert(mine.status === 201, `personal secret ${mine.status}`);
   const bind = await api('PUT', `/v1/me/inputs/${id}`, {
-    bindings: { token: { user_secret_id: mine.body.secret.id }, region: { value: 'eu' } },
+    items: { token: { user_secret_id: mine.body.secret.id }, region: { value: 'eu' } },
   }, A);
-  assert(bind.status === 200, `bind ${bind.status} ${JSON.stringify(bind.body)}`);
-  r = await call(mcp, A);
-  assert(r.token_fp === fp('a-personal') && r.region === 'eu', `binding wins: ${JSON.stringify(r.body)}`);
+  assert(bind.status === 200 && bind.body.overlay_id, `bind ${bind.status} ${JSON.stringify(bind.body)}`);
+  const overlayId = bind.body.overlay_id;
+
+  // Without overlay_id -> bundle admin value; with overlay_id -> personal overlay wins.
+  r = await call(mcp, A, '1', null);
+  assert(r.token_fp === fp('admin-value') && r.region === 'us', `no overlay_id uses bundle: ${JSON.stringify(r.body)}`);
+  r = await call(mcp, A, '1', overlayId);
+  assert(r.token_fp === fp('a-personal') && r.region === 'eu', `overlay wins: ${JSON.stringify(r.body)}`);
   console.log('OK_BINDING_WINS');
 
-  // Bindings are per version id: v2 of the same MCP starts from the admin value; v1 keeps mine.
+  // Overlays are per version id: v2 rejects v1's overlay_id (overlay_not_found) and uses admin value without it; v1 keeps mine.
   const idV2 = await register(mcp, {
     inputs: INPUTS, config: { region: 'us' },
     secret_refs: { token: `k8s:secret/aura-mcp-secrets/${shared}#token` },
@@ -225,15 +231,18 @@ async function register(name, extra, version = '1') {
   assert((await api('POST', `/v1/sources/${idV2}/activate`)).status === 200, 'activate v2');
   r = await call(mcp, A, '2');
   assert(r.token_fp === fp('admin-value') && r.region === 'us', `v2 no carry-over: ${JSON.stringify(r.body)}`);
-  r = await call(mcp, A, '1');
-  assert(r.token_fp === fp('a-personal') && r.region === 'eu', `v1 keeps binding: ${JSON.stringify(r.body)}`);
+  r = await call(mcp, A, '1', overlayId);
+  assert(r.token_fp === fp('a-personal') && r.region === 'eu', `v1 keeps overlay: ${JSON.stringify(r.body)}`);
   console.log('OK_BINDING_PER_VERSION');
 
+  // Other principal cannot use A's private overlay_id (acl_denied), and gets bundle without overlay_id.
+  r = await call(mcp, B, '1', overlayId);
+  assert(r.body.error === 'acl_denied', `private overlay acl: ${JSON.stringify(r.body)}`);
   r = await call(mcp, B);
   assert(r.token_fp === fp('admin-value') && r.region === 'us', `other principal: ${JSON.stringify(r.body)}`);
   console.log('OK_OTHER_PRINCIPAL_ADMIN');
 
-  const stolen = await api('PUT', `/v1/me/inputs/${id}`, { bindings: { token: { user_secret_id: mine.body.secret.id } } }, B);
+  const stolen = await api('PUT', `/v1/me/inputs/${id}`, { items: { token: { user_secret_id: mine.body.secret.id } } }, B);
   assert(stolen.status === 403 && stolen.body.error === 'secret_forbidden', `foreign secret ${stolen.status}`);
   console.log('OK_SECRET_FORBIDDEN');
 
@@ -241,7 +250,7 @@ async function register(name, extra, version = '1') {
   assert(del.status === 409 && del.body.error === 'secret_in_use', `delete in use ${del.status}`);
   const delForce = await api('DELETE', `/v1/me/secrets/${mine.body.secret.id}?force=true`, null, A);
   assert(delForce.status === 200, `delete force ${delForce.status}`);
-  r = await call(mcp, A);
+  r = await call(mcp, A, '1', overlayId);
   assert(r.token_fp === fp('admin-value') && r.region === 'eu', `after unbind: ${JSON.stringify(r.body)}`);
   console.log('OK_DELETE_FORCE_FALLBACK');
 

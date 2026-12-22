@@ -51,7 +51,6 @@ async function selectResolvedInputs(resolved, d) {
         inputs: resolved.inputs,
         cfg,
         secretRefs: resolved.secret_refs,
-        bindings: resolved.bindings,
       },
       { reader: d.inputsReader, mountRoot: d.secretsMountRoot }
     );
@@ -151,13 +150,17 @@ async function invokeToolOnce(req, deps) {
   }
 
   const tenantId = req.principal.tenant_id;
-  const resolved = await resolve({
+  const resolveReq = {
     tenant_id: tenantId,
     kind: 'mcp',
     name: req.server,
     version: req.version,
     principal: req.principal,
-  });
+  };
+  if (typeof req.overlay_id === 'string' && req.overlay_id) {
+    resolveReq.overlay_id = req.overlay_id;
+  }
+  const resolved = await resolve(resolveReq);
   if (
     resolved &&
     (resolved.error === 'acl_denied' ||

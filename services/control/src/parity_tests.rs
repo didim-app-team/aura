@@ -25,6 +25,21 @@ fn validate_resolve_request_cases() {
         "principal":{"id":"user-1","tenant_id": tenant}
     }))
     .is_ok());
+    assert!(validate_resolve_request(&json!({
+        "tenant_id": tenant, "kind":"mcp", "name":"notion", "version":"1.0.0",
+        "overlay_id": "33333333-3333-3333-3333-333333333333",
+        "principal":{"id":"user-1","tenant_id": tenant}
+    }))
+    .is_ok());
+    assert_eq!(
+        validate_resolve_request(&json!({
+            "tenant_id": tenant, "kind":"mcp", "name":"notion", "version":"1.0.0",
+            "overlay_id": 123,
+            "principal":{"id":"user-1","tenant_id": tenant}
+        }))
+        .unwrap_err(),
+        "overlay_id_invalid"
+    );
     assert_eq!(
         validate_resolve_request(&json!({
             "tenant_id": tenant, "kind":"agent", "name":"demo", "version":"1.0.0",
@@ -69,17 +84,27 @@ fn build_resolve_response_wire_and_no_secrets() {
         "tenant_id":"11111111-1111-1111-1111-111111111111",
         "source_meta_id":"22222222-2222-2222-2222-222222222222",
         "principal_id":"user-1",
-        "config":{"llm":{"model":"override"}},
-        "secrets_ref":"k8s:secret/aura-user-demo",
+        "visibility":"private",
+        "owner_principal":"user-1",
+        "group_id":null,
         "updated_at":"2026-11-19T01:00:00Z"
     });
-    let done = build_resolve_response(&source, Some(&user));
+    let items = vec![
+        json!({"key":"llm","value":{"model":"override"}}),
+        json!({"key":"token","user_secret_id":"44444444-4444-4444-4444-444444444444","k8s_name":"aus-demo"}),
+    ];
+    let done = build_resolve_response_with_overlay(&source, Some(&user), &items, "aura-mcp-secrets");
     assert_eq!(done["type"], "control.resolve.done");
     assert_eq!(done["source"]["name"], "demo");
     assert_eq!(done["user"]["principal_id"], "user-1");
+    assert_eq!(done["user"]["visibility"], "private");
+    assert!(done["user"].get("config").is_none());
+    assert!(done["user"].get("secrets_ref").is_none());
     assert_eq!(done["cfg"]["llm"]["model"], "override");
     assert_eq!(done["cfg"]["timeout_seconds"], 10);
-    assert_eq!(done["secrets_ref"], "k8s:secret/aura-user-demo");
+    assert_eq!(done["secret_refs"]["token"], "k8s:secret/aura-mcp-secrets/aus-demo#value");
+    assert!(done.get("bindings").is_none());
+    assert!(done.get("secrets_ref").is_none());
     assert_eq!(done["runtime"], "nodejs");
     assert!(done.get("secrets").is_none());
     assert!(!done.to_string().contains("sk-"));
@@ -101,7 +126,7 @@ fn build_resolve_response_wire_and_no_secrets() {
     );
     assert_eq!(py["runtime"], "python");
     assert_eq!(py["user"], Value::Null);
-    assert_eq!(py["secrets_ref"], Value::Null);
+    assert_eq!(py["secret_refs"], Value::Null);
 
     let custom = build_resolve_response(
         &json!({

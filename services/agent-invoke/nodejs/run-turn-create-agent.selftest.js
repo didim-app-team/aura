@@ -497,6 +497,33 @@ async function main() {
       : tempCalls[0].body;
   assert.strictEqual(tempBody.temperature, 0.2);
 
+  // cfg.tools overlay_id propagates through tools/list expansion AND tool call.
+  const ovMcpCalls = [];
+  let ovBoundTools = [];
+  await createAgentRunTurn(
+    baseCtx({
+      cfg: { tools: [{ server: 'notion', version: '1.0.0', overlay_id: 'ov-123' }] },
+      mcpTool: async (req) => {
+        ovMcpCalls.push(req);
+        if (req.action === 'list') {
+          return { ok: true, tools: [{ name: 'search_pages', inputSchema: { type: 'object', properties: { q: { type: 'string' } } } }] };
+        }
+        return { ok: true, result: 'done' };
+      },
+    }),
+    {
+      createAgent: (args) => {
+        ovBoundTools = args.tools.filter((t) => t.name !== 'emit_a2ui');
+        return { async invoke() { return { content: 'ok' }; } };
+      },
+    },
+  );
+  assert.strictEqual(ovMcpCalls[0].action, 'list');
+  assert.strictEqual(ovMcpCalls[0].overlay_id, 'ov-123');
+  await ovBoundTools[0].invoke({ q: 'hello' });
+  assert.strictEqual(ovMcpCalls[1].action, 'call');
+  assert.strictEqual(ovMcpCalls[1].overlay_id, 'ov-123');
+
   console.log('OK: run-turn-create-agent.selftest');
 }
 

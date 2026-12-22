@@ -1,8 +1,9 @@
 'use strict';
 
 /**
- * Bundle inputs — personal secrets, bindings, pre-chat check, admin shared secrets.
- * Contract: deploy/docs/bundle-inputs-user-secrets.md §5.
+ * Bundle inputs — personal secrets, overlay items (`user_meta` + `user_meta_items`),
+ * pre-chat check, admin shared secrets.
+ * Contract: deploy/docs/bundle-inputs-user-secrets.md §5 · §9.
  * Values live only in K8s Secrets (ns aura-mcp-secrets); PG keeps metadata + refs.
  */
 
@@ -13,6 +14,7 @@ const {
   filterSourcesForPrincipal,
   platformTenantIdFromEnv,
   isPlatformCatalogRow,
+  overlayAllowed,
 } = require('./acl-enforce');
 const {
   validateInputValue,
@@ -202,19 +204,24 @@ async function listMySecrets(client, tenantId, principalId) {
       [tenantId, principalId]
     );
     const used = await c.query(
-      `SELECT user_secret_id::text AS user_secret_id, source_meta_id::text AS source_meta_id,
-              kind, source_name, input_name
-         FROM control_input_bindings
-        WHERE tenant_id = $1::uuid AND principal_id = $2 AND user_secret_id IS NOT NULL`,
+      `SELECT i.user_secret_id::text AS user_secret_id,
+              i.overlay_id::text AS overlay_id,
+              u.source_meta_id::text AS source_meta_id,
+              u.principal_id,
+              i.key
+         FROM user_meta_items i
+         JOIN user_meta u ON u.id = i.overlay_id
+         JOIN control_user_secrets s ON s.id = i.user_secret_id
+        WHERE i.tenant_id = $1::uuid AND s.principal_id = $2`,
       [tenantId, principalId]
     );
     const byId = {};
     for (const u of used.rows || []) {
       (byId[u.user_secret_id] = byId[u.user_secret_id] || []).push({
+        overlay_id: u.overlay_id,
         source_meta_id: u.source_meta_id,
-        kind: u.kind,
-        source_name: u.source_name,
-        input_name: u.input_name,
+        principal_id: u.principal_id,
+        key: u.key,
       });
     }
     return (res.rows || []).map((r) => ({ ...r, used_by: byId[r.id] || [] }));
@@ -336,10 +343,15 @@ async function deleteMySecret(client, store, tenantId, principalId, id, force) {
     const cur = await loadMySecret(c, tenantId, principalId, id);
     if (!cur) return { res: bad(404, 'secret_not_found') };
     const used = await c.query(
-      `SELECT source_meta_id::text AS source_meta_id, kind, source_name, input_name
-         FROM control_input_bindings
-        WHERE tenant_id = $1::uuid AND principal_id = $2 AND user_secret_id = $3::uuid`,
-      [tenantId, principalId, id]
+      `SELECT i.user_secret_id::text AS user_secret_id,
+              i.overlay_id::text AS overlay_id,
+              u.source_meta_id::text AS source_meta_id,
+              u.principal_id,
+              i.key
+         FROM user_meta_items i
+         JOIN user_meta u ON u.id = i.overlay_id
+        WHERE i.tenant_id = $1::uuid AND i.user_secret_id = $2::uuid`,
+      [tenantId, id]
     );
     const usedBy = used.rows || [];
     if (usedBy.length && !force) {
@@ -347,9 +359,9 @@ async function deleteMySecret(client, store, tenantId, principalId, id, force) {
     }
     if (usedBy.length) {
       await c.query(
-        `DELETE FROM control_input_bindings
-          WHERE tenant_id = $1::uuid AND principal_id = $2 AND user_secret_id = $3::uuid`,
-        [tenantId, principalId, id]
+        `DELETE FROM user_meta_items
+          WHERE tenant_id = $1::uuid AND user_secret_id = $2::uuid`,
+        [tenantId, id]
       );
     }
     await c.query(
@@ -370,31 +382,45 @@ async function deleteMySecret(client, store, tenantId, principalId, id, force) {
   return out.res;
 }
 
-// ─── Bindings (/v1/me/inputs/{source_id}) — keyed by source_meta.id, no carry-over ─
+// ─── Personal overlay items (/v1/me/inputs/{source_id}) — keyed by source_meta.id ─
 
-async function loadBindings(c, tenantId, principalId, sourceId) {
+async function loadOverlayItemsById(c, tenantId, overlayId) {
   const res = await c.query(
-    `SELECT input_name, user_secret_id::text AS user_secret_id, value
-       FROM control_input_bindings
-      WHERE tenant_id = $1::uuid AND principal_id = $2 AND source_meta_id = $3::uuid`,
-    [tenantId, principalId, sourceId]
+    `SELECT key, value, user_secret_id::text AS user_secret_id, secret_ref
+       FROM user_meta_items
+      WHERE tenant_id = $1::uuid AND overlay_id = $2::uuid`,
+    [tenantId, overlayId]
   );
   const out = {};
   for (const r of res.rows || []) {
-    out[r.input_name] = r.user_secret_id
-      ? { user_secret_id: r.user_secret_id }
-      : { value: parseJson(r.value, r.value) };
+    if (r.user_secret_id) out[r.key] = { user_secret_id: r.user_secret_id };
+    else if (r.secret_ref) out[r.key] = { secret_ref: r.secret_ref };
+    else out[r.key] = { value: parseJson(r.value, r.value) };
   }
   return out;
 }
 
-function editableView(src, bindings) {
+async function loadPersonalOverlay(c, tenantId, principalId, sourceId) {
+  const ovRes = await c.query(
+    `SELECT id::text AS id, visibility, owner_principal, group_id::text AS group_id
+       FROM user_meta
+      WHERE tenant_id = $1::uuid AND source_meta_id = $2::uuid AND principal_id = $3
+      LIMIT 1`,
+    [tenantId, sourceId, principalId]
+  );
+  const ov = ovRes.rows && ovRes.rows[0];
+  if (!ov) return { overlayId: null, items: {} };
+  const items = await loadOverlayItemsById(c, tenantId, ov.id);
+  return { overlayId: ov.id, items };
+}
+
+function editableView(src, itemValues) {
   const inputs = Array.isArray(src.inputs) ? src.inputs : [];
   return inputs
     .filter((it) => it.user_editable === true)
     .map((it) => {
       const adminSet = hasAdminValue(it, src.config, src.secret_refs);
-      const view = { ...it, admin_value_set: adminSet, binding: bindings[it.name] || null };
+      const view = { ...it, admin_value_set: adminSet, binding: itemValues[it.name] || null };
       if (!it.secret && adminSet) view.admin_value = src.config[it.name];
       return view;
     });
@@ -414,19 +440,19 @@ async function getMyInputs(client, tenantId, principalId, sourceId) {
   if (!requirePrincipal(principalId)) return bad(400, 'principal_required');
   const src = await findVisibleSourceById(client, tenantId, principalId, sourceId);
   if (!src || !KINDS.has(src.kind)) return bad(404, 'source_not_found');
-  const bindings = await withTenantTx(client, tenantId, (c) =>
-    loadBindings(c, tenantId, principalId, src.id)
+  const { overlayId, items } = await withTenantTx(client, tenantId, (c) =>
+    loadPersonalOverlay(c, tenantId, principalId, src.id)
   );
   return {
     status: 200,
-    body: { source: sourceSummary(src), items: editableView(src, bindings) },
+    body: { source: sourceSummary(src), overlay_id: overlayId, items: editableView(src, items) },
   };
 }
 
 async function putMyInputs(client, tenantId, principalId, sourceId, body) {
   if (!requirePrincipal(principalId)) return bad(400, 'principal_required');
-  const want = body && body.bindings;
-  if (!want || typeof want !== 'object' || Array.isArray(want)) return bad(400, 'bindings_required');
+  const want = body && (body.items || body.bindings);
+  if (!want || typeof want !== 'object' || Array.isArray(want)) return bad(400, 'items_required');
   const src = await findVisibleSourceById(client, tenantId, principalId, sourceId);
   if (!src || !KINDS.has(src.kind)) return bad(404, 'source_not_found');
   if (!Array.isArray(src.inputs)) return bad(400, 'inputs_not_declared');
@@ -464,42 +490,56 @@ async function putMyInputs(client, tenantId, principalId, sourceId, body) {
       if (!own) return bad(403, 'secret_forbidden', { input: inputName });
       secretIds[inputName] = own.id;
     }
-    for (const [inputName, b] of Object.entries(want)) {
+
+    const entries = Object.entries(want);
+    if (!entries.length) return null;
+
+    const ovIns = await c.query(
+      `INSERT INTO user_meta (tenant_id, source_meta_id, principal_id, visibility, owner_principal)
+       VALUES ($1::uuid, $2::uuid, $3, $4, $5)
+       ON CONFLICT (source_meta_id, principal_id)
+       DO UPDATE SET updated_at = now()
+       RETURNING id::text AS id`,
+      [tenantId, src.id, principalId, 'private', principalId]
+    );
+    const overlayId = ovIns.rows[0].id;
+
+    for (const [inputName, b] of entries) {
       const item = items.get(inputName);
       if (b === null) {
         await c.query(
-          `DELETE FROM control_input_bindings
-            WHERE tenant_id = $1::uuid AND principal_id = $2
-              AND source_meta_id = $3::uuid AND input_name = $4`,
-          [tenantId, principalId, src.id, inputName]
+          `DELETE FROM user_meta_items
+            WHERE tenant_id = $1::uuid AND overlay_id = $2::uuid AND key = $3`,
+          [tenantId, overlayId, inputName]
         );
         await insertAudit(c, {
           tenantId,
           actor: principalId,
-          action: 'input.binding.delete',
-          resourceType: 'control_input_bindings',
-          resourceId: `${src.id}/${inputName}`,
+          action: 'overlay.item.delete',
+          resourceType: 'user_meta_items',
+          resourceId: `${overlayId}/${inputName}`,
         });
         continue;
       }
       const secretId = item.secret ? secretIds[inputName] : null;
       const value = item.secret ? null : JSON.stringify(b.value);
       await c.query(
-        `INSERT INTO control_input_bindings
-           (tenant_id, principal_id, source_meta_id, kind, source_name, input_name, user_secret_id, value)
-         VALUES ($1::uuid, $2, $3::uuid, $4, $5, $6, $7::uuid, $8::jsonb)
-         ON CONFLICT (tenant_id, principal_id, source_meta_id, input_name)
-         DO UPDATE SET user_secret_id = EXCLUDED.user_secret_id,
-                       value = EXCLUDED.value,
+        `INSERT INTO user_meta_items
+           (tenant_id, overlay_id, key, value, user_secret_id, secret_ref)
+         VALUES ($1::uuid, $2::uuid, $3, $4::jsonb, $5::uuid, $6)
+         ON CONFLICT (overlay_id, key)
+         DO UPDATE SET value = EXCLUDED.value,
+                       user_secret_id = EXCLUDED.user_secret_id,
+                       secret_ref = EXCLUDED.secret_ref,
                        updated_at = now()`,
-        [tenantId, principalId, src.id, src.kind, src.name, inputName, secretId, value]
+        [tenantId, overlayId, inputName, value, secretId, null]
       );
       await insertAudit(c, {
         tenantId,
         actor: principalId,
-        action: 'input.binding.upsert',
-        resourceType: 'control_input_bindings',
-        resourceId: `${src.id}/${inputName}`,
+        action: 'overlay.item.upsert',
+        resourceType: 'user_meta_items',
+        resourceId: `${overlayId}/${inputName}`,
       });
     }
     return null;
@@ -508,27 +548,54 @@ async function putMyInputs(client, tenantId, principalId, sourceId, body) {
   return getMyInputs(client, tenantId, principalId, src.id);
 }
 
-/** Required inputs the user can still fill, across the agent's MCP list (§6.4). */
+/** Required inputs across the agent's MCP list (§6.4 · §9: overlay_id optional per tool). */
 async function checkMyInputs(client, tenantId, principalId, agentName, agentVersion) {
   if (!requirePrincipal(principalId)) return bad(400, 'principal_required');
   if (!agentName) return bad(400, 'agent_required');
   const agent = await findVisibleSource(client, tenantId, principalId, 'agent', agentName, agentVersion);
   if (!agent) return bad(404, 'source_not_found');
   const tools = Array.isArray(agent.config.tools) ? agent.config.tools : [];
-  const servers = new Map();
+  const entries = new Map();
   for (const t of tools) {
-    if (t && typeof t.server === 'string' && t.server) servers.set(t.server, t.version || null);
+    if (t && typeof t.server === 'string' && t.server) {
+      const overlayId = typeof t.overlay_id === 'string' && t.overlay_id ? t.overlay_id : null;
+      entries.set(`${t.server}|${t.version || ''}|${overlayId || ''}`, {
+        server: t.server,
+        version: t.version || null,
+        overlayId,
+      });
+    }
   }
   const missing = [];
-  for (const [server, version] of servers) {
+  for (const { server, version, overlayId } of entries.values()) {
     const src = await findVisibleSource(client, tenantId, principalId, 'mcp', server, version);
     if (!src || !Array.isArray(src.inputs)) continue;
-    const bindings = await withTenantTx(client, tenantId, (c) =>
-      loadBindings(c, tenantId, principalId, src.id)
-    );
+    let overlayItems = {};
+    if (overlayId && UUID_RE.test(overlayId)) {
+      overlayItems = await withTenantTx(client, tenantId, async (c) => {
+        const ovRes = await c.query(
+          `SELECT id::text AS id, principal_id, visibility, owner_principal, group_id::text AS group_id
+             FROM user_meta
+            WHERE tenant_id = $1::uuid AND id = $2::uuid AND source_meta_id = $3::uuid
+            LIMIT 1`,
+          [tenantId, overlayId, src.id]
+        );
+        const ov = ovRes.rows && ovRes.rows[0];
+        if (!ov) return {};
+        const gRes = await c.query(
+          `SELECT group_id::text AS group_id
+             FROM control_group_members
+            WHERE tenant_id = $1::uuid AND principal_id = $2`,
+          [tenantId, principalId]
+        );
+        const groups = (gRes.rows || []).map((r) => r.group_id);
+        if (!overlayAllowed(principalId, groups, ov)) return {};
+        return loadOverlayItemsById(c, tenantId, overlayId);
+      });
+    }
     for (const it of src.inputs) {
       if (!it.required || it.user_editable !== true) continue;
-      if (bindings[it.name] || hasAdminValue(it, src.config, src.secret_refs)) continue;
+      if (overlayItems[it.name] || hasAdminValue(it, src.config, src.secret_refs)) continue;
       missing.push({
         server,
         version: src.version,

@@ -1,7 +1,7 @@
 //! Pooler SELECT for `aura.rpc.control.resolve` (Node `pooler-lookup.js` parity).
 //! Unit wire: [`RecordingClient`]. Live DSN: [`crate::sqlx_pooler`].
 
-use crate::{build_resolve_response_with_bindings, validate_resolve_request};
+use crate::{build_resolve_response_with_overlay, validate_resolve_request};
 use aura_tenant_tx::SET_TENANT_GUC_SQL;
 use serde_json::{json, Value};
 
@@ -15,23 +15,23 @@ pub const SELECT_SOURCE_META_SQL: &str = "SELECT id, tenant_id, kind, name, vers
             AND status = 'active' \
           LIMIT 1";
 
-/// user_meta overlay — matches `pooler-lookup.js`.
-pub const SELECT_USER_META_SQL: &str = "SELECT id, tenant_id, source_meta_id, principal_id, config, secrets_ref, updated_at \
+/// Explicit overlay header lookup by `overlay_id` + `source_meta_id` (caller tenant GUC).
+pub const SELECT_USER_META_BY_ID_SQL: &str = "SELECT id, tenant_id, source_meta_id, principal_id, \
+                visibility, owner_principal, group_id::text AS group_id, updated_at \
            FROM user_meta \
           WHERE tenant_id = $1::uuid \
-            AND source_meta_id = $2::uuid \
-            AND principal_id = $3 \
+            AND id = $2::uuid \
+            AND source_meta_id = $3::uuid \
           LIMIT 1";
 
-/// Caller's input bindings for one bundle version (`source_meta.id` · bundle-inputs-user-secrets.md §2 · §4.1).
-/// LEFT JOIN keeps the owner check in SQL: a secret row only joins for the same principal.
-pub const SELECT_INPUT_BINDINGS_SQL: &str = "SELECT b.input_name, b.value, s.k8s_name \
-           FROM control_input_bindings b \
+/// Child key/value items for a resolved overlay (`user_meta_items` LEFT JOIN `control_user_secrets`).
+pub const SELECT_USER_META_ITEMS_SQL: &str = "SELECT i.key, i.value, i.user_secret_id::text AS user_secret_id, \
+                i.secret_ref, s.k8s_name \
+           FROM user_meta_items i \
            LEFT JOIN control_user_secrets s \
-             ON s.id = b.user_secret_id AND s.tenant_id = b.tenant_id AND s.principal_id = b.principal_id \
-          WHERE b.tenant_id = $1::uuid \
-            AND b.principal_id = $2 \
-            AND b.source_meta_id = $3::uuid";
+             ON s.id = i.user_secret_id AND s.tenant_id = i.tenant_id \
+          WHERE i.tenant_id = $1::uuid \
+            AND i.overlay_id = $2::uuid";
 
 /// Namespace holding personal secrets (`aus-*`).
 pub fn user_secrets_namespace() -> String {
@@ -39,45 +39,6 @@ pub fn user_secrets_namespace() -> String {
         .ok()
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| "aura-mcp-secrets".to_string())
-}
-
-/// Rows → `{ input: {secret_ref} | {value} }` for `user_editable` inputs only.
-/// `inputs` not an array (legacy source) → `null`.
-pub fn bindings_from_rows(inputs: &Value, rows: &[Value], namespace: &str) -> Value {
-    let Some(items) = inputs.as_array() else {
-        return Value::Null;
-    };
-    let mut out = serde_json::Map::new();
-    for row in rows {
-        let Some(name) = row.get("input_name").and_then(|v| v.as_str()) else {
-            continue;
-        };
-        let Some(item) = items
-            .iter()
-            .find(|it| it.get("name").and_then(|v| v.as_str()) == Some(name))
-        else {
-            continue;
-        };
-        if item.get("user_editable").and_then(|v| v.as_bool()) != Some(true) {
-            continue;
-        }
-        let secret = item.get("secret").and_then(|v| v.as_bool()) == Some(true);
-        if secret {
-            if let Some(k8s) = row.get("k8s_name").and_then(|v| v.as_str()) {
-                out.insert(
-                    name.to_string(),
-                    json!({ "secret_ref": format!("k8s:secret/{namespace}/{k8s}#value") }),
-                );
-            }
-        } else if let Some(v) = row.get("value").filter(|v| !v.is_null()) {
-            out.insert(name.to_string(), json!({ "value": v }));
-        }
-    }
-    Value::Object(out)
-}
-
-fn source_has_inputs(source: &Value) -> bool {
-    source.get("inputs").map(|v| v.is_array()).unwrap_or(false)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -110,7 +71,8 @@ pub struct RecordingClient {
     pub calls: Vec<(String, Vec<Value>)>,
     pub source_row: Option<Value>,
     pub user_row: Option<Value>,
-    pub binding_rows: Vec<Value>,
+    pub item_rows: Vec<Value>,
+    pub member_group_rows: Vec<Value>,
 }
 
 impl RecordingClient {
@@ -119,7 +81,8 @@ impl RecordingClient {
             calls: Vec::new(),
             source_row: source,
             user_row: user,
-            binding_rows: Vec::new(),
+            item_rows: Vec::new(),
+            member_group_rows: Vec::new(),
         }
     }
 }
@@ -130,14 +93,17 @@ impl PgClient for RecordingClient {
         if sql.contains("set_config('app.tenant_id'") {
             return Ok(vec![json!("ok")]);
         }
-        if sql.contains("FROM control_source_acl") || sql.contains("FROM control_group_members") {
+        if sql.contains("FROM control_source_acl") {
             return Ok(vec![]);
+        }
+        if sql.contains("FROM control_group_members") {
+            return Ok(self.member_group_rows.clone());
         }
         if sql.contains("FROM source_meta") {
             return Ok(self.source_row.clone().into_iter().collect());
         }
-        if sql.contains("FROM control_input_bindings") {
-            return Ok(self.binding_rows.clone());
+        if sql.contains("FROM user_meta_items") {
+            return Ok(self.item_rows.clone());
         }
         if sql.contains("FROM user_meta") {
             return Ok(self.user_row.clone().into_iter().collect());
@@ -167,57 +133,27 @@ fn map_source(row: &Value) -> Value {
     })
 }
 
-/// Caller-tenant bindings (re-binds GUC: platform fallback may have switched it).
-fn load_bindings(
-    client: &mut dyn PgClient,
-    tenant_id: &str,
-    principal_id: Option<&str>,
-    source: &Value,
-) -> Value {
-    if !source_has_inputs(source) {
-        return Value::Null;
-    }
-    let inputs = source.get("inputs").cloned().unwrap_or(Value::Null);
-    let Some(pid) = principal_id.filter(|p| !p.is_empty()) else {
-        return bindings_from_rows(&inputs, &[], &user_secrets_namespace());
-    };
-    let source_id = source.get("id").and_then(|v| v.as_str()).unwrap_or("");
-    if source_id.is_empty() {
-        return bindings_from_rows(&inputs, &[], &user_secrets_namespace());
-    }
-    if client.query(SET_TENANT_GUC_SQL, &[json!(tenant_id)]).is_err() {
-        return bindings_from_rows(&inputs, &[], &user_secrets_namespace());
-    }
-    let rows = client
-        .query(
-            SELECT_INPUT_BINDINGS_SQL,
-            &[json!(tenant_id), json!(pid), json!(source_id)],
-        )
-        .unwrap_or_default();
-    bindings_from_rows(&inputs, &rows, &user_secrets_namespace())
-}
-
 fn map_user(row: &Value) -> Value {
     json!({
         "id": row.get("id").cloned().unwrap_or(Value::Null),
         "tenant_id": row.get("tenant_id").cloned().unwrap_or(Value::Null),
         "source_meta_id": row.get("source_meta_id").cloned().unwrap_or(Value::Null),
         "principal_id": row.get("principal_id").cloned().unwrap_or(Value::Null),
-        "config": row.get("config").cloned().unwrap_or_else(|| json!({})),
-        "secrets_ref": row.get("secrets_ref").cloned().unwrap_or(Value::Null),
+        "visibility": row.get("visibility").cloned().unwrap_or_else(|| json!("private")),
+        "owner_principal": row.get("owner_principal").cloned().unwrap_or(Value::Null),
+        "group_id": row.get("group_id").cloned().unwrap_or(Value::Null),
         "updated_at": row.get("updated_at").cloned().unwrap_or(Value::Null),
     })
 }
 
-/// GUC + source_meta (+ optional user_meta) SELECT — Node `createPoolerLookup` parity.
-pub fn lookup_source_user(
+/// GUC + source_meta SELECT (`user_meta` is queried only when `overlay_id` is requested).
+pub fn lookup_source_only(
     client: &mut dyn PgClient,
     tenant_id: &str,
     kind: &str,
     name: &str,
     version: &str,
-    principal_id: Option<&str>,
-) -> Result<(Option<Value>, Option<Value>), PoolerSelectError> {
+) -> Result<Option<Value>, PoolerSelectError> {
     if tenant_id.trim().is_empty() {
         return Err(PoolerSelectError::TenantIdRequired);
     }
@@ -231,24 +167,7 @@ pub fn lookup_source_user(
             json!(version),
         ],
     )?;
-    let Some(src_row) = src_rows.first() else {
-        return Ok((None, None));
-    };
-    let source = map_source(src_row);
-    let Some(pid) = principal_id.filter(|p| !p.is_empty()) else {
-        return Ok((Some(source), None));
-    };
-    let source_id = source
-        .get("id")
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .to_string();
-    let user_rows = client.query(
-        SELECT_USER_META_SQL,
-        &[json!(tenant_id), json!(source_id), json!(pid)],
-    )?;
-    let user = user_rows.first().map(map_user);
-    Ok((Some(source), user))
+    Ok(src_rows.first().map(map_source))
 }
 
 pub fn platform_catalog_eligible(kind: &str, source: &Value, acl_rows: &[Value]) -> bool {
@@ -267,7 +186,7 @@ pub fn resolve_with_pg_client(
     req: &Value,
     client: &mut dyn PgClient,
 ) -> Result<Value, PoolerSelectError> {
-    use crate::acl::{enforce_from_env, platform_tenant_id_from_env};
+    use crate::acl::{enforce_from_env, overlay_allowed, platform_tenant_id_from_env};
     use crate::acl_gate::{
         gate_source_access, granted_mcp_names, member_group_set, SELECT_MEMBER_GROUPS_SQL,
         SELECT_MCP_ACL_WITH_NAME_SQL, SELECT_SOURCE_ACL_SQL,
@@ -280,19 +199,18 @@ pub fn resolve_with_pg_client(
     let name = req.get("name").and_then(|v| v.as_str()).unwrap();
     let version = req.get("version").and_then(|v| v.as_str()).unwrap();
     let principal_id = req["principal"]["id"].as_str();
+    let overlay_id = req
+        .get("overlay_id")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty());
 
-    let (mut source, mut user) =
-        lookup_source_user(client, tenant_id, kind, name, version, principal_id)?;
+    let mut source = lookup_source_only(client, tenant_id, kind, name, version)?;
     let mut from_platform = false;
     if source.is_none() {
         let platform_id = platform_tenant_id_from_env();
         if platform_id != tenant_id {
-            // Platform catalog fallback: no cross-tenant user_meta overlay.
-            let (plat_source, _) =
-                lookup_source_user(client, &platform_id, kind, name, version, None)?;
-            if let Some(s) = plat_source {
+            if let Some(s) = lookup_source_only(client, &platform_id, kind, name, version)? {
                 source = Some(s);
-                user = None;
                 from_platform = true;
             }
         }
@@ -310,7 +228,7 @@ pub fn resolve_with_pg_client(
         .unwrap_or("")
         .to_string();
     let acl_rows = client
-        .query(SELECT_SOURCE_ACL_SQL, &[json!(source_id)])
+        .query(SELECT_SOURCE_ACL_SQL, &[json!(source_id.clone())])
         .unwrap_or_default();
 
     if from_platform && !platform_catalog_eligible(kind, &source, &acl_rows) {
@@ -320,231 +238,250 @@ pub fn resolve_with_pg_client(
         }));
     }
 
-    if !enforce_from_env() {
-        let bindings = load_bindings(client, tenant_id, principal_id, &source);
-        return Ok(build_resolve_response_with_bindings(&source, user.as_ref(), &bindings));
+    let pid = principal_id.unwrap_or("");
+    let mut caller_groups: Option<HashSet<String>> = None;
+    let gated_source = if enforce_from_env() {
+        let member_rows = if pid.is_empty() || from_platform {
+            vec![]
+        } else {
+            client
+                .query(SELECT_MEMBER_GROUPS_SQL, &[json!(pid)])
+                .unwrap_or_default()
+        };
+        let groups = member_group_set(&member_rows);
+        let mcp_rows = client
+            .query(SELECT_MCP_ACL_WITH_NAME_SQL, &[])
+            .unwrap_or_default();
+        let granted = if pid.is_empty() {
+            HashSet::new()
+        } else {
+            granted_mcp_names(pid, &groups, &mcp_rows)
+        };
+        match gate_source_access(true, kind, principal_id, &source, &acl_rows, &groups, &granted) {
+            Ok(gated) => {
+                if !from_platform {
+                    caller_groups = Some(groups);
+                }
+                gated
+            }
+            Err(deny) => {
+                return Ok(json!({
+                    "type": "control.resolve.error",
+                    "error": deny.as_error(),
+                }));
+            }
+        }
+    } else {
+        source
+    };
+
+    let ns = user_secrets_namespace();
+    let Some(ov_id) = overlay_id else {
+        return Ok(build_resolve_response_with_overlay(&gated_source, None, &[], &ns));
+    };
+
+    // Overlay always lives in caller's tenant_id (even when source came from platform catalog).
+    client.query(SET_TENANT_GUC_SQL, &[json!(tenant_id)])?;
+    let ov_rows = client.query(
+        SELECT_USER_META_BY_ID_SQL,
+        &[json!(tenant_id), json!(ov_id), json!(source_id)],
+    )?;
+    let Some(ov_row) = ov_rows.first() else {
+        return Ok(json!({
+            "type": "control.resolve.error",
+            "error": "overlay_not_found",
+        }));
+    };
+    let overlay = map_user(ov_row);
+
+    let groups_for_ov = match caller_groups {
+        Some(g) => g,
+        None => {
+            if overlay.get("visibility").and_then(|v| v.as_str()) == Some("group") && !pid.is_empty() {
+                let rows = client
+                    .query(SELECT_MEMBER_GROUPS_SQL, &[json!(pid)])
+                    .unwrap_or_default();
+                member_group_set(&rows)
+            } else {
+                HashSet::new()
+            }
+        }
+    };
+    if !overlay_allowed(pid, &groups_for_ov, &overlay) {
+        return Ok(json!({
+            "type": "control.resolve.error",
+            "error": "acl_denied",
+        }));
     }
 
-    let pid = principal_id.unwrap_or("");
-    let member_rows = if pid.is_empty() {
-        vec![]
-    } else {
-        client
-            .query(SELECT_MEMBER_GROUPS_SQL, &[json!(pid)])
-            .unwrap_or_default()
-    };
-    let groups = member_group_set(&member_rows);
-    let mcp_rows = client
-        .query(SELECT_MCP_ACL_WITH_NAME_SQL, &[])
+    let items = client
+        .query(SELECT_USER_META_ITEMS_SQL, &[json!(tenant_id), json!(ov_id)])
         .unwrap_or_default();
-    let granted = if pid.is_empty() {
-        HashSet::new()
-    } else {
-        granted_mcp_names(pid, &groups, &mcp_rows)
-    };
-    match gate_source_access(true, kind, principal_id, &source, &acl_rows, &groups, &granted) {
-        Ok(gated) => {
-            let bindings = load_bindings(client, tenant_id, principal_id, &gated);
-            Ok(build_resolve_response_with_bindings(&gated, user.as_ref(), &bindings))
-        }
-        Err(deny) => Ok(json!({
-            "type": "control.resolve.error",
-            "error": deny.as_error(),
-        })),
-    }
+    Ok(build_resolve_response_with_overlay(
+        &gated_source,
+        Some(&overlay),
+        &items,
+        &ns,
+    ))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::overlay_items_from_rows;
 
     fn fixture_source() -> Value {
         json!({
             "id": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
             "tenant_id": "11111111-1111-1111-1111-111111111111",
-            "kind": "agent",
-            "name": "demo",
+            "kind": "mcp",
+            "name": "notion",
             "version": "1.0.0",
             "entrypoint": "main:factory",
             "function": null,
-            "bundle_uri": "s3://aura-content/bundles/demo.zip",
+            "bundle_uri": "s3://aura-content/bundles/notion.zip",
             "checksum": "sha256:abc",
             "sig_uri": null,
             "config": {"llm": {"model": "base"}, "timeout_seconds": 10},
             "runtime": "nodejs",
             "status": "active",
+            "inputs": [{"name": "token", "type": "string", "secret": true, "user_editable": true}],
+            "secret_refs": {"token": "k8s:secret/aura-mcp-secrets/notion-admin#token"},
             "created_at": "2026-11-19T00:00:00.000Z"
         })
     }
 
-    fn fixture_user() -> Value {
+    fn fixture_overlay(vis: &str, owner: &str, group_id: Option<&str>) -> Value {
         json!({
             "id": "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
             "tenant_id": "11111111-1111-1111-1111-111111111111",
             "source_meta_id": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
-            "principal_id": "user-1",
-            "config": {"llm": {"model": "override"}},
-            "secrets_ref": "k8s:secret/aura-user-demo",
+            "principal_id": owner,
+            "visibility": vis,
+            "owner_principal": owner,
+            "group_id": group_id,
             "updated_at": "2026-11-19T01:00:00.000Z"
         })
     }
 
     #[test]
-    fn select_sql_matches_node_pooler_lookup() {
+    fn select_sql_constants_preserve_token_boundaries() {
         assert!(SELECT_SOURCE_META_SQL.contains("FROM source_meta"));
         assert!(SELECT_SOURCE_META_SQL.contains("status = 'active'"));
-        assert!(SELECT_SOURCE_META_SQL.contains("tenant_id = $1::uuid"));
-        assert!(SELECT_USER_META_SQL.contains("FROM user_meta"));
-        assert!(SELECT_USER_META_SQL.contains("source_meta_id = $2::uuid"));
+        assert!(SELECT_USER_META_BY_ID_SQL.contains("FROM user_meta"));
+        assert!(SELECT_USER_META_BY_ID_SQL.contains("id = $2::uuid"));
+        assert!(SELECT_USER_META_BY_ID_SQL.contains("source_meta_id = $3::uuid"));
+        assert!(SELECT_USER_META_ITEMS_SQL.contains("FROM user_meta_items"));
         assert!(SET_TENANT_GUC_SQL.contains(", true)"));
         assert!(!SET_TENANT_GUC_SQL.contains(", false)"));
-        // Rust `\` line-cont must keep token boundaries (space before `\`).
-        assert!(
-            SELECT_SOURCE_META_SQL.contains("created_at FROM source_meta WHERE"),
-            "source SQL glued tokens: {SELECT_SOURCE_META_SQL}"
-        );
-        assert!(
-            SELECT_USER_META_SQL.contains("updated_at FROM user_meta WHERE"),
-            "user SQL glued tokens: {SELECT_USER_META_SQL}"
-        );
         assert!(!SELECT_SOURCE_META_SQL.contains("created_atFROM"));
-        assert!(!SELECT_USER_META_SQL.contains("updated_atFROM"));
+        assert!(!SELECT_USER_META_BY_ID_SQL.contains("updated_atFROM"));
     }
 
     #[test]
-    fn recording_lookup_emits_guc_then_selects() {
-        let tenant = "11111111-1111-1111-1111-111111111111";
-        let mut client = RecordingClient::with_rows(Some(fixture_source()), Some(fixture_user()));
-        let (src, user) = lookup_source_user(
-            &mut client,
-            tenant,
-            "agent",
-            "demo",
-            "1.0.0",
-            Some("user-1"),
-        )
-        .unwrap();
-        assert!(src.is_some());
-        assert_eq!(user.as_ref().unwrap()["principal_id"], "user-1");
-        assert_eq!(client.calls.len(), 3);
-        assert!(client.calls[0].0.contains("set_config('app.tenant_id'"));
-        assert_eq!(client.calls[0].1, vec![json!(tenant)]);
-        assert!(client.calls[1].0.contains("FROM source_meta"));
-        assert_eq!(
-            client.calls[1].1,
-            vec![json!(tenant), json!("agent"), json!("demo"), json!("1.0.0")]
-        );
-        assert!(client.calls[2].0.contains("FROM user_meta"));
-        assert_eq!(
-            client.calls[2].1,
-            vec![
-                json!(tenant),
-                json!("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"),
-                json!("user-1")
-            ]
-        );
-    }
-
-    #[test]
-    fn bindings_shared_cases() {
+    fn overlay_items_shared_cases() {
         let fixture: Value =
-            serde_json::from_str(include_str!("../testdata/resolve-bindings.cases.json")).unwrap();
+            serde_json::from_str(include_str!("../testdata/resolve-overlay-items.cases.json"))
+                .unwrap();
         let ns = fixture["namespace"].as_str().unwrap();
         for c in fixture["cases"].as_array().unwrap() {
             let rows: Vec<Value> = c["rows"].as_array().unwrap().clone();
-            assert_eq!(
-                bindings_from_rows(&c["inputs"], &rows, ns),
-                c["expect"],
-                "{}",
-                c["name"]
-            );
+            let (cfg, srefs) = overlay_items_from_rows(&rows, ns);
+            assert_eq!(cfg, c["expect_cfg"], "{}", c["name"]);
+            assert_eq!(srefs, c["expect_secret_refs"], "{}", c["name"]);
         }
     }
 
     #[test]
-    fn resolve_returns_inputs_and_caller_bindings() {
-        let tenant = "11111111-1111-1111-1111-111111111111";
-        let mut src = fixture_source();
-        src["kind"] = json!("mcp");
-        src["name"] = json!("notion");
-        src["inputs"] = json!([
-            {"name": "token", "type": "string", "secret": true, "user_editable": true}
-        ]);
-        src["secret_refs"] = json!({"token": "k8s:secret/aura-mcp-secrets/notion-admin#token"});
-        let req = json!({
-            "tenant_id": tenant, "kind": "mcp", "name": "notion", "version": "1.0.0",
-            "principal": {"id": "user-1", "tenant_id": tenant}
-        });
-        let mut client = RecordingClient::with_rows(Some(src), None);
-        client.binding_rows = vec![json!({"input_name": "token", "value": null, "k8s_name": "aus-a"})];
-        let done = resolve_with_pg_client(&req, &mut client).unwrap();
-        assert_eq!(done["type"], "control.resolve.done");
-        assert_eq!(done["inputs"][0]["name"], "token");
-        assert_eq!(done["secret_refs"]["token"], "k8s:secret/aura-mcp-secrets/notion-admin#token");
-        assert_eq!(
-            done["bindings"]["token"]["secret_ref"],
-            "k8s:secret/aura-mcp-secrets/aus-a#value"
-        );
-        let bind_call = client
-            .calls
-            .iter()
-            .find(|(sql, _)| sql.contains("FROM control_input_bindings"))
-            .expect("bindings query");
-        assert_eq!(
-            bind_call.1,
-            vec![json!(tenant), json!("user-1"), json!("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")]
-        );
-        assert!(bind_call.0.contains("b.source_meta_id = $3::uuid"));
-        assert!(done.get("secrets").is_none());
-    }
-
-    #[test]
-    fn bindings_sql_takes_three_params() {
-        // sqlx_pooler binds exactly tenant, principal, source id — keep them in step.
-        assert!(SELECT_INPUT_BINDINGS_SQL.contains("$3::uuid"));
-        assert!(!SELECT_INPUT_BINDINGS_SQL.contains("$4"));
-    }
-
-    #[test]
-    fn legacy_source_skips_bindings_query() {
-        let tenant = "11111111-1111-1111-1111-111111111111";
-        let req = json!({
-            "tenant_id": tenant, "kind": "agent", "name": "demo", "version": "1.0.0",
-            "principal": {"id": "user-1", "tenant_id": tenant}
-        });
-        let mut client = RecordingClient::with_rows(Some(fixture_source()), None);
-        let done = resolve_with_pg_client(&req, &mut client).unwrap();
-        assert!(done["inputs"].is_null());
-        assert!(done["secret_refs"].is_null());
-        assert!(done["bindings"].is_null());
-        assert!(!client
-            .calls
-            .iter()
-            .any(|(sql, _)| sql.contains("control_input_bindings")));
-    }
-
-    #[test]
-    fn resolve_with_pg_client_done_and_missing() {
+    fn resolve_without_overlay_id_skips_user_meta_and_uses_bundle() {
         let tenant = "11111111-1111-1111-1111-111111111111";
         let req = json!({
             "tenant_id": tenant,
-            "kind": "agent",
-            "name": "demo",
+            "kind": "mcp",
+            "name": "notion",
             "version": "1.0.0",
             "principal": {"id": "user-1", "tenant_id": tenant}
         });
-        let mut hit = RecordingClient::with_rows(Some(fixture_source()), Some(fixture_user()));
-        let done = resolve_with_pg_client(&req, &mut hit).unwrap();
+        let mut client = RecordingClient::with_rows(
+            Some(fixture_source()),
+            Some(fixture_overlay("private", "user-1", None)),
+        );
+        let done = resolve_with_pg_client(&req, &mut client).unwrap();
         assert_eq!(done["type"], "control.resolve.done");
+        assert!(done["user"].is_null());
+        assert_eq!(done["cfg"]["llm"]["model"], "base");
+        assert_eq!(
+            done["secret_refs"]["token"],
+            "k8s:secret/aura-mcp-secrets/notion-admin#token"
+        );
+        assert!(
+            !client.calls.iter().any(|(sql, _)| sql.contains("FROM user_meta")),
+            "must not query user_meta when overlay_id is omitted"
+        );
+    }
+
+    #[test]
+    fn resolve_with_overlay_id_checks_visibility_and_merges_items() {
+        let tenant = "11111111-1111-1111-1111-111111111111";
+        let ov_id = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
+
+        // 1) Owner accesses private overlay -> merges items
+        let req_owner = json!({
+            "tenant_id": tenant, "kind": "mcp", "name": "notion", "version": "1.0.0",
+            "overlay_id": ov_id,
+            "principal": {"id": "user-1", "tenant_id": tenant}
+        });
+        let mut hit = RecordingClient::with_rows(
+            Some(fixture_source()),
+            Some(fixture_overlay("private", "user-1", None)),
+        );
+        hit.item_rows = vec![
+            json!({"key": "llm", "value": {"model": "override"}}),
+            json!({"key": "token", "user_secret_id": "44444444-4444-4444-4444-444444444444", "k8s_name": "aus-a"}),
+        ];
+        let done = resolve_with_pg_client(&req_owner, &mut hit).unwrap();
+        assert_eq!(done["type"], "control.resolve.done");
+        assert_eq!(done["user"]["id"], ov_id);
         assert_eq!(done["cfg"]["llm"]["model"], "override");
-        assert_eq!(done["secrets_ref"], "k8s:secret/aura-user-demo");
+        assert_eq!(done["secret_refs"]["token"], "k8s:secret/aura-mcp-secrets/aus-a#value");
         assert!(done.get("secrets").is_none());
 
-        let mut miss = RecordingClient::with_rows(None, None);
-        let err = resolve_with_pg_client(&req, &mut miss).unwrap();
-        assert_eq!(err["type"], "control.resolve.error");
-        assert_eq!(err["error"], "source_not_found");
-        // caller GUC+source miss, then platform GUC+source miss
-        assert_eq!(miss.calls.len(), 4);
+        // 2) Intruder accesses private overlay -> acl_denied
+        let req_intruder = json!({
+            "tenant_id": tenant, "kind": "mcp", "name": "notion", "version": "1.0.0",
+            "overlay_id": ov_id,
+            "principal": {"id": "intruder", "tenant_id": tenant}
+        });
+        let mut denied_client = RecordingClient::with_rows(
+            Some(fixture_source()),
+            Some(fixture_overlay("private", "user-1", None)),
+        );
+        let denied = resolve_with_pg_client(&req_intruder, &mut denied_client).unwrap();
+        assert_eq!(denied["type"], "control.resolve.error");
+        assert_eq!(denied["error"], "acl_denied");
+
+        // 3) Group overlay allows member, denies non-member
+        let gid = "gggggggg-gggg-gggg-gggg-gggggggggggg";
+        let mut grp_ok = RecordingClient::with_rows(
+            Some(fixture_source()),
+            Some(fixture_overlay("group", "admin", Some(gid))),
+        );
+        grp_ok.member_group_rows = vec![json!({"group_id": gid})];
+        grp_ok.item_rows = vec![json!({"key": "timeout_seconds", "value": 99})];
+        let ok_res = resolve_with_pg_client(&req_intruder, &mut grp_ok).unwrap();
+        assert_eq!(ok_res["type"], "control.resolve.done");
+        assert_eq!(ok_res["cfg"]["timeout_seconds"], 99);
+
+        let mut grp_bad = RecordingClient::with_rows(
+            Some(fixture_source()),
+            Some(fixture_overlay("group", "admin", Some(gid))),
+        );
+        let bad_res = resolve_with_pg_client(&req_intruder, &mut grp_bad).unwrap();
+        assert_eq!(bad_res["error"], "acl_denied");
+
+        // 4) Missing overlay -> overlay_not_found
+        let mut miss_ov = RecordingClient::with_rows(Some(fixture_source()), None);
+        let not_found = resolve_with_pg_client(&req_owner, &mut miss_ov).unwrap();
+        assert_eq!(not_found["error"], "overlay_not_found");
     }
 }

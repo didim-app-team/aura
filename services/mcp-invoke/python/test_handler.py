@@ -71,11 +71,22 @@ async def _json_request(payload: dict) -> Request:
 @pytest.mark.asyncio
 async def test_main_request_json_roundtrip(fixtures):
     req = await _json_request(dict(fixtures["valid_list"]))
-    resp = await main(req)
+    resp = await main(req, {"resolve": None})
     assert resp.media_type == "application/json"
     body = json.loads(resp.body.decode("utf-8"))
     assert body["ok"] is False
     assert body["error"] == "mcp_backend_missing"
+
+
+@pytest.mark.asyncio
+async def test_overlay_acl_denied_surfaces_error(fixtures):
+    req = dict(fixtures["valid_list"])
+    req["overlay_id"] = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
+    async def deny_resolve(_r):
+        return {"type": "control.resolve.error", "error": "acl_denied"}
+    out = await invoke_tool_once(req, {"resolve": deny_resolve})
+    assert out["ok"] is False
+    assert out["error"] == "acl_denied"
 
 
 @pytest.mark.asyncio
@@ -129,7 +140,7 @@ async def test_default_load_bundle_caches_bytes(fixtures):
     assert calls["n"] == 1
 
 
-def _inputs_setup(fixtures, bindings, cfg=None, secret_refs=None):
+def _inputs_setup(fixtures, cfg=None, secret_refs=None, seen=None):
     fx = json.loads((Path(__file__).resolve().parents[1] / "testdata" / "mcp_bundle.json").read_text())
     raw = fx["py"].encode("utf-8")
     source = {
@@ -139,18 +150,20 @@ def _inputs_setup(fixtures, bindings, cfg=None, secret_refs=None):
         "bundle_uri": "s3://aura-content/tenants/t/bundles/mcp/demo/1/mod.py",
     }
 
-    async def resolve(_req):
+    async def resolve(r):
+        if seen is not None:
+            seen.append(r)
         return {
+            "type": "control.resolve.done",
             "runtime": "python",
-            "cfg": {"flag": "admin"} if cfg is None else cfg,
+            "cfg": {"flag": "overlay-flag"} if cfg is None else cfg,
             "secrets_ref": "k8s:secret/legacy-should-be-ignored",
             "source": source,
             "inputs": [
                 {"name": "flag", "type": "string", "required": True, "user_editable": True},
                 {"name": "token", "type": "string", "secret": True, "required": True, "user_editable": True},
             ],
-            "secret_refs": {"token": "k8s:secret/aura-mcp-secrets/admin#token"} if secret_refs is None else secret_refs,
-            "bindings": bindings,
+            "secret_refs": {"token": "k8s:secret/aura-mcp-secrets/aus-me#value"} if secret_refs is None else secret_refs,
         }
 
     store = {
@@ -177,26 +190,27 @@ def _inputs_setup(fixtures, bindings, cfg=None, secret_refs=None):
 
 
 @pytest.mark.asyncio
-async def test_inputs_binding_wins(fixtures):
-    req, deps = _inputs_setup(
-        fixtures, {"token": {"secret_ref": "k8s:secret/aura-mcp-secrets/aus-me#value"}}
-    )
+async def test_inputs_overlay_merged_refs_and_overlay_id(fixtures):
+    seen = []
+    req, deps = _inputs_setup(fixtures, seen=seen)
+    req["overlay_id"] = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
     out = await invoke_tool_once(req, deps)
     assert out["ok"] is True
+    assert seen[0]["overlay_id"] == "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
     assert out["result"]["secrets_ref"] == {"token": "my-token"}
-    assert out["result"]["cfg_flag"] == "admin"
+    assert out["result"]["cfg_flag"] == "overlay-flag"
 
 
 @pytest.mark.asyncio
 async def test_inputs_required_and_dangling(fixtures):
-    req, deps = _inputs_setup(fixtures, {}, cfg={}, secret_refs={})
+    req, deps = _inputs_setup(fixtures, cfg={}, secret_refs={})
     out = await invoke_tool_once(req, deps)
     assert out["ok"] is False
     assert out["error"] == "inputs_required"
     assert out["inputs"] == ["flag", "token"]
 
     req, deps = _inputs_setup(
-        fixtures, {"token": {"secret_ref": "k8s:secret/aura-mcp-secrets/aus-gone#value"}}
+        fixtures, secret_refs={"token": "k8s:secret/aura-mcp-secrets/aus-gone#value"}
     )
     out = await invoke_tool_once(req, deps)
     assert out["error"] == "secrets_personal_unresolved"

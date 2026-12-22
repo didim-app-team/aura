@@ -1,14 +1,14 @@
 'use strict';
 
 /**
- * svc-control resolve wire helpers (M3 minimal).
- * Contract: ARCHITECTURE §1 #6·#11 · deploy/docs/svc-control-resolve.md
- * Non-goals: HTTP admin server · live PG pool client (bridge Warm: ./bridge.js).
+ * svc-control resolve wire helpers (M3+ overlay key/value + visibility parity).
+ * Contract: ARCHITECTURE §1 #6·#11·#12 · deploy/docs/svc-control-resolve.md
  */
 
 const KINDS = new Set(['agent', 'mcp']);
 const RUNTIMES = new Set(['nodejs', 'python', 'custom']);
 const DEFAULT_RUNTIME = 'nodejs';
+const DEFAULT_USER_SECRETS_NS = 'aura-mcp-secrets';
 
 function isPlainObject(v) {
   return v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -20,7 +20,7 @@ function normalizeRuntime(v) {
   return DEFAULT_RUNTIME;
 }
 
-/** 1-depth section merge; user wins. Source/user objects are not mutated. */
+/** 1-depth section merge; user/overlay wins. Source/overlay objects are not mutated. */
 function mergeConfigs(sourceCfg, userCfg) {
   const base = isPlainObject(sourceCfg) ? { ...sourceCfg } : {};
   if (!isPlainObject(userCfg) || Object.keys(userCfg).length === 0) {
@@ -42,7 +42,7 @@ function validateResolveRequest(req) {
   if (!isPlainObject(req)) {
     return { ok: false, error: 'request_not_object' };
   }
-  const { tenant_id, kind, name, version, principal } = req;
+  const { tenant_id, kind, name, version, overlay_id, principal } = req;
   if (typeof tenant_id !== 'string' || !tenant_id) {
     return { ok: false, error: 'tenant_id_required' };
   }
@@ -54,6 +54,9 @@ function validateResolveRequest(req) {
   }
   if (typeof version !== 'string' || !version) {
     return { ok: false, error: 'version_required' };
+  }
+  if (overlay_id !== undefined && overlay_id !== null && typeof overlay_id !== 'string') {
+    return { ok: false, error: 'overlay_id_invalid' };
   }
   if (!isPlainObject(principal) || typeof principal.id !== 'string' || !principal.id) {
     return { ok: false, error: 'principal_id_required' };
@@ -93,17 +96,12 @@ function publicUser(user) {
     tenant_id: user.tenant_id,
     source_meta_id: user.source_meta_id,
     principal_id: user.principal_id,
-    config: user.config && typeof user.config === 'object' ? user.config : {},
-    secrets_ref: user.secrets_ref ?? null,
+    visibility: user.visibility || 'private',
+    owner_principal: user.owner_principal ?? null,
+    group_id: user.group_id ?? null,
     updated_at: user.updated_at,
   };
 }
-
-/**
- * Build resolve RPC response from DB rows (already tenant-scoped).
- * Only status=active sources succeed.
- */
-const DEFAULT_USER_SECRETS_NS = 'aura-mcp-secrets';
 
 function userSecretsNamespace() {
   const v = process.env.AURA_USER_SECRETS_NAMESPACE;
@@ -111,29 +109,35 @@ function userSecretsNamespace() {
 }
 
 /**
- * Binding rows → `{ input: {secret_ref} | {value} }` for user_editable inputs only
- * (Rust pooler_select::bindings_from_rows parity · testdata/resolve-bindings.cases.json).
+ * Split user_meta_items rows into `{ cfg, secret_refs }`
+ * (Rust lib::overlay_items_from_rows parity · testdata/resolve-overlay-items.cases.json).
  */
-function bindingsFromRows(inputs, rows, namespace) {
-  if (!Array.isArray(inputs)) return null;
-  const ns = namespace || userSecretsNamespace();
-  const out = {};
+function overlayItemsFromRows(rows, namespace) {
+  const ns = namespace && namespace.trim() ? namespace.trim() : userSecretsNamespace();
+  const cfg = {};
+  const secret_refs = {};
   for (const row of rows || []) {
-    const name = row && row.input_name;
-    const item = inputs.find((it) => it && it.name === name);
-    if (!item || item.user_editable !== true) continue;
-    if (item.secret === true) {
-      if (typeof row.k8s_name === 'string' && row.k8s_name) {
-        out[name] = { secret_ref: `k8s:secret/${ns}/${row.k8s_name}#value` };
-      }
-    } else if (row.value != null) {
-      out[name] = { value: row.value };
+    const key = row && typeof row.key === 'string' && row.key ? row.key : null;
+    if (!key) continue;
+    if (typeof row.user_secret_id === 'string' && row.user_secret_id) {
+      const k8s = typeof row.k8s_name === 'string' && row.k8s_name ? row.k8s_name : 'aus-missing';
+      secret_refs[key] = `k8s:secret/${ns}/${k8s}#value`;
+    } else if (typeof row.secret_ref === 'string' && row.secret_ref) {
+      secret_refs[key] = row.secret_ref;
+    } else if (row.value !== undefined && row.value !== null) {
+      cfg[key] = row.value;
     }
   }
-  return out;
+  return { cfg, secret_refs };
 }
 
-function buildResolveResponse({ source, user, bindings }) {
+function buildResolveResponse({ source, user, items, error, namespace } = {}) {
+  if (error) {
+    return {
+      type: 'control.resolve.error',
+      error,
+    };
+  }
   if (!source || source.status !== 'active') {
     return {
       type: 'control.resolve.error',
@@ -142,17 +146,23 @@ function buildResolveResponse({ source, user, bindings }) {
   }
   const src = publicSource(source);
   const usr = publicUser(user);
+  const overrides = usr ? overlayItemsFromRows(items || [], namespace) : { cfg: {}, secret_refs: {} };
+  const baseSecretRefs = isPlainObject(source.secret_refs) ? source.secret_refs : null;
+  const overSecretKeys = Object.keys(overrides.secret_refs);
+  const secret_refs =
+    baseSecretRefs === null && overSecretKeys.length === 0
+      ? null
+      : { ...(baseSecretRefs || {}), ...overrides.secret_refs };
+
   return {
     type: 'control.resolve.done',
     source: src,
     user: usr,
-    cfg: mergeConfigs(src.config, usr ? usr.config : null),
-    secrets_ref: usr ? usr.secrets_ref : null,
+    cfg: mergeConfigs(src.config, overrides.cfg),
     runtime: src.runtime,
     function: src.function,
     inputs: Array.isArray(source.inputs) ? source.inputs : null,
-    secret_refs: isPlainObject(source.secret_refs) ? source.secret_refs : null,
-    bindings: bindings === undefined ? null : bindings,
+    secret_refs,
   };
 }
 
@@ -163,6 +173,6 @@ module.exports = {
   mergeConfigs,
   validateResolveRequest,
   buildResolveResponse,
-  bindingsFromRows,
+  overlayItemsFromRows,
   userSecretsNamespace,
 };

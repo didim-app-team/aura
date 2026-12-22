@@ -38,7 +38,6 @@ def test_shared_cases(case):
         case.get("inputs") or FIXTURE["inputs"],
         case.get("cfg"),
         case.get("secret_refs"),
-        case.get("bindings"),
         {"reader": FakeReader(FIXTURE["store"])},
     )
     if "error" in case:

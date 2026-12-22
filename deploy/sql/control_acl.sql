@@ -109,6 +109,17 @@ CREATE POLICY control_favorites_tenant ON control_favorites
   FOR ALL USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid)
   WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid);
 
+-- Link user_meta.group_id -> control_groups(id) once both tables exist.
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_class WHERE relname = 'user_meta' AND relkind = 'r')
+     AND NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'fk_user_meta_group') THEN
+    ALTER TABLE user_meta
+      ADD CONSTRAINT fk_user_meta_group
+      FOREIGN KEY (group_id) REFERENCES control_groups(id) ON DELETE CASCADE;
+  END IF;
+END $$;
+
 -- Platform catalog tenant (chat-identity-acl.md · AURA_PLATFORM_TENANT_ID lab pin)
 INSERT INTO tenant_meta (id, display_name)
 VALUES ('00000000-0000-4000-a000-000000000001'::uuid, 'platform')

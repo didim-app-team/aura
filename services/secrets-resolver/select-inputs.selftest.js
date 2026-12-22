@@ -46,7 +46,6 @@ function fakeReader(store) {
       inputs: c.inputs || fixture.inputs,
       cfg: c.cfg,
       secretRefs: c.secret_refs,
-      bindings: c.bindings,
     };
     const run = () => selectInputs(args, { reader: fakeReader(fixture.store) });
     if (c.error) {

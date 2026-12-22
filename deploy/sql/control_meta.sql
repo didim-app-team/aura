@@ -92,17 +92,29 @@ CREATE POLICY source_meta_tenant_isolation ON source_meta
   USING (tenant_id::text = current_setting('app.tenant_id', true))
   WITH CHECK (tenant_id::text = current_setting('app.tenant_id', true));
 
--- Mutable per-principal config overlay (secrets_ref only — never plaintext).
+-- Mutable overlay header + visibility (key/value items live in user_meta_items).
 CREATE TABLE IF NOT EXISTS user_meta (
   id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   tenant_id       UUID NOT NULL,
   source_meta_id  UUID NOT NULL REFERENCES source_meta (id) ON DELETE CASCADE,
   principal_id    TEXT NOT NULL,
-  config          JSONB NOT NULL DEFAULT '{}'::jsonb,
-  secrets_ref     TEXT,
+  visibility      TEXT NOT NULL DEFAULT 'private',
+  owner_principal TEXT,
+  group_id        UUID,
   updated_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CONSTRAINT chk_user_meta_visibility CHECK (visibility IN ('private', 'group', 'tenant')),
   CONSTRAINT uq_user_meta_source_principal UNIQUE (source_meta_id, principal_id)
 );
+
+-- Existing clusters: migrate user_meta header columns and drop legacy config/secrets_ref.
+ALTER TABLE user_meta ADD COLUMN IF NOT EXISTS visibility TEXT NOT NULL DEFAULT 'private';
+ALTER TABLE user_meta ADD COLUMN IF NOT EXISTS owner_principal TEXT;
+ALTER TABLE user_meta ADD COLUMN IF NOT EXISTS group_id UUID;
+ALTER TABLE user_meta DROP COLUMN IF EXISTS config;
+ALTER TABLE user_meta DROP COLUMN IF EXISTS secrets_ref;
+ALTER TABLE user_meta DROP CONSTRAINT IF EXISTS chk_user_meta_visibility;
+ALTER TABLE user_meta ADD CONSTRAINT chk_user_meta_visibility
+  CHECK (visibility IN ('private', 'group', 'tenant'));
 
 CREATE INDEX IF NOT EXISTS idx_user_meta_principal
   ON user_meta (tenant_id, principal_id);
