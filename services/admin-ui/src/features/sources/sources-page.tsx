@@ -5,6 +5,7 @@ import { ConfirmDialog } from '@/components/confirm-dialog';
 import { CopyableId } from '@/components/copyable-id';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useAdminApi } from '@/hooks/use-admin-api';
 import {
@@ -19,6 +20,7 @@ import {
   parseSourceInUse,
   type RetireDependent,
 } from '@/lib/retire-dependents';
+import { filterSources } from '@/lib/source-filter';
 import { cn } from '@/lib/utils';
 import { useSession } from '@/stores/session';
 import { useToast } from '@/stores/toast';
@@ -52,6 +54,7 @@ export function SourcesPage() {
     searchParams.get('status') || ''
   );
   const [kindFilter, setKindFilter] = useState<string>(searchParams.get('kind') || '');
+  const [nameFilter, setNameFilter] = useState<string>(searchParams.get('name') || '');
   const [timeline, setTimeline] = useState<TimelineKey>(null);
 
   const focusId = searchParams.get('focus') || '';
@@ -79,22 +82,27 @@ export function SourcesPage() {
     },
   });
 
-  const filtered = useMemo(() => {
-    return (list.data || []).filter((s) => {
-      if (statusFilter && s.status !== statusFilter) return false;
-      if (kindFilter && s.kind !== kindFilter) return false;
-      return true;
-    });
-  }, [list.data, statusFilter, kindFilter]);
+  const filtered = useMemo(
+    () =>
+      filterSources(list.data || [], {
+        status: statusFilter,
+        kind: kindFilter,
+        name: nameFilter,
+      }),
+    [list.data, statusFilter, kindFilter, nameFilter]
+  );
 
-  function syncFilters(nextStatus: string, nextKind: string) {
+  function syncFilters(nextStatus: string, nextKind: string, nextName: string) {
     setStatusFilter(nextStatus);
     setKindFilter(nextKind);
+    setNameFilter(nextName);
     const next = new URLSearchParams(searchParams);
     if (nextStatus) next.set('status', nextStatus);
     else next.delete('status');
     if (nextKind) next.set('kind', nextKind);
     else next.delete('kind');
+    if (nextName.trim()) next.set('name', nextName.trim());
+    else next.delete('name');
     setSearchParams(next, { replace: true });
   }
 
@@ -188,7 +196,7 @@ export function SourcesPage() {
                 id="filter-status"
                 className="h-9 rounded-md border border-neutral-300 bg-white px-2 text-sm"
                 value={statusFilter}
-                onChange={(e) => syncFilters(e.target.value, kindFilter)}
+                onChange={(e) => syncFilters(e.target.value, kindFilter, nameFilter)}
               >
                 <option value="">all</option>
                 <option value="pending">pending</option>
@@ -202,12 +210,23 @@ export function SourcesPage() {
                 id="filter-kind"
                 className="h-9 rounded-md border border-neutral-300 bg-white px-2 text-sm"
                 value={kindFilter}
-                onChange={(e) => syncFilters(statusFilter, e.target.value)}
+                onChange={(e) => syncFilters(statusFilter, e.target.value, nameFilter)}
               >
                 <option value="">all</option>
                 <option value="agent">agent</option>
                 <option value="mcp">mcp</option>
               </select>
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="filter-name">Name</Label>
+              <Input
+                id="filter-name"
+                type="search"
+                className="w-64"
+                placeholder="Search name"
+                value={nameFilter}
+                onChange={(e) => syncFilters(statusFilter, kindFilter, e.target.value)}
+              />
             </div>
           </div>
           {list.isError && (
@@ -312,6 +331,13 @@ export function SourcesPage() {
                     </td>
                   </tr>
                 ))}
+                {list.data && filtered.length === 0 ? (
+                  <tr>
+                    <td colSpan={7} className="py-4 text-neutral-500">
+                      No matching sources.
+                    </td>
+                  </tr>
+                ) : null}
               </tbody>
             </table>
           </div>
