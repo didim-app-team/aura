@@ -46,7 +46,7 @@ This file provides guidance to AI coding assistants (Claude Code, Codex, Gemini,
 | `deploy/k8s/pg-pooler/` | CNPG `Cluster` `aura-pg` + `Pooler` `aura-pg-pooler` (transaction) + DSN ConfigMap · HA draft `cluster-ha.draft.yaml` · PITR restore draft `cluster-pitr-restore.draft.yaml` | `deploy/k8s/pg-pooler/` |
 | `deploy/k8s/memory-capture/` | `memory_capture` **Deployment** (`aura/memory-capture` Rust · topic LTM persist · ns `aura`) | `deploy/k8s/memory-capture/` |
 | `deploy/k8s/memory-partitions/` | 월 파티션 창 **ensure CronJob** (`aura-memory-partitions-cron` · UTC 매일 · `postgres:16-alpine` psql · SQL ConfigMap=`apply-memory-ddl.sh`가 `memory_partitions_ensure.sql`로 생성 · DROP 없음) | `deploy/k8s/memory-partitions/` |
-| `deploy/k8s/memory-ttl/` · `memory-archive/` · `memory-object-gc/` | memory batch **CronJob only** (`aura/memory-batch` · consolidate 승격 **퇴역** · UTC 일 1회 · ns `aura` · **본문은 스텁** — 삭제·적재 없음) | `deploy/k8s/` |
+| `deploy/k8s/memory-ttl/` · `memory-archive/` · `memory-object-gc/` | memory batch **CronJob only** (`aura/memory-batch` · consolidate 승격 **퇴역** · UTC 일 1회 · ns `aura` · ttl=동작 · **archive·object-gc 본문은 스텁**) | `deploy/k8s/` |
 | `deploy/docs/memory-capture-topic-ltm.md` | capture topic LTM (summarize→triple→persist) · 4유형 재정의 · consolidate 흡수 | `deploy/docs/` |
 | `deploy/scripts/smoke-memory-capture-ltm-e2e.sh` | lab live: JetStream capture → topic/items/graph PG 검증 | `deploy/scripts/` |
 | `deploy/sql/memory_topic_summaries.sql` | 세션 topic 라우팅/커서 SoR DDL+RLS | `deploy/sql/` |
@@ -145,7 +145,7 @@ M3 진행: **`svc-control` resolve** · **`pooler_select` SQL** · **`agent_invo
 M3.5 진행: Node/Python **`createAgent` → LLM Gateway(ollama lab) + MCP tool 스트림** · Package **archive** · MCP **`tools/list`** · **`agent_checkpoints` writer/resume**(Node 코드만 · 배포 DSN 없음 · Python 없음) · **공유 Function + cfg별 에이전트** · **번들 GetObject + Pod LRU** · RustFS `aura-content` · Garage 제거 완료.  
 M3.6 진행: **python-env 병행** · **fastapi-env 전환** (`python-fastapi-env:1.35.0` · async `concurrency:2` Untap 완화) · `source_meta.runtime` · task/rpc 브리지 · `services/*/nodejs|python` ([`deploy/docs/multi-env-followup.md`](deploy/docs/multi-env-followup.md)).
 인프라 핀: NATS `2.15.3` · RustFS `1.0.7` · KEDA `2.20.2`·Fission `1.27.0`·CNPG/PG16 유지 · poolmgr 완화([`infra-version-pins.md`](deploy/docs/infra-version-pins.md) · [`fission-poolmgr-leak-mitigation.md`](deploy/docs/fission-poolmgr-leak-mitigation.md)).  
-M4 진행: consolidate **실 PG 승격** · **graph write** · TTL/archive/object_gc **CronJob only**(`aura/memory-batch` · **본문 스텁**) · **OTel** allowlist·스팬 빌더(미배선) · **compliance.erase 스텁** · **PITR 드릴 #1(lab)** · **live sqlx/Pooler+S3 배선** (Collector live·erase 운영화·CNPG/Barman 재드릴=M5).  
+M4 진행: consolidate **실 PG 승격** · **graph write** · **TTL 파티션 DROP** · archive/object_gc **CronJob only**(`aura/memory-batch` · **본문 스텁**) · **OTel** allowlist·스팬 빌더(미배선) · **compliance.erase 스텁** · **PITR 드릴 #1(lab)** · **live sqlx/Pooler+S3 배선** (Collector live·erase 운영화·CNPG/Barman 재드릴=M5).  
 M5 진행: **LLM Gateway Fallback + 과금** · **M5.1 `aura-auto` 라우터** · **exact-match cache** · **하드 $ budget** · **고위험 RuntimeClass/노드풀** 정책 · **DLQ Replay** · **정기 PITR 캘린더** (NATS Account=잔여).  
 M6 진행: **관리 UI ops-only MVP** · 관리 HTTP · checksum activate · `control_audit` · resolve Pooler SELECT.  
 M6.1 진행: **Admin UI React** · Audit · PG SoR · Phase2 quota 조회·리셋.  

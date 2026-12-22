@@ -1,6 +1,6 @@
 //! CronJob batch envelope builder (Node batch-payload.js parity).
 
-use chrono::{Datelike, Duration, TimeZone, Utc};
+use chrono::{Datelike, TimeZone, Utc};
 use serde_json::{json, Value};
 
 fn utc_month_start(d: chrono::DateTime<Utc>) -> chrono::DateTime<Utc> {
@@ -29,28 +29,13 @@ fn month_label(d: chrono::DateTime<Utc>) -> String {
     format!("{}_{:02}", d.year(), d.month())
 }
 
-fn partition_name(kind: &str, month_start: chrono::DateTime<Utc>) -> String {
-    let label = month_label(month_start);
-    match kind {
-        "audit" => format!("memory_audit_{label}"),
-        "short_term" => format!("memory_items_short_term_{label}"),
-        "episodic" => format!("memory_items_episodic_{label}"),
-        _ => format!("memory_{kind}_{label}"),
-    }
-}
-
-fn cold_month_partitions(
-    kind: &str,
-    hot_months: Option<i32>,
-    hot_days: Option<i64>,
+/// Cold `episodic` months for the archive job.
+fn cold_episodic_partitions(
+    hot_months: i32,
     lookback_months: i32,
     now: chrono::DateTime<Utc>,
 ) -> Vec<Value> {
-    let cutoff = if let Some(days) = hot_days {
-        now - Duration::days(days)
-    } else {
-        add_utc_months(utc_month_start(now), -(hot_months.unwrap_or(0)))
-    };
+    let cutoff = add_utc_months(utc_month_start(now), -hot_months);
     let mut out = Vec::new();
     let mut cursor = add_utc_months(utc_month_start(now), -lookback_months);
     let end = utc_month_start(now);
@@ -58,10 +43,8 @@ fn cold_month_partitions(
         let upper = add_utc_months(cursor, 1);
         if upper <= cutoff {
             out.push(json!({
-                "kind": kind,
-                "name": partition_name(kind, cursor),
-                "upper_bound": upper.to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
-                "archived": false
+                "name": format!("memory_items_episodic_{}", month_label(cursor)),
+                "upper_bound": upper.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
             }));
         }
         cursor = add_utc_months(cursor, 1);
@@ -74,19 +57,17 @@ pub fn build_batch_payload(subject: &str, tenant_id: &str, now: chrono::DateTime
     let occurred = now.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
     match subject {
         "aura.tasks.memory.ttl" => {
-            let mut partitions = cold_month_partitions("short_term", None, Some(14), 6, now);
-            partitions.extend(cold_month_partitions("audit", Some(12), None, 24, now));
-            partitions.extend(cold_month_partitions("episodic", Some(24), None, 36, now));
+            // Partitions are read from the live catalog (`ttl::run_ttl`), not listed here.
             Ok(json!({
                 "id": format!("ttl:{day}"),
                 "type": "memory.ttl",
                 "tenant_id": tenant_id,
                 "occurred_at": occurred,
-                "payload": { "now": occurred, "partitions": partitions }
+                "payload": { "now": occurred }
             }))
         }
         "aura.tasks.memory.archive" => {
-            let partitions: Vec<Value> = cold_month_partitions("episodic", Some(24), None, 36, now)
+            let partitions: Vec<Value> = cold_episodic_partitions(24, 36, now)
                 .into_iter()
                 .map(|p| {
                     json!({
@@ -144,5 +125,21 @@ mod tests {
         .unwrap();
         assert_eq!(env["type"], "memory.consolidate");
         assert_eq!(env["payload"]["reason"], "session_boundary");
+    }
+
+    #[test]
+    fn ttl_payload_does_not_guess_partitions() {
+        let now = Utc.with_ymd_and_hms(2026, 12, 22, 0, 0, 0).unwrap();
+        let env = build_batch_payload("aura.tasks.memory.ttl", "t", now).unwrap();
+        assert_eq!(env["id"], "ttl:2026-12-22");
+        assert!(env["payload"].get("partitions").is_none());
+    }
+
+    #[test]
+    fn archive_payload_lists_only_cold_episodic_months() {
+        let now = Utc.with_ymd_and_hms(2026, 12, 22, 0, 0, 0).unwrap();
+        let env = build_batch_payload("aura.tasks.memory.archive", "t", now).unwrap();
+        let parts = env["payload"]["partitions"].as_array().unwrap();
+        assert_eq!(parts.last().unwrap()["name"], "memory_items_episodic_2024_11");
     }
 }

@@ -7,10 +7,12 @@ use crate::{
     object_gc_batch_key,
     promote::{promote_once, PromoteWriteError},
     should_skip_object_gc,
-    sqlx_client::open_pg_client,
+    sqlx_client::{open_pg_client, OpenClient},
     store::{store_items, StoreItem},
+    ttl::run_ttl,
     ARCHIVE_TASK, CONSOLIDATE_TASK, GRAPH_WRITE_TASK, OBJECT_GC_TASK, TTL_TASK,
 };
+use chrono::{DateTime, Utc};
 use serde_json::{json, Value};
 
 fn tenant_id(v: &Value) -> &str {
@@ -415,19 +417,63 @@ pub fn handle_consolidate_request(raw: &[u8]) -> Result<(u16, String), String> {
     }
 }
 
+/// Drop expired monthly partitions. No database → 503: a TTL run that cannot reach PG must not
+/// look successful. Any partition that failed to drop → 500 with the full report.
 pub fn handle_ttl_request(raw: &[u8]) -> Result<(u16, String), String> {
     let v = parse(raw)?;
-    let tenant = tenant_id(&v);
-    Ok((
-        200,
-        json!({
-            "type": "memory.ttl.done",
-            "id": req_id(&v),
-            "tenant_id": tenant,
-            "payload": { "task": TTL_TASK, "status": "accepted_stub", "action": "DROP_TABLE_plan" }
-        })
-        .to_string(),
-    ))
+    let reply = |status: u16, kind: &str, payload: Value| {
+        Ok((
+            status,
+            json!({
+                "type": kind,
+                "id": req_id(&v),
+                "tenant_id": tenant_id(&v),
+                "payload": payload
+            })
+            .to_string(),
+        ))
+    };
+    let now = match v.pointer("/payload/now").and_then(Value::as_str) {
+        None => Utc::now(),
+        Some(s) => match DateTime::parse_from_rfc3339(s) {
+            Ok(t) => t.with_timezone(&Utc),
+            Err(_) => {
+                return reply(400, "memory.ttl.error", json!({"task": TTL_TASK, "error": "now_invalid"}))
+            }
+        },
+    };
+    let dry_run = v
+        .pointer("/payload/dry_run")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let result = match open_pg_client() {
+        Ok(OpenClient::Live(mut c)) => run_ttl(&mut c, now, dry_run),
+        Ok(OpenClient::Lab(_)) => {
+            return reply(
+                503,
+                "memory.ttl.error",
+                json!({"task": TTL_TASK, "error": "database_not_configured"}),
+            )
+        }
+        Err(e) => Err(e),
+    };
+    match result {
+        Ok(report) => {
+            let mut payload = report.to_json();
+            payload["task"] = json!(TTL_TASK);
+            if report.failed.is_empty() {
+                reply(200, "memory.ttl.done", payload)
+            } else {
+                payload["error"] = json!("partition_drop_failed");
+                reply(500, "memory.ttl.error", payload)
+            }
+        }
+        Err(e) => reply(
+            e.status(),
+            "memory.ttl.error",
+            json!({"task": TTL_TASK, "error": e.code(), "detail": e.to_string()}),
+        ),
+    }
 }
 
 pub fn handle_archive_request(raw: &[u8]) -> Result<(u16, String), String> {

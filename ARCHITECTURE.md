@@ -199,7 +199,7 @@ Fission이 KEDA로 수십~수백 파드로 늘 때 각 프로세스가 PG에 붙
 
 **memory capture / compliance.erase**: stream `AURA_TASKS` · durable consumer · JetStream Deployment — [`memory-control-hardcode.md`](deploy/docs/memory-control-hardcode.md).  
 **memory batch**(ttl/archive/object_gc): **CronJob only**(상시 파드 없음) — [`memory-batch-cronjobs.md`](deploy/docs/memory-batch-cronjobs.md). consolidate 유형 승격 **퇴역**.  
-**구현 상태 (2026-12-22):** `ttl`·`archive`·`object_gc`·`compliance.erase` 핸들러는 **스텁**이다 — 성공 응답·`.done`이 나와도 실제 삭제·적재는 없다(ROADMAP M4 `[ ]`).  
+**구현 상태 (2026-12-22):** `archive`·`object_gc`·`compliance.erase` 핸들러는 **스텁**이다 — 성공 응답·`.done`이 나와도 실제 삭제·적재는 없다(ROADMAP M4 `[ ]`).  
 **task-bridge**(agent/mcp): 언어별 MQT 금지 — [`deploy/docs/nats-task-bridge.md`](deploy/docs/nats-task-bridge.md).
 
 **MaxDeliver · DLQ (독약 메시지)**
@@ -340,7 +340,7 @@ topic LTM 계층. ENUM 이름은 유지 · 의미 재정의. 정본 [`deploy/doc
 4. **K8s CronJob** (UTC 일 1회) → `/aura-memory-{ttl,archive,object-gc}` only
 5. 다음 턴 전 → `aura.rpc.memory.recall` → Agent 컨텍스트 주입 (graph=시드+1–2홉; 온디맨드 drill-down=후속)
 
-> **구현 상태 (2026-12-22):** embed 호출과 recall의 vector·graph 분기는 아직 없다. 현재 recall은 `short_term` 최근순 + BM25이며, graph는 쓰기만 동작한다. TTL·archive·object-gc CronJob 본문은 스텁이다. 잔여 = [ROADMAP 「실구현·배선 잔여」](ROADMAP.md#실구현배선-잔여-2026-12-22-코드-대조).
+> **구현 상태 (2026-12-22):** embed 호출과 recall의 vector·graph 분기는 아직 없다. 현재 recall은 `short_term` 최근순 + BM25이며, graph는 쓰기만 동작한다. archive·object-gc CronJob 본문은 스텁이다(TTL은 동작). 잔여 = [ROADMAP 「실구현·배선 잔여」](ROADMAP.md#실구현배선-잔여-2026-12-22-코드-대조).
 
 ---
 
@@ -678,7 +678,7 @@ Agent는 **이 recall 응답 `items[]`만** 메모리 컨텍스트에 넣는다.
 - `aura.tasks.memory.archive` — 콜드 episodic export(Parquet) → object store → DETACH/DROP; 완료 이벤트 `aura.events.memory.archived` — [`deploy/docs/memory-archive.md`](deploy/docs/memory-archive.md)
 - `aura.tasks.memory.object_gc` — 유예(90일) 경과 미참조 `content_ref` 객체 삭제 배치 — [`deploy/docs/object-store-orphan-gc.md`](deploy/docs/object-store-orphan-gc.md)
 
-**수치 (M1 고정 · 구현 잔여 — 현재 배치는 스텁, ROADMAP M4 `[ ]`)** — 본문 [`deploy/docs/memory-ttl-policy.md`](deploy/docs/memory-ttl-policy.md) · DROP job [`deploy/docs/memory-ttl-drop.md`](deploy/docs/memory-ttl-drop.md)
+**수치 (M1 고정 · TTL DROP 구현 · archive는 스텁, ROADMAP M4 `[ ]`)** — 본문 [`deploy/docs/memory-ttl-policy.md`](deploy/docs/memory-ttl-policy.md) · DROP job [`deploy/docs/memory-ttl-drop.md`](deploy/docs/memory-ttl-drop.md)
 
 - short_term 핫: **14일** — DROP iff 파티션 상한 `U <= now() - interval '14 days'`
 - episodic 핫: **24개월**; 이후 archive 대상

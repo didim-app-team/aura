@@ -223,3 +223,13 @@ fn capture_topic_ltm_sequence() {
     );
 }
 
+#[test]
+fn ttl_without_database_is_an_error_not_success() {
+    let _g = crate::test_env_lock::lock();
+    crate::test_env_lock::clear_database_env();
+    let (st, body) = crate::handlers::handle_ttl_request(br#"{"id":"ttl:x","payload":{}}"#).unwrap();
+    assert_eq!(st, 503);
+    assert!(body.contains("memory.ttl.error") && body.contains("database_not_configured"));
+    let (st, _) = crate::handlers::handle_ttl_request(br#"{"id":"ttl:x","payload":{"now":"nope"}}"#).unwrap();
+    assert_eq!(st, 400);
+}

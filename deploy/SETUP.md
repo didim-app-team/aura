@@ -520,10 +520,10 @@ bash deploy/scripts/check-memory-archive.sh   # Parquet → DETACH/DROP CronJob
 | 항목 | 고정 |
 |------|------|
 | 수치 | [`docs/memory-ttl-policy.md`](docs/memory-ttl-policy.md) — short **14일** · epi **24개월** · audit **12개월** · 일 1회 |
-| M4 DROP | [`docs/memory-ttl-drop.md`](docs/memory-ttl-drop.md) · CronJob `k8s/memory-ttl/` · handlers=`services/memory/src/handlers.rs` |
+| M4 DROP | [`docs/memory-ttl-drop.md`](docs/memory-ttl-drop.md) · CronJob `k8s/memory-ttl/` · `services/memory/src/ttl.rs` · 미리보기 `AURA_TTL_DRY_RUN=1` |
 | short_term / audit | 만료 월 파티션 **DROP RESTRICT** |
 | episodic | 콜드 → `needs_archive` (archive 후 DROP) |
-| 태스크 | `aura.tasks.memory.ttl` / consumer `aura_memory_ttl` |
+| 태스크 | `aura.tasks.memory.ttl` (식별용 · consumer 없음 · CronJob 실행) |
 
 ### PG Multi-AZ / PITR (M1 초안 · apply 비범위)
 

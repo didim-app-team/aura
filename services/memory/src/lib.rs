@@ -6,6 +6,7 @@
 use aura_tenant_tx::SET_TENANT_GUC_SQL;
 use serde_json::Value;
 
+pub mod batch_event;
 pub mod batch_payload;
 pub mod capture;
 pub mod chat_history;
@@ -22,6 +23,7 @@ pub mod sqlx_client;
 pub mod store;
 pub mod summarizer;
 pub mod topic_summaries;
+pub mod ttl;
 
 #[cfg(test)]
 mod parity_tests;
@@ -35,6 +37,8 @@ pub const CONSOLIDATE_TASK: &str = "aura.tasks.memory.consolidate";
 /// Library/handler id for graph write (no separate CronJob — called from extract path).
 pub const GRAPH_WRITE_TASK: &str = "aura.tasks.memory.graph_write";
 pub const TTL_TASK: &str = "aura.tasks.memory.ttl";
+pub const TTL_DONE_EVENT: &str = "aura.events.memory.ttl.done";
+pub const TTL_ERROR_EVENT: &str = "aura.events.memory.ttl.error";
 pub const ARCHIVE_TASK: &str = "aura.tasks.memory.archive";
 pub const OBJECT_GC_TASK: &str = "aura.tasks.memory.object_gc";
 
