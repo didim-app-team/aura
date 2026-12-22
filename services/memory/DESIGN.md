@@ -112,7 +112,7 @@ Summarizer: [`src/summarizer.rs`](src/summarizer.rs) — 턴 전사(질문+답�
 | 스킵 | PG `metadata.content_ref` live hit · young · archive/bundles |
 | GUC | `withTenantTx` → `set_config(..., true)` |
 | 멱등 | `object-gc:all:{yyyy-mm-dd}` · DeleteObject 404=OK |
-| 코드 | `src/object_gc.rs` · S3 = `crates/aura-s3` · 미리보기 `AURA_OBJECT_GC_DRY_RUN=1` |
+| 코드 | `src/object_gc.rs` · S3 = `crates/aura-s3` · 미리보기 `AURA_OBJECT_GC_DRY_RUN=1` · 삭제 상태 `memory_object_deletions` |
 
 성공 본문 `type: memory.object_gc.done`.
 
@@ -201,7 +201,7 @@ Summarizer: [`src/summarizer.rs`](src/summarizer.rs) — 턴 전사(질문+답�
 | 단계 | 동작 |
 |------|------|
 | GUC | `withTenantTx` → `set_config('app.tenant_id', $1, true)` → `SET LOCAL hnsw.iterative_scan=relaxed_order` · `ef_search=40` · `max_scan_tuples=20000` |
-| `short_term` | HNSW 없이 `ORDER BY created_at DESC` · **`session_id` 필수**(없으면 생략 — 세션 밖 short_term 금지) · query 필터 없음 · **tenant WHERE 동일 SQL** · 슬롯 예산 기본 4 |
+| `short_term` | HNSW 없이 `ORDER BY created_at DESC` · **최근 14일만**(파티션 DROP과 별개) · **`session_id` 필수**(없으면 생략 — 세션 밖 short_term 금지) · query 필터 없음 · **tenant WHERE 동일 SQL** · 슬롯 예산 기본 4 |
 | BM25 | `content_tsv @@ to_tsquery('simple', 'a:* \| b:*')` · `ts_rank_cd` 정렬 · `memory_type IN (episodic,long_term,semantic)` · `valid_until IS NULL` · 범위 = **같은 `principal_id`(세션 무관) 또는 같은 `session_id`** — principal 없으면 세션만, 둘 다 없으면 생략 |
 | query 토큰 | 앱에서 생성(`recall::build_tsquery`): 영숫자 토큰 · 한글 **조사·어미 1회 제거**(`평양냉면을`→`평양냉면`) · 2자 미만·불용어 제거 · **접두 OR** 최대 8개. 사용자 문자열을 tsquery 연산자로 넘기지 않는다 |
 | 정리 | 현재 질문의 반복(`Q`/`Q: Q`/`Session notes Q`) 제외 · 정규화 내용 중복 제거 · 응답 item에 `source`(`short_term`/`bm25`)·`score` |
@@ -261,6 +261,8 @@ bash deploy/scripts/check-memory-graph-write.sh
 bash deploy/scripts/check-memory-archive.sh
 bash deploy/scripts/check-object-store-orphan-gc.sh
 bash deploy/scripts/check-memory-live-pooler-s3.sh
+# lab: TTL·GC·참조 가드를 임시 DB + 실제 Pooler로 (제품 DB·버킷 미접촉)
+bash deploy/scripts/smoke-memory-lifecycle.sh
 bash deploy/scripts/check-memory-control-hardcode.sh
 # lab inject E2E (Pooler seed → recall → Gateway)
 SMOKE_MEMORY_INJECT_E2E_STATIC=1 bash deploy/scripts/smoke-memory-inject-e2e.sh

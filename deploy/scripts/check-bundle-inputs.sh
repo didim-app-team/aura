@@ -36,7 +36,7 @@ for f in control_meta control_acl control_chat_feedback control_user_secrets; do
     fail "$f.sql must not DROP TABLE on apply path — wipe is control_meta_reset.sql"
   fi
 done
-grep -q 'control_user_secrets.sql' "$ROOT/deploy/scripts/apply-admin-ui.sh" || fail "apply-admin-ui must apply control_user_secrets.sql"
+grep -q 'control_user_secrets.sql' "$ROOT/deploy/scripts/apply-control-ddl.sh" || fail "apply-control-ddl must apply control_user_secrets.sql"
 ok "DDL"
 
 # Manifests: namespace + RBAC (mcp-invoke get only).

@@ -48,6 +48,8 @@
 | 객체 | 스코프 `refs/` best-effort | 90일+미참조 `refs/` |
 | 유예 | pending **24h**(발행 전) | grace **90d** |
 
+파일 삭제 요구 사항(소유자 미상 보고 · 삭제 상태 공유 · 다른 사용자의 참조): [`content-object-lifecycle.md`](content-object-lifecycle.md#erase가-지켜야-할-것-구현-전-요구-사항). 완료 기록: [작업 이력](memory-batch-cronjobs.md#작업-이력이벤트-재발행-설계).
+
 고아 GC: [`object-store-orphan-gc.md`](object-store-orphan-gc.md).
 
 ---

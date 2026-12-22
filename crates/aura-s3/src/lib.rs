@@ -22,6 +22,8 @@ pub enum S3Error {
 pub struct Object {
     pub key: String,
     pub last_modified: DateTime<Utc>,
+    /// As sent by the server, quotes included.
+    pub etag: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -88,16 +90,37 @@ impl S3Client {
         }
         let path = format!("/{}", uri_encode(&self.bucket, true));
         let body = self
-            .send("GET", &path, &query)?
+            .send("GET", &path, &query, None)?
             .into_string()
             .map_err(|e| S3Error::Transport(e.to_string()))?;
         parse_list(&body)
     }
 
-    /// Idempotent: a missing object is success.
-    pub fn delete(&self, key: &str) -> Result<(), S3Error> {
-        let path = format!("/{}/{}", uri_encode(&self.bucket, true), uri_encode(key, false));
-        match self.send("DELETE", &path, &[]) {
+    fn object_path(&self, key: &str) -> String {
+        format!("/{}/{}", uri_encode(&self.bucket, true), uri_encode(key, false))
+    }
+
+    /// `None` = no such object.
+    pub fn head(&self, key: &str) -> Result<Option<Object>, S3Error> {
+        let res = match self.send("HEAD", &self.object_path(key), &[], None) {
+            Err(S3Error::Status(404)) => return Ok(None),
+            r => r?,
+        };
+        let bad = |m: &str| S3Error::Response(m.to_string());
+        Ok(Some(Object {
+            key: key.to_string(),
+            last_modified: res
+                .header("last-modified")
+                .and_then(|s| DateTime::parse_from_rfc2822(s).ok())
+                .ok_or_else(|| bad("last_modified_invalid"))?
+                .with_timezone(&Utc),
+            etag: res.header("etag").ok_or_else(|| bad("etag_missing"))?.to_string(),
+        }))
+    }
+
+    /// Delete only while the ETag is unchanged (else `Status(412)`). A missing object is success.
+    pub fn delete_if_match(&self, key: &str, etag: &str) -> Result<(), S3Error> {
+        match self.send("DELETE", &self.object_path(key), &[], Some(etag)) {
             Ok(_) | Err(S3Error::Status(404)) => Ok(()),
             Err(e) => Err(e),
         }
@@ -108,19 +131,23 @@ impl S3Client {
         method: &str,
         path: &str,
         query: &[(&str, &str)],
+        if_match: Option<&str>,
     ) -> Result<ureq::Response, S3Error> {
         let query = canonical_query(query);
         let amz_date = Utc::now().format("%Y%m%dT%H%M%SZ").to_string();
         let payload_hash = hex(&Sha256::digest(b""));
         let auth = self.authorization(method, path, &query, &amz_date, &payload_hash);
         let sep = if query.is_empty() { "" } else { "?" };
-        self.agent
+        let mut req = self
+            .agent
             .request(method, &format!("{}{path}{sep}{query}", self.endpoint))
             .set("x-amz-date", &amz_date)
             .set("x-amz-content-sha256", &payload_hash)
-            .set("authorization", &auth)
-            .call()
-            .map_err(|e| match e {
+            .set("authorization", &auth);
+        if let Some(etag) = if_match {
+            req = req.set("if-match", etag);
+        }
+        req.call().map_err(|e| match e {
                 ureq::Error::Status(code, _) => S3Error::Status(code),
                 ureq::Error::Transport(t) => S3Error::Transport(t.to_string()),
             })
@@ -212,7 +239,12 @@ fn parse_list(xml: &str) -> Result<Page, S3Error> {
                     .and_then(|s| DateTime::parse_from_rfc3339(&s).ok())
                     .ok_or_else(|| bad("last_modified_invalid"))?
                     .with_timezone(&Utc);
-                page.objects.push(Object { key, last_modified });
+                let etag = text(n, "ETag").ok_or_else(|| bad("etag_missing"))?;
+                page.objects.push(Object {
+                    key,
+                    last_modified,
+                    etag,
+                });
             }
             "CommonPrefixes" => page.prefixes.extend(text(n, "Prefix")),
             _ => {}
@@ -275,11 +307,12 @@ mod tests {
         let p = parse_list(
             r#"<?xml version="1.0"?><ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">
             <Prefix>x/</Prefix><IsTruncated>true</IsTruncated><NextContinuationToken>t&amp;1</NextContinuationToken>
-            <Contents><Key>x/a&amp;b</Key><LastModified>2026-12-01T00:00:00.000Z</LastModified></Contents>
+            <Contents><Key>x/a&amp;b</Key><LastModified>2026-12-01T00:00:00.000Z</LastModified><ETag>&quot;e1&quot;</ETag></Contents>
             <CommonPrefixes><Prefix>x/y/</Prefix></CommonPrefixes></ListBucketResult>"#,
         )
         .unwrap();
         assert_eq!(p.objects[0].key, "x/a&b");
+        assert_eq!(p.objects[0].etag, "\"e1\"");
         assert_eq!(p.prefixes, vec!["x/y/"]);
         assert_eq!(p.next.as_deref(), Some("t&1"));
     }
@@ -291,6 +324,7 @@ mod tests {
             "not xml",
             "<ListBucketResult><IsTruncated>true</IsTruncated></ListBucketResult>",
             "<ListBucketResult><Contents><Key>k</Key></Contents></ListBucketResult>",
+            "<ListBucketResult><Contents><Key>k</Key><LastModified>2026-12-01T00:00:00Z</LastModified></Contents></ListBucketResult>",
         ] {
             assert!(matches!(parse_list(xml), Err(S3Error::Response(_))), "{xml}");
         }

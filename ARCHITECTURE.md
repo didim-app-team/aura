@@ -823,7 +823,7 @@ Function은 `aura.rpc.control.resolve` 브리지로 `source_meta`(+`overlay_id` 
 
 **Object Store 제품 (M2 / V2.1 · M4 경로 봉인):** **RustFS** (S3-compatible / SigV4 · Apache-2.0). 앱 버킷 **`aura-content` 단일** — prefix `tenants/{tenant_id}/refs/…` · `archive/…` · `bundles/…` 공유(용도별 버킷 분리 금지). PG Barman은 **`aura-pg` 별도 버킷·자격증명**. `content_ref` JSON·권한·암호화(`enc.kid`) 정본: [`deploy/docs/object-store-content-ref.md`](deploy/docs/object-store-content-ref.md). 라이브 provision은 그 문서 Non-goals. `agent_invoke`와 `mcp_invoke`의 번들 읽기는 `GetObject`만이고, 캐시는 그 Pod의 메모리다. 리더: [`services/object-store/DESIGN.md`](services/object-store/DESIGN.md). 단일 노드 `aura-content` 매니페스트: [`deploy/k8s/rustfs/`](deploy/k8s/rustfs/). CI는 라이브 RustFS를 요구하지 않는다. Garage(AGPL)는 제거 — [`deploy/docs/object-store-rustfs-migration.md`](deploy/docs/object-store-rustfs-migration.md).
 
-**고아 객체 GC (M2 / V2.2 · 구현=M4):** `aura.tasks.memory.object_gc` — `refs/` prefix만, 객체 age **≥ 90일**(`AURA_EVENTS` retention 정합)이고 PG live 참조가 없을 때만 `DeleteObject`. 참조 존재 시 **스킵**. 알고리즘·멱등 키·배치: [`deploy/docs/object-store-orphan-gc.md`](deploy/docs/object-store-orphan-gc.md).
+**고아 객체 GC (M2 / V2.2 · 구현=M4):** `aura.tasks.memory.object_gc` — `refs/` prefix만, 객체 age **≥ 90일**(`AURA_EVENTS` retention 정합)이고 PG live 참조가 없을 때만 `DeleteObject`. 참조 존재 시 **스킵**. **업로더 기록(`control_attachments`)은 참조가 아니다.** `refs/` 키를 저장하는 테이블은 모두 `memory_guard_content_ref` 트리거를 달고 GC의 참조 쿼리에 포함한다 — 삭제는 `memory_object_deletions`에 먼저 등록하고, 등록된 키의 새 참조는 DB가 거부한다. 정책: [`deploy/docs/content-object-lifecycle.md`](deploy/docs/content-object-lifecycle.md). 알고리즘·멱등 키·배치: [`deploy/docs/object-store-orphan-gc.md`](deploy/docs/object-store-orphan-gc.md).
 
 ---
 

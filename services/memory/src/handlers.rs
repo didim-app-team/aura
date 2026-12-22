@@ -438,11 +438,14 @@ impl BatchCall {
             id: req_id(v).to_string(),
             tenant_id: tenant_id(v).to_string(),
             now: Utc::now(),
-            dry_run: v
-                .pointer("/payload/dry_run")
-                .and_then(Value::as_bool)
-                .unwrap_or(false),
+            dry_run: false,
         };
+        // Absent means a real run; anything present must be a real boolean.
+        match v.pointer("/payload/dry_run") {
+            None if v.get("payload").is_none_or(Value::is_object) => {}
+            Some(Value::Bool(b)) => call.dry_run = *b,
+            _ => return Err(call.error(400, "dry_run_invalid", json!({}))),
+        }
         if let Some(s) = v.pointer("/payload/now").and_then(Value::as_str) {
             match DateTime::parse_from_rfc3339(s) {
                 Ok(t) => call.now = t.with_timezone(&Utc),

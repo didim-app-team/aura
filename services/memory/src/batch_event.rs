@@ -30,8 +30,24 @@ pub fn publish_blocking(nats_url: &str, subject: &str, body: &str) -> Result<(),
     })
 }
 
-pub fn env_flag(name: &str) -> bool {
-    matches!(std::env::var(name).as_deref(), Ok("1") | Ok("true"))
+/// `None` = unset. Anything that is not clearly on or off is an error, including an empty value.
+fn parse_flag(value: Option<&str>) -> Result<bool, String> {
+    let Some(raw) = value else { return Ok(false) };
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "1" | "true" | "yes" | "on" => Ok(true),
+        "0" | "false" | "no" | "off" => Ok(false),
+        _ => Err(format!("invalid value {raw:?} (use 1/true/yes/on or 0/false/no/off)")),
+    }
+}
+
+/// Read a safety switch. A value we cannot understand exits (2) before any work: someone who meant
+/// "dry run" must never get a real one.
+pub fn env_flag_or_exit(job: &str, name: &str) -> bool {
+    let value = std::env::var_os(name).map(|v| v.to_string_lossy().into_owned());
+    parse_flag(value.as_deref()).unwrap_or_else(|e| {
+        eprintln!("{job} error: {name}: {e}; nothing was done");
+        std::process::exit(2)
+    })
 }
 
 /// Log the result, publish the done/error event and exit (non-zero on failure).
@@ -66,4 +82,23 @@ pub fn finish_job(
         }
     }
     std::process::exit(if ok { 0 } else { 1 })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_flag;
+
+    #[test]
+    fn flag_is_normalized_and_never_guesses() {
+        assert_eq!(parse_flag(None), Ok(false));
+        for on in ["1", "true", "TRUE", " True\n", "yes", "ON"] {
+            assert_eq!(parse_flag(Some(on)), Ok(true), "{on:?}");
+        }
+        for off in ["0", "false", " False ", "no", "OFF"] {
+            assert_eq!(parse_flag(Some(off)), Ok(false), "{off:?}");
+        }
+        for bad in ["", " ", "ture", "2", "dry", "\"true\"", "\u{fffd}"] {
+            assert!(parse_flag(Some(bad)).is_err(), "{bad:?}");
+        }
+    }
 }

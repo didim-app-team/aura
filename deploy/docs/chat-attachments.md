@@ -60,7 +60,7 @@ Chat (paperclip | DragOverlay)
 ### 소유자 기록 (`control_attachments`)
 
 presign은 업로드 URL을 주기 **전에** `(tenant_id, object_key, principal_id)`를 [`control_attachments`](../sql/control_attachments.sql)에 남긴다(FORCE RLS). 기록에 실패하면 URL도 주지 않는다 — 소유자를 모르는 객체는 삭제 요청 때 찾을 수 없다. 파일 이름은 저장하지 않는다. principal이 없으면 `400 principal_id_required`.  
-업로드 **기록**이지 객체 존재 증명이 아니다(업로드 안 함·GC 삭제 후에도 남음). 2026-12-22 이전 업로드는 기록이 없다. DDL은 control-admin 이미지보다 **먼저** 적용한다(`apply-admin-ui.sh`).  
+업로드 **기록**이지 객체 존재 증명이 아니다(업로드 안 함·GC 삭제 후에도 남음). 2026-12-22 이전 업로드는 기록이 없다(복원하지 않음 — [소유자 미상 정책](content-object-lifecycle.md#소유자를-모르는-파일)). DDL은 control-admin 이미지보다 **먼저** 적용한다(`apply-control-ddl.sh` — `apply-admin-ui.sh`·`apply-ghcr-pin.sh`가 이미지 전에 호출).  
 참조 없는 첨부는 업로드 90일 뒤 object GC가 지운다([`object-store-orphan-gc.md`](object-store-orphan-gc.md)).
 
 `enc`/crypto-shred = 후속([`compliance-erase.md`](compliance-erase.md)). 본 슬라이스는 **메타만** invoke에 실고 원문 바이트는 NATS에 넣지 않는다.

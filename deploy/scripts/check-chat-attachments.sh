@@ -17,8 +17,16 @@ grep -Eq '/v1/attachments/presign|presignAttachment' "$ROOT/services/control/adm
   || fail "admin-http must mount attachmentspresign"
 grep -Eq 'CREATE TABLE IF NOT EXISTS control_attachments' "$ROOT/deploy/sql/control_attachments.sql" \
   || fail "missing control_attachments DDL"
-grep -q 'control_attachments.sql' "$ROOT/deploy/scripts/apply-admin-ui.sh" \
-  || fail "apply-admin-ui must ensure control_attachments"
+# The table must exist before a control-admin image that writes it, on every apply path.
+grep -q 'control_attachments.sql' "$ROOT/deploy/scripts/apply-control-ddl.sh" \
+  || fail "apply-control-ddl must ensure control_attachments"
+grep -q 'apply-control-ddl.sh' "$ROOT/deploy/scripts/apply-admin-ui.sh" \
+  || fail "apply-admin-ui must run apply-control-ddl"
+PIN="$ROOT/deploy/scripts/apply-ghcr-pin.sh"
+ddl_line="$(grep -n 'bash .*apply-control-ddl.sh' "$PIN" | head -1 | cut -d: -f1)"
+pin_line="$(grep -n 'set image' "$PIN" | head -1 | cut -d: -f1)"
+[[ -n "$ddl_line" && -n "$pin_line" && "$ddl_line" -lt "$pin_line" ]] \
+  || fail "apply-ghcr-pin must apply control DDL before pinning images"
 grep -Eq 'attachments\.js' "$ROOT/services/control/Dockerfile" \
   || fail "Dockerfile must COPY attachments.js"
 grep -Eq 'attachments:|input\.attachments' "$ROOT/services/chat-ui/src/lib/ag-ui-client.ts" \

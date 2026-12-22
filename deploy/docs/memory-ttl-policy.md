@@ -23,6 +23,8 @@
 
 `valid_until`은 논리 만료·승격용이다. **디스크/인덱스 회수 정본 = 파티션 DROP·아카이브**.
 
+**논리 만료 ≠ 물리 제거:** 파티션은 월말 + 14일에 지워지므로 `short_term` 행은 최대 약 45일 남는다. 그래서 recall이 `created_at > now() - 14일`로 따로 거른다(`recall.rs` · 2026-12-22 추가). `episodic`은 24개월이 지나도 archive 전까지 BM25 recall에 나온다 — archive 구현에서 정한다.
+
 ---
 
 ## 월 파티션 DROP 판정

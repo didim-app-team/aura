@@ -76,6 +76,10 @@ This file provides guidance to AI coding assistants (Claude Code, Codex, Gemini,
 | `deploy/docs/admin-acl-crud.md` | Admin ACL CRUD · principals/groups · agent/MCP grant | `deploy/docs/` |
 | `deploy/docs/chat-state-snapshot.md` | `STATE_SNAPSHOT` 패널 · `messageId` 버블 분리 | `deploy/docs/` |
 | `deploy/docs/chat-rtl-p1.md` | Chat P1 RTL(갤러리 필터·dirty·subscribeRun 재연결) | `deploy/docs/` |
+| `deploy/docs/content-object-lifecycle.md` | `refs/` 파일의 소유·참조·보존·삭제 상태 정책 · 소유자 미상 · erase 요구 사항 | `deploy/docs/` |
+| `deploy/sql/memory_content_objects.sql` | 삭제 상태 `memory_object_deletions` · 참조 `memory_content_refs` · `content_ref` 가드 트리거 (FORCE RLS) | `deploy/sql/` |
+| `deploy/scripts/apply-control-ddl.sh` | control DDL **ensure**(Pooler · 행 보존 · `apply-admin-ui.sh`·`apply-ghcr-pin.sh`가 이미지 전에 호출) | `deploy/scripts/` |
+| `deploy/scripts/smoke-memory-lifecycle.sh` | lab: TTL·object GC·참조 가드 라이브 테스트 (임시 DB 생성·삭제 · 실제 Pooler) | `deploy/scripts/` |
 | `deploy/sql/control_attachments.sql` | Chat 첨부 업로드 소유자 기록 DDL (FORCE RLS · presign 시 control-admin 기록) | `deploy/sql/` |
 | `deploy/sql/control_chat_feedback.sql` | Chat feedback DDL (FORCE RLS) | `deploy/sql/` |
 | `deploy/sql/control_acl.sql` | ACL/membership DDL (FORCE RLS) | `deploy/sql/` |

@@ -12,15 +12,23 @@ pub const SHORT_TERM_HOT_DAYS: i64 = 14;
 pub const AUDIT_HOT_MONTHS: u32 = 12;
 pub const EPISODIC_HOT_MONTHS: u32 = 24;
 
-/// Children of the three monthly parents, resolved through `search_path` like every other query.
+const SCHEMA: &str = "public";
+
+/// Partitions of the three monthly parents, with the parent and OID the catalog actually records.
+/// The schema is pinned: `search_path` must not decide what gets dropped.
+/// `$1` = one OID, or 0 for all (always a number: sqlx reuses the statement by its text).
 pub const LIST_PARTITIONS_SQL: &str = "\
-SELECT c.relname::text AS name, pg_get_expr(c.relpartbound, c.oid) AS bound \
+SELECT c.oid::bigint AS oid, n.nspname::text AS schema, c.relname::text AS name, \
+p.relname::text AS parent, pg_get_expr(c.relpartbound, c.oid) AS bound, \
+row_security_active(c.oid) AS rls \
 FROM pg_inherits i \
 JOIN pg_class c ON c.oid = i.inhrelid \
-WHERE i.inhparent IN (\
-  to_regclass('memory_items_short_term'), \
-  to_regclass('memory_items_episodic'), \
-  to_regclass('memory_audit')) \
+JOIN pg_namespace n ON n.oid = c.relnamespace \
+JOIN pg_class p ON p.oid = i.inhparent \
+JOIN pg_namespace pn ON pn.oid = p.relnamespace \
+WHERE pn.nspname = 'public' \
+AND p.relname IN ('memory_items_short_term', 'memory_items_episodic', 'memory_audit') \
+AND ($1::bigint = 0 OR c.oid::bigint = $1::bigint) \
 ORDER BY c.relname";
 
 /// DROP needs ACCESS EXCLUSIVE on the parent: give up quickly instead of queueing live traffic
@@ -42,6 +50,14 @@ impl Kind {
             Self::Audit => "audit",
         }
     }
+
+    fn parent(self) -> &'static str {
+        match self {
+            Self::ShortTerm => "memory_items_short_term",
+            Self::Episodic => "memory_items_episodic",
+            Self::Audit => "memory_audit",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,6 +69,7 @@ pub enum Action {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Partition {
+    pub oid: i64,
     pub name: String,
     pub kind: Kind,
     pub upper: DateTime<Utc>,
@@ -119,11 +136,20 @@ fn parse_bound(bound: &str) -> Option<(DateTime<Utc>, DateTime<Utc>)> {
     Some((ts(lower)?, ts(upper)?))
 }
 
-pub fn parse_partition(name: &str, bound: &str) -> Result<Partition, &'static str> {
-    let (kind, lower, upper) = month_from_name(name).ok_or("unexpected_name")?;
-    match parse_bound(bound) {
+/// Name, schema, actual parent and actual bounds must all tell the same story.
+pub fn parse_partition(row: &Value) -> Result<Partition, &'static str> {
+    let text = |k: &str| row.get(k).and_then(Value::as_str).unwrap_or("");
+    let (kind, lower, upper) = month_from_name(text("name")).ok_or("unexpected_name")?;
+    if text("schema") != SCHEMA {
+        return Err("unexpected_schema");
+    }
+    if text("parent") != kind.parent() {
+        return Err("parent_mismatch");
+    }
+    match parse_bound(text("bound")) {
         Some(b) if b == (lower, upper) => Ok(Partition {
-            name: name.to_string(),
+            oid: row.get("oid").and_then(Value::as_i64).ok_or("oid_missing")?,
+            name: text("name").to_string(),
             kind,
             upper,
         }),
@@ -146,22 +172,42 @@ pub fn decide(kind: Kind, upper: DateTime<Utc>, now: DateTime<Utc>) -> Action {
     }
 }
 
-fn row_count<C: PgClient>(client: &mut C, name: &str) -> Result<i64, StoreError> {
-    // Partitions carry no RLS of their own, so this sees every tenant's rows.
-    let rows = client.query(&format!("SELECT count(*) AS n FROM \"{name}\""), &[])?;
+/// Rows of every tenant, for the report only. `None` = RLS would hide rows from this role, so the
+/// number would be wrong.
+fn row_count<C: PgClient>(client: &mut C, row: &Value) -> Result<Option<i64>, StoreError> {
+    if row.get("rls").and_then(Value::as_bool) != Some(false) {
+        return Ok(None);
+    }
+    let name = row.get("name").and_then(Value::as_str).unwrap_or("");
+    let rows = client.query(&format!("SELECT count(*) AS n FROM \"{SCHEMA}\".\"{name}\""), &[])?;
     rows.first()
         .and_then(|r| r.get("n"))
         .and_then(Value::as_i64)
+        .map(Some)
         .ok_or_else(|| StoreError::QueryFailed("row_count_missing".into()))
 }
 
-fn drop_partition<C: PgClient>(client: &mut C, name: &str) -> Result<i64, StoreError> {
+/// Lock, then check again: between listing and locking the name could have been re-used for another
+/// table, or the partition re-attached elsewhere. Parent first — the order DROP itself uses.
+fn drop_partition<C: PgClient>(client: &mut C, part: &Partition) -> Result<Option<i64>, StoreError> {
+    let (name, parent) = (&part.name, part.kind.parent());
     client.query("BEGIN", &[])?;
     let out = (|| {
         client.query(LOCK_TIMEOUT_SQL, &[])?;
-        let rows = row_count(client, name)?;
+        for table in [parent, name.as_str()] {
+            client.query(
+                &format!("LOCK TABLE ONLY \"{SCHEMA}\".\"{table}\" IN ACCESS EXCLUSIVE MODE"),
+                &[],
+            )?;
+        }
+        let now = client.query(LIST_PARTITIONS_SQL, &[json!(part.oid)])?;
+        let row = match now.as_slice() {
+            [row] if parse_partition(row).as_ref() == Ok(part) => row,
+            _ => return Err(StoreError::QueryFailed("partition_changed_since_listing".into())),
+        };
+        let rows = row_count(client, row)?;
         // No CASCADE: an unexpected dependent object must fail loudly.
-        client.query(&format!("DROP TABLE \"{name}\" RESTRICT"), &[])?;
+        client.query(&format!("DROP TABLE \"{SCHEMA}\".\"{name}\" RESTRICT"), &[])?;
         client.query("COMMIT", &[])?;
         Ok(rows)
     })();
@@ -181,24 +227,35 @@ pub fn run_ttl<C: PgClient>(
         dry_run,
         ..Report::default()
     };
-    for row in client.query(LIST_PARTITIONS_SQL, &[])? {
-        let text = |k: &str| row.get(k).and_then(Value::as_str).unwrap_or("").to_string();
-        let name = text("name");
-        let part = match parse_partition(&name, &text("bound")) {
+    let rows = client.query(LIST_PARTITIONS_SQL, &[json!(0)])?;
+    // The ensure job always keeps future months, so a parent without partitions means we are looking
+    // at the wrong database or cannot see the tables. That must not pass as "nothing to do".
+    for kind in [Kind::ShortTerm, Kind::Episodic, Kind::Audit] {
+        if !rows.iter().any(|r| r["parent"] == kind.parent()) {
+            report
+                .failed
+                .push(json!({"name": kind.parent(), "error": "no_partitions_visible"}));
+        }
+    }
+    for row in rows {
+        let part = match parse_partition(&row) {
             Ok(p) => p,
             Err(reason) => {
-                report.skipped.push(json!({"name": name, "reason": reason}));
+                report
+                    .skipped
+                    .push(json!({"name": row["name"], "parent": row["parent"], "reason": reason}));
                 continue;
             }
         };
+        let name = part.name.clone();
         match decide(part.kind, part.upper, now) {
             Action::Keep => report.kept.push(name),
             Action::NeedsArchive => report.needs_archive.push(name),
             Action::Drop => {
                 let result = if dry_run {
-                    row_count(client, &name)
+                    row_count(client, &row)
                 } else {
-                    drop_partition(client, &name)
+                    drop_partition(client, &part)
                 };
                 match result {
                     Ok(rows) => {
@@ -227,23 +284,27 @@ mod tests {
         DateTime::parse_from_rfc3339(s).unwrap().with_timezone(&Utc)
     }
 
-    /// Catalog rows in, executed SQL out; optionally fails on a DROP of `fail_on`.
+    /// Catalog rows in, executed SQL out. `relisted` replaces the catalog once locks are taken.
     #[derive(Default)]
     struct Fake {
-        parts: Vec<(&'static str, &'static str)>,
+        parts: Vec<Value>,
+        relisted: Option<Vec<Value>>,
         fail_on: Option<&'static str>,
         calls: Vec<String>,
     }
 
     impl PgClient for Fake {
-        fn query(&mut self, sql: &str, _: &[Value]) -> Result<Vec<Value>, StoreError> {
+        fn query(&mut self, sql: &str, p: &[Value]) -> Result<Vec<Value>, StoreError> {
             self.calls.push(sql.to_string());
             if sql == LIST_PARTITIONS_SQL {
-                return Ok(self
-                    .parts
-                    .iter()
-                    .map(|(n, b)| json!({"name": n, "bound": b}))
-                    .collect());
+                return Ok(match p[0].as_i64() {
+                    Some(0) => self.parts.clone(),
+                    oid => {
+                        let oid = oid.unwrap();
+                        let now = self.relisted.as_ref().unwrap_or(&self.parts);
+                        now.iter().filter(|r| r["oid"] == oid).cloned().collect()
+                    }
+                });
             }
             if sql.starts_with("SELECT count(*)") {
                 return Ok(vec![json!({"n": 3})]);
@@ -256,13 +317,30 @@ mod tests {
     }
 
     impl Fake {
+        /// The given partitions plus one far-future month per parent, as the ensure job leaves them.
+        fn with(parts: Vec<Value>) -> Self {
+            let far = "FOR VALUES FROM ('2099-01-01 00:00:00+00') TO ('2099-02-01 00:00:00+00')";
+            let mut all = parts;
+            for p in ["memory_audit", "memory_items_episodic", "memory_items_short_term"] {
+                all.push(row(900 + all.len() as i64, &format!("{p}_2099_01"), p, far));
+            }
+            Self { parts: all, ..Self::default() }
+        }
         fn drops(&self) -> Vec<&String> {
             self.calls.iter().filter(|c| c.starts_with("DROP")).collect()
         }
     }
 
+    fn row(oid: i64, name: &str, parent: &str, bound: &str) -> Value {
+        json!({"oid": oid, "schema": "public", "name": name, "parent": parent, "bound": bound, "rls": false})
+    }
+    fn part(name: &str, bound: &str) -> Value {
+        row(1, name, &name[..name.len() - 8], bound)
+    }
+
     const NOV: &str = "FOR VALUES FROM ('2026-11-01 00:00:00+00') TO ('2026-12-01 00:00:00+00')";
     const DEC: &str = "FOR VALUES FROM ('2026-12-01 00:00:00+00') TO ('2027-01-01 00:00:00+00')";
+    const SHORT_NOV: &str = "memory_items_short_term_2026_11";
 
     #[test]
     fn short_term_expires_exactly_14_days_after_month_end() {
@@ -285,15 +363,17 @@ mod tests {
     }
 
     #[test]
-    fn name_allowlist_and_bounds_must_agree() {
-        let ok = parse_partition("memory_items_short_term_2026_11", NOV).unwrap();
-        assert_eq!(ok.upper, at("2026-12-01T00:00:00Z"));
+    fn name_schema_parent_and_bounds_must_agree() {
+        assert_eq!(
+            parse_partition(&part(SHORT_NOV, NOV)).unwrap().upper,
+            at("2026-12-01T00:00:00Z")
+        );
         // December wraps the year; a non-UTC session prints the same instants differently.
-        assert!(parse_partition("memory_audit_2026_12", DEC).is_ok());
-        assert!(parse_partition(
+        assert!(parse_partition(&part("memory_audit_2026_12", DEC)).is_ok());
+        assert!(parse_partition(&part(
             "memory_items_episodic_2026_11",
             "FOR VALUES FROM ('2026-11-01 09:00:00+09') TO ('2026-12-01 09:00:00+09')"
-        )
+        ))
         .is_ok());
         for bad in [
             "memory_items_long_term",
@@ -303,81 +383,113 @@ mod tests {
             "memory_items_short_term_2026_11\"; DROP TABLE x; --",
             "memory_audit_+026_11",
         ] {
-            assert_eq!(parse_partition(bad, NOV), Err("unexpected_name"), "{bad}");
+            let r = parse_partition(&row(1, bad, "memory_items_short_term", NOV));
+            assert_eq!(r, Err("unexpected_name"), "{bad}");
         }
         assert_eq!(
-            parse_partition("memory_items_short_term_2026_10", NOV),
+            parse_partition(&part("memory_items_short_term_2026_10", NOV)),
             Err("bounds_mismatch")
         );
+        assert_eq!(parse_partition(&part(SHORT_NOV, "DEFAULT")), Err("unexpected_bounds"));
+        // An episodic partition named like a short_term one would lose 24 months of retention.
         assert_eq!(
-            parse_partition("memory_items_short_term_2026_11", "DEFAULT"),
-            Err("unexpected_bounds")
+            parse_partition(&row(1, SHORT_NOV, "memory_items_episodic", NOV)),
+            Err("parent_mismatch")
         );
+        let mut other = part(SHORT_NOV, NOV);
+        other["schema"] = json!("scratch");
+        assert_eq!(parse_partition(&other), Err("unexpected_schema"));
     }
 
     #[test]
     fn drops_only_expired_and_reports_the_rest() {
-        let mut c = Fake {
-            parts: vec![
-                ("memory_audit_2026_11", NOV),
-                ("memory_items_episodic_2026_11", NOV),
-                ("memory_items_short_term_2026_11", NOV),
-                ("memory_items_short_term_2026_12", DEC),
-                ("memory_items_short_term_scratch", NOV),
-            ],
-            ..Fake::default()
-        };
+        let mut c = Fake::with(vec![
+            row(1, "memory_audit_2026_11", "memory_audit", NOV),
+            row(2, "memory_items_episodic_2026_11", "memory_items_episodic", NOV),
+            row(3, SHORT_NOV, "memory_items_short_term", NOV),
+            row(4, "memory_items_short_term_2026_12", "memory_items_short_term", DEC),
+            row(5, "memory_items_short_term_scratch", "memory_items_short_term", NOV),
+        ]);
         let r = run_ttl(&mut c, at("2026-12-22T00:00:00Z"), false).unwrap();
-        assert_eq!(
-            r.dropped,
-            vec![json!({"name": "memory_items_short_term_2026_11", "kind": "short_term", "rows": 3})]
-        );
+        assert_eq!(r.dropped, vec![json!({"name": SHORT_NOV, "kind": "short_term", "rows": 3})]);
         assert_eq!(
             c.drops(),
-            vec!["DROP TABLE \"memory_items_short_term_2026_11\" RESTRICT"]
+            vec!["DROP TABLE \"public\".\"memory_items_short_term_2026_11\" RESTRICT"]
         );
-        assert_eq!(r.kept.len(), 3);
+        assert_eq!(r.kept.len(), 6);
         assert_eq!(r.skipped[0]["reason"], "unexpected_name");
+        assert!(r.failed.is_empty());
         let begin = c.calls.iter().position(|s| s == "BEGIN").unwrap();
-        assert_eq!(c.calls[begin + 1], LOCK_TIMEOUT_SQL);
-        assert_eq!(c.calls.last().unwrap(), "COMMIT");
+        let tx = &c.calls[begin + 1..];
+        assert_eq!(tx[0], LOCK_TIMEOUT_SQL);
+        assert!(tx[1].contains("ONLY \"public\".\"memory_items_short_term\" IN ACCESS EXCLUSIVE"));
+        assert!(tx[2].contains(SHORT_NOV) && tx[2].starts_with("LOCK TABLE"));
+        assert_eq!(tx[3], LIST_PARTITIONS_SQL);
+        assert_eq!(tx.last().unwrap(), "COMMIT");
+    }
+
+    #[test]
+    fn change_between_listing_and_lock_aborts_the_drop() {
+        let listed = row(3, SHORT_NOV, "memory_items_short_term", NOV);
+        for now in [
+            // renamed (its old name may now belong to another table)
+            row(3, "memory_items_short_term_2026_10", "memory_items_short_term", NOV),
+            // re-attached elsewhere, or with other bounds
+            row(3, SHORT_NOV, "memory_items_episodic", NOV),
+            row(3, SHORT_NOV, "memory_items_short_term", DEC),
+            // recreated: the listed OID no longer exists
+            row(4, SHORT_NOV, "memory_items_short_term", NOV),
+        ] {
+            let mut c = Fake::with(vec![listed.clone()]);
+            c.relisted = Some(vec![now.clone()]);
+            let r = run_ttl(&mut c, at("2026-12-22T00:00:00Z"), false).unwrap();
+            assert!(c.drops().is_empty() && r.dropped.is_empty(), "{now}");
+            assert!(r.failed[0]["error"].as_str().unwrap().contains("changed_since_listing"));
+            assert_eq!(c.calls.last().unwrap(), "ROLLBACK");
+        }
     }
 
     #[test]
     fn cold_episodic_is_never_dropped() {
-        let mut c = Fake {
-            parts: vec![("memory_items_episodic_2026_11", NOV)],
-            ..Fake::default()
-        };
+        let mut c = Fake::with(vec![part("memory_items_episodic_2026_11", NOV)]);
         let r = run_ttl(&mut c, at("2030-01-01T00:00:00Z"), false).unwrap();
         assert_eq!(r.needs_archive, vec!["memory_items_episodic_2026_11"]);
         assert!(c.drops().is_empty());
     }
 
     #[test]
-    fn dry_run_reports_without_dropping() {
-        let mut c = Fake {
-            parts: vec![("memory_items_short_term_2026_11", NOV)],
-            ..Fake::default()
-        };
+    fn dry_run_reports_without_dropping_or_locking() {
+        let mut c = Fake::with(vec![part(SHORT_NOV, NOV)]);
         let r = run_ttl(&mut c, at("2026-12-22T00:00:00Z"), true).unwrap();
         assert_eq!(r.would_drop.len(), 1);
-        assert!(r.dropped.is_empty() && c.drops().is_empty());
+        assert!(r.dropped.is_empty() && c.calls.iter().all(|s| s.starts_with("SELECT")));
     }
 
     #[test]
     fn one_failure_rolls_back_and_does_not_stop_others() {
-        let mut c = Fake {
-            parts: vec![
-                ("memory_audit_2026_11", NOV),
-                ("memory_items_short_term_2026_11", NOV),
-            ],
-            fail_on: Some("memory_audit_2026_11"),
-            ..Fake::default()
-        };
+        let mut c = Fake::with(vec![
+            row(1, "memory_audit_2026_11", "memory_audit", NOV),
+            row(2, SHORT_NOV, "memory_items_short_term", NOV),
+        ]);
+        c.fail_on = Some("memory_audit_2026_11");
         let r = run_ttl(&mut c, at("2028-01-01T00:00:00Z"), false).unwrap();
         assert_eq!(r.failed[0]["name"], "memory_audit_2026_11");
-        assert_eq!(r.dropped[0]["name"], "memory_items_short_term_2026_11");
+        assert_eq!(r.dropped[0]["name"], SHORT_NOV);
         assert!(c.calls.iter().any(|s| s == "ROLLBACK"));
+    }
+
+    #[test]
+    fn invisible_parent_is_a_failure_not_an_empty_success() {
+        let r = run_ttl(&mut Fake::default(), at("2026-12-22T00:00:00Z"), false).unwrap();
+        assert_eq!(r.failed.len(), 3);
+        assert_eq!(r.failed[0]["error"], "no_partitions_visible");
+    }
+
+    #[test]
+    fn row_count_is_unknown_when_rls_hides_rows() {
+        let mut p = part(SHORT_NOV, NOV);
+        p["rls"] = json!(true);
+        let r = run_ttl(&mut Fake::with(vec![p]), at("2026-12-22T00:00:00Z"), false).unwrap();
+        assert_eq!(r.dropped[0]["rows"], Value::Null);
     }
 }

@@ -22,6 +22,7 @@ ENSURE_FILES=(
   memory_chat_messages.sql
   memory_partitions_ensure.sql
   agent_checkpoints.sql
+  memory_content_objects.sql
 )
 
 fail() { echo "FAIL: $*" >&2; exit 1; }

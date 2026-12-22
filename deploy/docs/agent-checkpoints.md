@@ -38,7 +38,7 @@ DDL: [`../sql/agent_checkpoints.sql`](../sql/agent_checkpoints.sql).
 | `kind` | TEXT | `'turn'` \| `'tool'` \| `'final'` |
 | `state_schema_version` | INTEGER | 기본 `1` |
 | `state` | JSONB | **작은** 재개 스냅샷 — **plaintext 시크릿·API 키 금지** (`secrets_ref` 패턴만) |
-| `content_ref` | TEXT NULL | **256KB** 초과·PII·대형 transcript → Object Store (§8); PG `state`에 덤프 금지 |
+| `content_ref` | TEXT NULL | **256KB** 초과·PII·대형 transcript → Object Store (§8); PG `state`에 덤프 금지. 키는 자기 테넌트의 `tenants/{tenant_id}/…`여야 하고 삭제된 객체면 INSERT가 거부된다([`content-object-lifecycle.md`](content-object-lifecycle.md)) |
 | `created_at` | TIMESTAMPTZ | append-only 타임스탬프 |
 
 UNIQUE `(tenant_id, run_id, seq)`. 인덱스: `(tenant_id, run_id, seq DESC)`, `(tenant_id, session_id, created_at DESC)`.

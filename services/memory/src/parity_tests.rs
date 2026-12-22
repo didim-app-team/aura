@@ -222,6 +222,24 @@ fn ttl_without_database_is_an_error_not_success() {
 }
 
 #[test]
+fn batch_jobs_reject_a_dry_run_that_is_not_a_boolean() {
+    use crate::handlers::{handle_object_gc_request, handle_ttl_request};
+    for payload in [
+        r#"{"dry_run":"true"}"#,
+        r#"{"dry_run":1}"#,
+        r#"{"dry_run":null}"#,
+        r#""dry_run""#,
+    ] {
+        let raw = format!(r#"{{"payload":{payload}}}"#);
+        for handle in [handle_ttl_request, handle_object_gc_request] {
+            let (st, body) = handle(raw.as_bytes()).unwrap();
+            assert_eq!(st, 400, "{payload}");
+            assert!(body.contains("dry_run_invalid"));
+        }
+    }
+}
+
+#[test]
 fn object_gc_without_store_or_database_is_an_error() {
     use crate::handlers::handle_object_gc_request;
     let _g = crate::test_env_lock::lock();

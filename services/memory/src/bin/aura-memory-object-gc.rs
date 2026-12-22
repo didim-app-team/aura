@@ -1,7 +1,7 @@
 //! aura-memory-object-gc — CronJob one-shot (no always-on Deployment).
 //! `AURA_OBJECT_GC_DRY_RUN=1` lists what would be deleted and changes nothing (no event either).
 
-use aura_memory::batch_event::{env_flag, finish_job};
+use aura_memory::batch_event::{env_flag_or_exit, finish_job};
 use aura_memory::batch_payload::build_batch_payload;
 use aura_memory::handlers::handle_object_gc_request;
 use aura_memory::{OBJECT_GC_DONE_EVENT, OBJECT_GC_ERROR_EVENT, OBJECT_GC_TASK};
@@ -9,7 +9,7 @@ use chrono::Utc;
 use serde_json::json;
 
 fn main() {
-    let dry_run = env_flag("AURA_OBJECT_GC_DRY_RUN");
+    let dry_run = env_flag_or_exit("aura-memory-object-gc", "AURA_OBJECT_GC_DRY_RUN");
     // Every tenant found in the bucket is processed; the envelope tenant is only an identifier.
     let mut envelope = build_batch_payload(
         OBJECT_GC_TASK,

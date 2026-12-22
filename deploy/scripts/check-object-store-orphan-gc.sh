@@ -9,6 +9,7 @@ STORE="$ROOT/deploy/docs/object-store-content-ref.md"
 ARCH="$ROOT/ARCHITECTURE.md"
 DESIGN="$ROOT/services/memory/DESIGN.md"
 ROADMAP="$ROOT/ROADMAP.md"
+LIFECYCLE_SQL="$ROOT/deploy/sql/memory_content_objects.sql"
 GC="$ROOT/services/memory/src/object_gc.rs"
 HANDLERS="$ROOT/services/memory/src/handlers.rs"
 K8S_DIR="$ROOT/deploy/k8s/memory-object-gc"
@@ -28,10 +29,13 @@ grep -Eqi 'refs/' "$DOC" || fail "doc must scope GC to refs/"
 grep -Eq 'object-store-orphan-gc\.md' "$ARCH" || fail "ARCHITECTURE must link orphan-gc doc"
 grep -Eqi 'object_gc|고아' "$DESIGN" || fail "DESIGN must point at orphan GC"
 grep -q 'GRACE_DAYS: i64 = 90;' "$GC" || fail "object_gc.rs grace must be 90 days"
-grep -q 'MAX_DELETES_PER_TENANT: usize = 100;' "$GC" || fail "object_gc.rs must cap deletes at 100 per tenant"
-for t in memory_items memory_audit agent_checkpoints; do
+grep -q 'MAX_DELETES_PER_TENANT_PER_DAY: usize = 100;' "$GC" || fail "object_gc.rs must cap deletes at 100 per tenant and day"
+for t in memory_items memory_audit agent_checkpoints memory_content_refs; do
   grep -q "JOIN $t " "$GC" || fail "live-ref query must cover $t"
+  grep -q "('$t', " "$LIFECYCLE_SQL" || fail "$t must carry the content_ref guard trigger"
 done
+grep -q 'memory_content_objects.sql' "$ROOT/deploy/scripts/apply-memory-ddl.sh" || fail "apply-memory-ddl must ensure memory_content_objects"
+[[ -f "$ROOT/deploy/docs/content-object-lifecycle.md" ]] || fail "missing content-object-lifecycle.md"
 grep -q 'object-gc:all:' "$ROOT/services/memory/src/batch_payload.rs" || fail "batch payload must build object-gc id"
 if sed -n '/pub fn handle_object_gc_request/,/^}/p' "$HANDLERS" | grep -q 'stub'; then
   fail "handle_object_gc_request must not be a stub"
