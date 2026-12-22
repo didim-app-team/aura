@@ -73,7 +73,7 @@ emit done|error
 
 동시성·교체·중단 처리 정본 = [`content-object-lifecycle.md`](content-object-lifecycle.md).
 
-콜드 `episodic`이 archive로 PG에서 빠지면 그 `content_ref`도 사라진다 — archive job은 DROP 전에 `memory_content_refs`에 옮겨 적어야 한다([`memory-archive.md`](memory-archive.md)).
+콜드 `episodic`이 archive로 PG에서 빠지면 그 `content_ref`도 사라진다 — archive job이 DROP 전에 `memory_content_refs`에 옮겨 적는다([`memory-archive.md`](memory-archive.md)).
 
 ---
 

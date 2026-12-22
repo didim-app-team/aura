@@ -20,7 +20,7 @@
 
 ## 흐름
 
-1. **계획** `POST /v1/erasures` — 지울 것(`erase`) · 남길 것(`retained`) · 확인할 수 없는 것(`unverifiable`)을 센다. 아무것도 지우지 않는다. 테넌트에 그런 사용자의 흔적이 없으면 `404 principal_not_found`.
+1. **계획** `POST /v1/erasures` — 지울 것(`erase`) · 남길 것(`retained`) · 확인할 수 없는 것(`unverifiable`)을 센다. 아무것도 지우지 않는다. 테넌트에 그런 사용자의 흔적이 없으면 `404 principal_not_found`. 데이터가 아카이브에만 남은 사용자도 접수한다(`erase.archived_items` = 그 사용자 이름이 적힌 아카이브 행 수. 이름 없는 행은 세지 않는다).
 2. **승인** `POST /v1/erasures/{id}/approve` — `confirm`에 사용자 ID(테넌트면 테넌트 ID)를 다시 적는다. 승인·작업 등록·감사 기록이 **한 트랜잭션**이며 여기서는 아무것도 지우지 않는다(개인 시크릿 포함).
 3. **유예 24시간** — `execute_after = 승인 시각 + 24시간`. 그 전에는 작업을 억지로 깨워도 삭제하지 않는다. `POST /v1/erasures/{id}/cancel`로 취소할 수 있고, 작업이 시작되면 `409 erasure_not_cancellable`.
 4. **1차 파기** — 작업자가 유예가 끝난 요청을 집어 실행한다.
@@ -91,6 +91,7 @@
 | PG 그래프 노드 | 위 관계가 사라져 아무도 가리키지 않게 된 노드(노드는 테넌트 공용이라 남이 쓰면 보존) |
 | PG 기타 | 즐겨찾기 · 첨부 소유 기록 |
 | `refs/` 파일 | 첨부 + 지운 행이 쓰던 파일. 테넌트 범위는 `refs/` 전체 |
+| `archive/` 파일 | 24개월이 지난 `memory_items`. 본인 행(본인만 참여한 대화의 이름 없는 행 포함)을 뺀 **새 파일로 교체**하고, 남는 행이 없으면 삭제. 사용자 범위는 테넌트의 아카이브 파일을 모두 읽는다([`memory-archive.md`](memory-archive.md)) |
 | NATS | `AURA_EVENTS` · `AURA_TASKS` · `AURA_DLQ`에서 위 규칙으로 본인 것이 확인된 메시지 |
 | K8s | 개인 시크릿 값(ns `aura-mcp-secrets`) → 그것을 쓰는 입력 항목 → 행. 공유 시크릿은 건드리지 않는다 |
 
@@ -102,9 +103,9 @@
 | | `asset_permissions` · `asset_settings` | 에이전트·MCP의 소유자·공유·개인 설정 — 탈퇴의 일 |
 | | `audit_records` | 감사 기록의 행위자. 계정이 있는 동안 바꾸지 않는다 |
 | `not_erased` | `shared_sessions` · `shared_files` | 다른 사용자도 쓰는 대화·파일. 그 대화 안의 본인 메시지·메모리는 지운다 |
-| | `archive_files` · `encrypted_refs` | 아카이브 처리 없음 · 파기할 키 없음 |
+| | `archive_files` · `encrypted_refs` | 기록에 없는 `archive/` 객체(내용을 알 수 없음) · 파기할 키 없음 |
 | | 그 밖의 표 이름 | 지우지 못한 행(예: 이름이 규칙과 다른 `personal_secrets`) |
-| `unverifiable` | `unowned_*` | 누구 것인지 기록이 없음 |
+| `unverifiable` | `unowned_*` | 누구 것인지 기록이 없음(`unowned_archived_items` = 아카이브 안의 행) |
 | | `unidentified_events` | 위 「불명」 메시지(최대 90일 뒤 만료) |
 | | `mixed_topics` | 승인 전후가 섞인 요약 |
 

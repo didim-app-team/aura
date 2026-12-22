@@ -43,8 +43,11 @@ async-nats = { workspace = true }
 axum = { workspace = true }
 bytes = { workspace = true }
 chrono = { workspace = true }
+# Archive files only (plain column API, no arrow)
+parquet = { version = "60.2", default-features = false, features = ["snap"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
+sha2 = "0.10"
 sqlx = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true }

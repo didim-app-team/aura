@@ -1,4 +1,5 @@
-# CronJob runs archive handler once daily UTC — no always-on Deployment.
+# CronJob moves cold episodic months to Parquet files once daily UTC — no always-on Deployment.
+# Preview without changing anything: run /aura-memory-archive with AURA_ARCHIVE_DRY_RUN=1 (deploy/docs/memory-archive.md).
 apiVersion: batch/v1
 kind: CronJob
 metadata:
@@ -17,7 +18,8 @@ spec:
   failedJobsHistoryLimit: 3
   jobTemplate:
     spec:
-      activeDeadlineSeconds: 600
+      # A whole month has to fit in one run; below the 1 h after which job_runs calls a run dead.
+      activeDeadlineSeconds: 3000
       backoffLimit: 1
       template:
         metadata:
@@ -33,6 +35,8 @@ spec:
               imagePullPolicy: IfNotPresent
               command: ["/aura-memory-archive"]
               env:
+                - name: NATS_URL
+                  value: nats://nats.aura.svc.cluster.local:4222
                 - name: AURA_DATABASE_HOST
                   valueFrom:
                     configMapKeyRef:

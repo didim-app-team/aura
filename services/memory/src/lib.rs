@@ -6,6 +6,8 @@
 use aura_tenant_tx::SET_TENANT_GUC_SQL;
 use serde_json::Value;
 
+pub mod archive;
+pub mod archive_file;
 pub mod batch_event;
 pub mod batch_payload;
 pub mod capture;
@@ -42,6 +44,8 @@ pub const TTL_TASK: &str = "aura.tasks.memory.ttl";
 pub const TTL_DONE_EVENT: &str = "aura.events.memory.ttl.done";
 pub const TTL_ERROR_EVENT: &str = "aura.events.memory.ttl.error";
 pub const ARCHIVE_TASK: &str = "aura.tasks.memory.archive";
+pub const ARCHIVE_DONE_EVENT: &str = "aura.events.memory.archived";
+pub const ARCHIVE_ERROR_EVENT: &str = "aura.events.memory.archive.error";
 pub const OBJECT_GC_TASK: &str = "aura.tasks.memory.object_gc";
 pub const OBJECT_GC_DONE_EVENT: &str = "aura.events.memory.object_gc.done";
 pub const OBJECT_GC_ERROR_EVENT: &str = "aura.events.memory.object_gc.error";

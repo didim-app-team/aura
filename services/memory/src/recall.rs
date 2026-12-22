@@ -32,6 +32,8 @@ SELECT id::text AS id,
 "#;
 
 /// BM25-ish (`ts_rank_cd`) over durable types, scoped to the principal (any session) or the session.
+/// `episodic` ends at `ttl::EPISODIC_HOT_MONTHS` by the row's own age: what the agent remembers must
+/// not depend on whether the archive job has already run.
 const RECALL_BM25_SQL: &str = r#"
 SELECT i.id::text AS id,
        i.memory_type::text AS memory_type,
@@ -42,6 +44,7 @@ SELECT i.id::text AS id,
        (SELECT to_tsquery('simple', $1) AS tsq) q
  WHERE i.memory_type IN ('episodic', 'long_term', 'semantic')
    AND i.valid_until IS NULL
+   AND (i.memory_type <> 'episodic' OR i.created_at > now() - interval '24 months')
    AND i.content_tsv @@ q.tsq
    AND (
          ($2::text IS NOT NULL AND i.principal_id = $2)
@@ -422,6 +425,12 @@ mod tests {
     fn short_term_recall_applies_the_hot_window() {
         let window = format!("interval '{} days'", crate::ttl::SHORT_TERM_HOT_DAYS);
         assert!(RECALL_SHORT_TERM_SQL.contains(&format!("created_at > now() - {window}")));
+    }
+
+    #[test]
+    fn bm25_recall_applies_the_episodic_hot_window() {
+        let window = format!("interval '{} months'", crate::ttl::EPISODIC_HOT_MONTHS);
+        assert!(RECALL_BM25_SQL.contains(&format!("i.memory_type <> 'episodic' OR i.created_at > now() - {window}")));
     }
 
     #[test]

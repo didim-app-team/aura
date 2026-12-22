@@ -115,7 +115,7 @@ NATS envelope `content_ref` 필드(§8). `null` = 인라인 `payload`만 사용.
 | NCP vs AWS vs self-host 디스크 비용 | **`@eric` escalate** |
 | SDK Put/Get 본구현 · 업로드 헬퍼 | 후속 티켓 (store/capture 경로) |
 | 고아 GC 알고리즘 | **고정** — [`object-store-orphan-gc.md`](object-store-orphan-gc.md) (V2.2 · 구현=M4) |
-| Parquet archive job | M4 |
+| Parquet archive job | M4 · 구현 |
 
 ---
 

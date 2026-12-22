@@ -19,7 +19,7 @@ Aura의 **컴포넌트 간 계약**과 그 계약을 구현하는 **인터페이
 5. **`svc-memory`가 메모리 PG 유일 쓰기 소유자.** `memory_items`·`memory_topic_summaries`·임베딩/BM25 문서·`memory_nodes`/`memory_edges`·메모리 감사에 INSERT/UPDATE/DELETE 하는 프로세스는 `svc-memory` **persist/store/graph/embed 모듈**뿐이다. capture는 오케스트레이션만 하고 SQL을 인라인하지 않는다.
 6. **`svc-control`이 컨트롤 메타 유일 쓰기 소유자.** `source_meta`/`user_meta`/`user_meta_items`/테넌트·**ACL/membership**(유저·그룹·agent 가시성·MCP grant·오버레이 공개 범위) 등 메타 쓰기는 `svc-control`만. 런타임 Function은 resolve **read**만. **AuthN(로그인/OIDC)은 엣지 분리** — Gateway/`control-admin`에 IdP 클라이언트 내장 금지; 서비스는 `verify_principal` → `Principal{tenant_id,principal_id}`만 소비. repo 기본 AuthN=`local`(PG `local_auth_credentials`+bcrypt · `aura-auth`); 실고객 SSO=`oidc`(고객 IdP) — [`deploy/docs/chat-authn-edge.md`](deploy/docs/chat-authn-edge.md) · [`deploy/docs/chat-identity-acl.md`](deploy/docs/chat-identity-acl.md).
 7. **4유형 메모리 (topic LTM).** `short_term` / `episodic` / `long_term` / `semantic` ENUM·LIST 파티션은 유지하되 의미는 topic 계층이다: `short_term`=세션 활성 topic 스냅샷(embed 금지) · `episodic`=topic 누적 서사 · `long_term`=원자 사실 · `semantic` 정본=`memory_nodes`/`memory_edges`(item은 파생 verbalization). 유사도만으로 유형을 바꾸지 않는다. CronJob 승격 사다리 금지(§5 · [`memory-capture-topic-ltm.md`](deploy/docs/memory-capture-topic-ltm.md)).
-8. **메모리 수명주기·파티셔닝.** `memory_items`는 **`memory_type` LIST(+ 단기 유형은 `created_at` RANGE)** 로 물리 분리한다. `memory_audit`는 **`created_at` RANGE(월)** 파티션이다. `short_term`은 내구 HNSW에 넣지 않으며 파티션 DROP/TTL로 제거한다. Soft delete(`valid_until`)만으로 단기·에피소딕 대량을 방치하지 않는다(§6.2.2). 콜드 에피소딕은 Object Storage(Parquet 등) 아카이브 후 파티션 DETACH/DROP.
+8. **메모리 수명주기·파티셔닝.** `memory_items`는 **`memory_type` LIST(+ 단기 유형은 `created_at` RANGE)** 로 물리 분리한다. `memory_audit`는 **`created_at` RANGE(월)** 파티션이다. `short_term`은 내구 HNSW에 넣지 않으며 파티션 DROP/TTL로 제거한다. Soft delete(`valid_until`)만으로 단기·에피소딕 대량을 방치하지 않는다(§6.2.2). 콜드 에피소딕은 Object Storage(Parquet 등) 아카이브 후 파티션 DROP.
 9. **메모리 파이프라인.** capture(인라인 topic-summarize→triple→**persist** items+graph→embed) → retrieve. 유형 승격 consolidate CronJob **퇴역**. 배치 TTL/archive/object_gc는 CronJob 유지. Agent는 `aura.rpc.memory.recall`만 사용하고, 원문 전량을 프롬프트에 덤프하지 않는다([`memory-capture-topic-ltm.md`](deploy/docs/memory-capture-topic-ltm.md)).
 10. **Zero Direct Write (런타임).** `agent_invoke` / `mcp_invoke`는 도메인 메모리를 PG에 쓰지 않는다 — NATS 태스크만 발행. `memory_capture`는 JetStream 핸들러로서 **persist 모듈만** 경유해 쓴다(capture 파일 인라인 SQL 금지). 세션 체크포인트 등 런타임 예외 테이블은 §6에 명시한 것만 허용한다.
 11. **번들 계약.** invoke payload는 식별자만 담는다. 코드·config는 `svc-control` resolve로 얻는다. factory 시그니처는 `(cfg, secrets) -> instance` (하위호환 zero-arg·1-arg 허용). **func-env 권위는 `source_meta.runtime`**(nodejs|python|custom; 기본 nodejs) — `svc-control`만 쓰기. 메시지 `runtime`은 Gateway 스탬프일 뿐이며 Function·이미지는 resolve로 재검증한다. `runtime=custom`일 때 Router 이름은 **`source_meta.function`**(entrypoint와 분리)이며 Gateway는 resolve의 그 값을 payload `function`으로 스탬프한다. 클라이언트가 `runtime`/`function`을 만들지 않는다. `user_meta`/`cfg`에 runtime·function을 두지 않는다. **nodejs/python 테넌트 번들**은 Garage 객체 1개 = **소스 zip(멀티파일)** 또는 하위호환 단일 소스 파일. `entrypoint`=`path/to/module:attr`(zip 루트 기준, 확장자 생략) · zip 안 상대 import/require 허용 · `node_modules`/site-packages 업로드 금지(공유 Function deps만). 상세: [`deploy/docs/tenant-bundle-scaffold.md`](deploy/docs/tenant-bundle-scaffold.md).
@@ -199,7 +199,6 @@ Fission이 KEDA로 수십~수백 파드로 늘 때 각 프로세스가 PG에 붙
 
 **memory capture / compliance.erase**: stream `AURA_TASKS` · durable consumer · JetStream Deployment — [`memory-control-hardcode.md`](deploy/docs/memory-control-hardcode.md).  
 **memory batch**(ttl/archive/object_gc): **CronJob only**(상시 파드 없음) — [`memory-batch-cronjobs.md`](deploy/docs/memory-batch-cronjobs.md). consolidate 유형 승격 **퇴역**.  
-**구현 상태 (2026-12-22):** `archive` 핸들러는 **스텁**이다 — 성공 응답·`.done`이 나와도 실제 적재는 없다(ROADMAP M4 `[ ]`).  
 **task-bridge**(agent/mcp): 언어별 MQT 금지 — [`deploy/docs/nats-task-bridge.md`](deploy/docs/nats-task-bridge.md).
 
 **MaxDeliver · DLQ (독약 메시지)**
@@ -340,7 +339,7 @@ topic LTM 계층. ENUM 이름은 유지 · 의미 재정의. 정본 [`deploy/doc
 4. **K8s CronJob** (UTC 일 1회) → `/aura-memory-{ttl,archive,object-gc}` only
 5. 다음 턴 전 → `aura.rpc.memory.recall` → Agent 컨텍스트 주입 (graph=시드+1–2홉; 온디맨드 drill-down=후속)
 
-> **구현 상태 (2026-12-22):** embed 호출과 recall의 vector·graph 분기는 아직 없다. 현재 recall은 `short_term` 최근순 + BM25이며, graph는 쓰기만 동작한다. archive CronJob 본문은 스텁이다(TTL·object-gc는 동작). 잔여 = [ROADMAP 「실구현·배선 잔여」](ROADMAP.md#실구현배선-잔여-2026-12-22-코드-대조).
+> **구현 상태 (2026-12-22):** embed 호출과 recall의 vector·graph 분기는 아직 없다. 현재 recall은 `short_term` 최근순 + BM25이며, graph는 쓰기만 동작한다. 잔여 = [ROADMAP 「실구현·배선 잔여」](ROADMAP.md#실구현배선-잔여-2026-12-22-코드-대조).
 
 ---
 
@@ -667,18 +666,18 @@ Agent는 **이 recall 응답 `items[]`만** 메모리 컨텍스트에 넣는다.
 | 대상 | 파티션 | 핫 유지 | 제거/아카이브 |
 |------|--------|---------|----------------|
 | `short_term` items | LIST + **월 RANGE** | **14일** | **파티션 DROP** (DELETE+VACUUM 비선호). 내구 HNSW **미사용** |
-| `episodic` items (+embeds) | LIST + **월 RANGE** | **24개월**(핫) | 콜드: `aura.tasks.memory.archive` → Object Storage **Parquet**(또는 동등) 적재 → **DETACH/DROP**. Soft `valid_until`만으로 방치 금지 |
+| `episodic` items (+embeds) | LIST + **월 RANGE** | **24개월**(핫) | 콜드: `aura.tasks.memory.archive` → Object Storage **Parquet** 적재·검증 → **DROP**. recall은 행 나이 24개월에서 제외. Soft `valid_until`만으로 방치 금지 |
 | `long_term` / `semantic` | LIST (시간 RANGE는 연 단위 선택) | 장기 | `valid_until` + consolidate supersede; 대량 폐기는 배치 |
 | `memory_audit` | **월 RANGE** | **12개월** | 오래된 월 파티션 **DROP** |
-| `memory_embeddings` | LIST(`model_key`) | 활성 모델 | 모델 폐기 DETACH/DROP; 에피소딕 월 제거 시 orphan embed 정리 배치 |
+| `memory_embeddings` | LIST(`model_key`) | 활성 모델 | 모델 폐기 DETACH/DROP; 에피소딕 월을 아카이브할 때 그 행의 임베딩도 같은 트랜잭션에서 삭제 |
 
 **태스크**
 
 - `aura.tasks.memory.ttl` — 만료 short_term/episodic/audit **월 파티션** DROP 스케줄 (MQT, scale-to-zero OK)
-- `aura.tasks.memory.archive` — 콜드 episodic export(Parquet) → object store → DETACH/DROP; 완료 이벤트 `aura.events.memory.archived` — [`deploy/docs/memory-archive.md`](deploy/docs/memory-archive.md)
+- `aura.tasks.memory.archive` — 콜드 episodic export(Parquet) → object store → 검증 → DROP; 완료 이벤트 `aura.events.memory.archived` — [`deploy/docs/memory-archive.md`](deploy/docs/memory-archive.md)
 - `aura.tasks.memory.object_gc` — 유예(90일) 경과 미참조 `content_ref` 객체 삭제 배치 — [`deploy/docs/object-store-orphan-gc.md`](deploy/docs/object-store-orphan-gc.md)
 
-**수치 (M1 고정 · TTL DROP 구현 · archive는 스텁, ROADMAP M4 `[ ]`)** — 본문 [`deploy/docs/memory-ttl-policy.md`](deploy/docs/memory-ttl-policy.md) · DROP job [`deploy/docs/memory-ttl-drop.md`](deploy/docs/memory-ttl-drop.md)
+**수치 (M1 고정 · TTL DROP·archive 구현)** — 본문 [`deploy/docs/memory-ttl-policy.md`](deploy/docs/memory-ttl-policy.md) · DROP job [`deploy/docs/memory-ttl-drop.md`](deploy/docs/memory-ttl-drop.md)
 
 - short_term 핫: **14일** — DROP iff 파티션 상한 `U <= now() - interval '14 days'`
 - episodic 핫: **24개월**; 이후 archive 대상

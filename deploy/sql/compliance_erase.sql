@@ -181,6 +181,11 @@ LANGUAGE sql STABLE AS $$
       'memory_items', (SELECT count(*) FROM memory_items i
         WHERE (p IS NULL OR i.principal_id = p OR i.session_id IN (SELECT session_id FROM own))
           AND memory_source_time(i.metadata ->> 'turn_id', i.created_at) < cutoff),
+      -- rows in archive files; the only trace of someone who has not been here for two years
+      'archived_items', CASE WHEN p IS NULL
+        THEN (SELECT COALESCE(sum(f.row_count), 0)::bigint FROM memory_archive_files f WHERE f.state = 'archived')
+        ELSE (SELECT COALESCE(sum(a.row_count), 0)::bigint FROM memory_archive_subjects a
+          JOIN memory_archive_files f USING (tenant_id, object_key) WHERE f.state = 'archived' AND a.principal_id = p) END,
       'topic_summaries', (SELECT count(*) FROM memory_topic_summaries t WHERE t.session_id IN (SELECT session_id FROM own)
         AND memory_source_time(t.last_processed_turn_id, t.updated_at) < cutoff),
       'graph_edges', (SELECT count(*) FROM memory_edges e WHERE e.props ->> 'session_id' IN (SELECT session_id FROM own)

@@ -514,7 +514,7 @@ bash deploy/scripts/check-compliance-erase.sh          # compliance.erase static
 
 ```bash
 bash deploy/scripts/check-memory-ttl.sh       # 14d/24mo/12mo + DROP CronJob + needs_archive
-bash deploy/scripts/check-memory-archive.sh   # Parquet → DETACH/DROP CronJob
+bash deploy/scripts/check-memory-archive.sh   # Parquet → 검증 → DROP CronJob
 ```
 
 | 항목 | 고정 |

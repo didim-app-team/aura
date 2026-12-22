@@ -52,7 +52,7 @@
 | 5 | 계정·권한 전체 삭제 | `control_principals` · `local_auth_credentials` · 그룹 · ACL |
 | 6 | 감사 기록 | 보존 기간 동안 비식별화해 보관한 뒤 삭제 |
 | 7 | **erase 호출** | `scope=tenant` · `origin=tenant_offboarding` |
-| 8 | `archive/` 객체 | 접두사 삭제(erase는 개수만 보고) |
+| 8 | `archive/` 객체 | erase(`scope=tenant`)가 기록된 파일을 지운다. 기록 없는 객체(`archive_files`)만 확인 후 접두사 삭제 |
 
 ---
 

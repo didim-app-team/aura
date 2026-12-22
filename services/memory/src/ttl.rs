@@ -13,7 +13,7 @@ pub const SHORT_TERM_HOT_DAYS: i64 = 14;
 pub const AUDIT_HOT_MONTHS: u32 = 12;
 pub const EPISODIC_HOT_MONTHS: u32 = 24;
 
-const SCHEMA: &str = "public";
+pub const SCHEMA: &str = "public";
 
 /// Partitions of the three monthly parents, with the parent and OID the catalog actually records.
 /// The schema is pinned: `search_path` must not decide what gets dropped.

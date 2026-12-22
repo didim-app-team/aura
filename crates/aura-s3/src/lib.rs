@@ -5,6 +5,7 @@
 use chrono::{DateTime, Utc};
 use hmac::{Hmac, Mac};
 use sha2::{Digest, Sha256};
+use std::io::Read;
 use std::time::Duration;
 use thiserror::Error;
 
@@ -90,7 +91,7 @@ impl S3Client {
         }
         let path = format!("/{}", uri_encode(&self.bucket, true));
         let body = self
-            .send("GET", &path, &query, None)?
+            .send("GET", &path, &query, None, None)?
             .into_string()
             .map_err(|e| S3Error::Transport(e.to_string()))?;
         parse_list(&body)
@@ -102,7 +103,7 @@ impl S3Client {
 
     /// `None` = no such object.
     pub fn head(&self, key: &str) -> Result<Option<Object>, S3Error> {
-        let res = match self.send("HEAD", &self.object_path(key), &[], None) {
+        let res = match self.send("HEAD", &self.object_path(key), &[], None, None) {
             Err(S3Error::Status(404)) => return Ok(None),
             r => r?,
         };
@@ -120,9 +121,28 @@ impl S3Client {
 
     /// Delete only while the ETag is unchanged (else `Status(412)`). A missing object is success.
     pub fn delete_if_match(&self, key: &str, etag: &str) -> Result<(), S3Error> {
-        match self.send("DELETE", &self.object_path(key), &[], Some(etag)) {
+        match self.send("DELETE", &self.object_path(key), &[], Some(etag), None) {
             Ok(_) | Err(S3Error::Status(404)) => Ok(()),
             Err(e) => Err(e),
+        }
+    }
+
+    /// The body hash is signed, so the server refuses a body that was damaged on the way.
+    pub fn put(&self, key: &str, body: &[u8]) -> Result<(), S3Error> {
+        self.send("PUT", &self.object_path(key), &[], None, Some(body)).map(|_| ())
+    }
+
+    /// The whole object. A connection that ends early is an error, not a short body.
+    pub fn get(&self, key: &str) -> Result<Vec<u8>, S3Error> {
+        let res = self.send("GET", &self.object_path(key), &[], None, None)?;
+        let want = res.header("content-length").and_then(|n| n.parse::<usize>().ok());
+        let mut body = Vec::with_capacity(want.unwrap_or(0));
+        res.into_reader()
+            .read_to_end(&mut body)
+            .map_err(|e| S3Error::Transport(e.to_string()))?;
+        match want {
+            Some(n) if n != body.len() => Err(S3Error::Transport("body_incomplete".into())),
+            _ => Ok(body),
         }
     }
 
@@ -132,10 +152,11 @@ impl S3Client {
         path: &str,
         query: &[(&str, &str)],
         if_match: Option<&str>,
+        body: Option<&[u8]>,
     ) -> Result<ureq::Response, S3Error> {
         let query = canonical_query(query);
         let amz_date = Utc::now().format("%Y%m%dT%H%M%SZ").to_string();
-        let payload_hash = hex(&Sha256::digest(b""));
+        let payload_hash = hex(&Sha256::digest(body.unwrap_or(b"")));
         let auth = self.authorization(method, path, &query, &amz_date, &payload_hash);
         let sep = if query.is_empty() { "" } else { "?" };
         let mut req = self
@@ -147,10 +168,14 @@ impl S3Client {
         if let Some(etag) = if_match {
             req = req.set("if-match", etag);
         }
-        req.call().map_err(|e| match e {
-                ureq::Error::Status(code, _) => S3Error::Status(code),
-                ureq::Error::Transport(t) => S3Error::Transport(t.to_string()),
-            })
+        let res = match body {
+            Some(b) => req.send_bytes(b),
+            None => req.call(),
+        };
+        res.map_err(|e| match e {
+            ureq::Error::Status(code, _) => S3Error::Status(code),
+            ureq::Error::Transport(t) => S3Error::Transport(t.to_string()),
+        })
     }
 
     fn authorization(
@@ -300,6 +325,46 @@ mod tests {
         assert_eq!(host("http://rustfs:9000/"), "rustfs:9000");
         assert_eq!(host("http://rustfs:80"), "rustfs");
         assert_eq!(host("https://s3.example:443"), "s3.example");
+    }
+
+    /// One canned answer; returns the raw request.
+    fn serve(answer: &'static str) -> (S3Client, std::thread::JoinHandle<String>) {
+        use std::io::Write;
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", l.local_addr().unwrap());
+        let t = std::thread::spawn(move || {
+            let (mut c, _) = l.accept().unwrap();
+            let (mut req, mut buf) = (Vec::new(), [0u8; 4096]);
+            while !req.ends_with(b"\r\n\r\n") && !req.ends_with(b"DATA") {
+                let n = c.read(&mut buf).unwrap();
+                req.extend_from_slice(&buf[..n]);
+            }
+            c.write_all(answer.as_bytes()).unwrap();
+            String::from_utf8(req).unwrap()
+        });
+        (S3Client::new(&url, "r", "a", "s", "b"), t)
+    }
+
+    #[test]
+    fn put_signs_the_body() {
+        let (c, t) = serve("HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n");
+        c.put("k/x", b"DATA").unwrap();
+        let req = t.join().unwrap().to_lowercase();
+        assert!(req.starts_with("put /b/k/x http/1.1") && req.contains("content-length: 4"), "{req}");
+        assert!(req.contains(&format!("x-amz-content-sha256: {}", hex(&Sha256::digest(b"DATA")))));
+    }
+
+    #[test]
+    fn get_refuses_a_short_body() {
+        let (c, t) = serve("HTTP/1.1 200 OK\r\ncontent-length: 4\r\n\r\nabcd");
+        assert_eq!(c.get("k").unwrap(), b"abcd");
+        t.join().unwrap();
+        let (c, t) = serve("HTTP/1.1 200 OK\r\ncontent-length: 9\r\n\r\nabcd");
+        assert!(matches!(c.get("k"), Err(S3Error::Transport(_))));
+        t.join().unwrap();
+        let (c, t) = serve("HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\n\r\n");
+        assert_eq!(c.get("k"), Err(S3Error::Status(404)));
+        t.join().unwrap();
     }
 
     #[test]

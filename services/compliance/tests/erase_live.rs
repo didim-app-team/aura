@@ -4,6 +4,8 @@
 use aura_compliance_erase::events::{EventStore, Message};
 use aura_compliance_erase::secrets::{personal_secret_name, SecretStore};
 use aura_compliance_erase::{process_next, DONE_SUBJECT, ERROR_SUBJECT, PARTIAL_SUBJECT};
+use aura_memory::archive::{run_archive, ArchiveStore};
+use aura_memory::archive_file::{decode, text};
 use aura_memory::object_gc::ObjectStore;
 use aura_memory::pg_dsn::{database_url, pooler_dsn_from_env};
 use aura_memory::sqlx_client::SqlxClient;
@@ -23,7 +25,9 @@ fn pg() -> SqlxClient {
 #[derive(Default)]
 struct S3 {
     files: RefCell<BTreeMap<String, DateTime<Utc>>>,
+    bodies: RefCell<BTreeMap<String, Vec<u8>>>,
     down: Cell<bool>,
+    refuse_put: Cell<bool>,
     /// Another worker takes over while this one talks to S3.
     steal: Cell<bool>,
 }
@@ -36,7 +40,10 @@ impl S3 {
     }
 }
 impl ObjectStore for S3 {
-    fn list(&self, prefix: &str, _: Option<&str>, _: Option<&str>) -> Result<Page, S3Error> {
+    fn list(&self, prefix: &str, delimiter: Option<&str>, _: Option<&str>) -> Result<Page, S3Error> {
+        if delimiter.is_some() {
+            return Ok(Page::default()); // the archive job's cleanup; not needed here
+        }
         let objects = self.files.borrow().iter().filter(|(k, _)| k.starts_with(prefix))
             .map(|(k, t)| Object { key: k.clone(), last_modified: *t, etag: "e".into() }).collect();
         Ok(Page { objects, ..Page::default() })
@@ -53,6 +60,22 @@ impl ObjectStore for S3 {
     fn delete_if_match(&self, k: &str, _: &str) -> Result<(), S3Error> {
         self.files.borrow_mut().remove(k);
         Ok(())
+    }
+}
+impl ArchiveStore for S3 {
+    fn put(&self, k: &str, body: &[u8]) -> Result<(), S3Error> {
+        if self.refuse_put.get() {
+            return Err(S3Error::Status(503));
+        }
+        S3::put(self, k);
+        self.bodies.borrow_mut().insert(k.into(), body.to_vec());
+        Ok(())
+    }
+    fn get(&self, k: &str) -> Result<Vec<u8>, S3Error> {
+        if !self.has(k) {
+            return Err(S3Error::Status(404));
+        }
+        Ok(self.bodies.borrow().get(k).cloned().unwrap_or_default())
     }
 }
 type Stored = (&'static str, DateTime<Utc>, Value);
@@ -127,7 +150,7 @@ impl T {
     fn new() -> Self {
         let mut c = pg();
         c.query("DELETE FROM job_runs", &[]).unwrap();
-        Self { c, id: uuid::Uuid::now_v7().to_string(), s3: S3::default(), ev: Events::default(), k8s: K8s::default() }
+        Self { c, id: tenant_id(), s3: S3::default(), ev: Events::default(), k8s: K8s::default() }
     }
     fn q(&mut self, sql: &str) -> Vec<Value> {
         self.try_q(sql).unwrap_or_else(|e| panic!("{sql}: {e}"))
@@ -598,4 +621,197 @@ fn lost_lease_and_stream_position() {
     assert_eq!(*t.ev.reads.borrow(), vec![1, 3, 5], "no page is read twice, over retries and both passes");
     let res = t.result(&r);
     assert_eq!((&res["verification"], &res["report"]["execution"]["deleted"]["events"]), (&json!("clean"), &json!(6)));
+}
+
+/// Two cold months, moved to files by the real job. `(session, principal, content, refs file)`.
+fn archived(t: &mut T, months: &[&str], rows: &[(&str, &str, &str, &str)]) {
+    let or_null = |s: &str| if s.is_empty() { "NULL".into() } else { format!("'{s}'") };
+    for m in months {
+        t.c.query(&format!("CREATE TABLE memory_items_episodic_2016_{m} PARTITION OF memory_items_episodic
+            FOR VALUES FROM ('2016-{m}-01') TO (timestamptz '2016-{m}-01' + interval '1 month')"), &[]).unwrap_or_default();
+        for (session, who, content, file) in rows {
+            let meta = if file.is_empty() { json!({}) } else { json!({"content_ref": {"key": t.file(file)}}) };
+            t.q(&format!("INSERT INTO memory_items (tenant_id, memory_type, content, session_id, principal_id, metadata, created_at)
+                VALUES ('{{t}}', 'episodic', '{content}', {}, {}, '{meta}', '2016-{m}-05')", or_null(session), or_null(who)));
+        }
+    }
+    let r = run_archive(&mut t.c, &t.s3, Utc::now(), false, None).unwrap();
+    assert_eq!(r.archived.len(), months.len(), "{r:?}");
+}
+impl T {
+    fn archive_contents(&self) -> Vec<String> {
+        let prefix = format!("tenants/{}/archive/", self.id);
+        let files = self.s3.files.borrow();
+        let mut out: Vec<String> = files.keys().filter(|k| k.starts_with(&prefix))
+            .flat_map(|k| decode(self.s3.bodies.borrow()[k].clone()).unwrap())
+            .map(|r| text(&r, "content").unwrap().to_string()).collect();
+        out.sort();
+        out
+    }
+}
+
+#[test]
+#[ignore = "needs a throwaway Postgres"]
+fn user_erase_takes_the_rows_out_of_the_archive() {
+    let mut t = T::new();
+    t.chat("alice", "s-live", ("A", "B"), "live");
+    for f in ["mine", "both", "bobs"] {
+        let f = t.file(f);
+        t.s3.put(&f);
+    }
+    archived(&mut t, &["01", "02"], &[
+        ("s-old", "alice", "mine", "mine"),
+        ("s-old", "", "nobody-named-but-alice-only", "both"),
+        ("s-live", "", "nobody-named-known-from-pg", ""),
+        ("s-shared", "alice", "mine-shared", ""),
+        ("s-shared", "", "keep-shared", ""),
+        ("s-shared", "bob", "keep-bob", "bobs"),
+        ("s-bob", "bob", "keep-bob2", "both"),
+        ("", "", "keep-unowned", ""),
+    ]);
+    t.q("INSERT INTO memory_nodes (tenant_id, entity_type, name, item_id) VALUES ('{t}', 'p', 'Old Alice', gen_random_uuid())");
+    let id = {
+        let files = t.s3.bodies.borrow();
+        let rows = files.iter().filter(|(k, _)| k.contains(&t.id)).flat_map(|(_, b)| decode(b.clone()).unwrap()).collect::<Vec<_>>();
+        text(rows.iter().find(|r| text(r, "content") == Some("mine")).unwrap(), "id").unwrap().to_string()
+    };
+    t.q(&format!("UPDATE memory_nodes SET item_id = '{id}' WHERE name = 'Old Alice'"));
+    assert_eq!(t.archive_contents().len(), 16);
+    let r = t.request(Some("alice"), "approved");
+    t.step();
+    t.step();
+    let kept: Vec<String> = ["keep-bob", "keep-bob2", "keep-shared", "keep-unowned"].iter().flat_map(|c| [c.to_string(), c.to_string()]).collect();
+    assert_eq!(t.archive_contents(), kept);
+    // Her file goes, also one that only an archived row named; files bob's rows point to stay.
+    assert_eq!(["mine", "both", "bobs", "live"].map(|f| t.s3.has(&t.file(f))), [false, true, true, false]);
+    assert_eq!(t.n("memory_nodes WHERE name = 'Old Alice'"), 0);
+    assert_eq!((t.n("memory_archive_files"), t.n("memory_archive_files WHERE state = 'archived'")), (2, 2));
+    let v = t.result(&r)["report"].clone();
+    assert_eq!(v["verification"]["not_erased"], json!({"shared_files": 1, "shared_sessions": 1}), "{v}");
+    assert_eq!(v["verification"]["unverifiable"], json!({"unowned_archived_items": 2}));
+    assert_eq!(v["execution"]["deleted"]["memory_items"], 2 + 8);
+}
+
+#[test]
+#[ignore = "needs a throwaway Postgres"]
+fn archive_erase_survives_an_outage_and_bad_files_are_never_clean() {
+    let mut t = T::new();
+    archived(&mut t, &["03"], &[("s", "alice", "mine", ""), ("s2", "bob", "keep", "")]);
+    let r = t.request(Some("alice"), "approved");
+    t.s3.refuse_put.set(true);
+    assert!(t.step().unwrap().contains("s3_status:503"));
+    assert_eq!(t.archive_contents(), ["keep", "mine"], "nothing half done");
+    t.s3.refuse_put.set(false);
+    // An object nobody recorded: cannot be read as an archive, so it is reported, not deleted.
+    let stranger = format!("tenants/{}/archive/stranger", t.id);
+    let wake = "UPDATE job_runs SET not_before = now()";
+    t.q(wake);
+    t.step();
+    assert_eq!(t.archive_contents(), ["keep"]);
+    t.s3.put(&stranger);
+    t.step();
+    assert_eq!(t.result(&r)["report"]["verification"]["not_erased"], json!({"archive_files": 1}));
+    assert!(t.s3.has(&stranger));
+
+    // A recorded file with other bytes than were written: the request must not end as done.
+    let key = t.q("SELECT object_key FROM memory_archive_files")[0]["object_key"].as_str().unwrap().to_string();
+    t.s3.bodies.borrow_mut().get_mut(&key).unwrap()[9] ^= 1;
+    t.c.query("DELETE FROM job_runs", &[]).unwrap();
+    t.request(Some("bob"), "approved");
+    assert!(t.step().unwrap().contains("archive_file_hash_mismatch"));
+}
+
+#[test]
+#[ignore = "needs a throwaway Postgres"]
+fn tenant_erase_empties_the_archive() {
+    let mut t = T::new();
+    let f = t.file("x");
+    t.s3.put(&f);
+    archived(&mut t, &["04", "05"], &[("s", "alice", "a", "x"), ("", "", "b", "")]);
+    let r = t.request(None, "approved");
+    t.step();
+    t.step();
+    assert!(t.archive_contents().is_empty() && !t.s3.has(&f));
+    assert_eq!((t.n("memory_archive_files"), t.n("memory_content_refs")), (0, 0));
+    assert_eq!(t.result(&r)["verification"], "clean");
+}
+
+/// Unique, and of a UUID version the Admin API accepts for tenants (1-5).
+fn tenant_id() -> String {
+    let mut id = uuid::Uuid::now_v7().to_string();
+    id.replace_range(14..15, "4");
+    id
+}
+
+/// The real control-admin process (`services/control/admin-entrypoint.js`), started by the smoke script
+/// on the same database.
+fn admin(t: &T, method: &str, path: &str, body: Value) -> (u16, Value) {
+    let url = std::env::var("AURA_ADMIN_URL").expect("AURA_ADMIN_URL: run through smoke-memory-lifecycle.sh");
+    let req = ureq::request(method, &format!("{url}{path}"))
+        .set("authorization", "Bearer smoke")
+        .set("x-aura-tenant-id", &t.id);
+    let res = if method == "GET" { req.call() } else { req.send_json(body) };
+    let res = match res {
+        Ok(r) | Err(ureq::Error::Status(_, r)) => r,
+        Err(e) => panic!("{path}: {e}"),
+    };
+    (res.status(), res.into_json().unwrap())
+}
+
+/// alice left two years ago: nothing in PG names her, only the archive does.
+#[test]
+#[ignore = "needs a throwaway Postgres"]
+fn someone_who_is_only_in_the_archive_can_be_erased_through_the_admin_api() {
+    let mut t = T::new();
+    for f in ["mine", "bobs"] {
+        let f = t.file(f);
+        t.s3.put(&f);
+    }
+    archived(&mut t, &["06", "07"], &[
+        ("s-old", "alice", "mine", "mine"),
+        ("s-old", "", "nobody-named-but-alice-only", ""),
+        ("s-shared", "alice", "mine-shared", ""),
+        ("s-shared", "", "keep-shared", ""),
+        ("s-shared", "bob", "keep-bob", "bobs"),
+        ("", "unknown", "keep-unknown", ""),
+    ]);
+    assert_eq!(t.n("memory_items") + t.n("memory_chat_sessions") + t.n("control_principals"), 0);
+    let ask = |who: &str| json!({"scope": "user", "principal_id": who});
+
+    // A typo, and the placeholder for "nobody known", are still nobody. Neither is another tenant's alice.
+    for who in ["alcie", "unknown"] {
+        assert_eq!(admin(&t, "POST", "/v1/erasures", ask(who)), (404, json!({"error": "principal_not_found"})));
+    }
+    let other = T::new();
+    assert_eq!(admin(&other, "POST", "/v1/erasures", ask("alice")).0, 404);
+
+    let (status, plan) = admin(&t, "POST", "/v1/erasures", ask("alice"));
+    assert_eq!(status, 201, "{plan}");
+    assert_eq!(plan["erasure"]["plan"]["erase"]["archived_items"], 4);
+    let id = plan["erasure"]["request_id"].as_str().unwrap().to_string();
+    let path = format!("/v1/erasures/{id}");
+    assert_eq!(admin(&t, "POST", &format!("{path}/approve"), json!({"confirm": "alcie"})).0, 400);
+    assert_eq!(admin(&t, "POST", &format!("{path}/approve"), json!({"confirm": "alice"})).0, 202);
+    assert!(t.step().is_none(), "nothing happens in the grace period");
+    assert_eq!(t.archive_contents().len(), 12);
+
+    // The clock is the only thing the test replaces.
+    t.q(&format!("UPDATE compliance_requests SET approved_at = approved_at - interval '25 hours',
+                  execute_after = execute_after - interval '25 hours' WHERE request_id = '{id}';;
+                  UPDATE job_runs SET not_before = now() WHERE job = 'compliance.erase'"));
+    t.step().unwrap();
+    t.step().unwrap();
+    let mut kept: Vec<&str> = [["keep-bob"; 2], ["keep-shared"; 2], ["keep-unknown"; 2]].concat();
+    kept.sort();
+    assert_eq!(t.archive_contents(), kept);
+    assert!(!t.s3.has(&t.file("mine")) && t.s3.has(&t.file("bobs")));
+    let done = admin(&t, "GET", &path, Value::Null).1["erasure"].clone();
+    assert_eq!((&done["status"], &done["principal_id"]), (&json!("finished"), &Value::Null));
+    let v = &done["report"]["verification"];
+    assert_eq!(v["not_erased"], json!({"shared_sessions": 1}), "{done}");
+    assert_eq!(v["unverifiable"], json!({"unowned_archived_items": 2}));
+    // Nothing names her any more; bob can still be found the same way.
+    assert_eq!(t.n("memory_archive_subjects WHERE principal_id <> 'bob'"), 0);
+    assert_eq!(admin(&t, "POST", "/v1/erasures", ask("alice")).0, 404);
+    assert_eq!(admin(&t, "POST", "/v1/erasures", ask("bob")).1["erasure"]["plan"]["erase"]["archived_items"], 2);
 }
