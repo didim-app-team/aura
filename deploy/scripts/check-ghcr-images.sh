@@ -37,12 +37,13 @@ PRODUCT_IMAGES=(
   aura-memory-batch
   aura-compliance-erase
   aura-auth
+  aura-otlp-ingester
   aura-backup
 )
 
 for img in gateway llm-gateway control-admin control-resolve egress-proxy admin-ui \
   nats-rpc-bridge nats-task-bridge memory-capture memory-recall memory-batch \
-  compliance-erase auth backup; do
+  compliance-erase auth otlp-ingester backup; do
   grep -q "$img" "$DOC" || fail "doc must list $img"
   grep -q "aura-$img\|aura-${img}" "$WF" || fail "workflow must build aura-$img"
 done
@@ -58,6 +59,8 @@ done
 # apply-ghcr-pin must cover auth (and every GHCR product deploy/cron)
 rows="$(ghcr_workload_rows)"
 grep -q '|auth$' <<<"$rows" || fail "ghcr_workload_rows must include auth deploy"
+grep -q '|otlp-ingester$' <<<"$rows" || fail "ghcr_workload_rows must include otlp-ingester deploy"
+grep -q 'services/otlp-ingester/Dockerfile' "$WF" || fail "workflow must build otlp-ingester"
 grep -q 'services/auth/' "$WF" || fail "workflow paths/matrix must cover services/auth"
 
 grep -q 'ghcr.io' "$WF" || fail "workflow must push to ghcr.io"

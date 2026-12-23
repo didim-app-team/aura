@@ -44,7 +44,7 @@ async def test_list_tools(fixtures):
     assert out["error"] == "mcp_backend_missing"
 
 
-async def _json_request(payload: dict) -> Request:
+async def _json_request(payload: dict, headers: list[tuple[bytes, bytes]] | None = None) -> Request:
     body = json.dumps(payload).encode("utf-8")
 
     async def receive():
@@ -60,7 +60,7 @@ async def _json_request(payload: dict) -> Request:
             "path": "/",
             "raw_path": b"/",
             "query_string": b"",
-            "headers": [(b"content-type", b"application/json")],
+            "headers": [(b"content-type", b"application/json"), *(headers or [])],
             "client": ("127.0.0.1", 123),
             "server": ("test", 80),
         },
@@ -215,3 +215,57 @@ async def test_inputs_required_and_dangling(fixtures):
     out = await invoke_tool_once(req, deps)
     assert out["error"] == "secrets_personal_unresolved"
     assert out["inputs"] == ["token"]
+
+
+class _RecTracer:
+    """Records spans; same surface as aura_otel_trace.Tracer."""
+
+    def __init__(self):
+        self.spans, self.flushes = [], 0
+
+    def start_span(self, name, *, parent=None, kind=1, attributes=None, **_):
+        tracer = self
+
+        class S:
+            def __init__(s):
+                s.name, s.parent, s.kind, s.attributes = name, parent, kind, dict(attributes or {})
+                s.status, s.ended, s.id = None, False, f"{len(tracer.spans) + 1:016x}"
+
+            def traceparent(s):
+                return f"00-{'a' * 32}-{s.id}-01"
+
+            def set_ok(s):
+                s.status = s.status or "ok"
+                return s
+
+            def set_error(s, err):
+                s.status = f"error:{err}"
+                return s
+
+            def end(s):
+                s.ended = True
+
+        s = S()
+        self.spans.append(s)
+        return s
+
+    async def flush(self):
+        self.flushes += 1
+
+
+CALLER_TP = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"
+
+
+@pytest.mark.asyncio
+async def test_main_span_under_caller_traceparent(fixtures):
+    """agent-observability-phoenix.md §2 — server side of the caller's TOOL span."""
+    tracer = _RecTracer()
+    req = await _json_request(dict(fixtures["valid_list"]), [(b"traceparent", CALLER_TP.encode())])
+    resp = await main(req, {"resolve": None, "tracer": tracer})
+    body = json.loads(resp.body.decode("utf-8"))
+    (span,) = tracer.spans
+    assert (span.name, span.parent) == ("mcp.invoke", CALLER_TP)
+    assert span.attributes["aura.tenant_id"] == fixtures["valid_list"]["principal"]["tenant_id"]
+    assert span.attributes["aura.mcp.server"] == fixtures["valid_list"]["server"]
+    assert span.status == f"error:{body['error']}" and span.ended
+    assert tracer.flushes == 1

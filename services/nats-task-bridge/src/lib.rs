@@ -215,16 +215,27 @@ pub fn classify_router_error(status: u16, body: &str) -> Attempt {
     }
 }
 
+/// W3C `traceparent` from the NATS headers, if well-formed. Relayed as an HTTP header only
+/// (agent-observability-phoenix.md §2: bridges relay, they do not make spans).
+pub fn traceparent_from(headers: Option<&async_nats::HeaderMap>) -> Option<String> {
+    let v = headers?.get(aura_otel::trace::TRACEPARENT_HEADER)?;
+    aura_otel::trace::Traceparent::parse(v.as_str()).map(|t| t.header())
+}
+
 pub async fn invoke_fission(
     function_name: &str,
     payload: &str,
     router_url: Option<&str>,
     fetch_timeout_ms: u64,
     client: &reqwest::Client,
+    traceparent: Option<&str>,
 ) -> Attempt {
     let url = format!("{}/fission-function/{}", router_base(router_url), function_name);
-    let sent = client
-        .post(&url)
+    let mut req = client.post(&url);
+    if let Some(tp) = traceparent {
+        req = req.header(aura_otel::trace::TRACEPARENT_HEADER, tp);
+    }
+    let sent = req
         .header("Content-Type", "application/json")
         .header("Accept", "application/json")
         .timeout(Duration::from_millis(fetch_timeout_ms.max(1)))
@@ -568,8 +579,13 @@ impl Bridge {
 
     async fn work(&self, msg: &Message, delivery: Delivery) {
         let window = Duration::from_millis(self.cfg.start_window_ms);
-        let outcome = handle_task_message(&msg.subject, &msg.payload, delivery, window, |function, payload| async move {
-            invoke_fission(&function, &payload, Some(&self.cfg.router_url), self.cfg.fetch_timeout_ms, &self.http).await
+        let traceparent = traceparent_from(msg.headers.as_ref());
+        let outcome = handle_task_message(&msg.subject, &msg.payload, delivery, window, |function, payload| {
+            let traceparent = traceparent.clone();
+            async move {
+                invoke_fission(&function, &payload, Some(&self.cfg.router_url), self.cfg.fetch_timeout_ms, &self.http, traceparent.as_deref())
+                    .await
+            }
         })
         .await;
         for (topic, body) in outcome.publishes {
@@ -627,6 +643,43 @@ impl Bridge {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const TP: &str = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01";
+
+    /// One HTTP request; yields the `traceparent` header it carried.
+    async fn one_shot_server() -> (String, tokio::task::JoinHandle<Option<String>>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let seen = tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let mut buf = vec![0u8; 8192];
+            let n = sock.read(&mut buf).await.unwrap();
+            let req = String::from_utf8_lossy(&buf[..n]).to_string();
+            sock.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{}").await.unwrap();
+            req.lines().find_map(|l| l.strip_prefix("traceparent: ").map(str::to_string))
+        });
+        (url, seen)
+    }
+
+    #[test]
+    fn traceparent_is_read_from_nats_headers_only_when_valid() {
+        let mut h = async_nats::HeaderMap::new();
+        h.insert("traceparent", TP);
+        assert_eq!(traceparent_from(Some(&h)).as_deref(), Some(TP));
+        let mut bad = async_nats::HeaderMap::new();
+        bad.insert("traceparent", "00-zz-01");
+        assert_eq!(traceparent_from(Some(&bad)), None);
+        assert_eq!(traceparent_from(None), None);
+    }
+
+    #[tokio::test]
+    async fn traceparent_reaches_the_router_request() {
+        let (url, seen) = one_shot_server().await;
+        let a = invoke_fission("aura-agent-invoke", "{}", Some(&url), 2000, &reqwest::Client::new(), Some(TP)).await;
+        assert!(matches!(a, Attempt::Answered { status: 200, .. }), "{a:?}");
+        assert_eq!(seen.await.unwrap().as_deref(), Some(TP));
+    }
 
     #[test]
     fn mapping_and_ack_wait_parity() {

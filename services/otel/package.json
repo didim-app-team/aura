@@ -5,6 +5,6 @@
   "description": "OTel attribute allowlist + Function/NATS/PG span builders (M4)",
   "main": "spans.js",
   "scripts": {
-    "test": "node attributes.selftest.js && node spans.selftest.js && node attr-policy.selftest.js"
+    "test": "node attributes.selftest.js && node spans.selftest.js && node attr-policy.selftest.js && node trace.selftest.js"
   }
 }

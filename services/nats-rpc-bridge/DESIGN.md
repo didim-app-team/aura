@@ -18,6 +18,7 @@
 | Router / targets | **mcp.tool** → `POST {FISSION_ROUTER_URL}/fission-function/<name>` (기본 `:8889`). **recall/resolve/gateway.quota** → Service HTTP (`service_url_for_subject` · env override · `GATEWAY_QUOTA_URL`→`aura-gateway` `/rpc`) |
 | 동시성 | 구독 루프에서 await 금지 — 병렬 dispatch(HOL 금지) · `RPC_MAX_INFLIGHT`(기본 **64**) |
 | fetch | 타임아웃(`RPC_FETCH_TIMEOUT_MS` 기본 **25000**) |
+| 트레이스 | NATS 헤더 `traceparent`(W3C 형식이 맞을 때만)를 대상 HTTP 헤더로 옮긴다(Router·Service 공통) · 스팬은 만들지 않음 — [`agent-observability-phoenix.md`](../../deploy/docs/agent-observability-phoenix.md) §2 |
 | 상한 스케일 | `GET /metrics/json` → `{inflight,max_inflight}` · Service `:8080` · KEDA **`metrics-api`** · `minReplicaCount ≥ 2` · `aggregateFromKubeServiceEndpoints`+**sum** · `targetValue`≈`RPC_MAX_INFLIGHT/2` |
 | 금지 | handler 로직 · JetStream · scale-to-zero · Prometheus 필수화 · mcp sync Function에 Core ScaledObject |
 

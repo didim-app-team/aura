@@ -79,13 +79,15 @@ ACL 평가: [`src/acl.rs`](src/acl.rs) · DDL [`deploy/sql/control_acl.sql`](../
 | attachments | `POST /v1/attachments/presign` · `refs/` SigV4 PUT · 소유자 기록 `control_attachments`([`chat-attachments.md`](../../deploy/docs/chat-attachments.md)) |
 | erasures | `GET/POST /v1/erasures` · `GET /v1/erasures/{id}` · `POST /v1/erasures/{id}/approve`·`/cancel` · ops만 · 승인은 `job_runs` 등록만(24시간 유예 · 삭제는 전부 작업자) · audit에는 `request_id`만([`compliance-erase.md`](../../deploy/docs/compliance-erase.md)) |
 | feedback | `GET/PUT/DELETE /v1/feedback` · `control_chat_feedback` + audit([`chat-feedback.md`](../../deploy/docs/chat-feedback.md)) |
-| tenants | `tenant_meta` ∪ DISTINCT · POST(`display_name`, `id?` 자동 UUID) · PATCH rename |
+| tenants | `tenant_meta` ∪ DISTINCT · POST(`display_name`, `id?` 자동 UUID) · PATCH rename · PATCH `{capture_content: bool}`(원문 기록 opt-in · audit `tenant.capture_content` · [`agent-observability-phoenix.md`](../../deploy/docs/agent-observability-phoenix.md) §4) |
 | 콘텐츠 | UPDATE 경로 없음 |
 | Phase 2 quota | `GET/POST …/quotas` · live `quotaRpc`=`aura.rpc.gateway.quota`(NATS · `quota-rpc.js`) · injectable 테스트 · 한도 수정 금지 · **KV 직접 금지** |
 | tool policies | `tool-policies.js` · `GET/PUT/DELETE /v1/tool-policies` · `control_tool_policies` · 쓰기는 ops(Admin)만 · Chat 유저는 `/v1/tool-policies/effective`·`/v1/mcp-tools` 조회만 · audit `tool_policy.put\|delete` ([`hitl-approval.md`](../../deploy/docs/hitl-approval.md) §3) |
 | HITL 감사 | `hitl-audit.js` · JetStream durable `aura_control_hitl_audit`(`aura.events.agent.hitl.>` · `aura.events.mcp.tool.approval_denied`) → `control_audit`(`detail` JSONB · 이벤트 id 멱등) · ack는 INSERT 커밋 후 ([`hitl-approval.md`](../../deploy/docs/hitl-approval.md) §6) |
 
 **resolve `tool_policies` (계획):** `kind=mcp` resolve는 호출 테넌트 TX ∪ platform TX의 정책을 합성(가장 엄격 · 같은 테넌트 안에서는 정확 버전 > 전 버전, 정확 도구 > `*`)해 도구별 유효 정책을 돌려준다. 조회 오류는 resolve 실패가 아니라 `tool_policies.status=unavailable`로 표시한다 — 소비자가 fail-closed. Rust `pooler_select`·Node `pooler-lookup.js` 패리티.
+
+**resolve `capture_content`:** `kind=agent` done 응답에 호출자 테넌트의 `tenant_meta.capture_content`(bool)를 싣는다. 행 없음·조회 오류 = `false`. Rust `pooler_select`·`sqlx_pooler`만.
 
 ---
 

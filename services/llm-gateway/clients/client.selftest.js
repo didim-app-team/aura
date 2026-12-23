@@ -55,6 +55,30 @@ async function main() {
     });
     assert.strictEqual(tOut.status, 201);
     assert.strictEqual(seen.path, '/v1/chat/completions');
+    assert.strictEqual(seen.headers.traceparent, undefined);
+
+    // Trace context for the LLM Gateway span (agent-observability-phoenix.md §2).
+    const tp = '00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01';
+    await withTransport.chatCompletions({
+      tenant_id: 't',
+      model: 'm',
+      messages: [],
+      traceparent: tp,
+      session_id: 'sess-1',
+      run_id: 'run-1',
+    });
+    assert.strictEqual(seen.headers.traceparent, tp);
+    assert.strictEqual(seen.headers['x-aura-session-id'], 'sess-1');
+    assert.strictEqual(seen.headers['x-aura-run-id'], 'run-1');
+    assert.ok(!('traceparent' in seen.body) && !('run_id' in seen.body), 'trace context is headers only');
+    assert.strictEqual(seen.headers['x-aura-capture-content'], undefined, 'capture off unless opted in');
+
+    // Tenant content-capture opt-in (agent-observability-phoenix.md §4): true only.
+    await withTransport.chatCompletions({ tenant_id: 't', model: 'm', messages: [], capture_content: true });
+    assert.strictEqual(seen.headers['x-aura-capture-content'], 'true');
+    assert.ok(!('capture_content' in seen.body));
+    await withTransport.chatCompletions({ tenant_id: 't', model: 'm', messages: [], capture_content: 'true' });
+    assert.strictEqual(seen.headers['x-aura-capture-content'], undefined, 'only boolean true opts in');
   } finally {
     globalThis.fetch = origFetch;
   }

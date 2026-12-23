@@ -22,6 +22,7 @@ ghcr_package_for_local() {
     memory-batch) echo aura-memory-batch ;;
     compliance-erase) echo aura-compliance-erase ;;
     auth) echo aura-auth ;;
+    otlp-ingester) echo aura-otlp-ingester ;;
     *) return 1 ;;
   esac
 }
@@ -64,6 +65,7 @@ deploy|aura-memory-capture|worker|memory-capture
 deploy|aura-memory-recall|recall|memory-recall
 deploy|aura-compliance-erase|worker|compliance-erase
 deploy|aura-auth|auth|auth
+deploy|aura-otlp-ingester|ingester|otlp-ingester
 cronjob|aura-memory-ttl-cron|ttl|memory-batch
 cronjob|aura-memory-archive-cron|archive|memory-batch
 cronjob|aura-memory-object-gc-cron|object-gc|memory-batch

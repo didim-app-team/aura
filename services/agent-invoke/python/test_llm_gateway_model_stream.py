@@ -74,3 +74,28 @@ async def test_ainvoke_without_streaming_handler_stays_plain():
     msg = await m.ainvoke([HumanMessage(content="x")])
     assert msg.content == "plain"
     assert not seen[0]["body"].get("stream")
+
+
+@pytest.mark.asyncio
+async def test_trace_context_survives_bind_tools():
+    tp = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"
+    seen: list[dict] = []
+
+    async def transport(req):
+        seen.append(req)
+        return {"status": 200, "body": _body("ok")}
+
+    m = create_gateway_chat_model(
+        base_url=BASE, tenant_id="t", transport=transport, trace={"traceparent": tp, "session_id": "s1", "run_id": "r1"}
+    ).bind_tools([])
+    await m.ainvoke([HumanMessage(content="x")])
+    assert seen[0]["headers"]["traceparent"] == tp
+    assert seen[0]["headers"]["x-aura-session-id"] == "s1"
+    assert seen[0]["headers"]["x-aura-run-id"] == "r1"
+    assert "x-aura-capture-content" not in seen[0]["headers"]
+
+    m = create_gateway_chat_model(
+        base_url=BASE, tenant_id="t", transport=transport, trace={"traceparent": tp, "capture_content": True}
+    ).bind_tools([])
+    await m.ainvoke([HumanMessage(content="x")])
+    assert seen[1]["headers"]["x-aura-capture-content"] == "true"

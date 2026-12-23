@@ -131,7 +131,7 @@ function createLlmGatewayClient(opts) {
 
   return {
     /**
-     * @param {{ tenant_id: string, model: string, messages: object[], stream?: boolean, route_pin?: string|null, onDelta?: (text: string) => unknown }} req
+     * @param {{ tenant_id: string, model: string, messages: object[], stream?: boolean, route_pin?: string|null, onDelta?: (text: string) => unknown, traceparent?: string, session_id?: string, run_id?: string, capture_content?: boolean }} req
      * `stream: true` + `onDelta`: content pieces go to onDelta as the Gateway streams them;
      * the resolved body is the final chat.completion either way.
      */
@@ -158,6 +158,15 @@ function createLlmGatewayClient(opts) {
       if (r.route_pin != null && r.route_pin !== '') {
         headers['x-aura-route-pin'] = String(r.route_pin);
       }
+      // Trace context for the Gateway's LLM span — headers only (agent-observability-phoenix.md §2).
+      for (const [key, name] of [
+        ['traceparent', 'traceparent'],
+        ['session_id', 'x-aura-session-id'],
+        ['run_id', 'x-aura-run-id'],
+      ]) {
+        if (typeof r[key] === 'string' && r[key]) headers[name] = r[key];
+      }
+      if (r.capture_content === true) headers['x-aura-capture-content'] = 'true';
       const path = '/v1/chat/completions';
       const onDelta = r.stream && typeof r.onDelta === 'function' ? r.onDelta : null;
       if (typeof transport === 'function') {

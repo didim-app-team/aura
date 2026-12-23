@@ -59,6 +59,10 @@ kubectl apply -k "$ROOT/deploy/k8s/memory-embed-job"
 kubectl apply -k "$ROOT/deploy/k8s/memory-archive"
 # ServiceAccount + env: without them the worker cannot delete secrets and stays idle.
 kubectl apply -k "$ROOT/deploy/k8s/compliance-erase"
+# Phoenix schema migrate Job (UI stays at 0 replicas) before the ingester, which pauses until the revision matches.
+AURA_NS="$AURA_NS" bash "$ROOT/deploy/scripts/ensure-phoenix-secret.sh"
+kubectl apply -k "$ROOT/deploy/k8s/phoenix"
+kubectl apply -k "$ROOT/deploy/k8s/otlp-ingester"
 
 echo "== sandbox egress + agent checkpoint DSN =="
 bash "$ROOT/deploy/scripts/apply-sandbox-egress.sh"

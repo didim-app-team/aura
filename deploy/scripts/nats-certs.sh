@@ -14,7 +14,7 @@ DAYS="${CERT_DAYS:-365}"
 MOUNT=/etc/nats-tls
 CLIENTS=(aura-gateway aura-control-admin aura-nats-rpc-bridge aura-nats-task-bridge aura-memory-capture
   aura-compliance-erase aura-memory-ttl-cron aura-memory-archive-cron aura-memory-object-gc-cron
-  aura-memory-embed-cron aura-functions aura-ops)
+  aura-memory-embed-cron aura-otlp-ingester aura-llm-gateway aura-functions aura-ops)
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
 for c in kubectl openssl base64 python3; do command -v "$c" >/dev/null || fail "need $c"; done

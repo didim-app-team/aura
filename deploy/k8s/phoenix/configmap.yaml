@@ -1,0 +1,16 @@
+# Shared by the UI Deployment and the migrate Job.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: aura-phoenix-env
+  namespace: aura
+  labels:
+    aura.service: phoenix
+    app.kubernetes.io/part-of: aura
+data:
+  PHOENIX_SQL_DATABASE_SCHEMA: phoenix
+  PHOENIX_DEFAULT_RETENTION_POLICY_DAYS: "0"
+  PHOENIX_ENABLE_AUTH: "true"
+  PHOENIX_TELEMETRY_ENABLED: "false"
+  PHOENIX_DISABLE_MODEL_COST_AUTO_UPDATE: "true"
+  PHOENIX_WORKING_DIR: /tmp/phoenix

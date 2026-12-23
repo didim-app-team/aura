@@ -4,9 +4,14 @@ version = "0.1.0"
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
-description = "OTel attribute allowlist + maskSecrets parity"
+description = "OTel attribute allowlist + maskSecrets parity + NATS span exporter"
 
 [dependencies]
 serde_json = { workspace = true }
 thiserror = { workspace = true }
 regex = "1.11"
+async-nats = { workspace = true }
+opentelemetry-proto = { workspace = true }
+prost = { workspace = true }
+ring = { workspace = true }
+tokio = { workspace = true }

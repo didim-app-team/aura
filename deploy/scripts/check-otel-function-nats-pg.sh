@@ -33,6 +33,13 @@ ok() { echo "OK: $*"; }
 [[ -f "$FIXTURE" ]] || fail "missing $FIXTURE (3-language parity fixture)"
 [[ -f "$PY_DIR/aura_otel.py" ]] || fail "missing $PY_DIR/aura_otel.py"
 grep -q "attr-policy.json" "$ROOT/crates/aura-otel/src/lib.rs" || fail "aura-otel must test shared fixture"
+[[ -f "$ROOT/services/otel/trace.js" ]] || fail "missing services/otel/trace.js (span exporter)"
+[[ -f "$PY_DIR/aura_otel_trace.py" ]] || fail "missing $PY_DIR/aura_otel_trace.py"
+[[ -f "$ROOT/services/otel/testdata/otlp-spans.bin" ]] || fail "missing otlp-spans.bin (3-language byte fixture)"
+for s in agent-invoke mcp-invoke; do
+  grep -q "services/otel/trace.js" "$ROOT/deploy/scripts/build-$s-archive.sh" || fail "build-$s-archive.sh must ship otel/trace.js"
+  grep -q "aura_otel_trace.py" "$ROOT/deploy/scripts/build-$s-python-archive.sh" || fail "build-$s-python-archive.sh must ship aura_otel_trace.py"
+done
 
 grep -q 'aura.tenant_id' "$ATTR" || fail "attributes must require aura.tenant_id"
 grep -q 'aura.session_id' "$ATTR" || fail "attributes must require aura.session_id"

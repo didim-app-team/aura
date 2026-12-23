@@ -41,6 +41,8 @@ spec:
               value: "8080"
             - name: AURA_LLM_PROVIDERS_FILE
               value: /etc/aura/llm-providers/providers.json
+            - name: NATS_URL
+              value: nats://nats.aura.svc.cluster.local:4222
           volumeMounts:
             - name: llm-providers
               mountPath: /etc/aura/llm-providers

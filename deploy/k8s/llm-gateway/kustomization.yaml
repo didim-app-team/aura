@@ -5,3 +5,5 @@ resources:
   - deployment.yaml
   - service.yaml
   - providers-configmap.yaml
+components:
+  - ../nats-client-tls/deployment

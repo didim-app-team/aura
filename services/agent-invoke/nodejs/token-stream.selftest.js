@@ -67,17 +67,45 @@ async function main() {
   assert.deepStrictEqual(tokens, ['서울은', ' 지금', ' 맑음']);
   assert.strictEqual(out.text, '서울은 지금 맑음');
 
-  // 3) Gateway without SSE (plain JSON): whole answer still published once.
+  // 3) Gateway without SSE (plain JSON): whole answer still published once. The turn's trace
+  // context reaches the Gateway as headers (agent-observability-phoenix.md §2).
+  const tp = '00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01';
+  const gwHeaders = [];
   ({ tokens, ctx: c } = ctx({
     llmGatewayBaseUrl: BASE,
-    llmTransport: async () => ({
-      status: 200,
-      body: { object: 'chat.completion', choices: [{ index: 0, message: { role: 'assistant', content: '한 번에' } }] },
-    }),
+    traceparent: tp,
+    session_id: 'sess-t',
+    llmTransport: async (req) => {
+      gwHeaders.push(req.headers);
+      return {
+        status: 200,
+        body: { object: 'chat.completion', choices: [{ index: 0, message: { role: 'assistant', content: '한 번에' } }] },
+      };
+    },
   }));
   out = await createAgentRunTurn(c);
   assert.deepStrictEqual(tokens, ['한 번에']);
   assert.strictEqual(out.text, '한 번에');
+  assert.strictEqual(gwHeaders[0].traceparent, tp);
+  assert.strictEqual(gwHeaders[0]['x-aura-session-id'], 'sess-t');
+  assert.strictEqual(gwHeaders[0]['x-aura-run-id'], 'run-t');
+  assert.strictEqual(gwHeaders[0]['x-aura-capture-content'], undefined);
+
+  // 4) Tenant content-capture opt-in (agent-observability-phoenix.md §4) reaches the Gateway.
+  const capHeaders = [];
+  ({ ctx: c } = ctx({
+    llmGatewayBaseUrl: BASE,
+    capture_content: true,
+    llmTransport: async (req) => {
+      capHeaders.push(req.headers);
+      return {
+        status: 200,
+        body: { object: 'chat.completion', choices: [{ index: 0, message: { role: 'assistant', content: 'ok' } }] },
+      };
+    },
+  }));
+  await createAgentRunTurn(c);
+  assert.strictEqual(capHeaders[0]['x-aura-capture-content'], 'true');
 
   console.log('token-stream.selftest: PASS');
 }

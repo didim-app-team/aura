@@ -243,10 +243,16 @@ async def test_aura_auto_route_pin_redelivery():
             cfg={"model": "aura-auto", "tools": [], "system_prompt": "x"},
             llm_gateway_base_url="http://aura-llm-gateway.aura.svc.cluster.local:8080",
             llm_transport=transport,
+            traceparent="00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01",
+            session_id="sess-1",
         ),
         {"create_agent": create_agent},
     )
     assert getattr(seen_models[0], "_aura_gateway", False) is True
+    # The turn's trace context rides every Gateway request (agent-observability-phoenix.md §2).
+    req = seen_models[0]._build_request([])
+    assert req["traceparent"] == "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"
+    assert (req["session_id"], req["run_id"]) == ("sess-1", "run-spec")
 
 
 @pytest.mark.asyncio

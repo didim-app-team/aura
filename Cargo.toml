@@ -17,6 +17,7 @@ members = [
   "services/memory",
   "services/compliance",
   "services/auth",
+  "services/otlp-ingester",
 ]
 default-members = [
   "crates/aura-envelope",
@@ -35,6 +36,7 @@ default-members = [
   "services/memory",
   "services/compliance",
   "services/auth",
+  "services/otlp-ingester",
 ]
 
 [workspace.package]
@@ -70,3 +72,5 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "rus
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio", "ws", "query"] }
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "postgres", "macros", "json", "chrono", "uuid", "tls-rustls"] }
 aura-nats-rpc-bridge = { path = "services/nats-rpc-bridge" }
+opentelemetry-proto = { version = "0.33", default-features = false, features = ["gen-tonic-messages", "trace"] }
+prost = "0.14"

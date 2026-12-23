@@ -1,0 +1,98 @@
+# Arize Phoenix UI — read-only over aura-pg schema phoenix (written by aura-otlp-ingester).
+# replicas: 0 by default; ops scale to 1 while looking, then back to 0 (deploy/docs/agent-observability-phoenix.md §6).
+# Built-in retention is off (PHOENIX_DEFAULT_RETENTION_POLICY_DAYS=0): only the ingester deletes (5 days).
+# Version pin = services/otlp-ingester PHOENIX_VERSION / EXPECTED_REVISION. Bump all three together.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: aura-phoenix
+  namespace: aura
+  labels:
+    aura.service: phoenix
+    app.kubernetes.io/part-of: aura
+    app.kubernetes.io/name: aura-phoenix
+spec:
+  replicas: 0
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: aura-phoenix
+  template:
+    metadata:
+      labels:
+        aura.service: phoenix
+        app.kubernetes.io/part-of: aura
+        app.kubernetes.io/name: aura-phoenix
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+      containers:
+        - name: phoenix
+          image: arizephoenix/phoenix:version-23.2.0
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 6006
+          envFrom:
+            - configMapRef:
+                name: aura-phoenix-env
+          env:
+            - name: PHOENIX_POSTGRES_HOST
+              valueFrom:
+                configMapKeyRef:
+                  name: aura-pg-dsn
+                  key: AURA_DATABASE_HOST
+            - name: PHOENIX_POSTGRES_PORT
+              valueFrom:
+                configMapKeyRef:
+                  name: aura-pg-dsn
+                  key: AURA_DATABASE_PORT
+            - name: PHOENIX_POSTGRES_DB
+              valueFrom:
+                configMapKeyRef:
+                  name: aura-pg-dsn
+                  key: AURA_DATABASE_NAME
+            - name: PHOENIX_POSTGRES_USER
+              valueFrom:
+                configMapKeyRef:
+                  name: aura-pg-dsn
+                  key: AURA_DATABASE_USER
+            - name: PHOENIX_POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: aura-pg-app
+                  key: password
+            - name: PHOENIX_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: aura-phoenix
+                  key: PHOENIX_SECRET
+            - name: PHOENIX_DEFAULT_ADMIN_INITIAL_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: aura-phoenix
+                  key: PHOENIX_DEFAULT_ADMIN_INITIAL_PASSWORD
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+          resources:
+            requests:
+              cpu: 100m
+              memory: 512Mi
+            limits:
+              memory: 2Gi
+      volumes:
+        - name: tmp
+          emptyDir: {}

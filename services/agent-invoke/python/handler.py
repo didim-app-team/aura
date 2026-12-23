@@ -9,6 +9,8 @@ import sys
 import time
 from typing import Any
 
+from pathlib import Path
+
 from fastapi import Request, Response
 
 from tool_gate import RunCancelled, ToolGate
@@ -267,7 +269,77 @@ async def _publish_capture(
         pass
 
 
-def _bind_mcp_runtime(mcp_tool, resolve, task: dict[str, Any], gate: ToolGate):
+def _otel_trace():
+    """services/otel/python/aura_otel_trace.py (archive: next to handler.py). Missing → None."""
+    here = Path(__file__).resolve().parent
+    for cand in (here, here.parents[1] / "otel" / "python"):
+        if (cand / "aura_otel_trace.py").exists():
+            if str(cand) not in sys.path:
+                sys.path.insert(0, str(cand))
+            import aura_otel_trace
+
+            return aura_otel_trace
+    return None
+
+
+KIND_SERVER, KIND_CLIENT = 2, 3
+_tracer: Any = None
+
+
+def _agent_tracer(nats_ready: dict[str, Any]) -> Any:
+    """One tracer per pod, publishing over the pod's NATS connection."""
+    global _tracer
+    if _tracer is None and callable(nats_ready.get("publish_spans")):
+        otel = _otel_trace()
+        if otel is not None:
+            _tracer = otel.Tracer(nats_ready["publish_spans"], service="aura-agent-invoke")
+    return _tracer
+
+
+def _run_attributes(task: dict[str, Any]) -> dict[str, Any]:
+    a = {
+        "aura.tenant_id": task["principal"]["tenant_id"],
+        "aura.run_id": task["run_id"],
+        "aura.agent.name": task["agent"],
+        "aura.agent.version": task["version"],
+    }
+    if isinstance(task.get("session_id"), str) and task["session_id"]:
+        a["aura.session_id"] = a["session.id"] = task["session_id"]
+    return a
+
+
+async def _traced_tool(d: dict[str, Any], task: dict[str, Any], req: dict[str, Any], call) -> Any:
+    """One TOOL span per MCP call; its traceparent rides the NATS request to mcp_invoke."""
+    tracer = d.get("tracer")
+    if tracer is None:
+        return await (call({"traceparent": d["traceparent"]}) if d.get("traceparent") else call(None))
+    span = tracer.start_span(
+        f"tool {req.get('tool') or req.get('action') or 'mcp'}",
+        parent=d.get("traceparent"),
+        kind=KIND_CLIENT,
+        attributes={
+            **_run_attributes(task),
+            "openinference.span.kind": "TOOL",
+            "aura.mcp.server": req.get("server"),
+            "aura.mcp.version": req.get("version"),
+            "aura.mcp.tool": req.get("tool"),
+        },
+    )
+    try:
+        out = await call({"traceparent": span.traceparent()})
+        if isinstance(out, dict) and out.get("ok") is False:
+            span.set_error(out.get("error") or "tool_failed")
+        else:
+            span.set_ok()
+        return out
+    except BaseException as err:
+        span.set_error(err)
+        raise
+    finally:
+        span.end()
+
+
+def _bind_mcp_runtime(mcp_tool, resolve, task: dict[str, Any], gate: ToolGate, d: dict[str, Any]):
     """Inject principal + MCP server runtime (parity with Node handler).
 
     aura-nats-rpc-bridge routes aura.rpc.mcp.tool by req.runtime (default nodejs),
@@ -304,7 +376,7 @@ def _bind_mcp_runtime(mcp_tool, resolve, task: dict[str, Any], gate: ToolGate):
 
         # Unwrap the mcp-invoke envelope once for list expansion, tool results and frames.
         async def send(x: dict[str, Any]) -> Any:
-            return mcp_reply(await mcp_tool(x))
+            return mcp_reply(await _traced_tool(d, task, x, lambda meta: mcp_tool(x, meta) if meta else mcp_tool(x)))
 
         return await gate.run(r, info, rs, send)
 
@@ -312,6 +384,34 @@ def _bind_mcp_runtime(mcp_tool, resolve, task: dict[str, Any], gate: ToolGate):
 
 
 async def invoke_once(task: dict[str, Any], deps: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Agent span around one invocation (agent-observability-phoenix.md §2). LLM spans come from
+    the LLM Gateway only; the turn gets this span's traceparent for its Gateway calls."""
+    d = deps or {}
+    tracer = d.get("tracer")
+    if tracer is None or not validate_invoke_task(task).get("ok"):
+        return await _invoke(task, d)
+    span = tracer.start_span(
+        "agent.invoke",
+        parent=d.get("traceparent"),
+        kind=KIND_SERVER,
+        attributes={**_run_attributes(task), "openinference.span.kind": "AGENT"},
+    )
+    try:
+        out = await _invoke(task, {**d, "traceparent": span.traceparent()})
+        if isinstance(out, dict) and out.get("ok") is False:
+            span.set_error(out.get("error") or "agent_error")
+        else:
+            span.set_ok()
+        return out
+    except BaseException as err:
+        span.set_error(err)
+        raise
+    finally:
+        span.end()
+        await tracer.flush()
+
+
+async def _invoke(task: dict[str, Any], deps: dict[str, Any] | None = None) -> dict[str, Any]:
     started_at = time.monotonic()
     d = deps or {}
     v = validate_invoke_task(task)
@@ -364,7 +464,7 @@ async def invoke_once(task: dict[str, Any], deps: dict[str, Any] | None = None) 
             publish_event=d.get("publish_event"),
             started_at=started_at,
         )
-        bound = _bind_mcp_runtime(raw_mcp, resolve, task, gate)
+        bound = _bind_mcp_runtime(raw_mcp, resolve, task, gate, d)
         d = {**d, "mcp_tool": bound, "mcpTool": bound}
 
     control = d.get("run_control")
@@ -597,6 +697,7 @@ async def invoke_once(task: dict[str, Any], deps: dict[str, Any] | None = None) 
                 "run_id": task["run_id"],
                 "agent": task["agent"],
                 "version": task["version"],
+                "session_id": task.get("session_id"),
                 "input": task.get("input") or {},
                 "principal": task["principal"],
                 "cfg": cfg,
@@ -605,6 +706,8 @@ async def invoke_once(task: dict[str, Any], deps: dict[str, Any] | None = None) 
                 "publish_stream": publish,
                 "mcp_tool": mcp_tool,
                 "resolve": resolve,
+                "traceparent": d.get("traceparent"),
+                "capture_content": isinstance(resolved, dict) and resolved.get("capture_content") is True,
                 "depth": 1,
                 "agent_stack": [],
                 "memory_text": memory_text,
@@ -645,6 +748,7 @@ async def main(request: Request, deps: dict[str, Any] | None = None) -> Response
     if not isinstance(task, dict):
         task = {}
     d = dict(deps or {})
+    d.setdefault("traceparent", request.headers.get("traceparent"))
     if not (
         callable(d.get("resolve"))
         and callable(d.get("publish_stream") or d.get("publishStream"))
@@ -668,6 +772,8 @@ async def main(request: Request, deps: dict[str, Any] | None = None) -> Response
                 d["publish_capture"] = nats_ready.get("publish_capture")
             if not callable(d.get("publish_event")):
                 d["publish_event"] = nats_ready.get("publish_event")
+            if d.get("tracer") is None:
+                d["tracer"] = _agent_tracer(nats_ready)
         except Exception as exc:
             print(f"agent-invoke: NATS unavailable: {exc}", file=sys.stderr, flush=True)
     if not callable(d.get("publish_stream")) and callable(d.get("publishStream")):

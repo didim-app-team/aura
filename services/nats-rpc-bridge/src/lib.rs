@@ -242,15 +242,26 @@ pub struct InvokeResult {
     pub body: String,
 }
 
+/// W3C `traceparent` from the NATS headers, if well-formed. Relayed as an HTTP header only
+/// (agent-observability-phoenix.md §2: bridges relay, they do not make spans).
+pub fn traceparent_from(headers: Option<&async_nats::HeaderMap>) -> Option<String> {
+    let v = headers?.get(aura_otel::trace::TRACEPARENT_HEADER)?;
+    aura_otel::trace::Traceparent::parse(v.as_str()).map(|t| t.header())
+}
+
 pub async fn invoke_http(
     url: &str,
     payload: &str,
     fetch_timeout_ms: u64,
     client: &reqwest::Client,
+    traceparent: Option<&str>,
 ) -> Result<InvokeResult, String> {
     let timeout = Duration::from_millis(fetch_timeout_ms.max(1));
-    let res = client
-        .post(url)
+    let mut req = client.post(url);
+    if let Some(tp) = traceparent {
+        req = req.header(aura_otel::trace::TRACEPARENT_HEADER, tp);
+    }
+    let res = req
         .header("Content-Type", "application/json")
         .header("Accept", "application/json")
         .timeout(timeout)
@@ -269,13 +280,14 @@ pub async fn invoke_fission(
     router_url: Option<&str>,
     fetch_timeout_ms: u64,
     client: &reqwest::Client,
+    traceparent: Option<&str>,
 ) -> Result<InvokeResult, String> {
     let url = format!(
         "{}/fission-function/{}",
         router_base(router_url),
         function_name
     );
-    invoke_http(&url, payload, fetch_timeout_ms, client).await
+    invoke_http(&url, payload, fetch_timeout_ms, client, traceparent).await
 }
 
 /// Route by subject: Service HTTP for recall/resolve/gateway.quota, else Fission function name.
@@ -286,11 +298,12 @@ pub async fn invoke_rpc_target(
     router_url: Option<&str>,
     fetch_timeout_ms: u64,
     client: &reqwest::Client,
+    traceparent: Option<&str>,
 ) -> Result<InvokeResult, String> {
     if let Some(url) = service_url_for_subject(subject) {
-        return invoke_http(&url, payload, fetch_timeout_ms, client).await;
+        return invoke_http(&url, payload, fetch_timeout_ms, client, traceparent).await;
     }
-    invoke_fission(function_name, payload, router_url, fetch_timeout_ms, client).await
+    invoke_fission(function_name, payload, router_url, fetch_timeout_ms, client, traceparent).await
 }
 
 #[derive(Debug)]
@@ -384,6 +397,7 @@ async fn dispatch_one(
     let subject = msg.subject.clone();
     let data = msg.payload.clone();
     let reply = msg.reply.clone();
+    let traceparent = traceparent_from(msg.headers.as_ref());
     let _ = handle_nats_message(
         &subject,
         &data,
@@ -407,6 +421,7 @@ async fn dispatch_one(
                     Some(&router),
                     fetch_timeout_ms,
                     &http,
+                    traceparent.as_deref(),
                 )
                 .await
             }
@@ -478,6 +493,45 @@ pub async fn run_bridge(
 mod tests {
     use super::*;
     use std::sync::{Arc, Mutex as StdMutex};
+
+    const TP: &str = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01";
+
+    /// One HTTP request; yields the `traceparent` header it carried.
+    async fn one_shot_server() -> (String, tokio::task::JoinHandle<Option<String>>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let seen = tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let mut buf = vec![0u8; 8192];
+            let n = sock.read(&mut buf).await.unwrap();
+            let req = String::from_utf8_lossy(&buf[..n]).to_string();
+            sock.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{}").await.unwrap();
+            req.lines().find_map(|l| l.strip_prefix("traceparent: ").map(str::to_string))
+        });
+        (url, seen)
+    }
+
+    #[test]
+    fn traceparent_is_read_from_nats_headers_only_when_valid() {
+        let mut h = async_nats::HeaderMap::new();
+        h.insert("traceparent", TP);
+        assert_eq!(traceparent_from(Some(&h)).as_deref(), Some(TP));
+        let mut bad = async_nats::HeaderMap::new();
+        bad.insert("traceparent", "00-zz-01");
+        assert_eq!(traceparent_from(Some(&bad)), None);
+        assert_eq!(traceparent_from(None), None);
+    }
+
+    #[tokio::test]
+    async fn traceparent_reaches_the_target_request() {
+        let (url, seen) = one_shot_server().await;
+        let out = invoke_rpc_target("aura.rpc.mcp.tool", "aura-mcp-invoke-rpc", "{}", Some(&url), 2000, &reqwest::Client::new(), Some(TP))
+            .await
+            .unwrap();
+        assert_eq!(out.status, 200);
+        assert_eq!(seen.await.unwrap().as_deref(), Some(TP));
+    }
 
     #[test]
     fn service_url_for_resolve_and_recall_not_mcp() {

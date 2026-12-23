@@ -32,6 +32,8 @@ cp "$ROOT/services/secrets-resolver/resolve_secrets.py" "$STAGE/"
 cp "$ROOT/services/llm-gateway/clients/client.py" "$STAGE/llm_gateway_client.py"
 cp "$ROOT/services/object-store/get_object.py" "$STAGE/"
 cp "$ROOT/services/nats-tls/nats_tls.py" "$STAGE/"
+# Span exporter (agent-observability-phoenix.md §2)
+cp "$ROOT/services/otel/python/aura_otel.py" "$ROOT/services/otel/python/aura_otel_trace.py" "$STAGE/"
 cp "$ROOT/services/object-store/bundle_cache.py" "$STAGE/"
 cp "$ROOT/services/object-store/bundle_zip.py" "$STAGE/"
 cp "$SRC/requirements.txt" "$STAGE/" 2>/dev/null || true

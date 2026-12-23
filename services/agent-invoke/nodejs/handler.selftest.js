@@ -618,6 +618,128 @@ async function main() {
   assert.strictEqual(typeof platform.payload.output.text, 'string');
   assert.strictEqual(platformFetches, 0);
 
+  // Spans (agent-observability-phoenix.md §2): agent span under the caller's traceparent, one
+  // tool span per MCP call whose traceparent goes to mcp_invoke, the turn's LLM calls carry the
+  // agent span's traceparent, and agent_invoke makes no LLM span of its own.
+  {
+    const spans = [];
+    let flushes = 0;
+    const tracer = {
+      flush: () => {
+        flushes += 1;
+      },
+      startSpan(name, o = {}) {
+        const id = (spans.length + 1).toString(16).padStart(16, '0');
+        const s = { name, parent: o.parent, attributes: { ...o.attributes }, status: null, ended: false };
+        s.traceparent = () => `00-${'a'.repeat(32)}-${id}-01`;
+        s.setAttributes = (a) => Object.assign(s.attributes, a) && s;
+        s.setOk = () => ((s.status = s.status || 'ok'), s);
+        s.setError = (e) => ((s.status = `error:${e && e.message}`), s);
+        s.end = () => {
+          s.ended = true;
+        };
+        spans.push(s);
+        return s;
+      },
+    };
+    const callerTp = '00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01';
+    const mcpMeta = [];
+    let turnCtx = null;
+    const out = await invokeOnce(
+      {
+        run_id: '019a0000-0000-7000-8000-0000000000c1',
+        agent: 'demo',
+        version: '1.0.0',
+        session_id: 'sess-t',
+        stream: false,
+        input: { text: 'ping' },
+        principal: { id: 'user-1', tenant_id: tenant },
+      },
+      {
+        tracer,
+        traceparent: callerTp,
+        resolve: async () => ({ runtime: 'nodejs', cfg: {}, source: {} }),
+        recall: async () => ({ items: [] }),
+        mcpTool: async (req, meta) => {
+          mcpMeta.push(meta);
+          return { ok: true, result: { tool: req.tool } };
+        },
+        runTurn: async (ctx) => {
+          turnCtx = ctx;
+          await ctx.mcpTool({ server: 'demo-mcp', tool: 'echo', arguments: {} });
+          return { text: 'ok' };
+        },
+      },
+    );
+    assert.strictEqual(out.type, 'agent.invoke.done');
+    const [agent, tool, ...rest] = spans;
+    assert.strictEqual(rest.length, 0, 'no LLM span in agent_invoke');
+    assert.strictEqual(agent.name, 'agent.invoke');
+    assert.strictEqual(agent.parent, callerTp);
+    assert.strictEqual(agent.attributes['aura.tenant_id'], tenant);
+    assert.strictEqual(agent.attributes['aura.run_id'], '019a0000-0000-7000-8000-0000000000c1');
+    assert.strictEqual(agent.attributes['session.id'], 'sess-t');
+    assert.strictEqual(agent.attributes['openinference.span.kind'], 'AGENT');
+    assert.strictEqual(agent.status, 'ok');
+    assert.strictEqual(tool.parent, agent.traceparent());
+    assert.strictEqual(tool.attributes['openinference.span.kind'], 'TOOL');
+    assert.strictEqual(tool.attributes['aura.mcp.tool'], 'echo');
+    assert.strictEqual(tool.attributes['aura.tenant_id'], tenant);
+    assert.ok(agent.ended && tool.ended);
+    assert.deepStrictEqual(mcpMeta, [{ traceparent: tool.traceparent() }]);
+    assert.strictEqual(turnCtx.traceparent, agent.traceparent());
+    assert.strictEqual(flushes, 1);
+
+    // A failing turn ends the agent span as an error; without a tracer the caller's header is passed on.
+    spans.length = 0;
+    await assert.rejects(
+      invokeOnce(
+        { run_id: 'r-err', agent: 'demo', version: '1.0.0', stream: false, input: {}, principal: { id: 'u', tenant_id: tenant } },
+        {
+          tracer,
+          resolve: async () => ({ runtime: 'nodejs', cfg: {}, source: {} }),
+          recall: async () => ({ items: [] }),
+          runTurn: async () => {
+            throw new Error('boom');
+          },
+        },
+      ),
+      /boom/,
+    );
+    assert.strictEqual(spans[0].status, 'error:boom');
+    assert.ok(spans[0].ended);
+    let untracedCtx = null;
+    await invokeOnce(
+      { run_id: 'r-nt', agent: 'demo', version: '1.0.0', stream: false, input: {}, principal: { id: 'u', tenant_id: tenant } },
+      {
+        traceparent: callerTp,
+        resolve: async () => ({ runtime: 'nodejs', cfg: {}, source: {} }),
+        recall: async () => ({ items: [] }),
+        runTurn: async (ctx) => {
+          untracedCtx = ctx;
+          return { text: 'ok' };
+        },
+      },
+    );
+    assert.strictEqual(untracedCtx.traceparent, callerTp);
+    assert.strictEqual(untracedCtx.capture_content, false, 'capture off unless resolve opts in');
+
+    // Tenant content-capture opt-in rides the resolve response into the turn (§4); true only.
+    let capCtx = null;
+    await invokeOnce(
+      { run_id: 'r-cap', agent: 'demo', version: '1.0.0', stream: false, input: {}, principal: { id: 'u', tenant_id: tenant } },
+      {
+        resolve: async () => ({ runtime: 'nodejs', cfg: {}, source: {}, capture_content: true }),
+        recall: async () => ({ items: [] }),
+        runTurn: async (ctx) => {
+          capCtx = ctx;
+          return { text: 'ok' };
+        },
+      },
+    );
+    assert.strictEqual(capCtx.capture_content, true);
+  }
+
   console.log('handler.selftest: PASS');
   process.exit(0);
 }

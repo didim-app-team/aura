@@ -46,6 +46,7 @@
 | `src/ag_ui.rs` | AG-UI pass-through · `stamp_missing_seqs` · SeqBuffer · RunAgentInput normalize · 레거시 번역 · uplink |
 | `src/rate_limit.rs` | TenantRateLimiter · 실행 만료 · 해제 재시도 · InflightReleaseOnce · SseCancelRelease |
 | `src/quota_kv.rs` | 카운터 저장소 — `JetStreamKv`(운영) · `MemoryKv`(테스트) |
+| `src/run_trace.rs` | `RunSpans` — 런 루트 스팬 `agent.run`(호출자 `traceparent` 자식 · 없으면 새 트레이스) · task NATS 헤더 `traceparent` · done/error 이벤트에서 종료·송신(`aura.otel.traces`) · 미종료 최대 4096·1시간 — [`agent-observability-phoenix.md`](../../deploy/docs/agent-observability-phoenix.md) §2.1 |
 | `src/main.rs` | axum · pump · NATS pub control |
 | `src/parity_tests.rs` | UUIDv7 · 인가 · AG-UI 번역 · control · 429 |
 | `tests/quota_kv.rs` | 실제 nats-server로 재시작·동시 요청·만료·장애 (`smoke-gateway-quota-kv.sh`) |

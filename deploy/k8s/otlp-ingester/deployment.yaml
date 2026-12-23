@@ -1,0 +1,76 @@
+# aura-otlp-ingester — NATS Core aura.otel.traces (queue group) → aura-pg schema phoenix (via Pooler).
+# Design: services/otlp-ingester/DESIGN.md · deploy/docs/agent-observability-phoenix.md
+# Image tag is pinned by deploy/scripts/apply-ghcr-pin.sh (row otlp-ingester).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: aura-otlp-ingester
+  namespace: aura
+  labels:
+    aura.service: otlp-ingester
+    app.kubernetes.io/part-of: aura
+    app.kubernetes.io/name: aura-otlp-ingester
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: aura-otlp-ingester
+  template:
+    metadata:
+      labels:
+        aura.service: otlp-ingester
+        app.kubernetes.io/part-of: aura
+        app.kubernetes.io/name: aura-otlp-ingester
+    spec:
+      imagePullSecrets:
+        - name: ghcr-pull
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: ingester
+          image: ghcr.io/didim-app-team/aura-otlp-ingester:sha-REPLACE_ME
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: NATS_URL
+              value: nats://nats.aura.svc.cluster.local:4222
+            - name: AURA_OTLP_SUBJECT
+              value: aura.otel.traces
+            - name: AURA_OTLP_QUEUE
+              value: aura-otlp-ingester
+            - name: AURA_OTLP_SCHEMA
+              value: phoenix
+            - name: AURA_DATABASE_HOST
+              valueFrom:
+                configMapKeyRef:
+                  name: aura-pg-dsn
+                  key: AURA_DATABASE_HOST
+            - name: AURA_DATABASE_PORT
+              valueFrom:
+                configMapKeyRef:
+                  name: aura-pg-dsn
+                  key: AURA_DATABASE_PORT
+            - name: AURA_DATABASE_NAME
+              valueFrom:
+                configMapKeyRef:
+                  name: aura-pg-dsn
+                  key: AURA_DATABASE_NAME
+            - name: AURA_DATABASE_USER
+              valueFrom:
+                configMapKeyRef:
+                  name: aura-pg-dsn
+                  key: AURA_DATABASE_USER
+            - name: AURA_DATABASE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: aura-pg-app
+                  key: password
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 25m
+              memory: 32Mi
+            limits:
+              memory: 256Mi
