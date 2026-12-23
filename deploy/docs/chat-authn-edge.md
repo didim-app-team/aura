@@ -16,7 +16,7 @@
 |------|------|------|
 | **`local`** (repo 기본) | 랩·부트스트랩 · 고객 IdP 없음 | `aura-auth` · user/password → bcrypt 검증 → 내부 HMAC JWT |
 | **`oidc`** | 실고객 SSO | **oauth2-proxy**(고객 IdP) → nginx `/oauth2/` · claims → `aura-auth` **exchange** → 동일 내부 HMAC JWT |
-| **`bypass`** | 랩만 | `AURA_AUTHN_BYPASS=1` + `X-Aura-Tenant-Id` / `X-Aura-Principal-Id` · Prod 기본 off |
+| **`bypass`** | 랩만 | `AURA_AUTHN_BYPASS=1` + `X-Aura-Tenant-Id` / `X-Aura-Principal-Id` · 기본 off(제품 매니페스트에 없음) |
 
 `local` SoR = PG `local_auth_credentials` (일방향 **bcrypt** 해시만 · 평문·앱 계층 암복호화 없음 · etcd/K8s Secret 경로 비사용).  
 `user_meta`는 agent overlay이며 로그인 자격과 **분리**.  
@@ -31,7 +31,7 @@
 3. **서비스 입력 = 검증된 Principal.** 공유 `verify_principal(token) -> Principal { tenant_id, principal_id }` (`crates/aura-principal`). 서명·만료·issuer(또는 lab HMAC)만 검증.
 4. **IdP/모드 교체 터치 범위 = AuthN 어댑터만.** `local`↔`oidc`↔SAML 등으로 바꿔도 GW/control/ACL 경로 불변.
 5. **IdP groups claim = sync 입력.** 멤버십 SoR는 control 디렉터리([`chat-identity-acl.md`](chat-identity-acl.md)).
-6. **Lab bypass.** `AURA_AUTHN_BYPASS=1` + 헤더만(문서·체크에 명시). Prod 기본 off.
+6. **Lab bypass.** Gateway `AURA_AUTHN_BYPASS=1` + 헤더만. **기본 off** — 켜지 않으면 Gateway는 `X-Aura-*` 헤더를 읽지 않는다. `AURA_HMAC_SECRET`도 bypass도 없으면 Gateway는 기동하지 않는다.
 
 ---
 
@@ -66,6 +66,14 @@ Browser → /oauth2/ (oauth2-proxy · 고객 IdP)
 ```
 
 nginx bake (`admin-ui`): `/auth/` → `aura-auth` · `/oauth2/` → `aura-oauth2-proxy` · `/chat/`·`/v1/`·`/agent/`는 기존 프록시(+Authorization 전달).
+
+### Gateway
+
+`Authorization: Bearer <JWT>`만 받는다(`services/gateway/src/authn.rs`). `AURA_HMAC_SECRET`은 `aura-auth`·`control-admin`·Gateway가 **같은 값**이어야 한다(`check-chat-authn-edge.sh`가 매니페스트 비교 · `apply-ghcr-pin.sh`는 `aura-auth`의 항목을 복사). 토큰이 없거나 틀리거나 만료면 **401** → Chat은 재로그인 창을 띄운다. ops bearer는 사람이 아니므로 받지 않는다.
+
+매니페스트의 `aura-dev-hmac-change-me`는 저장소에 공개된 값이라 누구나 토큰을 만들 수 있다. 외부 노출이나 도구 승인 `on` 전에 세 Deployment의 값을 함께 바꾼다(Gateway는 기본값이면 기동 시 경고).
+
+배포: **admin-ui(Chat) 다음 Gateway** 순서. 이전 Chat을 열어 둔 탭은 토큰을 보내지 않아 401이 나며 새로고침하면 된다. 로컬 `vite` 개발은 Gateway를 `AURA_AUTHN_BYPASS=1`로 띄운다. 스모크용 토큰: `deploy/scripts/mint-user-token.sh`.
 
 ### control-admin dual auth
 

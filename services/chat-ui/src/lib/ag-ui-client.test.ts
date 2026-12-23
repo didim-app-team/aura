@@ -194,6 +194,29 @@ describe('ag-ui-client', () => {
     expect(fetchImpl).toHaveBeenCalled();
   });
 
+  it('sends the login token on every Gateway call, and none without a session', async () => {
+    const seen: [string, Record<string, string>][] = [];
+    const fetchImpl = vi.fn(async (url: string, init?: RequestInit) => {
+      seen.push([url, init?.headers as Record<string, string>]);
+      return url.endsWith('/invoke')
+        ? new Response('{"run_id":"r"}', { status: 202 })
+        : new Response('data: {"type":"RUN_FINISHED","seq":1}\n\n', { status: 200 });
+    }) as unknown as typeof fetch;
+    const calls = async (token?: string) => {
+      seen.length = 0;
+      const c = createAgUiClient({ headers: { tenantId: 't', principalId: 'p', token }, fetchImpl });
+      for await (const _ of c.run({ agent: 'a', version: '1', text: 'x', sessionId: 's' })) void _;
+      await c.hitlResume('r', 'i', { decision: 'approve' });
+      return seen.map(([u, h]) => [u.split('/').pop(), h.authorization]);
+    };
+    expect(await calls('tok')).toEqual([
+      ['invoke', 'Bearer tok'],
+      ['events', 'Bearer tok'],
+      ['control', 'Bearer tok'],
+    ]);
+    expect((await calls()).every(([, a]) => a === undefined)).toBe(true);
+  });
+
   it('subscribeRun streams events without invoke', async () => {
     const chunks = [
       'data: {"type":"TEXT_MESSAGE_CONTENT","messageId":"m","delta":"re","seq":3}\n\n',

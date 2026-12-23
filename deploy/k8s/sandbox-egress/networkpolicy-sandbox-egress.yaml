@@ -3,7 +3,7 @@
 # Policies add up, so nothing here can narrow what a sibling file opens.
 # Ports are the pod's, not the Service's (storagesvc: 80 → 8000).
 # The Kubernetes API server is a node address: apply-sandbox-egress.sh adds it.
-# Not listed on purpose: Pooler/PG, control-admin, Gateway. Opening the Pooler belongs to "체크포인트 live".
+# Not listed on purpose: PG primary, control-admin, Gateway. Pooler is opened by networkpolicy-checkpoint-pooler.yaml.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:

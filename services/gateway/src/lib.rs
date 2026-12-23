@@ -2,10 +2,12 @@
 
 mod ag_ui;
 mod approval;
+mod authn;
 mod rate_limit;
 
 pub use ag_ui::*;
 pub use approval::*;
+pub use authn::Authn;
 pub use rate_limit::*;
 
 use serde_json::{json, Value};

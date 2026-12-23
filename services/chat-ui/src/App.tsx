@@ -174,6 +174,9 @@ export function App() {
       adminBearer: settingsBearer,
     }) ?? '';
 
+  // Never the ops bearer: it is not a person.
+  const gatewayToken = labMode ? undefined : session?.token;
+
   const refreshMissingInputs = useCallback(async () => {
     if (!tenantId || !principalId || !agentName || !agentVersion) {
       setMissingInputs([]);
@@ -335,9 +338,9 @@ export function App() {
     () =>
       createAgUiClient({
         gatewayBase: '/agent',
-        headers: { tenantId, principalId },
+        headers: { tenantId, principalId, token: gatewayToken },
       }),
-    [tenantId, principalId],
+    [tenantId, principalId, gatewayToken],
   );
 
   const reasoningOptions = useMemo(() => {
@@ -1017,6 +1020,7 @@ export function App() {
         tenantId={tenantId}
         principalId={principalId}
         adminBearer={adminBearer}
+        gatewayToken={gatewayToken}
         onClose={() => setCreateOpen(false)}
         onPublished={(a) => {
           void refreshAgents().then(() =>
@@ -1036,6 +1040,7 @@ export function App() {
         tenantId={tenantId}
         principalId={principalId}
         adminBearer={adminBearer}
+        gatewayToken={gatewayToken}
         agent={settingsAgent ?? undefined}
         favorite={settingsAgent ? favorites.has(settingsAgent.id) : false}
         onToggleFavorite={

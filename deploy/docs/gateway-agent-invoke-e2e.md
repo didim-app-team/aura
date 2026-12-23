@@ -20,7 +20,7 @@
 | Gateway | `deploy/aura-gateway` Ready · Service `aura-gateway` · NATS publish+SSE pump |
 | Base URL | **`http://aura-gateway.aura.svc.cluster.local:8080`** (in-cluster DNS only · **port-forward 금지**) |
 | Probe | curl 가능 ephemeral Pod → Gateway Service |
-| Headers | `X-Aura-Tenant-Id` · `X-Aura-Principal-Id` |
+| Headers | `Authorization: Bearer <JWT>` — 스모크는 `mint-user-token.sh`로 10분짜리 발급 |
 | Agent | `research-agent` @ `1-nodejs` (scaffold) · input.tool=`weather`로 MCP 강제 |
 
 ---

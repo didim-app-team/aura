@@ -354,6 +354,26 @@ async def test_context_continuity_and_input_required_resume():
     await a2a_run_turn(ctx(a2a_transport=t1))
     assert "contextId" not in t1.calls[0]["body"]["params"]["message"]
 
+    t_caller = FakeTransport(
+        [{"sse": sse([{"task": {"id": "task-new", "contextId": "ctx-new", "status": {"state": "TASK_STATE_COMPLETED"}}}])}]
+    )
+    await a2a_run_turn(
+        ctx(
+            a2a_transport=t_caller,
+            input={
+                "text": "hi",
+                "a2a": {
+                    "context_id": "victim-ctx",
+                    "task_id": "victim-task",
+                    "state": "TASK_STATE_INPUT_REQUIRED",
+                },
+            },
+        )
+    )
+    caller_msg = t_caller.calls[0]["body"]["params"]["message"]
+    assert "contextId" not in caller_msg
+    assert "taskId" not in caller_msg
+
     t2 = FakeTransport(
         [{"sse": sse([{"task": {"id": "task-c2", "contextId": "ctx-keep", "status": {"state": "TASK_STATE_COMPLETED"}}}])}]
     )
@@ -408,8 +428,9 @@ async def test_handler_session_resume():
     writes: list[dict] = []
 
     class Store:
-        async def load_latest_a2a_by_session(self, _tenant, session_id, agent):
+        async def load_latest_a2a_by_session(self, _tenant, session_id, agent, principal_id=None):
             assert session_id == "sess-1" and agent == "remote"
+            assert principal_id == "u"
             last = writes[-1] if writes else None
             return (last or {}).get("state", {}).get("a2a")
 

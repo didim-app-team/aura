@@ -1,12 +1,12 @@
 #!/usr/bin/env sh
 # In-cluster: invoke → collect SSE seq → reconnect with after_seq=K · assert replay filter.
-# Env: GATEWAY_BASE AURA_TENANT_ID AURA_PRINCIPAL_ID
+# Env: GATEWAY_BASE AURA_TENANT_ID AURA_USER_TOKEN
 #      AURA_SMOKE_AGENT AURA_SMOKE_AGENT_VERSION
 set -eu
 
 GATEWAY_BASE="${GATEWAY_BASE:-http://aura-gateway.aura.svc.cluster.local:8080}"
 TENANT="${AURA_TENANT_ID:-11111111-1111-4111-8111-111111111111}"
-PRINCIPAL="${AURA_PRINCIPAL_ID:-smoke-principal-a}"
+TOKEN="${AURA_USER_TOKEN:?mint-user-token.sh}"
 AGENT="${AURA_SMOKE_AGENT:-research-agent}"
 VERSION="${AURA_SMOKE_AGENT_VERSION:-1-nodejs}"
 
@@ -18,8 +18,7 @@ echo "== POST invoke (after_seq fixture) =="
 inv_code=$(curl -sS -o /tmp/as-inv.json -w '%{http_code}' \
   -X POST "$GATEWAY_BASE/v1/agent/invoke" \
   -H "content-type: application/json" \
-  -H "X-Aura-Tenant-Id: $TENANT" \
-  -H "X-Aura-Principal-Id: $PRINCIPAL" \
+  -H "authorization: Bearer $TOKEN" \
   -d "{\"agent\":\"$AGENT\",\"version\":\"$VERSION\",\"input\":{\"text\":\"smoke-after-seq\",\"tool\":{\"name\":\"weather\",\"server\":\"weather\",\"version\":\"1\",\"runtime\":\"python\",\"arguments\":{\"latitude\":37.57,\"longitude\":126.98}}},\"session_id\":\"smoke-after-seq\",\"stream\":true}" \
   || true)
 [ "$inv_code" = "202" ] || fail "invoke want 202 got $inv_code"
@@ -32,8 +31,7 @@ echo "== SSE pass 1 (full) =="
 rm -f /tmp/as-sse1.txt
 curl -sS -N --max-time 90 \
   "$GATEWAY_BASE/v1/runs/$run_id/events" \
-  -H "X-Aura-Tenant-Id: $TENANT" \
-  -H "X-Aura-Principal-Id: $PRINCIPAL" \
+  -H "authorization: Bearer $TOKEN" \
   -H "Accept: text/event-stream" \
   > /tmp/as-sse1.txt || true
 cat /tmp/as-sse1.txt
@@ -60,8 +58,7 @@ echo "== SSE pass 2 after_seq=$K =="
 rm -f /tmp/as-sse2.txt
 curl -sS -N --max-time 30 \
   "$GATEWAY_BASE/v1/runs/$run_id/events?after_seq=$K" \
-  -H "X-Aura-Tenant-Id: $TENANT" \
-  -H "X-Aura-Principal-Id: $PRINCIPAL" \
+  -H "authorization: Bearer $TOKEN" \
   -H "Accept: text/event-stream" \
   > /tmp/as-sse2.txt || true
 cat /tmp/as-sse2.txt

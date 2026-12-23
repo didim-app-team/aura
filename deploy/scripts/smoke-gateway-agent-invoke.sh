@@ -69,11 +69,13 @@ kubectl -n "$NS" wait --for=condition=Ready "pod/$POD" --timeout=60s >/dev/null
 kubectl -n "$NS" cp "$INNER" "$POD:/tmp/smoke-gateway-agent-invoke-inner.sh"
 
 echo "== 2/2 in-cluster invoke + authorize =="
+TOKEN="$(bash "$ROOT/deploy/scripts/mint-user-token.sh" "${AURA_TENANT_ID:-11111111-1111-4111-8111-111111111111}" "${AURA_PRINCIPAL_ID:-smoke-principal-a}")"
+TOKEN_OTHER="$(bash "$ROOT/deploy/scripts/mint-user-token.sh" "${AURA_TENANT_ID:-11111111-1111-4111-8111-111111111111}" "${AURA_PRINCIPAL_OTHER:-smoke-principal-b}")"
 OUT=$(kubectl -n "$NS" exec "$POD" -- \
   env GATEWAY_BASE="$GATEWAY_BASE" \
       AURA_TENANT_ID="${AURA_TENANT_ID:-11111111-1111-4111-8111-111111111111}" \
-      AURA_PRINCIPAL_ID="${AURA_PRINCIPAL_ID:-smoke-principal-a}" \
-      AURA_PRINCIPAL_OTHER="${AURA_PRINCIPAL_OTHER:-smoke-principal-b}" \
+      AURA_USER_TOKEN="$TOKEN" \
+      AURA_USER_TOKEN_OTHER="$TOKEN_OTHER" \
       AURA_SMOKE_AGENT="${AURA_SMOKE_AGENT:-research-agent}" \
       AURA_SMOKE_AGENT_VERSION="${AURA_SMOKE_AGENT_VERSION:-1-nodejs}" \
   sh /tmp/smoke-gateway-agent-invoke-inner.sh)

@@ -16,7 +16,7 @@ DDL: [`../sql/agent_checkpoints.sql`](../sql/agent_checkpoints.sql).
 |------|------|
 | 기본 | Function·Gateway·`svc-memory` 등은 PG **직접 쓰기 금지** (§1 #10) |
 | 예외 테이블 | **`agent_checkpoints`만** — **`agent_invoke`만** INSERT (append-only 스냅샷) |
-| 연결 | **Pooler(transaction)** + `set_config('app.tenant_id', $1, true)` — 세션 GUC만 허용 |
+| 연결 | **Pooler(transaction)** + `BEGIN` 안 `set_config('app.tenant_id', $1, true)` — 세션 GUC만 허용. Function DSN은 ns `default` Secret `aura-agent-pg` (`AURA_DATABASE_URL`) |
 | RLS | `ENABLE` + **`FORCE ROW LEVEL SECURITY`** · `tenant_id::text = current_setting('app.tenant_id', true)` |
 | MQT | 본 테이블에 대한 MQT/Fission 핸들러 **없음** (DDL·게이트만) |
 

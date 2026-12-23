@@ -34,6 +34,9 @@ This file provides guidance to AI coding assistants (Claude Code, Codex, Gemini,
 | `deploy/docs/bundle-identity.md` | 번들 정체성 = 이름(버전 묶음) · agent 소유자 `name_taken` · 바인딩 키=`source_meta.id`(버전별 · 미리 채우기 없음) · 빌더 slug+`display_name` · retire 고정 검사 `409 source_in_use` | `deploy/docs/` |
 | `deploy/k8s/` | **제품** 매니페스트 (NATS base · PG · memory/agent/mcp/gateway …) — 프로덕션 후보 | `deploy/k8s/` |
 | `deploy/k8s/base/` | NATS JetStream Kustomize | `deploy/k8s/base/` |
+| `deploy/k8s/nats-mtls/` · `nats-mtls-mixed/` | NATS mTLS overlay(mTLS만 · 전환용 평문 동시 허용) — [`nats-mtls-secrets.md`](deploy/docs/nats-mtls-secrets.md) · 랩 미적용 | `deploy/k8s/` |
+| `deploy/k8s/nats-client-tls/` | NATS 클라이언트 인증서 Kustomize component(`deployment`·`cronjob`·`environment`) — NATS에 붙는 새 워크로드는 `components:`에 추가하고 `nats-certs.sh`에 이름 등록 · Secret 없으면 평문 | `deploy/k8s/nats-client-tls/` |
+| `deploy/scripts/nats-certs.sh` · `nats-box-lib.sh` | 자체 CA·서버·서비스별 인증서 발급과 연결 상태 확인 / 스크립트의 nats-box 파드 공용 함수 | `deploy/scripts/` |
 | `deploy/k8s/runtime-envs/` | Fission 런타임×계급 공용 Environment — `aura-nodejs-async|sync` · `aura-python-async|sync` (후속 custom) | `deploy/k8s/runtime-envs/` |
 | `deploy/k8s/nats-rpc-bridge/` | 공용 NATS Core RR→Fission Router 브리지 (`aura-nats-rpc-bridge` replicas≥2 · **in-flight** KEDA `metrics-api` · **ns `aura`** · deps 포함 이미지) | `deploy/k8s/nats-rpc-bridge/` |
 | `deploy/k8s/nats-task-bridge/` | agent/mcp async JetStream→Router 브리지 (`aura-nats-task-bridge` · runtime→Function · **ns `aura`**) | `deploy/k8s/nats-task-bridge/` |
@@ -126,7 +129,7 @@ This file provides guidance to AI coding assistants (Claude Code, Codex, Gemini,
 | `deploy/docs/service-rust-phase0.md` | 플랫폼 서비스 Rust **Phase 0** 기반 게이트 (workspace·CI·distroless·envelope/mTLS 패리티) | `deploy/docs/` |
 | `deploy/docs/service-rust-strangler-lab.md` | Rust Strangler **lab canary** 체크리스트 (shadow→canary→cutover→deprecate·롤백) | `deploy/docs/` |
 | `services/gateway/` | Gateway 내부 DESIGN + `run_id`/AG-UI B+ pass-through/`aura.control`/principal (`aura-gateway` Rust) | `services/gateway/` |
-| `deploy/scripts/` | `install-runtime.sh` · `ensure-streams.sh` · `ensure-task-bridge-consumers.sh` · `apply-product.sh` · **`apply-memory-ddl.sh`(memory DDL ensure)** · **`init-control-meta.sh` · `init-memory.sh`(랩 wipe)** · `check-*.sh` · `smoke-*.sh` (… · **svc-control resolve** · **admin-ui** · **`register-scaffold-bundles`** · **`smoke-gateway-agent-invoke`** · **`smoke-lab-e2e`** · **`smoke-memory-inject-e2e`** · **`smoke-gateway-after-seq`** · **`smoke-admin-register-invoke`** · **`check-bundle-inputs`** · **`smoke-bundle-inputs-e2e`** · **`check-hitl-approval`** · **`smoke-hitl-approval-e2e`** 포함) | `deploy/scripts/` |
+| `deploy/scripts/` | `install-runtime.sh` · `ensure-streams.sh` · `ensure-task-bridge-consumers.sh` · `apply-product.sh` · **`apply-memory-ddl.sh`(memory DDL ensure)** · **`init-control-meta.sh` · `init-memory.sh`(랩 wipe)** · `check-*.sh` · `smoke-*.sh` (… · **svc-control resolve** · **admin-ui** · **`register-scaffold-bundles`** · **`smoke-gateway-agent-invoke`** · **`smoke-lab-e2e`** · **`smoke-memory-inject-e2e`** · **`smoke-gateway-after-seq`** · **`smoke-admin-register-invoke`** · **`check-bundle-inputs`** · **`smoke-bundle-inputs-e2e`** · **`check-hitl-approval`** · **`smoke-hitl-approval-e2e`** · **`mint-user-token`**(스모크용 토큰) 포함) | `deploy/scripts/` |
 
 규칙:
 

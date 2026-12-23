@@ -177,9 +177,6 @@ def _auth_headers(mat: Any) -> dict[str, str]:
 
 def _prior_a2a(ctx: dict[str, Any]) -> dict[str, Any] | None:
     p = ctx.get("a2a_prior") or ctx.get("a2aPrior")
-    inp = ctx.get("input") if isinstance(ctx.get("input"), dict) else {}
-    if not isinstance(p, dict):
-        p = inp.get("a2a") if isinstance(inp.get("a2a"), dict) else None
     if not isinstance(p, dict):
         return None
     context_id = p.get("context_id") or p.get("contextId")

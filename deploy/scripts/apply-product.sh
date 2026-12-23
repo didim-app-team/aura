@@ -145,6 +145,9 @@ kubectl apply -k "$ROOT/deploy/k8s/runtime-envs"
 echo "== egress allowlist for the Function namespace =="
 bash "$ROOT/deploy/scripts/apply-sandbox-egress.sh"
 
+echo "== agent checkpoint Pooler DSN (Function ns secret) =="
+bash "$ROOT/deploy/scripts/ensure-agent-checkpoint-dsn.sh"
+
 echo "== agent/mcp functions (task-bridge; no language MQT) =="
 # Retire legacy agent/mcp MessageQueueTriggers (M3.6 multi-runtime).
 kubectl -n default delete messagequeuetrigger.fission.io/aura-agent-invoke \

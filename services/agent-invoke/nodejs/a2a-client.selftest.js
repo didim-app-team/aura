@@ -395,6 +395,30 @@ async function main() {
   await a2aRunTurn(ctx({ a2aFetch: fCtx1 }));
   assert.ok(!('contextId' in fCtx1.calls[0].body.params.message));
 
+  // Caller-supplied input.a2a must not become remote contextId/taskId (checkpoint is SoR).
+  const fCaller = fakeFetch([
+    {
+      sse: sse([
+        { task: { id: 'task-new', contextId: 'ctx-new', status: { state: 'TASK_STATE_COMPLETED' } } },
+      ]),
+    },
+  ]);
+  await a2aRunTurn(
+    ctx({
+      a2aFetch: fCaller,
+      input: {
+        text: 'hi',
+        a2a: {
+          context_id: 'victim-ctx',
+          task_id: 'victim-task',
+          state: 'TASK_STATE_INPUT_REQUIRED',
+        },
+      },
+    }),
+  );
+  assert.ok(!('contextId' in fCaller.calls[0].body.params.message));
+  assert.ok(!('taskId' in fCaller.calls[0].body.params.message));
+
   const fCtx2 = fakeFetch([
     {
       sse: sse([
@@ -454,9 +478,10 @@ async function main() {
   // Handler persists a2a on final checkpoint and next session turn resumes contextId
   const writes = [];
   const store = {
-    async loadLatestA2aBySession(_tenant, sessionId, agent) {
+    async loadLatestA2aBySession(_tenant, sessionId, agent, principalId) {
       assert.strictEqual(sessionId, 'sess-1');
       assert.strictEqual(agent, 'remote');
+      assert.strictEqual(principalId, 'u');
       const last = writes[writes.length - 1];
       return last && last.state && last.state.a2a ? last.state.a2a : null;
     },

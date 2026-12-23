@@ -69,11 +69,12 @@ kubectl -n "$NS" run "$POD" --restart=Never --image="$CURL_IMAGE" \
 kubectl -n "$NS" wait --for=condition=Ready "pod/$POD" --timeout=60s >/dev/null
 kubectl -n "$NS" cp "$INNER" "$POD:/tmp/smoke-admin-register-invoke-inner.sh"
 
+TOKEN="$(bash "$ROOT/deploy/scripts/mint-user-token.sh" "${AURA_TENANT_ID:-11111111-1111-4111-8111-111111111111}" "${AURA_PRINCIPAL_ID:-smoke-principal-a}")"
 OUT=$(kubectl -n "$NS" exec "$POD" -- \
   env ADMIN_BASE="$ADMIN_BASE" UI_BASE="$UI_BASE" GATEWAY_BASE="$GATEWAY_BASE" \
       AURA_ADMIN_BEARER="${AURA_ADMIN_BEARER:-ops-dev-token}" \
       AURA_TENANT_ID="${AURA_TENANT_ID:-11111111-1111-4111-8111-111111111111}" \
-      AURA_PRINCIPAL_ID="${AURA_PRINCIPAL_ID:-smoke-principal-a}" \
+      AURA_USER_TOKEN="$TOKEN" \
       AURA_SMOKE_AGENT="${AURA_SMOKE_AGENT:-research-agent}" \
       AURA_SMOKE_AGENT_VERSION="${AURA_SMOKE_AGENT_VERSION:-1-nodejs}" \
   sh /tmp/smoke-admin-register-invoke-inner.sh)

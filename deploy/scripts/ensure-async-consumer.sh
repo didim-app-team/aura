@@ -3,6 +3,8 @@
 # MQT may create the consumer first; we edit MaxDeliver afterward (idempotent).
 # AURA_DLQ ① Term is smoke-dlq-term.sh — this script only sets MaxDeliver for errorTopic V0.3.
 set -euo pipefail
+# shellcheck source=nats-box-lib.sh
+source "$(dirname "${BASH_SOURCE[0]}")/nats-box-lib.sh"
 
 NATS_NS="${NATS_NS:-aura}"
 NATS_URL="${NATS_URL:-nats://nats.${NATS_NS}.svc.cluster.local:4222}"
@@ -25,8 +27,7 @@ kubectl get messagequeuetrigger.fission.io aura-tasks-smoke -n default >/dev/nul
 cleanup() { kubectl -n "$NATS_NS" delete pod "$POD" --ignore-not-found --wait=false >/dev/null 2>&1 || true; }
 trap cleanup EXIT
 
-kubectl -n "$NATS_NS" run "$POD" --restart=Never --image="$NATS_BOX_IMAGE" \
-  --command -- sleep 120
+run_nats_box "$NATS_NS" "$POD" "$NATS_BOX_IMAGE" 120
 kubectl -n "$NATS_NS" wait --for=condition=Ready "pod/$POD" --timeout=90s
 
 nexec() { kubectl -n "$NATS_NS" exec "$POD" -- "$@"; }

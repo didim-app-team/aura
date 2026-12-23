@@ -45,13 +45,14 @@ Gateway · LLM Gateway · NATS · Pooler · `svc-control`은 테넌트 코드를
 | `aura-egress-proxy` 3128 (등록된 외부 주소) | `networkpolicy-sandbox-egress.yaml` |
 | K8s API (fetcher · 입력 시크릿 읽기) | `apply-sandbox-egress.sh`가 클러스터 주소로 생성 |
 | 클러스터 **안의** MCP·엔진 (`didimrag-engine` · `sql-mcp`) | `networkpolicy-mcp-targets.yaml` — 대상마다 규칙 하나 |
+| Pooler 5432 (체크포인트) | `networkpolicy-checkpoint-pooler.yaml` |
 | 공인 주소의 443 | `networkpolicy-external-https.yaml` — **임시**. 프록시를 `enforce`로 바꿀 때 파일을 지운다 |
 
-막히는 것: PG·Pooler · `control-admin` · Gateway · NATS 모니터링 · 메타데이터 주소 · 사설 IP · 443 밖의 외부 포트.
+막히는 것: PG primary · `control-admin` · Gateway · NATS 모니터링 · 메타데이터 주소 · 사설 IP · 443 밖의 외부 포트. Pooler 5432는 체크포인트용으로 연다.
 
 - 대상은 **네임스페이스와 파드를 함께** 적는다. `aura`나 `didimrag`를 통째로 열면 그 안의 DB까지 열린다. YAML에서 `podSelector` 앞에 `-`를 붙이면 «그리고»가 «또는»이 된다.
 - 포트는 Service가 아니라 파드의 포트다.
-- Pooler는 지금 쓰는 Function이 없어 닫아 두었다. 체크포인트를 켤 때 연다.
+- Pooler 5432는 `networkpolicy-checkpoint-pooler.yaml`이 연다. PG primary(`aura-pg-rw`)는 닫아 둔다. DSN은 agent-invoke Function Secret `aura-agent-pg`에만 둔다.
 - 클러스터 안에 MCP를 새로 설치하면 `networkpolicy-mcp-targets.yaml`에 규칙을 더한다.
 
 ```bash

@@ -6,7 +6,7 @@ use aura_gateway::{
     is_terminal_invoke_event, normalize_stream_to_ag_ui,
     release_inflight_from_event, runtime_stamp_from_resolve, stamp_missing_seqs,
     stream_payload_is_terminal, InflightReleaseOnce, Limits, MemoryKv, NatsConnectPolicy,
-    ApprovalSigner, Principal, RunRegistry, SseCancelRelease, TenantRateLimiter, RPC_CONTROL_RESOLVE,
+    ApprovalSigner, Authn, Principal, RunRegistry, SseCancelRelease, TenantRateLimiter, RPC_CONTROL_RESOLVE,
     TASK_AGENT_INVOKE,
 };
 use async_nats::jetstream;
@@ -38,6 +38,7 @@ struct RunHub {
 }
 
 struct AppState {
+    authn: Authn,
     /// `None` = no key: tool approvals cannot be granted, only rejected.
     signer: Option<ApprovalSigner>,
     registry: RunRegistry,
@@ -50,6 +51,7 @@ struct AppState {
 
 #[tokio::main]
 async fn main() {
+    let authn = authn_from_env();
     let kv = Arc::new(MemoryKv::new());
     let now = Arc::new(|| {
         std::time::SystemTime::now()
@@ -84,6 +86,7 @@ async fn main() {
     };
 
     let state = Arc::new(AppState {
+        authn,
         signer: signer_from_env(),
         registry: RunRegistry::new(),
         limiter: TenantRateLimiter::new(kv, Limits::default(), now),
@@ -133,14 +136,7 @@ fn signer_from_env() -> Option<ApprovalSigner> {
         signer.kid(),
         signer.public_key_base64()
     );
-    if authn_bypass() {
-        eprintln!("aura-gateway: WARNING AURA_AUTHN_BYPASS is on — a request header alone decides who approved");
-    }
     Some(signer)
-}
-
-fn authn_bypass() -> bool {
-    std::env::var("AURA_AUTHN_BYPASS").map(|v| v != "0").unwrap_or(true)
 }
 
 /// rpc-bridge → Service HTTP for `aura.rpc.gateway.quota` (peek/reset only).
@@ -156,31 +152,22 @@ async fn quota_rpc(
     )
 }
 
-fn principal_from(headers: &axum::http::HeaderMap) -> Principal {
-    // AuthN edge issues tokens; Gateway consumes Principal only (no OIDC client).
-    // Lab: AURA_AUTHN_BYPASS!=0 (default) allows X-Aura-* headers.
-    let bypass = authn_bypass();
-    let secret = std::env::var("AURA_AUTHN_HMAC_SECRET")
-        .unwrap_or_else(|_| "aura-dev-hmac-change-me".into());
-    let auth = headers
-        .get(axum::http::header::AUTHORIZATION)
-        .and_then(|v| v.to_str().ok());
-    let tenant = headers
-        .get("x-aura-tenant-id")
-        .and_then(|v| v.to_str().ok());
-    let principal = headers
-        .get("x-aura-principal-id")
-        .and_then(|v| v.to_str().ok());
-    match aura_principal::resolve_http_principal(auth, tenant, principal, &secret, bypass) {
-        Ok(p) => Principal {
-            id: p.principal_id,
-            tenant_id: p.tenant_id,
-        },
-        Err(_) => Principal {
-            id: String::new(),
-            tenant_id: String::new(),
-        },
+fn authn_from_env() -> Authn {
+    let bypass = std::env::var("AURA_AUTHN_BYPASS").ok();
+    let secret = std::env::var("AURA_HMAC_SECRET").ok();
+    let authn = Authn::from_vars(bypass.as_deref(), secret.as_deref()).unwrap_or_else(|e| {
+        eprintln!("aura-gateway: {e}");
+        std::process::exit(1);
+    });
+    if let Some(w) = authn.warning() {
+        eprintln!("aura-gateway: WARNING {w}");
     }
+    authn
+}
+
+fn principal_from(authn: &Authn, headers: &axum::http::HeaderMap) -> Principal {
+    let get = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
+    authn.principal(get("authorization"), get("x-aura-tenant-id"), get("x-aura-principal-id"))
 }
 
 /// Backup path: JetStream/Core done|error events → idempotent release.
@@ -346,7 +333,7 @@ async fn invoke(
     headers: axum::http::HeaderMap,
     Json(body): Json<Value>,
 ) -> (axum::http::StatusCode, Json<Value>) {
-    let principal = principal_from(&headers);
+    let principal = principal_from(&state.authn, &headers);
     let agent = body.get("agent").and_then(|v| v.as_str()).unwrap_or("");
     let version = body.get("version").and_then(|v| v.as_str()).unwrap_or("");
 
@@ -439,7 +426,7 @@ async fn sse_events(
     Query(q): Query<SseQuery>,
     headers: axum::http::HeaderMap,
 ) -> axum::response::Response {
-    let principal = principal_from(&headers);
+    let principal = principal_from(&state.authn, &headers);
     let subject = match authorize_ws(&run_id, &principal, &state.registry) {
         Ok(s) => s,
         Err(e) => {
@@ -555,7 +542,7 @@ async fn ws_authorize(
     headers: axum::http::HeaderMap,
     ws: WebSocketUpgrade,
 ) -> axum::response::Response {
-    let principal = principal_from(&headers);
+    let principal = principal_from(&state.authn, &headers);
     let subject = match authorize_ws(&run_id, &principal, &state.registry) {
         Ok(s) => s,
         Err(e) => {
@@ -723,7 +710,7 @@ async fn control_uplink(
     headers: axum::http::HeaderMap,
     Json(body): Json<Value>,
 ) -> (axum::http::StatusCode, Json<Value>) {
-    let principal = principal_from(&headers);
+    let principal = principal_from(&state.authn, &headers);
     let (status, out) = send_control(&state, &run_id, &principal, &body).await;
     (
         axum::http::StatusCode::from_u16(status)

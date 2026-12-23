@@ -42,6 +42,8 @@ export type CreateAgentModalProps = {
   tenantId: string;
   principalId: string;
   adminBearer?: string;
+  /** Login token for test-chat runs; absent in lab mode. */
+  gatewayToken?: string;
   onClose: () => void;
   onPublished?: (agent: { name: string; version: string; id: string }) => void;
   /**
@@ -152,6 +154,7 @@ export function CreateAgentModal({
   tenantId,
   principalId,
   adminBearer,
+  gatewayToken,
   onClose,
   onPublished,
   agent: editAgent,
@@ -193,9 +196,9 @@ export function CreateAgentModal({
     () =>
       createAgUiClient({
         gatewayBase: '/agent',
-        headers: { tenantId, principalId },
+        headers: { tenantId, principalId, token: gatewayToken },
       }),
-    [tenantId, principalId],
+    [tenantId, principalId, gatewayToken],
   );
 
   const formFp = createAgentFormFingerprint({
