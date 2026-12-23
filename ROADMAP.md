@@ -14,15 +14,17 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 
 **내부 공개 전에 고칠 것**
 
-- [~] **Gateway 상태 공유** — 요청 제한·inflight를 파드 메모리에서 JetStream KV로 이관(재시작해도 유지 · 유실된 실행은 900초 뒤 자동 해제) — **코드 완료 · 랩 미배포**. Gateway는 **1대 유지**: 2대로 늘리려면 실행 정보(`RunRegistry`)·`after_seq` 버퍼(`RunHub`)·승인 대기 상태도 먼저 공유해야 함(미착수 · 필요해지면) — [`gateway-fair-queue.md`](deploy/docs/gateway-fair-queue.md#gateway를-2대로-늘리기-전에) · **담당: 민경 · 배포 대기**
-- [~] **`AURA_DLQ` 적재** — **코드 완료 · 랩 배포 전** · task-bridge가 답을 받지 못한 agent·mcp task를 `aura.dlq.tasks.*`에 저장한 뒤 Term — [`dlq-replay.md`](deploy/docs/dlq-replay.md) · **담당: 민경**
+- [~] **Gateway 상태 공유** — 요청 제한·inflight를 파드 메모리에서 JetStream KV로 이관(재시작해도 유지 · 유실된 실행은 900초 뒤 자동 해제) — **랩 적용(2026-12-23)**. Gateway는 **1대 유지**: 2대로 늘리려면 실행 정보(`RunRegistry`)·`after_seq` 버퍼(`RunHub`)·승인 대기 상태도 먼저 공유해야 함(미착수 · 필요해지면) — [`gateway-fair-queue.md`](deploy/docs/gateway-fair-queue.md#gateway를-2대로-늘리기-전에) · **담당: 민경 · 배포 대기**
+- [~] **`AURA_DLQ` 적재** — **랩 적용(2026-12-23)** · task-bridge가 답을 받지 못한 agent·mcp task를 `aura.dlq.tasks.*`에 저장한 뒤 Term — [`dlq-replay.md`](deploy/docs/dlq-replay.md) · **담당: 민경**
 - [x] **CI 확대** — 모든 PR에서 Node·Python·UI 테스트와 `check-*.sh` 실행(`tests.yml` · `run-tests.sh`) · `rust.yml` 경로 제한 제거(2026-12-23)
-- [~] **Node 런타임 버전 고정** — **코드 완료 · 랩 배포 전** · `node-env`·`node-builder` `1.35` + digest(Node 22.22.3) · `latest`는 CI가 거부(`check-image-pins.sh`) — [`infra-version-pins.md`](deploy/docs/infra-version-pins.md) · **담당: 민경**
-- [~] **긴 실행의 중복 방지** — **코드 완료 · 랩 배포 전** · 시작되지 않은 것이 확실한 task만 다시 시도하고, 결과를 모르면 실행하지 않고 실패로 알림. 보장 범위 — [`nats-task-bridge.md`](deploy/docs/nats-task-bridge.md) «실패 분류» · **담당: 민경**
+- [~] **Node 런타임 버전 고정** — **랩 적용(2026-12-23)** · `node-env`·`node-builder` `1.35` + digest(Node 22.22.3) · `latest`는 CI가 거부(`check-image-pins.sh`) — [`infra-version-pins.md`](deploy/docs/infra-version-pins.md) · **담당: 민경**
+- [~] **긴 실행의 중복 방지** — **랩 적용(2026-12-23)** · 시작되지 않은 것이 확실한 task만 다시 시도하고, 결과를 모르면 실행하지 않고 실패로 알림. 보장 범위 — [`nats-task-bridge.md`](deploy/docs/nats-task-bridge.md) «실패 분류» · **담당: 민경**
+- [~] **에이전트 DB 계정 분리** — agent-invoke가 `agent_checkpoints`만 읽고 쓰는 전용 계정으로 접속 · **담당: 민경 · 진행 중(2026-12-23)**
 - [~] **백업 기반** — 암호화 백업·빈 환경 복구 스크립트와 안내서는 구현, 임시 환경에서 복구 확인 · **저장 장소 미정 · 자동 백업은 꺼 둠 · 실제 백업은 아직 없음** — [`backup-restore.md`](deploy/docs/backup-restore.md) · **담당: 민경**
 
 **외부 공개(추후)**
 
+- [~] **입력 시크릿 토큰 분리 (외부 공개 전 필수)** — 번들이 없는 별도 서비스만 입력 시크릿을 읽고, 호출에 필요한 값만 전달 · 설계 완료 · 구현 보류. **직원 누구나 번들을 올리게 하거나 외부에서 만든 번들을 쓰면 그 전에 끝낸다** · 그때까지 번들은 정해진 사람만 올린다 · **담당: 민경**
 - [~] **NPU 67번 서버에 새로 설치** — 개발 서버와 분리된 외부용 환경 · 시점과 외부 공개 전 요건은 미정
 
 ---
@@ -466,7 +468,7 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 - [x] **샌드박스: 외부 주소 등록 + `aura-egress-proxy`** — Admin에서 버전별 등록 · 등록하면 허용 · 감사 · `smoke-egress-proxy.sh` — [`egress-registration.md`](deploy/docs/egress-registration.md)
 - [x] **외부 주소 강제** — 커넥터 주소 등록 · `enforce` · 직접 443 차단 · 랩 적용(2026-12-23) — [`egress-registration.md`](deploy/docs/egress-registration.md)
 - [ ] **외부 주소 승인 절차** — 지금은 ops가 등록하면 바로 허용
-- [~] **입력 시크릿 토큰 분리** — 번들이 읽을 수 있는 `aura-mcp-input-reader` 토큰을 Function 파드 밖으로 · **담당: 민경 · 다음 예정**
+- [~] **입력 시크릿 토큰 분리** — 외부 공개 전 필수 · 시점과 조건은 「공개 계획」 · **담당: 민경 · 보류**
 - [ ] **`aura.events.control.secrets.rotated`** — 발행·구독(현재 TTL ≤60s로만 갱신)
 - [ ] **`memory_audit` 기록** — svc-memory 쓰기 경로
 - [ ] **저장 암호화 + 키 파기** — `content_ref.enc` 쓰기 · OpenBao · erase의 키 파기 단계
