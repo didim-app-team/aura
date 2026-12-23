@@ -19,6 +19,7 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 - [~] **CI 확대** — Node·Python·UI 테스트가 CI에서 돌지 않음 · `rust.yml` 경로에 `services/auth/**`가 없어 auth만 바꾼 PR은 Rust CI도 실행되지 않음 · **담당: 민경 · 예정**
 - [~] **Node 런타임 버전 고정** — `runtime-envs`의 `node-env`·`node-builder`가 `latest` → 버전 태그로 고정 · **담당: 민경 · 예정**
 - [~] **긴 실행의 중복 방지** — **코드 완료 · 랩 배포 전** · 시작되지 않은 것이 확실한 task만 다시 시도하고, 결과를 모르면 실행하지 않고 실패로 알림. 보장 범위 — [`nats-task-bridge.md`](deploy/docs/nats-task-bridge.md) «실패 분류» · **담당: 민경**
+- [~] **백업 기반** — 암호화 백업·빈 환경 복구 스크립트와 안내서는 구현, 임시 환경에서 복구 확인 · **저장 장소 미정 · 자동 백업은 꺼 둠 · 실제 백업은 아직 없음** — [`backup-restore.md`](deploy/docs/backup-restore.md) · **담당: 민경**
 
 **외부 공개(추후)**
 
@@ -469,7 +470,7 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 - [ ] **`aura.events.control.secrets.rotated`** — 발행·구독(현재 TTL ≤60s로만 갱신)
 - [ ] **`memory_audit` 기록** — svc-memory 쓰기 경로
 - [ ] **저장 암호화 + 키 파기** — `content_ref.enc` 쓰기 · OpenBao · erase의 키 파기 단계
-- [ ] **백업 복구 뒤 재파기** — 복구 시점 이후 완료된 요청을 다시 실행(완료 시 사용자 ID를 지우므로 재실행용 식별자 보관 방식부터 결정)
+- [ ] **백업 복구 뒤 재파기** — 복구 시점 이후 완료된 요청을 다시 실행(완료 시 사용자 ID를 지우므로 재실행용 식별자 보관 방식부터 결정) · 그 전까지 수동 절차 — [`backup-restore.md`](deploy/docs/backup-restore.md) «개인정보»
 - [ ] **행 없는 개인 시크릿 정리** — 생성 도중 중단되면 K8s에만 값이 남고 erase가 찾지 못함
 - [ ] **파기 범위 밖 사본** — 로그·OTel 보존 기간 · LLM 제공자/외부 MCP 삭제 요청 · 번들 내부 검사(지금은 결과에 `not_checked`로만 표시)
 - [x] **`agent.invoke.error`에 tenant/session** — task-bridge가 agent·mcp 실패 이벤트에 원본 task의 소유자를 적고 erase가 판정 · 200으로 답한 Python 실패도 error 토픽으로 · `will_retry` — [`deploy/docs/nats-task-bridge.md`](deploy/docs/nats-task-bridge.md)

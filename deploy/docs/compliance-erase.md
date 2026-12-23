@@ -120,7 +120,7 @@
 | 키 | 남는 것 |
 |----|---------|
 | `encryption_keys` | 키 파기 — 저장 암호화가 없어 파기할 키도 없다 |
-| `backups` | PG 백업/WAL. 보존 기간 뒤 만료되며, **복구하면 지운 데이터가 돌아온다** → 복구 뒤 완료된 요청을 다시 실행해야 한다(미구현) |
+| `backups` | PG 백업/WAL. 보존 기간 뒤 만료되며, **복구하면 지운 데이터가 돌아온다** → 복구 뒤 완료된 요청을 다시 실행해야 한다(미구현 · 지금 할 일은 [`backup-restore.md`](backup-restore.md) «개인정보») |
 | `logs` | 컨테이너 로그 · OTel |
 | `external_providers` | LLM 제공자 · 외부 MCP가 보관하는 사본 |
 | `bundle_contents` | 번들 zip 안에 적힌 개인정보 |

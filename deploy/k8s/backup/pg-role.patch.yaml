@@ -1,0 +1,12 @@
+# kubectl -n aura patch cluster aura-pg --type merge --patch-file deploy/k8s/backup/pg-role.patch.yaml
+# Reads every row: FORCE ROW LEVEL SECURITY would make pg_dump fail for any other login.
+spec:
+  managed:
+    roles:
+      - name: aura_backup
+        ensure: present
+        login: true
+        bypassrls: true
+        inRoles: ["pg_read_all_data"]
+        passwordSecret:
+          name: aura-backup-pg

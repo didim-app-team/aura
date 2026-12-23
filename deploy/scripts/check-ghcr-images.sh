@@ -37,11 +37,12 @@ PRODUCT_IMAGES=(
   aura-memory-batch
   aura-compliance-erase
   aura-auth
+  aura-backup
 )
 
 for img in gateway llm-gateway control-admin control-resolve egress-proxy admin-ui \
   nats-rpc-bridge nats-task-bridge memory-capture memory-recall memory-batch \
-  compliance-erase auth; do
+  compliance-erase auth backup; do
   grep -q "$img" "$DOC" || fail "doc must list $img"
   grep -q "aura-$img\|aura-${img}" "$WF" || fail "workflow must build aura-$img"
 done
