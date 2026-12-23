@@ -475,7 +475,7 @@ CREATE TABLE agent_checkpoints (
 
 append-only. resume는 동일 `(tenant_id, run_id)`의 최대 `seq`(후속 구현). writer·TTL GC는 본 절 Non-goal.
 
-> **구현 상태 (2026-12-22):** writer/resume 코드는 Node에만 있고 agent 배포에 Pooler DSN이 없어 기록되지 않는다. Python은 미구현. 잔여 = [ROADMAP 「실구현·배선 잔여」](ROADMAP.md#실구현배선-잔여-2026-12-22-코드-대조).
+> **구현 상태 (2026-12-23):** Node·Python writer와 agent-invoke Secret `aura-agent-pg` · sandbox Pooler egress. A2A 연속성 읽기는 `session_id`+`principal_id`. createAgent Python resume는 잔여. 잔여 = [ROADMAP 「실구현·배선 잔여」](ROADMAP.md#실구현배선-잔여-2026-12-22-코드-대조).
 
 ### 6.2 메모리 DDL
 
@@ -834,7 +834,7 @@ Function은 `aura.rpc.control.resolve` 브리지로 `source_meta`(+`overlay_id` 
 |------|------|
 | 신뢰 경계 | 테넌트가 올린 커스텀 agent/mcp 번들은 **비신뢰 코드** |
 | 런타임 | Function 컨테이너는 비root · capability 없음 · seccomp `RuntimeDefault`. 번들을 **내부 직원만** 올리는 동안의 기준이며, 외부 고객이 올리기 전에 gVisor(`runsc`)와 테넌트별 분리를 먼저 적용한다 |
-| 네트워크 | Function 네임스페이스(`default`) **전체 Egress deny-default**; allowlist = NATS·**LLM Gateway**·`control-resolve`·object store(`aura-content`)·Fission `storagesvc`·K8s API·클러스터 DNS·클러스터 안의 MCP·**등록된 외부 주소**. PG·관리 API는 닫는다 |
+| 네트워크 | Function 네임스페이스(`default`) **전체 Egress deny-default**; allowlist = NATS·**LLM Gateway**·`control-resolve`·object store(`aura-content`)·Fission `storagesvc`·K8s API·클러스터 DNS·클러스터 안의 MCP·**Pooler**(체크포인트)·**등록된 외부 주소**. PG primary·관리 API는 닫는다 |
 | 격리 강화 | 고위험(`risk_tier=high`)은 **RuntimeClass=`kata` + 전용 노드풀** (`aura.sandbox/pool=kata` label · `NoSchedule` taint · RuntimeClass `scheduling`). Kata 풀 점유는 고위험만 (노드풀 미구축) |
 | 플랫폼 번들 | 서명·checksum 검증 필수. **서명 번들도 권한·Egress는 동일** |
 

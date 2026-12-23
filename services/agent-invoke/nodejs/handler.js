@@ -511,6 +511,7 @@ async function invokeOnce(task, deps) {
           tenantId,
           task.session_id,
           task.agent,
+          task.principal && task.principal.id,
         );
       } catch (_) {
         a2aPrior = null;
@@ -758,13 +759,17 @@ module.exports = async function (context) {
     deps.publishCapture = async () => {};
   }
 
-  if (!deps.checkpoints && process.env.AURA_DATABASE_URL) {
+  if (!deps.checkpoints) {
     try {
-      const { createPoolerQuery, createCheckpointStore } = require('./checkpoints');
-      const q = createPoolerQuery({
-        connectionString: process.env.AURA_DATABASE_URL,
-      });
-      deps.checkpoints = createCheckpointStore({ query: q.query.bind(q) });
+      const { createPoolerQuery, createCheckpointStore, resolveCheckpointDsn } = require('./checkpoints');
+      const dsn = resolveCheckpointDsn();
+      if (dsn) {
+        const q = createPoolerQuery({ connectionString: dsn });
+        deps.checkpoints = createCheckpointStore({
+          query: q.query.bind(q),
+          withTransaction: q.withTransaction.bind(q),
+        });
+      }
     } catch (_) {
       /* optional until Pooler wired */
     }

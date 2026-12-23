@@ -71,6 +71,10 @@ node "$INVOKE_DIR/checkpoints.selftest.js" || fail "checkpoints.selftest.js fail
 node "$INVOKE_DIR/tool-frames.selftest.js" || fail "tool-frames.selftest.js failed"
 node "$INVOKE_DIR/transcript-parts.selftest.js" || fail "transcript-parts.selftest.js failed"
 node "$INVOKE_DIR/a2a-client.selftest.js" || fail "a2a-client.selftest.js failed"
+grep -q 'aura-agent-pg' "$ROOT/deploy/k8s/agent-invoke/function.yaml" \
+  || fail "agent-invoke Function must mount aura-agent-pg"
+grep -q 'aura-agent-pg' "$ROOT/deploy/k8s/agent-invoke-py/function.yaml" \
+  || fail "agent-invoke-py Function must mount aura-agent-pg"
 bash "$ROOT/deploy/scripts/smoke-a2a-live.sh" || fail "smoke-a2a-live.sh failed"
 
 MQT="$K8S_DIR/mqt.yaml"

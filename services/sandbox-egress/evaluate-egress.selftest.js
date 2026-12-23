@@ -17,6 +17,7 @@ for (const dest of [
   'kube-dns.kube-system.svc.cluster.local:53',
   'didimrag-engine.didimrag.svc.cluster.local:48082',
   'sql-mcp.sql-mcp.svc.cluster.local:8080',
+  'aura-pg-pooler.aura.svc.cluster.local:5432', // checkpoint live
   'slack.com:443', // temporary: networkpolicy-external-https.yaml
 ]) {
   assert.strictEqual(allows(dest, rules), true, `allow ${dest}`);
@@ -24,7 +25,6 @@ for (const dest of [
 
 // What a bundle must not reach.
 for (const dest of [
-  'aura-pg-pooler.aura.svc.cluster.local:5432',
   'aura-pg-rw.aura.svc.cluster.local:5432',
   'aura-control-admin.aura.svc.cluster.local:8080',
   'aura-gateway.aura.svc.cluster.local:8080',
