@@ -17,6 +17,7 @@ ENSURE_FILES=(
   control_attachments.sql
   control_local_auth.sql
   control_tool_policies.sql
+  control_bundle_scans.sql
 )
 
 fail() { echo "FAIL: $*" >&2; exit 1; }

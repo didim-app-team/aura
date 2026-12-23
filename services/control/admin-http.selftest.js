@@ -17,6 +17,7 @@ function createMemoryStore() {
   const favorites = [];
   const attachments = [];
   const chatFeedback = [];
+  const scans = new Map();
   let guc = null;
 
   const client = {
@@ -138,6 +139,28 @@ function createMemoryStore() {
           detail: params[6] == null ? null : JSON.parse(params[6]),
         });
         return { rows: [] };
+      }
+      if (/SELECT id, kind, runtime, entrypoint, bundle_uri, checksum, status, egress_hosts/.test(text)) {
+        assert.strictEqual(guc, params[0]);
+        return { rows: sources.filter((s) => s.tenant_id === params[0] && s.id === params[1]) };
+      }
+      if (/INSERT INTO control_bundle_scans/.test(text)) {
+        assert.strictEqual(guc, params[1]);
+        if (client.scansBroken) throw Object.assign(new Error('relation does not exist'), { code: '42P01' });
+        const [source_id, tenant_id, status, error, files, findings, skipped, rules_version] = params;
+        scans.set(source_id, { source_id, tenant_id, status, error, files, findings, skipped, rules_version, scanned_at: 'now' });
+        return { rows: [{ scanned_at: 'now' }] };
+      }
+      if (/FROM control_bundle_scans b/.test(text)) {
+        return {
+          rows: [...scans.values()]
+            .filter((r) => r.tenant_id === params[0])
+            .map((r) => ({ ...r, egress_hosts: sources.find((s) => s.id === r.source_id).egress_hosts })),
+        };
+      }
+      if (/FROM control_bundle_scans WHERE/.test(text)) {
+        const row = scans.get(params[1]);
+        return { rows: row && row.tenant_id === params[0] ? [row] : [] };
       }
       if (/SELECT egress_hosts FROM source_meta/.test(text) || /UPDATE source_meta SET egress_hosts/.test(text)) {
         assert.strictEqual(guc, params[0]);
@@ -1807,7 +1830,103 @@ async function egressRegistration() {
   assert.deepStrictEqual((await call('ops', 'PUT', `/v1/sources/${id}/egress`, { egress_hosts: [] })).body.egress_hosts, []);
 }
 
-main().then(egressRegistration).catch((err) => {
+async function bundleScan() {
+  const store = createMemoryStore();
+  const objects = new Map();
+  const roles = { ops: { ok: true, actor: 'ops', role: 'ops' }, chat: { ok: true, actor: 'alice', role: 'user', tenant_id: TENANT_A, principal_id: 'alice' } };
+  const make = (extra = {}) => createAdminHandlers({
+    client: store,
+    objectStore: { getObject: async (uri) => objects.get(uri) || null },
+    authenticate: (t) => roles[String(t).replace('Bearer ', '')] || { ok: false },
+    ...extra,
+  });
+  const caller = (h) => (who, method, path, body, tenant = TENANT_A) =>
+    h.dispatch({ method, path, authorization: `Bearer ${who}`, headers: { 'x-aura-tenant-id': tenant }, body });
+  const call = caller(make());
+  const bundle = (name, code, extra) => {
+    const buf = Buffer.from(code);
+    objects.set(`s3://b/${name}`, buf);
+    return {
+      kind: 'mcp', name, version: '1', entrypoint: 'main:factory', bundle_uri: `s3://b/${name}`,
+      checksum: `sha256:${crypto.createHash('sha256').update(buf).digest('hex')}`, ...extra,
+    };
+  };
+  const key = `AKIA${'Q7ZP2LX9VB4NC8RT'}`;
+
+  // Registration already shows what the scan found.
+  const code = `const k = '${key}';\nrequire('child_process');\nfetch('https://slack.com/api');`;
+  const made = await call('ops', 'POST', '/v1/sources', bundle('risky', code));
+  assert.strictEqual(made.status, 201);
+  assert.deepStrictEqual(made.body.scan.counts, { hardcoded_secret: 1, command_exec: 1, unregistered_host: 1 });
+  const id = made.body.source.id;
+
+  // Warnings do not stop activation; the audit trail keeps counts only.
+  const on = await call('ops', 'POST', `/v1/sources/${id}/activate`);
+  assert.deepStrictEqual([on.status, on.body.source.status, on.body.scan.total], [200, 'active', 3]);
+  assert.deepStrictEqual(store.audits.at(-1).detail, {
+    scan: { status: 'done', error: null, counts: { hardcoded_secret: 1, command_exec: 1, unregistered_host: 1 } },
+  });
+  const seen = await call('ops', 'GET', `/v1/sources/${id}/scan`);
+  assert.deepStrictEqual(seen.body.scan.findings.map((f) => [f.rule, f.file, f.line, f.action]), [
+    ['hardcoded_secret', 'main.js', 1, 'warn'],
+    ['command_exec', 'main.js', 2, 'warn'],
+    ['unregistered_host', 'main.js', 3, 'warn'],
+  ]);
+
+  // Registering the address clears its warning without a new scan.
+  await call('ops', 'PUT', `/v1/sources/${id}/egress`, { egress_hosts: ['slack.com'] });
+  assert.strictEqual((await call('ops', 'GET', `/v1/sources/${id}/scan`)).body.scan.total, 2);
+  const list = await call('ops', 'GET', '/v1/bundle-scans');
+  assert.deepStrictEqual(list.body.scans.map((s) => [s.source_id, s.total, s.findings]), [[id, 2, undefined]]);
+
+  // An active version can be scanned again, and stays active.
+  const again = await call('ops', 'POST', `/v1/sources/${id}/scan`);
+  assert.deepStrictEqual([again.status, again.body.scan.total], [200, 2]);
+  assert.strictEqual(store.audits.at(-1).action, 'source.scan');
+  assert.strictEqual(store.sources[0].status, 'active');
+  objects.delete('s3://b/risky');
+  const gone = await call('ops', 'POST', `/v1/sources/${id}/scan`);
+  assert.deepStrictEqual([gone.body.scan.status, gone.body.scan.error], ['failed', 'bundle_missing'], 'not a pass');
+
+  assert.strictEqual((await call('ops', 'POST', `/v1/sources/${crypto.randomUUID()}/scan`)).status, 404);
+  assert.strictEqual((await call('ops', 'POST', '/v1/sources/nope/scan')).status, 404);
+  assert.strictEqual((await call('ops', 'GET', `/v1/sources/${id}/scan`, undefined, TENANT_B)).status, 404);
+  assert.deepStrictEqual((await call('ops', 'GET', '/v1/bundle-scans', undefined, TENANT_B)).body.scans, []);
+  for (const [m, p] of [['GET', '/v1/bundle-scans'], ['GET', `/v1/sources/${id}/scan`], ['POST', `/v1/sources/${id}/scan`]]) {
+    assert.strictEqual((await call('chat', m, p)).status, 403, `${m} ${p} is for ops`);
+  }
+  const platform = await call('ops', 'POST', '/v1/sources', { kind: 'agent', name: 'a', version: '1', entrypoint: 'aura:createAgent' });
+  assert.strictEqual(platform.body.scan, undefined);
+  assert.strictEqual((await call('ops', 'GET', `/v1/sources/${platform.body.source.id}/scan`)).body.scannable, false);
+  assert.strictEqual((await call('ops', 'POST', `/v1/sources/${platform.body.source.id}/scan`)).body.error, 'bundle_not_scannable');
+  assert.strictEqual((await call('ops', 'POST', `/v1/sources/${platform.body.source.id}/activate`)).status, 200);
+
+  // A scan that crashes, or a result that cannot be stored, does not stop activation either.
+  const crash = caller(make({ scanBundle: async () => { throw new Error('boom'); } }));
+  store.scansBroken = true;
+  const log = console.error;
+  console.error = () => {};
+  const b2 = (await crash('ops', 'POST', '/v1/sources', bundle('two', '1'))).body.source;
+  const on2 = await crash('ops', 'POST', `/v1/sources/${b2.id}/activate`);
+  console.error = log;
+  store.scansBroken = false;
+  assert.deepStrictEqual([on2.status, on2.body.scan.status, on2.body.scan.error], [200, 'failed', 'scan_error']);
+
+  // Later: a rule switched to 'deny' refuses, and so does a bundle that could not be scanned.
+  const { RULES } = require('./bundle-scan-rules');
+  const bundleScanRules = { ...RULES, command_exec: { action: 'deny' } };
+  const strict = caller(make({ bundleScanRules }));
+  const b3 = (await strict('ops', 'POST', '/v1/sources', bundle('three', "require('child_process')"))).body.source;
+  const no = await strict('ops', 'POST', `/v1/sources/${b3.id}/activate`);
+  assert.deepStrictEqual([no.status, no.body], [422, { error: 'bundle_scan_denied', rules: ['command_exec'] }]);
+  assert.strictEqual(store.sources.find((s) => s.id === b3.id).status, 'pending');
+  const b4 = (await strict('ops', 'POST', '/v1/sources', bundle('four', "x = 'open"))).body.source;
+  assert.strictEqual((await strict('ops', 'POST', `/v1/sources/${b4.id}/activate`)).body.error, 'bundle_scan_incomplete');
+  const b5 = (await strict('ops', 'POST', '/v1/sources', bundle('five', "eval('1')"))).body.source;
+  assert.strictEqual((await strict('ops', 'POST', `/v1/sources/${b5.id}/activate`)).status, 200);
+}
+
+main().then(egressRegistration).then(bundleScan).catch((err) => {
   console.error(err);
   process.exit(1);
 });

@@ -44,9 +44,11 @@ function readU16(buf, off) {
 
 /**
  * @param {Buffer} buf
+ * @param {{ maxFiles?: number, maxBytes?: number }} [limits] for callers that open zips they do not trust
+ *   (the bundle scan). The loaders pass none.
  * @returns {Map<string, Buffer>}
  */
-function unzipToMap(buf) {
+function unzipToMap(buf, limits = {}) {
   if (!isZip(buf)) throw fail('bundle_not_zip', 422);
   let eocd = -1;
   for (let i = buf.length - 22; i >= 0 && i > buf.length - 65536 - 22; i -= 1) {
@@ -58,6 +60,8 @@ function unzipToMap(buf) {
   if (eocd < 0) throw fail('bundle_zip_corrupt', 422);
   const count = readU16(buf, eocd + 10);
   let offset = readU32(buf, eocd + 16);
+  if (limits.maxFiles && count > limits.maxFiles) throw fail('bundle_zip_too_many_files', 422);
+  let left = limits.maxBytes || 0;
   const out = new Map();
   for (let n = 0; n < count; n += 1) {
     if (readU32(buf, offset) !== 0x02014b50) throw fail('bundle_zip_corrupt', 422);
@@ -81,10 +85,17 @@ function unzipToMap(buf) {
     if (method === 0) {
       data = Buffer.from(compressed);
     } else if (method === 8) {
-      data = zlib.inflateRawSync(compressed);
+      try {
+        data = zlib.inflateRawSync(compressed, limits.maxBytes ? { maxOutputLength: Math.max(left, 1) } : {});
+      } catch (err) {
+        if (err.code === 'ERR_BUFFER_TOO_LARGE') throw fail('bundle_zip_too_large', 422);
+        throw err;
+      }
     } else {
       throw fail('bundle_zip_method_unsupported', 422);
     }
+    left -= data.length;
+    if (limits.maxBytes && left < 0) throw fail('bundle_zip_too_large', 422);
     if (data.length !== uncompSize && uncompSize !== 0) {
       // some writers leave uncompSize 0 for dirs; files should match
       if (uncompSize !== 0) throw fail('bundle_zip_corrupt', 422);

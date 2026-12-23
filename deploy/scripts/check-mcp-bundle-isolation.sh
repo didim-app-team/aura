@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# M3 static gate: MCP/bundle isolation policy (doc-only; no live RuntimeClass/Egress).
+# M3 static gate: MCP/bundle isolation policy + bundle scan rules (no live RuntimeClass/Egress).
 # Validates deploy/docs/mcp-bundle-isolation.md + ARCHITECTURE §9.1 + ROADMAP.
 set -euo pipefail
 
@@ -30,6 +30,9 @@ grep -Eqi 'mcp.*(host|endpoint)|허용 MCP|Streamable' "$DOC" || fail "doc allow
 grep -q 'external-rag-mcp' "$DOC" || fail "doc must link external-rag-mcp.md"
 grep -Eqi '서명|signature|checksum' "$DOC" || fail "doc must define platform signature vs custom"
 grep -q 'egress-block-verify' "$DOC" || fail "doc must link egress-block-verify.md"
+
+grep -q 'bundle-static-scan.md' "$DOC" || fail "doc must link bundle-static-scan.md"
+node "$ROOT/services/control/bundle-scan.selftest.js" || fail "bundle scan selftest failed"
 
 [[ -f "$ARCH" ]] || fail "missing $ARCH"
 grep -q 'mcp-bundle-isolation.md' "$ARCH" || fail "ARCHITECTURE must link mcp-bundle-isolation.md"

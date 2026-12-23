@@ -462,7 +462,7 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 - [x] **NATS mTLS 클라이언트 지원** — Rust·Node·Python 연결이 `NATS_TLS_{CA,CERT,KEY}_FILE`로 mTLS · 없으면 평문 — [`deploy/docs/nats-mtls-secrets.md`](deploy/docs/nats-mtls-secrets.md)
 - [~] **NATS mTLS 적용** — 인증서 스크립트·배포 설정은 구현(`nats-certs.sh` · `nats-client-tls`) · 잔여: 랩에서 평문/TLS 동시 허용 → 서비스별 전환 → 평문 차단 · **담당: 민경 · 진행 중(2026-12-23)**
 - [x] **샌드박스: 권한 축소 + Egress 차단** — `default` 전체 deny-default · 비root/seccomp · 랩 적용(2026-12-23) — [`mcp-bundle-isolation.md`](deploy/docs/mcp-bundle-isolation.md)
-- [~] **샌드박스: 번들 정적 분석** — 활성화 때 검사 · 결과를 Admin에 표시 · 경고로 시작 · **담당: 민경 · 다음 예정**
+- [~] **샌드박스: 번들 정적 분석** — **코드 완료 · 랩 배포 전 · 경고만** — 등록·활성화 때 검사 · 버전별 결과를 Admin에 표시 · 활성 번들 재검사 — [`bundle-static-scan.md`](deploy/docs/bundle-static-scan.md) · 잔여: 랩 배포 → 활성 번들 검사·오탐 정리 → 명령 실행·`eval`·`/secrets`·코드에 적힌 키를 거부로 전환 · **담당: 민경**
 - [x] **샌드박스: 외부 주소 등록 + `aura-egress-proxy`** — Admin에서 버전별 등록 · 등록하면 허용 · 감사 · `smoke-egress-proxy.sh` — [`egress-registration.md`](deploy/docs/egress-registration.md)
 - [x] **외부 주소 강제** — 커넥터 주소 등록 · `enforce` · 직접 443 차단 · 랩 적용(2026-12-23) — [`egress-registration.md`](deploy/docs/egress-registration.md)
 - [ ] **외부 주소 승인 절차** — 지금은 ops가 등록하면 바로 허용
