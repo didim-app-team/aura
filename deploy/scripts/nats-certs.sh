@@ -100,7 +100,7 @@ cmd_wire() {
   for name in "$@"; do
     [[ " ${CLIENTS[*]} " == *" $name "* ]] || fail "unknown client $name"
     case "$name" in
-      aura-functions) fail "aura-functions: kubectl apply -k deploy/k8s/runtime-envs" ;;
+      aura-functions) fail "aura-functions: bash deploy/scripts/apply-runtime-envs.sh" ;;
       aura-ops) fail "aura-ops needs no wiring" ;;
       aura-memory-embed-cron) kind=cronjob; dir=memory-embed-job ;;
       *-cron) kind=cronjob; dir="${name#aura-}"; dir="${dir%-cron}" ;;

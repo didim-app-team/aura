@@ -10,6 +10,7 @@ TOKEN="${AURA_USER_TOKEN:?mint-user-token.sh}"
 TOKEN_OTHER="${AURA_USER_TOKEN_OTHER:?mint-user-token.sh}"
 AGENT="${AURA_SMOKE_AGENT:-research-agent}"
 VERSION="${AURA_SMOKE_AGENT_VERSION:-1-nodejs}"
+TOOL_VERSION="${AURA_SMOKE_TOOL_VERSION:-1}"
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
@@ -25,7 +26,7 @@ inv_code=$(curl -sS -o /tmp/gw-inv.json -w '%{http_code}' \
   -X POST "$GATEWAY_BASE/v1/agent/invoke" \
   -H "content-type: application/json" \
   -H "authorization: Bearer $TOKEN" \
-  -d "{\"agent\":\"$AGENT\",\"version\":\"$VERSION\",\"input\":{\"text\":\"smoke-e2e-weather\",\"tool\":{\"name\":\"weather\",\"server\":\"weather\",\"version\":\"1\",\"runtime\":\"python\",\"arguments\":{\"latitude\":37.57,\"longitude\":126.98}}},\"session_id\":\"smoke-session\",\"stream\":true}" \
+  -d "{\"agent\":\"$AGENT\",\"version\":\"$VERSION\",\"input\":{\"text\":\"smoke-e2e-weather\",\"tool\":{\"name\":\"weather\",\"server\":\"weather\",\"version\":\"$TOOL_VERSION\",\"runtime\":\"python\",\"arguments\":{\"latitude\":37.57,\"longitude\":126.98}}},\"session_id\":\"smoke-session\",\"stream\":true}" \
   || true)
 echo "INVOKE_HTTP=$inv_code"
 cat /tmp/gw-inv.json
@@ -57,6 +58,7 @@ grep -Eq 'TOOL_CALL_START|"type"[[:space:]]*:[[:space:]]*"tool\.started"|tool\.s
   || fail "SSE missing TOOL_CALL_START|tool.started (MCP call)"
 grep -Eq 'TOOL_CALL_END|TOOL_CALL_RESULT|"type"[[:space:]]*:[[:space:]]*"tool\.finished"|tool\.finished' /tmp/gw-sse.txt \
   || fail "SSE missing TOOL_CALL_END|RESULT|tool.finished (MCP result)"
+sh /tmp/smoke-tool-result.sh /tmp/gw-sse.txt || fail "the weather tool did not succeed"
 grep -q 'weather' /tmp/gw-sse.txt || fail "SSE missing weather tool marker"
 grep -Eq 'RUN_FINISHED|run\.completed|run\.started|RUN_STARTED' /tmp/gw-sse.txt \
   || fail "SSE missing run lifecycle frame"

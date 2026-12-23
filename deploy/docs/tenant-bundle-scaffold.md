@@ -111,6 +111,9 @@ lab 일괄 등록 (control-admin API · in-cluster DNS):
 bash deploy/scripts/build-admin-images.sh
 kubectl -n aura rollout restart deploy/aura-control-admin
 bash deploy/scripts/register-scaffold-bundles.sh
+# 이미 등록된 버전은 다시 올리지 않는다. scaffold 내용이 바뀌었으면 실패하므로 새 버전으로 등록한다:
+#   SCAFFOLD_VERSION=<새 버전> bash deploy/scripts/register-scaffold-bundles.sh
+# 스모크도 같은 SCAFFOLD_VERSION을 주면 그 버전을 쓴다.
 # tenant default=11111111-1111-4111-8111-111111111111
 # mcp: naver-search@1 · weather@1 · agent: research-agent@1-nodejs · research-agent-py@1 → active
 ```

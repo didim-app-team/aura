@@ -157,5 +157,7 @@ apply_pkg_zip_storagesvc aura-agent-invoke aura-nodejs-async \
   "$ROOT/deploy/k8s/agent-invoke/archive.zip" async agent-invoke
 apply_pkg_zip_storagesvc aura-agent-invoke-py aura-python-async \
   "$ROOT/deploy/k8s/agent-invoke-py/archive.zip" async agent-invoke
+# Without this the old code keeps answering until its pods have been idle long enough.
+AURA_NS="$AURA_NS" bash "$ROOT/deploy/scripts/refresh-functions.sh" aura-agent-invoke aura-agent-invoke-py
 
 echo "apply-ghcr-pin: PASS (${TAG})"

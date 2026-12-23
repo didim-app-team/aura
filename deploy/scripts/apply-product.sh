@@ -175,6 +175,9 @@ apply_pkg_zip_storagesvc aura-mcp-invoke-py aura-python-async \
 apply_pkg_zip_storagesvc aura-mcp-invoke-rpc-py aura-python-sync \
   "$ROOT/deploy/k8s/mcp-invoke-rpc-py/archive.zip" sync mcp-invoke
 
+echo "== Functions onto the new Packages and Environments =="
+bash "$ROOT/deploy/scripts/refresh-functions.sh"
+
 echo "== prune retired memory/control/compliance Fission CRDs =="
 for fn in aura-memory-store aura-memory-capture aura-memory-embed aura-memory-recall \
   aura-memory-consolidate aura-memory-ttl aura-memory-archive aura-memory-object-gc \

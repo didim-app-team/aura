@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # Register four tenant scaffolds via control-admin API (presign→PUT→sources→activate).
+# A registered version is never uploaded again. If the scaffold changed since, this fails:
+#   SCAFFOLD_VERSION=<new> bash deploy/scripts/register-scaffold-bundles.sh   (default 1; also the version the agents use)
 # In-cluster DNS only: http://aura-control-admin.aura.svc.cluster.local:8080
 set -euo pipefail
 
@@ -9,6 +11,7 @@ ADMIN_BASE="${ADMIN_BASE:-http://aura-control-admin.${NS}.svc.cluster.local:8080
 BEARER="${AURA_ADMIN_BEARER:-ops-dev-token}"
 TENANT_ID="${AURA_TENANT_ID:-11111111-1111-4111-8111-111111111111}"
 TENANT_NAME="${AURA_TENANT_NAME:-scaffold-lab}"
+SCAFFOLD_VERSION="${SCAFFOLD_VERSION:-1}"
 CURL_IMAGE="${SMOKE_GATEWAY_CURL_IMAGE:-curlimages/curl:8.5.0}"
 NODE_IMAGE="${REGISTER_NODE_IMAGE:-node:22-alpine}"
 POD=""
@@ -52,222 +55,7 @@ cp "$ZIP_DIR/mcp-python.zip" "$STAGE/mcp-python.zip"
 cp "$ZIP_DIR/agent-nodejs.zip" "$STAGE/agent-nodejs.zip"
 cp "$ZIP_DIR/agent-python.zip" "$STAGE/agent-python.zip"
 
-cat > "$STAGE/register.js" <<'JS'
-'use strict';
-const fs = require('fs');
-const crypto = require('crypto');
-const path = require('path');
-
-const ADMIN_BASE = process.env.ADMIN_BASE;
-const BEARER = process.env.BEARER;
-const TENANT_ID = process.env.TENANT_ID;
-const TENANT_NAME = process.env.TENANT_NAME || 'scaffold-lab';
-const DIR = process.env.BUNDLE_DIR || '.';
-
-function sha256Prefixed(buf) {
-  return 'sha256:' + crypto.createHash('sha256').update(buf).digest('hex');
-}
-
-async function api(method, p, body) {
-  const res = await fetch(`${ADMIN_BASE}${p}`, {
-    method,
-    headers: {
-      authorization: `Bearer ${BEARER}`,
-      'x-aura-tenant-id': TENANT_ID,
-      'content-type': 'application/json',
-    },
-    body: body == null ? undefined : JSON.stringify(body),
-  });
-  const text = await res.text();
-  let json = {};
-  try {
-    json = text ? JSON.parse(text) : {};
-  } catch {
-    json = { raw: text };
-  }
-  return { status: res.status, body: json };
-}
-
-async function activateOrReturnExisting(spec, created) {
-  if (created.status === 409) {
-    console.log('OK_EXISTS_409');
-    const listed = await api('GET', `/v1/sources/${spec.kind}/${spec.name}`);
-    const row = (listed.body.sources || []).find((s) => s.version === spec.version);
-    if (!row) throw new Error('version_exists but list miss');
-    if (row.status === 'active') {
-      console.log(`OK_ACTIVE id=${row.id}`);
-      return row.id;
-    }
-    const act = await api('POST', `/v1/sources/${row.id}/activate`);
-    if (act.status >= 400) {
-      throw new Error(`activate-existing ${act.status} ${JSON.stringify(act.body)}`);
-    }
-    console.log(`OK_ACTIVE id=${row.id}`);
-    return row.id;
-  }
-  if (created.status >= 400) {
-    throw new Error(`create ${created.status} ${JSON.stringify(created.body)}`);
-  }
-  const id = created.body.source && created.body.source.id;
-  if (!id) throw new Error('create missing source.id');
-  const act = await api('POST', `/v1/sources/${id}/activate`);
-  if (act.status >= 400) {
-    throw new Error(`activate ${act.status} ${JSON.stringify(act.body)}`);
-  }
-  console.log(`OK_ACTIVE id=${id}`);
-  return id;
-}
-
-async function registerOne(spec) {
-  const entrypoint = spec.entrypoint || 'main:factory';
-  console.log(`== ${spec.kind}/${spec.name}@${spec.version} ==`);
-
-  // Platform createAgent: cfg only — no Garage zip (server markers).
-  if (entrypoint === 'aura:createAgent') {
-    const created = await api('POST', '/v1/sources', {
-      kind: spec.kind,
-      name: spec.name,
-      version: spec.version,
-      entrypoint,
-      runtime: spec.runtime,
-      config: spec.config || {},
-    });
-    console.log('OK_CREATE_AGENT_NO_UPLOAD');
-    return activateOrReturnExisting(spec, created);
-  }
-
-  const bytes = fs.readFileSync(path.join(DIR, spec.zip));
-  const checksum = sha256Prefixed(bytes);
-
-  const signed = await api('POST', '/v1/bundles/presign', {
-    kind: spec.kind,
-    name: spec.name,
-    version: spec.version,
-  });
-  if (signed.status >= 400) {
-    throw new Error(`presign ${signed.status} ${JSON.stringify(signed.body)}`);
-  }
-  const upload = await fetch(signed.body.upload_url, {
-    method: 'PUT',
-    headers: signed.body.headers || {},
-    body: bytes,
-  });
-  if (!upload.ok) {
-    const t = await upload.text();
-    throw new Error(`upload ${upload.status} ${t.slice(0, 200)}`);
-  }
-  console.log('OK_UPLOAD');
-
-  const created = await api('POST', '/v1/sources', {
-    kind: spec.kind,
-    name: spec.name,
-    version: spec.version,
-    entrypoint,
-    bundle_uri: signed.body.bundle_uri,
-    checksum,
-    // Presence gate for Function GetObject (object-store DESIGN); lab uses sibling .sig key.
-    sig_uri: `${signed.body.bundle_uri}.sig`,
-    runtime: spec.runtime,
-    config: spec.config || {},
-  });
-  if (created.status === 409) {
-    return activateOrReturnExisting(spec, created);
-  }
-  if (created.status >= 400) {
-    throw new Error(`create ${created.status} ${JSON.stringify(created.body)}`);
-  }
-  const id = created.body.source && created.body.source.id;
-  if (!id) throw new Error('missing source.id');
-  console.log(`OK_PENDING id=${id}`);
-
-  const act = await api('POST', `/v1/sources/${id}/activate`);
-  if (act.status >= 400) {
-    throw new Error(`activate ${act.status} ${JSON.stringify(act.body)}`);
-  }
-  console.log(`OK_ACTIVE id=${id}`);
-  return id;
-}
-
-async function main() {
-  const hz = await fetch(`${ADMIN_BASE}/healthz`);
-  if (!hz.ok) throw new Error(`healthz ${hz.status}`);
-  console.log('OK_HEALTHZ');
-
-  const tenant = await api('POST', '/v1/tenants', {
-    id: TENANT_ID,
-    display_name: TENANT_NAME,
-  });
-  if (tenant.status >= 400) {
-    throw new Error(`tenant ${tenant.status} ${JSON.stringify(tenant.body)}`);
-  }
-  console.log('OK_TENANT');
-
-  const specs = [
-    {
-      zip: 'mcp-nodejs.zip',
-      kind: 'mcp',
-      name: 'naver-search',
-      version: '1',
-      runtime: 'nodejs',
-      config: { service: 'webkr', display: '10' },
-    },
-    {
-      zip: 'mcp-python.zip',
-      kind: 'mcp',
-      name: 'weather',
-      version: '1',
-      runtime: 'python',
-      config: { forecast_days: '1', timezone: 'auto' },
-    },
-    {
-      zip: 'agent-nodejs.zip',
-      kind: 'agent',
-      name: 'research-agent',
-      version: '1-nodejs',
-      runtime: 'nodejs',
-      // Platform LLM path (LangChain createAgent → aura-llm-gateway). No Garage upload.
-      entrypoint: 'aura:createAgent',
-      config: {
-        system_prompt:
-          'You are a research agent. Use naver_search and weather tools when helpful.',
-        model: 'aura-default',
-        tools: [
-          { server: 'naver-search', version: '1', name: 'naver_search' },
-          { server: 'weather', version: '1', name: 'weather' },
-        ],
-      },
-    },
-    {
-      zip: 'agent-python.zip',
-      kind: 'agent',
-      // Python variant is its own bundle (bundle-identity.md §2 rule 4): name + '-py'.
-      name: 'research-agent-py',
-      version: '1',
-      runtime: 'python',
-      entrypoint: 'aura:createAgent',
-      config: {
-        system_prompt:
-          'You are a research agent. Use naver_search and weather tools when helpful.',
-        model: 'aura-default',
-        tools: [
-          { server: 'naver-search', version: '1', name: 'naver_search' },
-          { server: 'weather', version: '1', name: 'weather' },
-        ],
-      },
-    },
-  ];
-
-  for (const spec of specs) {
-    await registerOne(spec);
-  }
-  console.log('REGISTER_PASS');
-}
-
-main().catch((err) => {
-  console.error('FAIL:', err && err.message ? err.message : err);
-  process.exit(1);
-});
-JS
+cp "$ROOT/deploy/scripts/register-scaffold-bundles.js" "$STAGE/register.js"
 
 POD="aura-register-scaffolds-$$"
 kubectl -n "$NS" delete pod "$POD" --ignore-not-found --wait=false >/dev/null 2>&1 || true
@@ -284,7 +72,7 @@ kubectl -n "$NS" cp "$STAGE/agent-python.zip" "$POD:/tmp/agent-python.zip"
 echo "== 2 register via control-admin API =="
 OUT=$(kubectl -n "$NS" exec "$POD" -- \
   env ADMIN_BASE="$ADMIN_BASE" BEARER="$BEARER" TENANT_ID="$TENANT_ID" \
-      TENANT_NAME="$TENANT_NAME" BUNDLE_DIR=/tmp \
+      TENANT_NAME="$TENANT_NAME" BUNDLE_DIR=/tmp SCAFFOLD_VERSION="$SCAFFOLD_VERSION" \
   node /tmp/register.js)
 printf '%s\n' "$OUT"
 grep -q REGISTER_PASS <<<"$OUT" || fail "missing REGISTER_PASS"

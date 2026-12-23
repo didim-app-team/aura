@@ -145,7 +145,7 @@ RUN_OUT=$(kubectl -n "$NS" exec "$CURL_POD" -- \
       AURA_TENANT_ID="$TENANT" AURA_USER_TOKEN="$TOKEN" \
       AURA_INJECT_MARKER="$MARKER" AURA_INJECT_SESSION="$SESSION" \
       AURA_SMOKE_AGENT="${AURA_SMOKE_AGENT:-research-agent}" \
-      AURA_SMOKE_AGENT_VERSION="${AURA_SMOKE_AGENT_VERSION:-1-nodejs}" \
+      AURA_SMOKE_AGENT_VERSION="${AURA_SMOKE_AGENT_VERSION:-${SCAFFOLD_VERSION:-1}-nodejs}" \
   sh /tmp/smoke-memory-inject-e2e-inner.sh)
 printf '%s\n' "$RUN_OUT"
 grep -q OK_RECALL_MARKER <<<"$RUN_OUT" || fail "missing OK_RECALL_MARKER"

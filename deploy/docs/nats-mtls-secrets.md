@@ -60,7 +60,7 @@
 
 `deploy/k8s/nats-client-tls/{deployment,cronjob,environment}` — 각 서비스 `kustomization.yaml`의 `components:`에 한 줄로 붙인다. Secret 참조가 모두 `optional`이라 **Secret이 없으면 평문, 있으면 다음 재시작부터 mTLS**다. `apply-product.sh`·`apply-ghcr-pin.sh`를 다시 실행해도 유지된다.
 
-**이미 떠 있는 서비스에 처음 붙일 때**는 `nats-certs.sh wire <이름>`을 쓴다. `apply-ghcr-pin.sh`는 대부분의 서비스에서 이미지만 바꾸므로 이 연결이 들어가지 않고, 매니페스트를 직접 적용하면 거기 적힌 이전 이미지로 돌아간다. `wire`는 인증서 부분만 추가한다(그 서비스는 한 번 재시작). `aura-functions`는 `kubectl apply -k deploy/k8s/runtime-envs`로 붙인다 — `aura-egress-proxy`가 먼저 떠 있어야 하고 Fission 풀 파드가 새로 뜬다.
+**이미 떠 있는 서비스에 처음 붙일 때**는 `nats-certs.sh wire <이름>`을 쓴다. `apply-ghcr-pin.sh`는 대부분의 서비스에서 이미지만 바꾸므로 이 연결이 들어가지 않고, 매니페스트를 직접 적용하면 거기 적힌 이전 이미지로 돌아간다. `wire`는 인증서 부분만 추가한다(그 서비스는 한 번 재시작). `aura-functions`는 `bash deploy/scripts/apply-runtime-envs.sh`로 붙인다 — Fission 풀 파드가 새로 뜨고, 그 뒤 Function 갱신과 응답 확인까지 한다.
 
 ```yaml
 components:
