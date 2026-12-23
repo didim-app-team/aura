@@ -3,6 +3,7 @@ name: backup-image
 
 on:
   pull_request:
+    branches: [main]
     paths:
       - "services/ops/backup/**"
       - ".github/workflows/backup-image.yml"

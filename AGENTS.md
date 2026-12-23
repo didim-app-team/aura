@@ -18,8 +18,8 @@ This file provides guidance to AI coding assistants (Claude Code, Codex, Gemini,
 | `README.md` | 저장소 방문자용 소개 + 로컬 quickstart | 루트 |
 | `package.json` · `requirements.txt` · `.venv/` · `node_modules/` | 모노레포 **로컬 deps** (npm workspaces + 공유 venv; `admin-ui`는 제외·자체 lock) | 루트 |
 | `Cargo.toml` · `crates/` · `services/*/` | 플랫폼 **Rust workspace** (서비스 루트 `src/` · agent/mcp는 `nodejs/`/`python/` · LLM clients=`clients/`) — [`crates/DESIGN.md`](crates/DESIGN.md) · [`deploy/docs/service-rust-phase0.md`](deploy/docs/service-rust-phase0.md) | 루트 |
-| `.github/workflows/rust.yml` | Rust `cargo test` + `clippy -D warnings` + cargo를 쓰는 `check-*.sh` · 모든 PR | `.github/workflows/` |
-| `.github/workflows/tests.yml` · `.github/actions/test-deps/` | Node selftest · Python pytest · UI vitest+빌드 · `check-*.sh` · 모든 PR (클러스터·시크릿 불필요) | `.github/` |
+| `.github/workflows/rust.yml` | Rust `cargo test` + `clippy -D warnings` + cargo를 쓰는 `check-*.sh` · `main` 대상 PR·push | `.github/workflows/` |
+| `.github/workflows/tests.yml` · `.github/actions/test-deps/` | Node selftest · Python pytest · UI vitest+빌드 · `check-*.sh` · `main` 대상 PR·push (클러스터·시크릿 불필요) | `.github/` |
 | `deploy/scripts/run-tests.sh` | 위 테스트를 로컬에서도 실행 (`node`·`python`·`checks`·`rust-checks` · 파일 이름으로 찾음) | `deploy/scripts/` |
 | `deploy/scripts/check-syntax.sh` | 테스트가 없는 파일까지 문법 검사 — 셸·JS·Python(없는 이름 사용 포함 · `services/ops/backup` 등) · `pipefail`에서 가끔 잘못 실패하는 `\| grep -q`·`\| head` 금지 | `deploy/scripts/` |
 | `deploy/scripts/refresh-functions.sh` · `apply-runtime-envs.sh` | Package·Environment를 바꾼 뒤 Function 갱신 + 응답 확인 (실행 중 작업은 끊김) — [`fission-poolmgr-leak-mitigation.md`](deploy/docs/fission-poolmgr-leak-mitigation.md) «Function 갱신» | `deploy/scripts/` |
@@ -121,7 +121,7 @@ This file provides guidance to AI coding assistants (Claude Code, Codex, Gemini,
 | `services/ops/backup/` | 백업·복구 도구 `aura_backup.py`(PG+RustFS+Secret → `age` 파일) + 이미지 `aura-backup` | `services/ops/` |
 | `deploy/k8s/backup/` | 자동 백업 **CronJob**(`suspend: true` · 적용 스크립트에 없음) · RBAC · 설정 예시 · CNPG 백업 역할 patch | `deploy/k8s/backup/` |
 | `deploy/scripts/smoke-backup-restore.sh` | 임시 PostgreSQL·RustFS·kube-apiserver 두 벌로 백업→복구 비교(클러스터 미사용) | `deploy/scripts/` |
-| `.github/workflows/backup-image.yml` | PR에서 `aura-backup` 이미지 빌드 확인(게시는 `images.yml`) | `.github/workflows/` |
+| `.github/workflows/backup-image.yml` | `main` 대상 PR에서 `aura-backup` 이미지 빌드 확인(게시는 `images.yml`) | `.github/workflows/` |
 | `deploy/scripts/ensure-hmac-secret.sh` | 로그인 토큰 서명 키 Secret `aura/aura-hmac`(없을 때만 생성) + 세 Deployment(auth·control-admin·gateway)를 Secret 참조로 전환 — 이들 적용 **전에** 실행 | `deploy/scripts/` |
 | `deploy/scripts/ensure-hitl-signing.sh` | 승인 서명 키 Secret `aura/aura-hitl-signing` + ConfigMap `default/aura-hitl`(플래그·공개키) — Function 적용 **전에** 실행 | `deploy/scripts/` |
 | `deploy/dev/hitl-approval/` | 도구 승인 로컬 전 구간 하네스 (`smoke-hitl-approval-e2e.sh`) | `deploy/dev/` |
