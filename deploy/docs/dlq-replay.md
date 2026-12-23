@@ -23,7 +23,7 @@
 
 ## Envelope (path ① Term)
 
-스모크·핸들러가 `aura.dlq.>`에 넣는 JSON:
+task-bridge([`nats-task-bridge.md`](nats-task-bridge.md) «실패 분류»)와 스모크가 `aura.dlq.>`에 넣는 JSON. subject는 원본의 `aura.` 뒤를 붙인 `aura.dlq.tasks.agent.invoke` · `aura.dlq.tasks.mcp.invoke`:
 
 | 필드 | 필수 | 의미 |
 |------|------|------|
@@ -32,7 +32,9 @@
 | `id` | 권장 | 추적 키 |
 | `tries` | 권장 | 마지막 delivery 횟수 |
 | `path` | 권장 | `"term"` |
-| `error` | 선택 | 마지막 오류 요약(시크릿 금지) |
+| `error` | 선택 | 마지막 오류 요약(시크릿 금지) — task-bridge: `task_outcome_unknown` · `task_not_started` · `function_not_allowed` |
+| `may_have_run` | task-bridge | **`true` = 이미 실행됐을 수 있음**(도구가 또 실행될 수 있음) · `false` = 시작되지 않은 것이 확실함 |
+| `detail` · `attempts` | task-bridge | 원인 상세 · 이 delivery에서 Function을 부른 횟수 |
 
 예시:
 
@@ -58,6 +60,7 @@ Replay publish = **`nats pub <src> <echo>`** (DLQ subject가 아님). 헤더 `X-
 | `mode=confirm` | 명시 플래그 있을 때만 실행 |
 | `max_batch` | 기본 **20**. 초과분은 `skipped` |
 | `src` 검증 | 공백/`aura.dlq.*` → **refuse** (auto-loop 차단) |
+| `may_have_run: true` | **refuse** — 그 실행이 한 일(발송된 메일 등)을 확인한 뒤 `--allow-rerun`을 붙여야 발행 |
 | 시크릿 | DLQ·replay 로그에 토큰 plaintext 금지([`nats-mtls-secrets.md`](nats-mtls-secrets.md)) |
 
 ---
@@ -67,8 +70,9 @@ Replay publish = **`nats pub <src> <echo>`** (DLQ subject가 아님). 헤더 `X-
 1. **원인 수정** — 핸들러/스키마/쿼터 등 poison 원인 배포·확인.
 2. **Inspect** — DLQ depth·샘플 envelope 확인 (`list` / `inspect`).
 3. **Dry-run** — `replay --dry-run`으로 `publishes[]` subject가 `aura.tasks.*`(원본)인지 검증.
-4. **Confirm** — 소수 seq/`--id`로 `replay --confirm`. 소비자 lag·에러 이벤트 관찰.
-5. **잔여** — 재실패 시 다시 Term→DLQ. 원인 미해결이면 replay 중단·티켓에 증거.
+4. **`may_have_run: true`면** 대화 기록과 도구 쪽 결과(보낸 메일함 등)를 먼저 확인한다. 이미 처리됐으면 재처리하지 않는다.
+5. **Confirm** — 소수 seq/`--id`로 `replay --confirm`. 소비자 lag·에러 이벤트 관찰.
+6. **잔여** — 재실패 시 다시 Term→DLQ. 원인 미해결이면 replay 중단·티켓에 증거.
 
 모니터링: `AURA_DLQ` message count / depth 알림(임계는 클러스터 DESIGN). 본 슬라이스는 알림 규칙 YAML을 추가하지 않는다.
 
@@ -86,6 +90,7 @@ bash deploy/scripts/dlq-replay.sh list
 bash deploy/scripts/dlq-replay.sh inspect --seq 42
 bash deploy/scripts/dlq-replay.sh replay --dry-run --seq 42
 bash deploy/scripts/dlq-replay.sh replay --confirm --seq 42
+bash deploy/scripts/dlq-replay.sh replay --confirm --allow-rerun --seq 42   # may_have_run: true
 ```
 
 ---

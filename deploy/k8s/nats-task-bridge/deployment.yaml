@@ -23,6 +23,8 @@ spec:
         app.kubernetes.io/part-of: aura
         app.kubernetes.io/name: aura-nats-task-bridge
     spec:
+      # Started tasks are finished on SIGTERM: start window 60s + invoke 110s + DLQ. Killed earlier, they fail.
+      terminationGracePeriodSeconds: 220
       imagePullSecrets:
         - name: ghcr-pull
       containers:
