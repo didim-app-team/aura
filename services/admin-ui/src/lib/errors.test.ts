@@ -23,6 +23,12 @@ describe('formatApiError', () => {
     ).toBe('egress_host_internal: rustfs (400)');
   });
 
+  it('says what to do when the version is taken', () => {
+    const msg = formatApiError({ status: 409, body: { error: 'version_exists' } });
+    expect(msg).toMatch(/already registered/);
+    expect(msg).toMatch(/new version number/);
+  });
+
   it('falls back for Error and unknown', () => {
     expect(formatApiError(new Error('boom'))).toBe('boom');
     expect(formatApiError('plain')).toBe('plain');

@@ -124,7 +124,7 @@ Deployment `aura-control-admin` · ns `aura` · replicas≥2.
 
 ### activate checksum (`nodejs` / `python`)
 
-1. `POST /v1/bundles/presign` → 클라이언트 Garage PUT  
+1. `POST /v1/bundles/presign` → 클라이언트 Garage PUT · 이미 있는 버전은 `409 version_exists`, 등록된 파일은 바뀌지 않는다([`bundle-identity.md`](bundle-identity.md) §2-5)  
 2. `POST /v1/sources` — body checksum = 기대값 · `pending`  
 3. `POST …/activate` — Garage `GetObject` → sha256 → 행 checksum 일치 시에만 `active`  
 4. 불일치·부재·`status≠pending` → 거부(422/409)

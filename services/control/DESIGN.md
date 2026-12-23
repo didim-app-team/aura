@@ -100,6 +100,8 @@ bash deploy/scripts/build-admin-images.sh
 bash deploy/scripts/check-admin-ui.sh
 bash deploy/scripts/check-admin-ui-mvp.sh
 node services/control/tenant-tx.selftest.js         # 트랜잭션 하나 = 연결 하나
+node services/control/bundle-upload.selftest.js     # 등록된 버전의 파일은 바뀌지 않는다
+bash deploy/scripts/smoke-bundle-upload.sh          # 같은 테스트를 임시 PostgreSQL·RustFS로 (클러스터 미사용)
 bash deploy/scripts/smoke-control-tenant-tx.sh      # 같은 테스트를 임시 PostgreSQL로 (클러스터 미사용)
 node services/control/secrets-store.selftest.js
 node services/control/inputs-schema.selftest.js     # bundle inputs schema
