@@ -6,3 +6,5 @@ resources:
   - service.yaml
   - scaledobject.yaml
   # ConfigMap aura-nats-rpc-bridge-app is applied by apply-product.sh from services/nats-rpc-bridge.
+components:
+  - ../nats-client-tls/deployment

@@ -1,0 +1,16 @@
+# Same as ../nats-mtls, but plaintext clients still connect.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../nats-mtls
+patches:
+  - target:
+      kind: StatefulSet
+      name: nats
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/args
+        value: ["-c", "/etc/nats/conf/mixed.conf"]
+      - op: replace
+        path: /metadata/labels/aura.swfactory.io~1mtls
+        value: mixed
