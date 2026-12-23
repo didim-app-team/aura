@@ -37,7 +37,10 @@ spec:
               value: "8080"
             # Same secret as aura-auth mint (chat-authn-edge · verify_principal). Required.
             - name: AURA_HMAC_SECRET
-              value: "aura-dev-hmac-change-me"
+              valueFrom:
+                secretKeyRef:
+                  name: aura-hmac
+                  key: AURA_HMAC_SECRET
             # Signs tool approvals (ensure-hitl-signing.sh). Without it approvals answer 503.
             - name: AURA_HITL_SIGNING_KEY
               valueFrom:

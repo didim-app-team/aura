@@ -37,8 +37,12 @@ spec:
               value: "8080"
             - name: AURA_AUTH_STORE
               value: "postgres"
+            # ensure-hmac-secret.sh creates it; control-admin and the Gateway read the same one.
             - name: AURA_HMAC_SECRET
-              value: "aura-dev-hmac-change-me"
+              valueFrom:
+                secretKeyRef:
+                  name: aura-hmac
+                  key: AURA_HMAC_SECRET
             - name: AURA_ADMIN_BEARER
               value: "ops-dev-token"
             - name: AURA_AUTH_TTL_SECS

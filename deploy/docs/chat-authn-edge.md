@@ -69,9 +69,11 @@ nginx bake (`admin-ui`): `/auth/` → `aura-auth` · `/oauth2/` → `aura-oauth2
 
 ### Gateway
 
-`Authorization: Bearer <JWT>`만 받는다(`services/gateway/src/authn.rs`). `AURA_HMAC_SECRET`은 `aura-auth`·`control-admin`·Gateway가 **같은 값**이어야 한다(`check-chat-authn-edge.sh`가 매니페스트 비교 · `apply-ghcr-pin.sh`는 `aura-auth`의 항목을 복사). 토큰이 없거나 틀리거나 만료면 **401** → Chat은 재로그인 창을 띄운다. ops bearer는 사람이 아니므로 받지 않는다.
+`Authorization: Bearer <JWT>`만 받는다(`services/gateway/src/authn.rs`). `AURA_HMAC_SECRET`은 `aura-auth`·`control-admin`·Gateway가 **같은 값**이어야 한다(셋 다 Secret `aura/aura-hmac`을 읽음 · `check-chat-authn-edge.sh`가 확인). 토큰이 없거나 틀리거나 만료면 **401** → Chat은 재로그인 창을 띄운다. ops bearer는 사람이 아니므로 받지 않는다.
 
-매니페스트의 `aura-dev-hmac-change-me`는 저장소에 공개된 값이라 누구나 토큰을 만들 수 있다. 외부 노출이나 도구 승인 `on` 전에 세 Deployment의 값을 함께 바꾼다(Gateway는 기본값이면 기동 시 경고).
+**키 배포:** `deploy/scripts/ensure-hmac-secret.sh` — Secret이 없을 때만 무작위 키를 만들고, 값이 직접 적힌 Deployment를 셋 함께 Secret 참조로 바꾼다. `apply-*.sh`가 세 서비스를 적용하기 전에 실행한다. 저장소에 공개된 옛 기본값(`aura-dev-hmac-change-me`)은 누구나 토큰을 만들 수 있어 배포하지 않는다. `aura-auth`와 Gateway는 키가 없으면 기동하지 않는다.
+
+**키 교체:** Secret을 지우고 `ensure-hmac-secret.sh`를 실행한 뒤 `kubectl -n aura rollout restart deploy/aura-auth deploy/aura-control-admin deploy/aura-gateway`. 발급된 토큰이 모두 무효가 되어 전원이 다시 로그인한다.
 
 배포: **admin-ui(Chat) 다음 Gateway** 순서. 이전 Chat을 열어 둔 탭은 토큰을 보내지 않아 401이 나며 새로고침하면 된다. 로컬 `vite` 개발은 Gateway를 `AURA_AUTHN_BYPASS=1`로 띄운다. 스모크용 토큰: `deploy/scripts/mint-user-token.sh`.
 

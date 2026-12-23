@@ -37,6 +37,7 @@ docker build -f "$ROOT/services/auth/Dockerfile" -t aura/auth:local "$ROOT"
 ok "image"
 
 echo "== apply kustomize =="
+AURA_NS="$NS" bash "$ROOT/deploy/scripts/ensure-hmac-secret.sh"
 kubectl apply -k "$ROOT/deploy/k8s/auth"
 # :local tag unchanged across rebuilds → restart so pods pick new layers.
 kubectl -n "$NS" set image deploy/aura-auth auth=aura/auth:local
