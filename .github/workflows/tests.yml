@@ -1,0 +1,53 @@
+# Node, Python, UI and static checks. Nothing here needs a cluster or a secret.
+# Rust: rust.yml. Runner: deploy/scripts/run-tests.sh (finds tests by file name).
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: ${{ matrix.suite }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [node, python, checks]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/test-deps
+      - run: deploy/scripts/run-tests.sh ${{ matrix.suite }}
+
+  ui:
+    name: ${{ matrix.app }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [admin-ui, chat-ui]
+    defaults:
+      run:
+        working-directory: services/${{ matrix.app }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: services/${{ matrix.app }}/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npm test
+      # Type check and bundle.
+      - run: npm run build

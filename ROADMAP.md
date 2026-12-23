@@ -16,7 +16,7 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 
 - [~] **Gateway 상태 공유** — 요청 제한·inflight를 파드 메모리에서 JetStream KV로 이관(재시작해도 유지 · 유실된 실행은 900초 뒤 자동 해제) — **코드 완료 · 랩 미배포**. Gateway는 **1대 유지**: 2대로 늘리려면 실행 정보(`RunRegistry`)·`after_seq` 버퍼(`RunHub`)·승인 대기 상태도 먼저 공유해야 함(미착수 · 필요해지면) — [`gateway-fair-queue.md`](deploy/docs/gateway-fair-queue.md#gateway를-2대로-늘리기-전에) · **담당: 민경 · 배포 대기**
 - [~] **`AURA_DLQ` 적재** — **코드 완료 · 랩 배포 전** · task-bridge가 답을 받지 못한 agent·mcp task를 `aura.dlq.tasks.*`에 저장한 뒤 Term — [`dlq-replay.md`](deploy/docs/dlq-replay.md) · **담당: 민경**
-- [~] **CI 확대** — Node·Python·UI 테스트가 CI에서 돌지 않음 · `rust.yml` 경로에 `services/auth/**`가 없어 auth만 바꾼 PR은 Rust CI도 실행되지 않음 · **담당: 민경 · 예정**
+- [x] **CI 확대** — 모든 PR에서 Node·Python·UI 테스트와 `check-*.sh` 실행(`tests.yml` · `run-tests.sh`) · `rust.yml` 경로 제한 제거(2026-12-23)
 - [~] **Node 런타임 버전 고정** — `runtime-envs`의 `node-env`·`node-builder`가 `latest` → 버전 태그로 고정 · **담당: 민경 · 예정**
 - [~] **긴 실행의 중복 방지** — **코드 완료 · 랩 배포 전** · 시작되지 않은 것이 확실한 task만 다시 시도하고, 결과를 모르면 실행하지 않고 실패로 알림. 보장 범위 — [`nats-task-bridge.md`](deploy/docs/nats-task-bridge.md) «실패 분류» · **담당: 민경**
 - [~] **백업 기반** — 암호화 백업·빈 환경 복구 스크립트와 안내서는 구현, 임시 환경에서 복구 확인 · **저장 장소 미정 · 자동 백업은 꺼 둠 · 실제 백업은 아직 없음** — [`backup-restore.md`](deploy/docs/backup-restore.md) · **담당: 민경**

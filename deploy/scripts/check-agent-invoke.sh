@@ -95,7 +95,13 @@ grep -q 'npm required' "$BUILD" || fail "build script must FAIL when npm missing
 grep -q 'BUILD_INSTALL_DEPS:-full' "$BUILD" || fail "build script default deps must be full"
 
 # npm missing → must fail closed (do not produce a tiny sources-only zip).
-if ! (export PATH="/usr/bin:/bin"; bash "$BUILD") >/tmp/aura-agent-archive-no-npm.out 2>&1; then
+# Linux keeps npm in /usr/bin, so take everything there except npm.
+NO_NPM="$(mktemp -d)"
+trap 'rm -rf "$NO_NPM"' EXIT
+for dir in /bin/ /usr/bin/; do
+  find "$dir" -maxdepth 1 ! -type d ! -name npm -exec sh -c 'd=$1; shift; ln -sf "$@" "$d"' _ "$NO_NPM" {} +
+done
+if ! (export PATH="$NO_NPM"; bash "$BUILD") >/tmp/aura-agent-archive-no-npm.out 2>&1; then
   grep -q 'npm required' /tmp/aura-agent-archive-no-npm.out \
     || fail "no-npm build must mention 'npm required' (got $(head -c 200 /tmp/aura-agent-archive-no-npm.out))"
 else

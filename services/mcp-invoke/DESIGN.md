@@ -2,7 +2,7 @@
 
 계약: [ARCHITECTURE.md](../../ARCHITECTURE.md) §1 #2 · #10 · #11 · #12 · §3.2 · §3.3 · §4 · §7 · §8.  
 일정: [ROADMAP.md](../../ROADMAP.md) **M3.5–M3.6**.  
-와이어: [`deploy/docs/mcp-invoke-dual.md`](../../deploy/docs/mcp-invoke-dual.md) · [`deploy/docs/multi-env-followup.md`](../../deploy/docs/multi-env-followup.md) · 격리 [`deploy/docs/mcp-bundle-isolation.md`](../../deploy/docs/mcp-bundle-isolation.md) · egress [`deploy/docs/egress-block-verify.md`](../../deploy/docs/egress-block-verify.md) · 외부 RAG [`deploy/docs/external-rag-mcp.md`](../../deploy/docs/external-rag-mcp.md).  
+와이어: [`deploy/docs/mcp-invoke-dual.md`](../../deploy/docs/mcp-invoke-dual.md) · [`deploy/docs/multi-env-followup.md`](../../deploy/docs/multi-env-followup.md) · 격리 [`deploy/docs/mcp-bundle-isolation.md`](../../deploy/docs/mcp-bundle-isolation.md) · egress [`deploy/docs/egress-block-verify.md`](../../deploy/docs/egress-block-verify.md) · 고위험 테넌트 [`deploy/docs/high-risk-tenant-nodepool.md`](../../deploy/docs/high-risk-tenant-nodepool.md) · 외부 RAG [`deploy/docs/external-rag-mcp.md`](../../deploy/docs/external-rag-mcp.md).  
 패키징: [`deploy/docs/fission-node-archive.md`](../../deploy/docs/fission-node-archive.md) · [`deploy/docs/fission-python-archive.md`](../../deploy/docs/fission-python-archive.md).
 
 **이 문서 범위:** `nodejs/`/`python/` · action=`list`\|`call` · task-bridge async · rpc-bridge sync · runtime 매핑.  
