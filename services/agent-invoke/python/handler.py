@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import sys
 from typing import Any
 
 from fastapi import Request, Response
@@ -594,8 +595,8 @@ async def main(request: Request, deps: dict[str, Any] | None = None) -> Response
                 d["subscribe_control"] = nats_ready.get("subscribe_control")
             if not callable(d.get("publish_capture")):
                 d["publish_capture"] = nats_ready.get("publish_capture")
-        except Exception:
-            pass
+        except Exception as exc:
+            print(f"agent-invoke: NATS unavailable: {exc}", file=sys.stderr, flush=True)
     if not callable(d.get("publish_stream")) and callable(d.get("publishStream")):
         d["publish_stream"] = d["publishStream"]
     if not callable(d.get("mcp_tool")) and callable(d.get("mcpTool")):

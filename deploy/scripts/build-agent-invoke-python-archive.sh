@@ -27,6 +27,7 @@ cp "$SRC/a2a_client.py" "$STAGE/"
 # LLM egress client (archive layout: llm_gateway_client.py next to llm_gateway_model.py)
 cp "$ROOT/services/llm-gateway/clients/client.py" "$STAGE/llm_gateway_client.py"
 cp "$ROOT/services/object-store/get_object.py" "$STAGE/"
+cp "$ROOT/services/nats-tls/nats_tls.py" "$STAGE/"
 cp "$ROOT/services/object-store/bundle_cache.py" "$STAGE/"
 cp "$ROOT/services/object-store/bundle_zip.py" "$STAGE/"
 cp "$SRC/requirements.txt" "$STAGE/" 2>/dev/null || true

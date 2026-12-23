@@ -13,7 +13,7 @@
 | crate | 역할 |
 |-------|------|
 | `aura-envelope` | §8 JSON envelope 파싱·직렬화 · 256KB 가드 · Node 패리티 |
-| `aura-nats` | async-nats 연결 · **mTLS 옵션 강제**(`nats-tls.js` 패리티) · Core RR / JetStream pull 헬퍼 |
+| `aura-nats` | async-nats 연결 · `connect_from_env`(인증서 env가 있으면 **mTLS** · 일부만 있으면 오류) · Core RR / JetStream pull 헬퍼 |
 | `aura-tenant-tx` | `set_config('app.tenant_id', $1, true)` 전용 · `false`/세션 SET 금지 |
 | `aura-otel` | attribute allowlist · `maskSecrets` 패리티 · 상관 ID 필수 |
 | `aura-nats-smoke` | Phase 0 성공 바이너리: Core RR echo + JetStream pull echo · **distroless** 이미지 템플릿 |

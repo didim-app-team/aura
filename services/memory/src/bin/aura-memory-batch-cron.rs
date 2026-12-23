@@ -1,7 +1,7 @@
 //! CronJob publisher — one JetStream envelope then exit (Node batch-cron-publish.js parity).
 
 use aura_memory::batch_payload::build_batch_payload;
-use aura_nats::{connect, connect_options_insecure_for_lab};
+use aura_nats::connect_from_env;
 use bytes::Bytes;
 use chrono::Utc;
 
@@ -68,7 +68,7 @@ async fn main() {
         }
     };
 
-    let client = match connect(&nats_url, connect_options_insecure_for_lab()).await {
+    let client = match connect_from_env(&nats_url).await {
         Ok(c) => c,
         Err(e) => {
             eprintln!("nats connect: {e}");

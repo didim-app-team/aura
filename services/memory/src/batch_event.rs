@@ -2,7 +2,7 @@
 
 use crate::job_runs;
 use crate::sqlx_client::{open_pg_client, OpenClient};
-use aura_nats::{connect, connect_options_insecure_for_lab};
+use aura_nats::connect_from_env;
 use bytes::Bytes;
 use serde_json::{json, Value};
 use std::time::Duration;
@@ -25,7 +25,7 @@ impl Publisher for NatsUrl {
             .map_err(|e| format!("runtime: {e}"))?;
         rt.block_on(async {
             tokio::time::timeout(PUBLISH_TIMEOUT, async {
-                let client = connect(&self.0, connect_options_insecure_for_lab())
+                let client = connect_from_env(&self.0)
                     .await
                     .map_err(|e| format!("connect: {e}"))?;
                 let js = async_nats::jetstream::new(client);

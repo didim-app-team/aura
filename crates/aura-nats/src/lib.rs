@@ -1,6 +1,6 @@
 //! NATS client helpers for Aura platform services.
 //!
-//! mTLS policy mirrors `services/control/nats-tls.js` (ARCHITECTURE §9.2).
+//! TLS comes from `TLS_ENV`, same names as `services/nats-tls` (ARCHITECTURE §9.2).
 //! Live NATS is optional in unit tests — use `AURA_NATS_URL` for lab smoke.
 
 use std::io::Cursor;
@@ -27,6 +27,17 @@ pub enum NatsTlsError {
     #[error("tls_load:{0}")]
     Load(String),
 }
+
+#[derive(Debug, Error)]
+pub enum NatsConnectError {
+    #[error(transparent)]
+    Tls(#[from] NatsTlsError),
+    #[error(transparent)]
+    Connect(#[from] async_nats::ConnectError),
+}
+
+/// Client TLS files. All three set = mTLS, none = plaintext, anything else = error.
+pub const TLS_ENV: [&str; 3] = ["NATS_TLS_CA_FILE", "NATS_TLS_CERT_FILE", "NATS_TLS_KEY_FILE"];
 
 #[derive(Debug, Clone)]
 pub struct TlsMaterial {
@@ -96,6 +107,35 @@ pub fn load_tls_material_from_paths(
     build_nats_tls_options(Some(ca), Some(cert), Some(key), true)
 }
 
+/// `None` = no TLS configured. Never falls back to plaintext on a half-finished setup.
+fn tls_material(get: impl Fn(&str) -> Option<String>) -> Result<Option<TlsMaterial>, NatsTlsError> {
+    let paths = TLS_ENV.map(|name| get(name).filter(|v| !v.is_empty()));
+    match &paths {
+        [None, None, None] => Ok(None),
+        [Some(ca), Some(cert), Some(key)] => {
+            load_tls_material_from_paths(Path::new(ca), Path::new(cert), Path::new(key)).map(Some)
+        }
+        _ => {
+            let missing: Vec<_> =
+                TLS_ENV.iter().zip(&paths).filter(|(_, v)| v.is_none()).map(|(n, _)| *n).collect();
+            Err(NatsTlsError::Incomplete(missing.join(",")))
+        }
+    }
+}
+
+/// Connect options from `TLS_ENV`: mTLS when configured, otherwise plaintext.
+pub fn connect_options_from_env() -> Result<ConnectOptions, NatsTlsError> {
+    match tls_material(|name| std::env::var(name).ok())? {
+        Some(material) => connect_options_with_mtls(&material),
+        None => Ok(ConnectOptions::new()),
+    }
+}
+
+/// What every service uses to reach NATS.
+pub async fn connect_from_env(url: &str) -> Result<async_nats::Client, NatsConnectError> {
+    Ok(connect(url, connect_options_from_env()?).await?)
+}
+
 fn parse_certs(pem: &[u8]) -> Result<Vec<CertificateDer<'static>>, NatsTlsError> {
     let mut reader = Cursor::new(pem);
     let certs: Result<Vec<_>, _> = rustls_pemfile::certs(&mut reader).collect();
@@ -118,17 +158,17 @@ pub fn connect_options_with_mtls(material: &TlsMaterial) -> Result<ConnectOption
         root.add(ca)
             .map_err(|e| NatsTlsError::Load(format!("ca_add:{e}")))?;
     }
-    let mut cfg = rustls::ClientConfig::builder()
+    // Explicit provider: the dependency tree enables both ring and aws-lc-rs, and rustls panics
+    // when it has to choose.
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let mut cfg = rustls::ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .map_err(|e| NatsTlsError::Load(format!("protocol:{e}")))?
         .with_root_certificates(root)
         .with_client_auth_cert(certs, key)
         .map_err(|e| NatsTlsError::Load(format!("client_cfg:{e}")))?;
     cfg.alpn_protocols = vec![b"nats".to_vec()];
     Ok(ConnectOptions::new().require_tls(true).tls_client_config(cfg))
-}
-
-/// Lab/dev connect without mTLS — only when explicitly allowed.
-pub fn connect_options_insecure_for_lab() -> ConnectOptions {
-    ConnectOptions::new()
 }
 
 pub async fn connect(
@@ -247,6 +287,27 @@ mod tests {
         )
         .unwrap();
         assert_eq!(m.ca, b"ca");
+    }
+
+    #[test]
+    fn env_all_or_nothing() {
+        assert!(tls_material(|_| None).unwrap().is_none());
+        assert!(tls_material(|_| Some(String::new())).unwrap().is_none());
+        for name in TLS_ENV {
+            let err = tls_material(|n| (n != name).then(|| "/missing".to_string())).unwrap_err();
+            assert_eq!(err, NatsTlsError::Incomplete(name.into()));
+        }
+        let err = tls_material(|_| Some("/missing".into())).unwrap_err();
+        assert!(matches!(err, NatsTlsError::Load(_)), "{err}");
+    }
+
+    #[test]
+    fn builds_options_from_real_certificate() {
+        let signed = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
+        let cert = signed.cert.pem().into_bytes();
+        let key = signed.signing_key.serialize_pem().into_bytes();
+        let material = TlsMaterial { ca: cert.clone(), cert, key };
+        assert!(connect_options_with_mtls(&material).is_ok());
     }
 
     #[test]

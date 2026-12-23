@@ -22,6 +22,17 @@ function requireObjectStore(file) {
   throw err;
 }
 
+function requireNatsTls() {
+  const candidates = [
+    path.join(__dirname, 'nats-tls.js'),
+    path.join(__dirname, '..', '..', 'nats-tls', 'nats-tls.js'),
+  ];
+  for (const p of candidates) {
+    if (fs.existsSync(p)) return require(p);
+  }
+  throw new Error('nats_tls_module_missing');
+}
+
 function requireSelectInputs() {
   const candidates = [
     path.join(__dirname, 'select-inputs.js'),
@@ -370,7 +381,7 @@ module.exports = async function (context) {
         // eslint-disable-next-line global-require
         const { connect, StringCodec } = require('nats');
         global.__auraMcpNatsResolve = (async () => {
-          const nc = await connect({ servers: natsUrl });
+          const nc = await connect({ servers: natsUrl, ...requireNatsTls().natsTlsOptions() });
           const sc = StringCodec();
           return async (payload) => {
             const msg = await nc.request(

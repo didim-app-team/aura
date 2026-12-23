@@ -57,9 +57,14 @@ async fn main() {
     });
 
     let nats_url = std::env::var("NATS_URL").unwrap_or_else(|_| "nats://127.0.0.1:4222".into());
+    // Without NATS the gateway still answers health checks, so a wrong TLS setup must stop the rollout.
+    if let Err(e) = aura_nats::connect_options_from_env() {
+        eprintln!("aura-gateway: NATS TLS setup: {e}");
+        std::process::exit(1);
+    }
     let (nats, js) = match connect_with_retry(NatsConnectPolicy::default(), || {
         let url = nats_url.clone();
-        async move { async_nats::connect(url).await }
+        async move { aura_nats::connect_from_env(&url).await }
     })
     .await
     {

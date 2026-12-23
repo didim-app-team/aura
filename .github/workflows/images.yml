@@ -12,6 +12,7 @@ on:
       - "services/nats-rpc-bridge/**"
       - "services/nats-task-bridge/**"
       - "services/control/**"
+      - "services/nats-tls/**"
       - "services/admin-ui/**"
       - "services/chat-ui/**"
       - "services/memory/**"

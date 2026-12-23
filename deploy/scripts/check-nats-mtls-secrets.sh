@@ -6,9 +6,11 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 DOC="$ROOT/deploy/docs/nats-mtls-secrets.md"
 DESIGN="$ROOT/services/control/DESIGN.md"
-MASK="$ROOT/services/control/secrets-mask.js"
-CACHE="$ROOT/services/control/secrets-cache.js"
-TLS="$ROOT/services/control/nats-tls.js"
+MASK="$ROOT/crates/aura-otel/src/lib.rs"
+CACHE="$ROOT/services/secrets-resolver/select-inputs.js"
+TLS_JS="$ROOT/services/nats-tls/nats-tls.js"
+TLS_PY="$ROOT/services/nats-tls/nats_tls.py"
+TLS_RS="$ROOT/crates/aura-nats/src/lib.rs"
 CONF="$ROOT/deploy/k8s/nats-mtls/nats.conf"
 CM="$ROOT/deploy/k8s/nats-mtls/configmap-nats-conf.yaml"
 SEC="$ROOT/deploy/k8s/nats-mtls/secret-nats-mtls.yaml"
@@ -26,7 +28,7 @@ ok() { echo "OK: $*"; }
 [[ -f "$DESIGN" ]] || fail "missing $DESIGN"
 [[ -f "$MASK" ]] || fail "missing $MASK"
 [[ -f "$CACHE" ]] || fail "missing $CACHE"
-[[ -f "$TLS" ]] || fail "missing $TLS"
+for f in "$TLS_JS" "$TLS_PY" "$TLS_RS"; do [[ -f "$f" ]] || fail "missing $f"; done
 [[ -f "$CONF" ]] || fail "missing $CONF"
 [[ -f "$CM" ]] || fail "missing $CM"
 [[ -f "$SEC" ]] || fail "missing $SEC"
@@ -54,20 +56,29 @@ grep -q 'aura-nats-mtls-conf' "$PATCH" || fail "patch must mount aura-nats-mtls-
 grep -q 'aura-nats-mtls' "$PATCH" || fail "patch must mount aura-nats-mtls secret"
 grep -q '../base/nats.yaml' "$KUST" || fail "kustomization must include base nats.yaml"
 
-# Client helpers
-grep -q 'buildNatsTlsOptions\|assertNatsMtlsConnect' "$TLS" \
-  || fail "nats-tls.js must export build/assert helpers"
-grep -q 'mtls_required' "$TLS" || fail "nats-tls.js must error mtls_required"
+# Client helpers: same env names everywhere, and no service connects around them
+for v in NATS_TLS_CA_FILE NATS_TLS_CERT_FILE NATS_TLS_KEY_FILE; do
+  for f in "$TLS_JS" "$TLS_PY" "$TLS_RS" "$DOC"; do grep -q "$v" "$f" || fail "$f must name $v"; done
+done
+node "$ROOT/services/nats-tls/nats-tls.selftest.js" || fail "nats-tls selftest"
+if grep -rnE 'async_nats::connect\(|ConnectOptions::' --include='*.rs' "$ROOT/services" "$ROOT/crates" \
+  | grep -v 'crates/aura-nats/'; then
+  fail "Rust services must use aura_nats::connect_from_env"
+fi
+for f in agent-invoke/nodejs/nats-deps.js mcp-invoke/nodejs/handler.js control/admin-entrypoint.js; do
+  grep -q 'natsTlsOptions()' "$ROOT/services/$f" || fail "$f must pass natsTlsOptions()"
+done
+for f in agent-invoke mcp-invoke; do
+  grep -q '\*\*_tls_options()' "$ROOT/services/$f/python/nats_deps.py" || fail "$f python must pass _tls_options()"
+  grep -q 'nats-tls.js' "$ROOT/deploy/scripts/build-$f-archive.sh" || fail "$f archive must ship nats-tls.js"
+  grep -q 'nats_tls.py' "$ROOT/deploy/scripts/build-$f-python-archive.sh" || fail "$f python archive must ship nats_tls.py"
+done
+grep -q 'nats-tls.js' "$ROOT/services/control/Dockerfile" || fail "control-admin image must ship nats-tls.js"
 
 # Mask + cache
-grep -q 'maskSecrets' "$MASK" || fail "secrets-mask.js must export maskSecrets"
+grep -q 'pub fn mask_secrets' "$MASK" || fail "aura-otel must export mask_secrets"
 grep -Eq 'authorization|api_key|token' "$MASK" || fail "mask must cover auth/token keys"
-grep -q 'createSecretsCache' "$CACHE" || fail "secrets-cache.js must export createSecretsCache"
-grep -q 'aura.events.control.secrets.rotated' "$CACHE" \
-  || fail "cache must name rotate subject"
-grep -Eq '60_000|60000' "$CACHE" || fail "cache TTL max must be 60s"
-grep -q 'ttl_exceeds_max' "$CACHE" || fail "cache must reject TTL > 60s"
-grep -q 'handleRotatedEvent' "$CACHE" || fail "cache must handleRotatedEvent"
+grep -q 'Math.min(.*60000)' "$CACHE" || fail "secret cache TTL max must be 60s"
 
 # Docs
 grep -Eqi 'Non-goals' "$DOC" || fail "doc must state Non-goals"
@@ -85,5 +96,5 @@ grep -q 'check-nats-mtls-secrets' "$SETUP" || fail "SETUP must name check-nats-m
 grep -Eqi 'NATS mTLS|nats-mtls' "$AGENTS" || fail "AGENTS must mention NATS mTLS"
 
 
-ok "NATS mTLS overlay + secret mask + TTL≤60s rotate invalidate"
+ok "NATS mTLS overlay + client TLS + secret mask + TTL≤60s"
 echo "check-nats-mtls-secrets: PASS"

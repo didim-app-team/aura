@@ -437,7 +437,8 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 - [ ] **체크포인트 live** — agent 배포에 Pooler DSN 주입 · Python writer/resume
 - [x] **LLM Gateway Circuit Breaker 배선** — 비스트림·스트림 공용 · 연속 장애 5회 → 30초 차단 · 4xx 거절은 제외 — [`services/llm-gateway/DESIGN.md`](services/llm-gateway/DESIGN.md)
 - [ ] **OTel 계측** — 서비스에서 스팬 생성·전파·OTLP 송신
-- [ ] **NATS mTLS 적용** — 서비스 연결을 `connect_options_with_mtls`로 · 인증서 · overlay 적용
+- [x] **NATS mTLS 클라이언트 지원** — Rust·Node·Python 연결이 `NATS_TLS_{CA,CERT,KEY}_FILE`로 mTLS · 없으면 평문 — [`deploy/docs/nats-mtls-secrets.md`](deploy/docs/nats-mtls-secrets.md)
+- [ ] **NATS mTLS 적용** — 인증서 발급·Secret · overlay 수정 · 평문/TLS 동시 허용 → 서비스별 전환 → 평문 차단
 - [ ] **샌드박스 적용** — agent/mcp 파드에 `aura.swfactory.io/sandbox` label + `runtimeClassName` · live Egress 차단 확인
 - [ ] **`aura.events.control.secrets.rotated`** — 발행·구독(현재 TTL ≤60s로만 갱신)
 - [ ] **`memory_audit` 기록** — svc-memory 쓰기 경로
