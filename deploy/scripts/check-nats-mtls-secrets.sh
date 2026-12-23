@@ -56,8 +56,6 @@ grep -q '  - ../base$' "$KUST" || fail "kustomization must include ../base"
 for d in "$ROOT"/deploy/k8s/*/; do
   n="$(basename "$d")"
   grep -qs 'name: NATS_URL' "$d"*.yaml || continue
-  # Gateway manifest is being changed elsewhere; its component line follows (nats-mtls-secrets.md).
-  if [[ "$n" == gateway ]]; then echo "NOTE: gateway not wired yet"; continue; fi
   grep -qs '../nats-client-tls/' "$d/kustomization.yaml" || fail "$n connects to NATS without the nats-client-tls component"
 done
 grep -q '../nats-client-tls/environment' "$ROOT/deploy/k8s/runtime-envs/kustomization.yaml" || fail "runtime-envs must use nats-client-tls/environment"

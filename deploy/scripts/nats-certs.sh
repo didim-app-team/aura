@@ -2,10 +2,12 @@
 # Private CA and certificates for NATS mTLS (deploy/docs/nats-mtls-secrets.md). Never prints a key.
 #   nats-certs.sh server              CA + server certificate. Changes nothing that is running.
 #   nats-certs.sh client <name>...    Client certificate(s): the workload uses mTLS from its next restart.
+#   nats-certs.sh wire <name>...      Adds the optional certificate mount to a running workload, nothing else.
 #   nats-certs.sh names               Known client names.
 #   nats-certs.sh status [--require-tls]   Certificate expiry and who is connected how.
 # A certificate valid for 30 more days is kept unless RENEW=1. The CA is never replaced.
 set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 NS="${AURA_NS:-aura}"
 FN_NS="${AURA_FUNCTION_NS:-default}"
 DAYS="${CERT_DAYS:-365}"
@@ -90,6 +92,44 @@ cmd_client() {
   done
 }
 
+# apply-ghcr-pin.sh changes only the image of most workloads, and applying a manifest would bring back
+# the image it names. So: take just the nats-tls parts out of the manifest and patch those in.
+cmd_wire() {
+  [[ $# -gt 0 ]] || fail "client name(s) required"
+  local name kind dir
+  for name in "$@"; do
+    [[ " ${CLIENTS[*]} " == *" $name "* ]] || fail "unknown client $name"
+    case "$name" in
+      aura-functions) fail "aura-functions: kubectl apply -k deploy/k8s/runtime-envs" ;;
+      aura-ops) fail "aura-ops needs no wiring" ;;
+      aura-memory-embed-cron) kind=cronjob; dir=memory-embed-job ;;
+      *-cron) kind=cronjob; dir="${name#aura-}"; dir="${dir%-cron}" ;;
+      *) kind=deployment; dir="${name#aura-}" ;;
+    esac
+    kubectl create --dry-run=client -o json -k "$ROOT/deploy/k8s/$dir" >"$TMP/manifest.json"
+    python3 - "$TMP/manifest.json" "$kind" "$name" >"$TMP/patch.json" <<'PY'
+import json, sys
+text, docs, at = open(sys.argv[1]).read(), [], 0
+while text[at:].strip():
+    at += len(text[at:]) - len(text[at:].lstrip())
+    doc, at = json.JSONDecoder().raw_decode(text, at)
+    docs += doc.get("items", [doc])
+[o] = [d for d in docs if (d["kind"].lower(), d["metadata"]["name"]) == tuple(sys.argv[2:4])]
+cron = o["kind"] == "CronJob"
+pod = (o["spec"]["jobTemplate"] if cron else o)["spec"]["template"]["spec"]
+c = pod["containers"][0]
+patch = {"spec": {"template": {"spec": {
+    "volumes": [v for v in pod["volumes"] if v["name"] == "nats-tls"],
+    "containers": [{"name": c["name"],
+                    "env": [e for e in c["env"] if e["name"].startswith("NATS_TLS_")],
+                    "volumeMounts": [m for m in c["volumeMounts"] if m["name"] == "nats-tls"]}]}}}}
+assert len(patch["spec"]["template"]["spec"]["containers"][0]["env"]) == 3
+print(json.dumps({"spec": {"jobTemplate": patch}} if cron else patch))
+PY
+    kubectl -n "$NS" patch "$kind" "$name" --type strategic --patch-file "$TMP/patch.json"
+  done
+}
+
 cmd_status() {
   local name ns end
   for name in server "${CLIENTS[@]}"; do
@@ -125,7 +165,8 @@ CMD="${1:-}"; shift || true
 case "$CMD" in
   server) cmd_server ;;
   client) cmd_client "$@" ;;
+  wire) cmd_wire "$@" ;;
   names) printf '%s\n' "${CLIENTS[@]}" ;;
   status) cmd_status "$@" ;;
-  *) sed -n '3,7s/^# *//p' "$0"; exit 2 ;;
+  *) sed -n '3,8s/^# *//p' "$0"; exit 2 ;;
 esac
