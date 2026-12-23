@@ -57,6 +57,9 @@ const { normalizeEgressHosts, egressHostOfUrl } = require('./egress-hosts');
 const toolPolicies = require('./tool-policies');
 const { checkBundleIdentity } = require('./bundle-identity');
 const { findRetireDependents, retireBlocked } = require('./retire-dependents');
+const bundleScans = require('./bundle-scans');
+const { RULES: BUNDLE_SCAN_RULES } = require('./bundle-scan-rules');
+const { createScanRunner } = require('./bundle-scan-runner');
 
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -85,6 +88,8 @@ const CONTENT_IMMUTABLE = new Set([
  *   ns aura-mcp-secrets — admin shared + personal input secrets (bundle-inputs-user-secrets.md §3.1)
  * @param {(req: object) => Promise<{status:number,body:object}>} [opts.chatHistoryProxy]
  * @param {(req: object) => Promise<object>} [opts.mcpToolRpc] aura.rpc.mcp.tool (tools/list for the policy screen)
+ * @param {(buf: Buffer, opts: object) => Promise<object>} [opts.scanBundle] static bundle scan (bundle-static-scan.md)
+ * @param {object} [opts.bundleScanRules] rule → { action: 'warn'|'deny' }
  */
 function createAdminHandlers(opts = {}) {
   const client = opts.client;
@@ -121,6 +126,12 @@ function createAdminHandlers(opts = {}) {
     opts.inputSecretsStore && typeof opts.inputSecretsStore.meta === 'function'
       ? opts.inputSecretsStore
       : null;
+  const scanDeps = {
+    client,
+    objectStore,
+    scan: opts.scanBundle || createScanRunner(),
+    rules: opts.bundleScanRules || BUNDLE_SCAN_RULES,
+  };
   const chatProxy =
     typeof opts.chatHistoryProxy === 'function'
       ? opts.chatHistoryProxy
@@ -371,9 +382,10 @@ function createAdminHandlers(opts = {}) {
     }
     if (method === 'POST' && path === '/v1/sources') {
       // Egress is open to every tenant's bundles once registered, so Chat users may not add to it.
-      return createSource(client, tenantId, actor, req.body || {}, selfPrincipal, inputSecretsStore, {
+      const created = await createSource(client, tenantId, actor, req.body || {}, selfPrincipal, inputSecretsStore, {
         allowEgress: role !== 'user',
       });
+      return withRegistrationScan(scanDeps, tenantId, created);
     }
     if (method === 'GET' && path === '/v1/sources') {
       return listSources(client, tenantId, req.query || {}, selfPrincipal);
@@ -382,6 +394,26 @@ function createAdminHandlers(opts = {}) {
     const egressPut = path.match(/^\/v1\/sources\/([^/]+)\/egress$/);
     if (method === 'PUT' && egressPut) {
       return putSourceEgress(client, tenantId, actor, decodeURIComponent(egressPut[1]), req.body || {});
+    }
+
+    if (method === 'GET' && path === '/v1/bundle-scans') return bundleScans.listScans(client, tenantId);
+    const scanOne = path.match(/^\/v1\/sources\/([^/]+)\/scan$/);
+    if (scanOne && method === 'GET') {
+      return bundleScans.getScan(client, tenantId, decodeURIComponent(scanOne[1]));
+    }
+    if (scanOne && method === 'POST') {
+      const sourceId = decodeURIComponent(scanOne[1]);
+      return bundleScans.postScan(scanDeps, tenantId, sourceId, (c, detail) =>
+        insertAudit(c, {
+          tenantId,
+          actor,
+          action: 'source.scan',
+          resource_type: 'source_meta',
+          resource_id: sourceId,
+          reason: null,
+          detail,
+        })
+      );
     }
 
     const visPut = path.match(/^\/v1\/sources\/([^/]+)\/visibility$/);
@@ -462,7 +494,7 @@ function createAdminHandlers(opts = {}) {
 
     const activate = path.match(/^\/v1\/sources\/([^/]+)\/activate$/);
     if (method === 'POST' && activate) {
-      return activateSource(client, objectStore, tenantId, actor, activate[1]);
+      return activateWithScan(scanDeps, tenantId, actor, decodeURIComponent(activate[1]));
     }
     const retire = path.match(/^\/v1\/sources\/([^/]+)\/retire$/);
     if (method === 'POST' && retire) {
@@ -1251,7 +1283,42 @@ async function downloadSourceBundle(client, objectStore, tenantId, actor, source
   };
 }
 
-async function activateSource(client, objectStore, tenantId, actor, sourceId) {
+/** Scan at registration, so the warnings are there before anyone activates. Never changes the outcome. */
+async function withRegistrationScan(deps, tenantId, created) {
+  const row = created.status === 201 && created.body.source;
+  if (!row || !bundleScans.isScannable(row)) return created;
+  const { result } = await bundleScans.scanTarget(deps, tenantId, row);
+  await bundleScans.saveQuietly(deps.client, tenantId, row.id, result);
+  const scan = bundleScans.summaryOf(bundleScans.viewOf(result, row.egress_hosts, deps.rules));
+  return { status: 201, body: { ...created.body, scan } };
+}
+
+/**
+ * Scan, then activate the same bytes. The scan runs outside the activation transaction, and with every
+ * rule on 'warn' neither a finding nor a failed scan stops the activation (bundle-static-scan.md).
+ */
+async function activateWithScan(deps, tenantId, actor, sourceId) {
+  const { client, objectStore } = deps;
+  const row = await bundleScans.loadTarget(client, tenantId, sourceId);
+  if (!row || row.status !== 'pending' || !bundleScans.isScannable(row)) {
+    return activateSource(client, objectStore, tenantId, actor, sourceId);
+  }
+  const { buf, result } = await bundleScans.scanTarget(deps, tenantId, row);
+  // Unreadable or changed bytes: activation reports that error itself.
+  if (!buf || result.error === 'checksum_mismatch') {
+    return activateSource(client, objectStore, tenantId, actor, sourceId);
+  }
+  const view = bundleScans.viewOf(result, row.egress_hosts, deps.rules);
+  await bundleScans.saveQuietly(client, tenantId, sourceId, result);
+  const refused = bundleScans.refusal(view, deps.rules);
+  if (refused) return refused;
+  const same = { getObject: async () => buf };
+  const out = await activateSource(client, same, tenantId, actor, sourceId, bundleScans.auditDetail(view));
+  if (out.status === 200) out.body.scan = bundleScans.summaryOf(view);
+  return out;
+}
+
+async function activateSource(client, objectStore, tenantId, actor, sourceId, auditDetail = null) {
   return withTenantTx(client, tenantId, async (c) => {
     const cur = await c.query(
       `SELECT id, status, bundle_uri, checksum, runtime, entrypoint, function, kind, name, version,
@@ -1339,6 +1406,7 @@ async function activateSource(client, objectStore, tenantId, actor, sourceId) {
       resource_type: 'source_meta',
       resource_id: sourceId,
       reason: null,
+      detail: auditDetail,
     });
     return { status: 200, body: { source: { id: sourceId, status: 'active' } } };
   });

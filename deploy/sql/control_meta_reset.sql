@@ -5,6 +5,7 @@
 BEGIN;
 
 DROP TABLE IF EXISTS control_input_bindings CASCADE;
+DROP TABLE IF EXISTS control_bundle_scans CASCADE;
 DROP TABLE IF EXISTS user_meta_items CASCADE;
 DROP TABLE IF EXISTS control_user_secrets CASCADE;
 DROP TABLE IF EXISTS control_audit CASCADE;

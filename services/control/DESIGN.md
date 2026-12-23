@@ -105,6 +105,7 @@ node services/control/secrets-store.selftest.js
 node services/control/inputs-schema.selftest.js     # bundle inputs schema
 node services/control/erasures.selftest.js          # 파기 계획·승인
 node services/control/inputs-admin.selftest.js      # /v1/me/secrets · /v1/me/inputs
+node services/control/bundle-scan.selftest.js       # 번들 정적 분석 (bundle-static-scan.md)
 node services/control/bundle-identity.selftest.js   # name_taken (bundle-identity.md)
 node services/control/retire-dependents.selftest.js # retire source_in_use (bundle-identity.md §6)
 node services/control/resolve-bindings.selftest.js

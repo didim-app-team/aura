@@ -21,6 +21,11 @@ COPY services/control/admin-entrypoint.js \
      services/control/secrets-store.js \
      services/control/inputs-schema.js \
      services/control/egress-hosts.js \
+     services/control/bundle-scan.js \
+     services/control/bundle-scan-lex.js \
+     services/control/bundle-scan-rules.js \
+     services/control/bundle-scan-runner.js \
+     services/control/bundle-scans.js \
      services/control/inputs-admin.js \
      services/control/bundle-identity.js \
      services/control/retire-dependents.js \
@@ -29,6 +34,7 @@ COPY services/control/admin-entrypoint.js \
      services/control/quota-rpc.js ./
 COPY services/nats-tls/nats-tls.js /app/services/nats-tls/nats-tls.js
 COPY services/object-store/get-object.js /app/services/object-store/get-object.js
+COPY services/object-store/bundle-zip.js /app/services/object-store/bundle-zip.js
 USER node
 EXPOSE 8080
 CMD ["node", "admin-entrypoint.js"]
