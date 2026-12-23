@@ -15,7 +15,7 @@
 | 1 | 컨테이너 권한 축소 | 번들이 root·시스템 권한을 쓰는 것 | 랩 적용 |
 | 2 | Egress NetworkPolicy | 번들이 DB·관리 API·내부망에 접속하는 것 | 랩 적용 |
 | 3 | 정적 분석 | 실수와 단순한 악성 코드가 활성화되는 것 | 미구현 |
-| 4 | 외부 주소 등록 + 프록시 | 등록하지 않은 외부로 데이터가 나가는 것 | 구현 · 랩 `observe`(기록만) |
+| 4 | 외부 주소 등록 + 프록시 | 등록하지 않은 외부로 데이터가 나가는 것 | 구현 · 랩 `enforce` · 임시 443 남음 |
 
 플랫폼이 서명한 번들도 똑같이 적용한다. 서명·checksum은 «누가 만들었나»만 말하고 권한을 넓히지 않는다.
 
@@ -46,7 +46,7 @@ Gateway · LLM Gateway · NATS · Pooler · `svc-control`은 테넌트 코드를
 | K8s API (fetcher · 입력 시크릿 읽기) | `apply-sandbox-egress.sh`가 클러스터 주소로 생성 |
 | 클러스터 **안의** MCP·엔진 (`didimrag-engine` · `sql-mcp`) | `networkpolicy-mcp-targets.yaml` — 대상마다 규칙 하나 |
 | Pooler 5432 (체크포인트) | `networkpolicy-checkpoint-pooler.yaml` |
-| 공인 주소의 443 | `networkpolicy-external-https.yaml` — **임시**. 프록시를 `enforce`로 바꿀 때 파일을 지운다 |
+| 공인 주소의 443 | `networkpolicy-external-https.yaml` — **임시**. 프록시는 `enforce`다. 이 파일을 지워야 프록시를 거치지 않는 접속도 막힌다 |
 
 막히는 것: PG primary · `control-admin` · Gateway · NATS 모니터링 · 메타데이터 주소 · 사설 IP · 443 밖의 외부 포트. Pooler 5432는 체크포인트용으로 연다.
 
@@ -78,7 +78,7 @@ kubectl -n default delete networkpolicy -l aura.sandbox/role=egress-allowlist   
 
 ## 4. 외부 주소 등록
 
-정본: [`egress-registration.md`](egress-registration.md). **K8s 밖으로 나가는 주소만** Admin에서 버전마다 등록하고, 등록하면 바로 허용된다. NetworkPolicy는 도메인을 모르므로 `aura-egress-proxy`가 등록된 주소만 통과시킨다. 처음에는 기록만 하는 `observe`로 켠다.
+정본: [`egress-registration.md`](egress-registration.md). **K8s 밖으로 나가는 주소만** Admin에서 버전마다 등록하고, 등록하면 바로 허용된다. NetworkPolicy는 도메인을 모르므로 `aura-egress-proxy`가 등록된 주소만 통과시킨다. 등록하지 않은 주소는 거부한다(`enforce`).
 
 `services/mcp-invoke/nodejs/egress-allowlist.js`는 판정 함수뿐이고 실행 경로에서 부르지 않는다.
 

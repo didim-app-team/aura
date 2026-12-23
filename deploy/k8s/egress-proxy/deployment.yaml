@@ -31,7 +31,7 @@ spec:
           env:
             # observe = let unregistered addresses through and log would_deny. Anything else = enforce.
             - name: AURA_EGRESS_MODE
-              value: observe
+              value: enforce
             - name: AURA_DATABASE_HOST
               valueFrom:
                 configMapKeyRef:

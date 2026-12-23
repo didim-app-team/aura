@@ -443,7 +443,7 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 - [x] **샌드박스: 권한 축소 + Egress 차단** — `default` 전체 deny-default · 비root/seccomp · 랩 적용(2026-12-23) — [`mcp-bundle-isolation.md`](deploy/docs/mcp-bundle-isolation.md)
 - [~] **샌드박스: 번들 정적 분석** — 활성화 때 검사 · 결과를 Admin에 표시 · 경고로 시작 · **담당: 민경 · 다음 예정**
 - [x] **샌드박스: 외부 주소 등록 + `aura-egress-proxy`** — Admin에서 버전별 등록 · 등록하면 허용 · 감사 · `smoke-egress-proxy.sh` — [`egress-registration.md`](deploy/docs/egress-registration.md)
-- [~] **외부 주소 강제** — 랩 `observe` 배포 완료(2026-12-23 · `sha-feee789`) · 남은 순서: 쓰는 커넥터 주소 등록 → `enforce` + 임시 443 정책 삭제 · **담당: 민경 · 진행 중(2026-12-23)**
+- [~] **외부 주소 강제** — 랩 배포 · 커넥터 주소 등록 · `enforce` 완료(2026-12-23) · 잔여: 임시 443 정책 삭제 · **담당: 민경 · 진행 중(2026-12-23)**
 - [ ] **외부 주소 승인 절차** — 지금은 ops가 등록하면 바로 허용
 - [~] **입력 시크릿 토큰 분리** — 번들이 읽을 수 있는 `aura-mcp-input-reader` 토큰을 Function 파드 밖으로 · **담당: 민경 · 다음 예정**
 - [ ] **`aura.events.control.secrets.rotated`** — 발행·구독(현재 TTL ≤60s로만 갱신)
