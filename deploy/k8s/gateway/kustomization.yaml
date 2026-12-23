@@ -4,3 +4,5 @@ namespace: aura
 resources:
   - deployment.yaml
   - service.yaml
+components:
+  - ../nats-client-tls/deployment
