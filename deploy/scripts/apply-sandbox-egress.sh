@@ -46,4 +46,6 @@ fi
 printf '%s\n' "$manifests" | kubectl apply -f -
 # Replaced: it selected a label no pod had, in a namespace where no bundle runs.
 kubectl -n aura delete networkpolicy/aura-sandbox-egress-allowlist configmap/aura-mcp-egress-hosts --ignore-not-found
+# Replaced by aura-egress-proxy: it opened every public address on 443.
+kubectl -n default delete networkpolicy/aura-sandbox-egress-external-https --ignore-not-found
 echo "apply-sandbox-egress: PASS"

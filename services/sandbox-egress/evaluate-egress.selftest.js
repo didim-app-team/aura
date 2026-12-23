@@ -1,9 +1,7 @@
 'use strict';
 
 const assert = require('assert');
-const fs = require('fs');
-const path = require('path');
-const { MANIFEST_DIR, parseEgressRules, loadEgressRules, allows } = require('./evaluate-egress');
+const { parseEgressRules, loadEgressRules, allows } = require('./evaluate-egress');
 
 const rules = loadEgressRules();
 
@@ -19,7 +17,6 @@ for (const dest of [
   'didimrag-engine.didimrag.svc.cluster.local:48082',
   'sql-mcp.sql-mcp.svc.cluster.local:8080',
   'aura-pg-pooler.aura.svc.cluster.local:5432', // checkpoint live
-  'slack.com:443', // temporary: networkpolicy-external-https.yaml
 ]) {
   assert.strictEqual(allows(dest, rules), true, `allow ${dest}`);
 }
@@ -38,18 +35,11 @@ for (const dest of [
   '172.20.0.1:443',
   '192.168.150.200:443',
   '100.64.0.1:443',
+  'slack.com:443', // only through aura-egress-proxy
   'slack.com:80',
 ]) {
   assert.strictEqual(allows(dest, rules), false, `deny ${dest}`);
 }
-
-// Taking the temporary file away closes the internet and nothing else.
-const strict = fs
-  .readdirSync(MANIFEST_DIR)
-  .filter((f) => /^networkpolicy-/.test(f) && f !== 'networkpolicy-external-https.yaml')
-  .flatMap((f) => parseEgressRules(fs.readFileSync(path.join(MANIFEST_DIR, f), 'utf8')));
-assert.strictEqual(allows('slack.com:443', strict), false);
-assert.strictEqual(allows('nats.aura.svc.cluster.local:4222', strict), true);
 
 // `- podSelector` after a namespaceSelector is OR: it would open the whole namespace.
 const or = parseEgressRules(`
