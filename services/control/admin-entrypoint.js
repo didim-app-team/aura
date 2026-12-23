@@ -59,11 +59,10 @@ function buildObjectStore() {
     async getObject(uri, opts) {
       return getObject(uri, { tenantId: opts && opts.tenantId });
     },
-    async presignPut({ bundle_uri, tenant_id, key }) {
+    async presignPut({ bundle_uri, tenant_id }) {
       return presignPut({
         bundle_uri,
         tenant_id,
-        key,
       });
     },
     presignPutRef(opts) {

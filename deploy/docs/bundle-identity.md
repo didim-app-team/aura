@@ -30,6 +30,11 @@
    - retired · ephemeral 행도 묶음에 포함한다(이름은 회수하지 않는다).
 3. **입력 항목 계약은 버전을 넘지 않는다.** 바인딩 키가 `source_meta.id`(버전)라서 사용자 값은 그 버전의 `inputs` 정의에만 묶인다([`bundle-inputs-user-secrets.md`](bundle-inputs-user-secrets.md) §2). 새 버전이 같은 이름 항목의 `type`/`secret`/뜻을 바꿔도 옛 값이 따라가지 않으므로 등록 시 버전 간 비교는 하지 않는다(초기 구현의 `input_contract_changed`는 제거). 대가: 새 버전을 쓰는 에이전트를 처음 쓸 때 사용자가 다시 입력한다 — 미리 채우기 없음.
 4. **runtime 변경은 허용한다 — 옮겨 가는 경우(port)만.** 같은 MCP를 python→nodejs로 옮기는 것은 같은 번들이다. resolve는 행마다 `runtime`을 읽으므로 실행은 깨지지 않는다. 런타임 변형을 **동시에** 유지할 거면 이름을 나눈다 — version 접미사(`1-nodejs`/`1-python`)로 런타임을 가르지 않는다. 플랫폼 스캐폴드 관례: python 변형은 이름 뒤 **`-py`**(`research-agent` ↔ `research-agent-py`).
+5. **등록된 버전의 파일은 바뀌지 않는다**(pending·active·retired 모두). 내용을 고치려면 새 버전 번호로 올린다.
+   - `POST /v1/bundles/presign`은 이미 있는 버전이면 주소를 주지 않고 `409 version_exists`를 돌려준다.
+   - 올릴 경로는 서버가 정한다: 요청마다 새 `…/{kind}/{name}/{version}/{uuid}`. 등록(`POST /v1/sources`)은 그 버전에 발급된 형식의 경로만 받는다(`400 bundle_uri_invalid`).
+   - 업로드 주소에는 `If-None-Match: *`가 서명돼 있다. 그 경로에 파일이 있으면 RustFS가 `412`로 거부한다. 클라이언트는 응답의 `headers`를 **그대로** 보내야 한다.
+   - 올리고 등록하지 않은 파일은 남는다. object GC는 `refs/`만 다루므로 `bundles/`를 지우지 않는다.
 
 ### 2.1 빌더 — 표시 이름과 식별자 분리
 
@@ -77,6 +82,9 @@
 | 코드 | HTTP | 위치 |
 |------|------|------|
 | `name_taken` | 409 | `/v1/sources` · 같은 이름 agent의 소유자가 다름 (`owner` 비노출) |
+| `version_exists` | 409 | `/v1/bundles/presign` · `/v1/sources` · 이미 있는 버전. 새 버전 번호로 올린다 |
+| `bundle_uri_not_allowed` | 400 | `/v1/bundles/presign` · 경로는 서버가 정한다 |
+| `bundle_uri_invalid` | 400 | `/v1/bundles/presign` · `/v1/sources` · 그 버전에 발급된 형식의 경로가 아님 |
 | `source_in_use` | 409 | `/v1/sources/:id/retire` · active 에이전트가 그 버전을 고정 · body `dependents: [{ id, tenant_id, name, version, display_name }]` (§6) |
 
 ---

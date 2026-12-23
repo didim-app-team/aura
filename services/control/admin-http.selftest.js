@@ -7,6 +7,9 @@ const { createMemorySecretsStore } = require('./secrets-store');
 
 const TENANT_A = '11111111-1111-4111-8111-111111111111';
 const TENANT_B = '22222222-2222-4222-8222-222222222222';
+/** A path as POST /v1/bundles/presign gives it out. */
+const uriOf = (kind, name, version, tenant = TENANT_A) =>
+  `s3://aura-content/tenants/${tenant}/bundles/${kind}/${name}/${version}/99999999-9999-4999-8999-999999999999`;
 
 function createMemoryStore() {
   const sources = [];
@@ -181,7 +184,8 @@ function createMemoryStore() {
       if (/FROM source_meta\s+WHERE tenant_id = \$1::uuid AND kind = \$2 AND name = \$3/.test(text)) {
         return {
           rows: sources.filter(
-            (s) => s.tenant_id === params[0] && s.kind === params[1] && s.name === params[2]
+            (s) => s.tenant_id === params[0] && s.kind === params[1] && s.name === params[2] &&
+              (!/version = \$4/.test(text) || s.version === params[3])
           ),
         };
       }
@@ -1515,7 +1519,7 @@ async function bundleInputsCases() {
     kind: 'mcp',
     runtime: 'nodejs',
     entrypoint: 'index.js:createMcp',
-    bundle_uri: `s3://aura-content/bundles/${TENANT_A}/mcp/notion/1.zip`,
+    bundle_uri: uriOf('mcp', 'notion', '1'),
     checksum,
   };
 
@@ -1535,19 +1539,19 @@ async function bundleInputsCases() {
   // Schema violation / secret value in config / foreign ref.
   const badSchema = await dispatch({
     ...auth, method: 'POST', path: '/v1/sources',
-    body: { ...base, name: 'notion', version: '0', inputs: [{ name: 'Bad Name' }] },
+    body: { ...base, name: 'notion', version: '0', bundle_uri: uriOf('mcp', 'notion', '0'), inputs: [{ name: 'Bad Name' }] },
   });
   assert.strictEqual(badSchema.status, 400);
   assert.strictEqual(badSchema.body.error, 'inputs_schema_invalid');
   const secretInCfg = await dispatch({
     ...auth, method: 'POST', path: '/v1/sources',
-    body: { ...base, name: 'notion', version: '0', inputs, config: { admin_token: 'plain' } },
+    body: { ...base, name: 'notion', version: '0', bundle_uri: uriOf('mcp', 'notion', '0'), inputs, config: { admin_token: 'plain' } },
   });
   assert.strictEqual(secretInCfg.status, 400);
   await inputStore.upsert({ name: 'other-tenant', data: { token: 'x' }, labels: { 'aura.secret/scope': 'shared', 'aura.secret/tenant': 'someone-else' } });
   const foreign = await dispatch({
     ...auth, method: 'POST', path: '/v1/sources',
-    body: { ...base, name: 'notion', version: '0', inputs, secret_refs: { admin_token: 'k8s:secret/aura-mcp-secrets/other-tenant#token' } },
+    body: { ...base, name: 'notion', version: '0', bundle_uri: uriOf('mcp', 'notion', '0'), inputs, secret_refs: { admin_token: 'k8s:secret/aura-mcp-secrets/other-tenant#token' } },
   });
   assert.strictEqual(foreign.status, 403);
   assert.strictEqual(foreign.body.error, 'secret_forbidden');
@@ -1555,7 +1559,7 @@ async function bundleInputsCases() {
   // Item definitions work for every kind/runtime; secret / user_editable only for mcp nodejs|python.
   const agentSecret = await dispatch({
     ...auth, method: 'POST', path: '/v1/sources',
-    body: { ...base, kind: 'agent', name: 'helper', version: '0', inputs },
+    body: { ...base, kind: 'agent', name: 'helper', version: '0', bundle_uri: uriOf('agent', 'helper', '0'), inputs },
   });
   assert.strictEqual(agentSecret.status, 400);
   assert.strictEqual(agentSecret.body.error, 'inputs_capability_unsupported');
@@ -1566,7 +1570,7 @@ async function bundleInputsCases() {
   ];
   const agentPlain = await dispatch({
     ...auth, method: 'POST', path: '/v1/sources',
-    body: { ...base, kind: 'agent', name: 'helper', version: '1', inputs: agentPlainInputs },
+    body: { ...base, kind: 'agent', name: 'helper', version: '1', bundle_uri: uriOf('agent', 'helper', '1'), inputs: agentPlainInputs },
   });
   assert.strictEqual(agentPlain.status, 201);
   assert.deepStrictEqual(agentPlain.body.source.inputs, agentPlainInputs);
@@ -1577,7 +1581,7 @@ async function bundleInputsCases() {
   // Registered without admin values → activate blocked for locked required items only.
   const created = await dispatch({
     ...auth, method: 'POST', path: '/v1/sources',
-    body: { ...base, name: 'notion', version: '1', inputs },
+    body: { ...base, name: 'notion', version: '1', bundle_uri: uriOf('mcp', 'notion', '1'), inputs },
   });
   assert.strictEqual(created.status, 201);
   assert.deepStrictEqual(created.body.source.inputs, inputs);
@@ -1589,7 +1593,7 @@ async function bundleInputsCases() {
   const good = await dispatch({
     ...auth, method: 'POST', path: '/v1/sources',
     body: {
-      ...base, name: 'notion', version: '2', inputs,
+      ...base, name: 'notion', version: '2', bundle_uri: uriOf('mcp', 'notion', '2'), inputs,
       config: { api_base: 'https://api.notion.com' },
       secret_refs: { admin_token: 'k8s:secret/aura-mcp-secrets/notion-admin#token' },
     },
@@ -1790,7 +1794,7 @@ async function egressRegistration() {
     h.dispatch({ method, path, authorization: `Bearer ${who}`, headers: { 'x-aura-tenant-id': TENANT_A }, body });
   const bundle = (name, extra) => ({
     kind: 'mcp', name, version: '1', entrypoint: 'main:factory',
-    bundle_uri: `s3://b/${name}`, checksum: `sha256:${'a'.repeat(64)}`, ...extra,
+    bundle_uri: uriOf('mcp', name, '1'), checksum: `sha256:${'a'.repeat(64)}`, ...extra,
   });
   const audits = (store.client || store).audits;
 
@@ -1845,9 +1849,9 @@ async function bundleScan() {
   const call = caller(make());
   const bundle = (name, code, extra) => {
     const buf = Buffer.from(code);
-    objects.set(`s3://b/${name}`, buf);
+    objects.set(uriOf('mcp', name, '1'), buf);
     return {
-      kind: 'mcp', name, version: '1', entrypoint: 'main:factory', bundle_uri: `s3://b/${name}`,
+      kind: 'mcp', name, version: '1', entrypoint: 'main:factory', bundle_uri: uriOf('mcp', name, '1'),
       checksum: `sha256:${crypto.createHash('sha256').update(buf).digest('hex')}`, ...extra,
     };
   };
@@ -1884,7 +1888,7 @@ async function bundleScan() {
   assert.deepStrictEqual([again.status, again.body.scan.total], [200, 2]);
   assert.strictEqual(store.audits.at(-1).action, 'source.scan');
   assert.strictEqual(store.sources[0].status, 'active');
-  objects.delete('s3://b/risky');
+  objects.delete(uriOf('mcp', 'risky', '1'));
   const gone = await call('ops', 'POST', `/v1/sources/${id}/scan`);
   assert.deepStrictEqual([gone.body.scan.status, gone.body.scan.error], ['failed', 'bundle_missing'], 'not a pass');
 

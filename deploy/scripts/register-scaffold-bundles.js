@@ -86,8 +86,8 @@ async function registerOne(spec) {
   const bytes = fs.readFileSync(path.join(DIR, spec.zip));
   const checksum = sha256Prefixed(bytes);
 
-  // Look before uploading: the upload address belongs to the version, so a second PUT replaces the
-  // registered file, and Aura then refuses to run it (bundle_checksum_mismatch).
+  // Same version with the same content is fine; with other content it needs a new version. The server
+  // gives no upload address for a registered version (409 version_exists).
   const listed = await api('GET', `/v1/sources/${spec.kind}/${spec.name}`);
   if (listed.status >= 400) throw new Error(`list ${listed.status} ${JSON.stringify(listed.body)}`);
   const row = (listed.body.sources || []).find((s) => s.version === spec.version);

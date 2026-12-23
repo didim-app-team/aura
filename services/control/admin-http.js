@@ -204,7 +204,7 @@ function createAdminHandlers(opts = {}) {
     }
 
     if (method === 'POST' && path === '/v1/bundles/presign') {
-      return presign(objectStore, tenantId, req.body || {});
+      return presign(client, objectStore, tenantId, req.body || {});
     }
     if (method === 'POST' && path === '/v1/attachments/presign') {
       return presignAttachment(
@@ -718,22 +718,45 @@ async function invokeQuota(quotaRpc, quotaLimiter, op, tenantId) {
   return { status: 400, body: { error: 'quota_op_invalid' } };
 }
 
-async function presign(objectStore, tenantId, body) {
+/** Every upload gets its own path below the version; the server picks it. */
+const bundlePrefix = (tenantId, kind, name, version) =>
+  `s3://aura-content/tenants/${tenantId}/bundles/${kind}/${name}/${version}/`;
+
+function isIssuedBundleUri(uri, tenantId, { kind, name, version }) {
+  const prefix = bundlePrefix(tenantId, kind, name, version);
+  return typeof uri === 'string' && uri.startsWith(prefix) && UUID_RE.test(uri.slice(prefix.length));
+}
+
+/**
+ * Upload address for a new version. The file of a registered version never changes: a taken version gets
+ * no address, no two addresses share a path, and presignPut signs "only if nothing is stored there yet".
+ */
+async function presign(client, objectStore, tenantId, body) {
   const kind = body.kind;
   const name = body.name;
   const version = body.version;
   if (!kind || !name || !version) {
     return { status: 400, body: { error: 'kind_name_version_required' } };
   }
-  const key = `tenants/${tenantId}/bundles/${kind}/${name}/${version}`;
-  const bundle_uri = body.bundle_uri || `s3://aura-content/${key}`;
-  if (!bundle_uri.includes(`/tenants/${tenantId}/bundles/`)) {
-    return { status: 400, body: { error: 'bundle_uri_tenant_mismatch' } };
+  if (body.bundle_uri) {
+    return { status: 400, body: { error: 'bundle_uri_not_allowed' } };
   }
+  const bundle_uri = bundlePrefix(tenantId, kind, name, version) + crypto.randomUUID();
+  if (/\.\.|\?/.test(bundle_uri)) {
+    return { status: 400, body: { error: 'bundle_uri_invalid' } };
+  }
+  const taken = await withTenantTx(client, tenantId, async (c) => {
+    const r = await c.query(
+      `SELECT 1 AS taken FROM source_meta
+        WHERE tenant_id = $1::uuid AND kind = $2 AND name = $3 AND version = $4`,
+      [tenantId, kind, name, version]
+    );
+    return (r.rows || []).length > 0;
+  });
+  if (taken) return { status: 409, body: { error: 'version_exists' } };
   const signed = await objectStore.presignPut({
     tenant_id: tenantId,
     bundle_uri,
-    key,
   });
   return {
     status: 200,
@@ -991,6 +1014,9 @@ async function createSource(
     functionName = null;
     if (!String(checksum).startsWith('sha256:')) {
       return { status: 400, body: { error: 'checksum_sha256_required' } };
+    }
+    if (!isIssuedBundleUri(bundle_uri, tenantId, body)) {
+      return { status: 400, body: { error: 'bundle_uri_invalid' } };
     }
   }
 
