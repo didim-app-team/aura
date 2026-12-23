@@ -76,7 +76,7 @@ OUT=$(kubectl -n "$NS" exec "$POD" -- \
       AURA_TENANT_ID="${AURA_TENANT_ID:-11111111-1111-4111-8111-111111111111}" \
       AURA_USER_TOKEN="$TOKEN" \
       AURA_SMOKE_AGENT="${AURA_SMOKE_AGENT:-research-agent}" \
-      AURA_SMOKE_AGENT_VERSION="${AURA_SMOKE_AGENT_VERSION:-1-nodejs}" \
+      AURA_SMOKE_AGENT_VERSION="${AURA_SMOKE_AGENT_VERSION:-${SCAFFOLD_VERSION:-1}-nodejs}" \
   sh /tmp/smoke-admin-register-invoke-inner.sh)
 printf '%s\n' "$OUT"
 grep -q OK_SOURCES_ADMIN <<<"$OUT" || fail "missing OK_SOURCES_ADMIN"

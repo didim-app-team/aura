@@ -54,6 +54,7 @@ kubectl -n "$NS" run "$POD" --restart=Never --image="$CURL_IMAGE" \
   --command -- sleep 3600 >/dev/null
 kubectl -n "$NS" wait --for=condition=Ready "pod/$POD" --timeout=60s >/dev/null
 kubectl -n "$NS" cp "$INNER" "$POD:/tmp/smoke-gateway-after-seq-inner.sh"
+kubectl -n "$NS" cp "$ROOT/deploy/scripts/smoke-tool-result.sh" "$POD:/tmp/smoke-tool-result.sh"
 
 echo "== 2/2 in-cluster after_seq =="
 TOKEN="$(bash "$ROOT/deploy/scripts/mint-user-token.sh" "${AURA_TENANT_ID:-11111111-1111-4111-8111-111111111111}" "${AURA_PRINCIPAL_ID:-smoke-principal-a}")"
@@ -62,7 +63,8 @@ OUT=$(kubectl -n "$NS" exec "$POD" -- \
       AURA_TENANT_ID="${AURA_TENANT_ID:-11111111-1111-4111-8111-111111111111}" \
       AURA_USER_TOKEN="$TOKEN" \
       AURA_SMOKE_AGENT="${AURA_SMOKE_AGENT:-research-agent}" \
-      AURA_SMOKE_AGENT_VERSION="${AURA_SMOKE_AGENT_VERSION:-1-nodejs}" \
+      AURA_SMOKE_AGENT_VERSION="${AURA_SMOKE_AGENT_VERSION:-${SCAFFOLD_VERSION:-1}-nodejs}" \
+      AURA_SMOKE_TOOL_VERSION="${AURA_SMOKE_TOOL_VERSION:-${SCAFFOLD_VERSION:-1}}" \
   sh /tmp/smoke-gateway-after-seq-inner.sh)
 printf '%s\n' "$OUT"
 

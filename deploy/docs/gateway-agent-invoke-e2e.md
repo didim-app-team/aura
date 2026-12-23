@@ -30,7 +30,7 @@
 | # | 단계 | 기대 |
 |---|------|------|
 | 1 | `POST /v1/agent/invoke` | **202** · body `run_id` = **UUIDv7** · `stream_subject`=`aura.stream.<run_id>` |
-| 2 | `GET /v1/runs/:run_id/events` (동일 principal) | **SSE AG-UI** · `TOOL_CALL_START`\|`tool.started` · `TOOL_CALL_END`\|`TOOL_CALL_RESULT`\|`tool.finished`(weather) · `seq` · response token/ack · `RUN_FINISHED`\|`run.completed` |
+| 2 | `GET /v1/runs/:run_id/events` (동일 principal) | **SSE AG-UI** · `TOOL_CALL_START`\|`tool.started` · `TOOL_CALL_END`\|`TOOL_CALL_RESULT`\|`tool.finished`(weather) · **도구 결과가 오류가 아님**(`smoke-tool-result.sh`) · `seq` · response token/ack · `RUN_FINISHED`\|`run.completed` |
 | 3 | 동일 경로 · **다른** principal | **403** · `principal_forbidden` |
 | 4 | 미등록 `run_id` | **404** · `run_not_found` |
 

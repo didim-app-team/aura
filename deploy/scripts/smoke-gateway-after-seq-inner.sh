@@ -9,6 +9,7 @@ TENANT="${AURA_TENANT_ID:-11111111-1111-4111-8111-111111111111}"
 TOKEN="${AURA_USER_TOKEN:?mint-user-token.sh}"
 AGENT="${AURA_SMOKE_AGENT:-research-agent}"
 VERSION="${AURA_SMOKE_AGENT_VERSION:-1-nodejs}"
+TOOL_VERSION="${AURA_SMOKE_TOOL_VERSION:-1}"
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
@@ -19,7 +20,7 @@ inv_code=$(curl -sS -o /tmp/as-inv.json -w '%{http_code}' \
   -X POST "$GATEWAY_BASE/v1/agent/invoke" \
   -H "content-type: application/json" \
   -H "authorization: Bearer $TOKEN" \
-  -d "{\"agent\":\"$AGENT\",\"version\":\"$VERSION\",\"input\":{\"text\":\"smoke-after-seq\",\"tool\":{\"name\":\"weather\",\"server\":\"weather\",\"version\":\"1\",\"runtime\":\"python\",\"arguments\":{\"latitude\":37.57,\"longitude\":126.98}}},\"session_id\":\"smoke-after-seq\",\"stream\":true}" \
+  -d "{\"agent\":\"$AGENT\",\"version\":\"$VERSION\",\"input\":{\"text\":\"smoke-after-seq\",\"tool\":{\"name\":\"weather\",\"server\":\"weather\",\"version\":\"$TOOL_VERSION\",\"runtime\":\"python\",\"arguments\":{\"latitude\":37.57,\"longitude\":126.98}}},\"session_id\":\"smoke-after-seq\",\"stream\":true}" \
   || true)
 [ "$inv_code" = "202" ] || fail "invoke want 202 got $inv_code"
 run_id=$(sed -n 's/.*"run_id"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' /tmp/as-inv.json | head -1)
@@ -38,6 +39,7 @@ cat /tmp/as-sse1.txt
 echo
 grep -Eq '"seq"[[:space:]]*:[[:space:]]*[0-9]+' /tmp/as-sse1.txt || fail "pass1 missing seq"
 grep -Eq 'RUN_FINISHED|run\.completed' /tmp/as-sse1.txt || fail "pass1 missing terminal"
+sh /tmp/smoke-tool-result.sh /tmp/as-sse1.txt || fail "the weather tool did not succeed"
 
 # Extract max seq and pick K = floor(max/2) or max-1 (at least 0).
 max_seq=$(grep -oE '"seq"[[:space:]]*:[[:space:]]*[0-9]+' /tmp/as-sse1.txt \

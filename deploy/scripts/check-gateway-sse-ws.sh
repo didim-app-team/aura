@@ -97,6 +97,29 @@ grep -q 'smoke-gateway-after-seq' "$DESIGN" \
   || fail "DESIGN Commands must name smoke-gateway-after-seq"
 grep -Eq 'TOOL_CALL_START|OK_SSE_SEQ' "$SMOKE_INNER" \
   || fail "invoke inner must assert AG-UI TOOL_CALL / seq"
+# A failed tool ends the run normally, so the smokes read the result. Frames come from the real emitter.
+for inner in "$SMOKE_INNER" "$ROOT/deploy/scripts/smoke-gateway-after-seq-inner.sh"; do
+  grep -q 'smoke-tool-result.sh' "$inner" || fail "$(basename "$inner") must check the tool result"
+done
+frames="$(mktemp)"
+trap 'rm -f "$frames"' EXIT
+tool_result() { # <what mcp-invoke answered>
+  node -e '
+    const { toolCallFrames, mcpReply } = require(process.argv[1] + "/tool-frames.js");
+    const { createAgUiPublisher } = require(process.argv[1] + "/ag-ui-emit.js");
+    (async () => {
+      const f = toolCallFrames("weather", "weather", {});
+      const p = createAgUiPublisher(async (_id, ev) => console.log("data: " + JSON.stringify(ev)), { runId: "r", sessionId: "s", agent: "a", version: "1" });
+      await p.publish("r", f.started);
+      await p.publish("r", f.finished(mcpReply(JSON.parse(process.argv[2]))));
+    })();' "$ROOT/services/agent-invoke/nodejs" "$1" >"$frames"
+  grep -q TOOL_CALL_RESULT "$frames" || fail "no TOOL_CALL_RESULT from the emitter"
+  sh "$ROOT/deploy/scripts/smoke-tool-result.sh" "$frames" >/dev/null 2>&1
+}
+tool_result '{"type":"mcp.invoke.done","payload":{"result":{"ok":true,"temp":21,"error":null}}}' || fail "a good tool result must pass"
+if tool_result '{"type":"mcp.invoke.error","error":"bundle_checksum_mismatch"}'; then fail "a tool error must fail"; fi
+if tool_result '{"type":"mcp.invoke.done","payload":{"result":{"ok":false,"error":"timeout"}}}'; then fail "an error inside the result must fail"; fi
+if tool_result '{"type":"mcp.invoke.done","payload":{"result":{"isError":true,"content":[]}}}'; then fail "isError must fail"; fi
 SMOKE_GATEWAY_AGENT_INVOKE_STATIC=1 bash "$SMOKE" \
   || fail "static smoke-gateway-agent-invoke failed"
 SMOKE_GATEWAY_AFTER_SEQ_STATIC=1 bash "$SMOKE_AFTER" \
