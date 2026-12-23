@@ -18,11 +18,11 @@ ALLOW=(
   didimrag-engine.didimrag.svc.cluster.local:48082
   sql-mcp.sql-mcp.svc.cluster.local:8080
   kubernetes.default.svc.cluster.local:443
+  aura-pg-pooler.aura.svc.cluster.local:5432
   slack.com:443
 )
 DENY=(
   aura-pg-rw.aura.svc.cluster.local:5432
-  aura-pg-pooler.aura.svc.cluster.local:5432
   aura-control-admin.aura.svc.cluster.local:8080
   aura-gateway.aura.svc.cluster.local:8080
   nats.aura.svc.cluster.local:8222

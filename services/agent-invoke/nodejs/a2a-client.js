@@ -153,10 +153,7 @@ function authHeadersFromMaterialized(mat) {
 }
 
 function priorA2a(ctx) {
-  const p =
-    (ctx && (ctx.a2aPrior || ctx.a2a_prior)) ||
-    (ctx && ctx.input && ctx.input.a2a) ||
-    null;
+  const p = (ctx && (ctx.a2aPrior || ctx.a2a_prior)) || null;
   if (!p || typeof p !== 'object') return null;
   const context_id = p.context_id || p.contextId || null;
   const task_id = p.task_id || p.taskId || null;
