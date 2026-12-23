@@ -28,6 +28,10 @@ grep -Eqi 'supernode|슈퍼노드' "$DESIGN" || fail "DESIGN must mention supern
 grep -Eq 'memory-graph-supernode-fixture\.md' "$ROADMAP" || fail "ROADMAP must link supernode fixture"
 grep -Eqi 'memory-graph-supernode-fixture|슈퍼노드 픽스처' "$TRAV" \
   || fail "memory-graph-traversal.md must link supernode fixture"
+WALK="$ROOT/services/memory/src/graph_walk.rs"
+grep -q 'fn supernode_hub_walk_stays_within_caps' "$WALK" || fail "graph_walk.rs must keep the supernode ON fixture"
+grep -q 'fn supernode_uncapped_probe_explodes' "$WALK" || fail "graph_walk.rs must keep the supernode OFF contrast"
+grep -Eq 'walkGraph|probeUncappedHubDegree|supernode-fixture\.js' "$DOC" && fail "doc must not reference the removed JS fixture"
 
 (cd "$ROOT" && cargo test -p aura-memory --lib supernode --offline) || fail "supernode rust test failed"
 

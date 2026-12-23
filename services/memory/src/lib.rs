@@ -15,6 +15,7 @@ pub mod chat_history;
 pub mod chat_http;
 pub mod embed;
 pub mod graph;
+pub mod graph_walk;
 pub mod handlers;
 pub mod job_runs;
 pub mod object_gc;
@@ -57,7 +58,7 @@ pub const SUPERNODE_HUB_DEGREE: u32 = 500;
 pub const SUPERNODE_DEGREE_CAP: u32 = 64;
 pub const SUPERNODE_PER_HOP_LIMIT: u32 = 50;
 
-/// Graph walk limits (ARCHITECTURE §6.2.4 · former graph-walk.js GRAPH_LIMITS).
+/// Graph walk limits (ARCHITECTURE §6.2.4 · [`graph_walk::GRAPH_LIMITS`]).
 pub const GRAPH_MAX_DEPTH: u32 = 2;
 pub const GRAPH_PER_HOP_LIMIT: u32 = 50;
 pub const GRAPH_MAX_NODES_TOTAL: u32 = 100;
