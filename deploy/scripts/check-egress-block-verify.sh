@@ -36,8 +36,8 @@ for f in "$DIR"/networkpolicy-*.yaml; do
   grep -q '^  podSelector: {}$' "$f" || fail "$(basename "$f") must cover every pod"
 done
 if grep -q '^namespace:' "$KUST"; then fail "kustomization must not move the policies out of default"; fi
-if grep -l '0.0.0.0/0' "$DIR"/networkpolicy-*.yaml | grep -v 'networkpolicy-external-https.yaml'; then
-  fail "only the temporary external-https file may open public addresses"
+if grep -l '0.0.0.0/0' "$DIR"/networkpolicy-*.yaml; then
+  fail "public addresses are reached through aura-egress-proxy only"
 fi
 for env in aura-nodejs-async aura-nodejs-sync aura-python-async aura-python-sync; do
   for want in 'runAsNonRoot: true' 'allowPrivilegeEscalation: false' 'drop: \["ALL"\]' 'type: RuntimeDefault'; do

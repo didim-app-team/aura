@@ -9,7 +9,7 @@
 
 라이브 스모크는 **정책 없이도 먼저 접속해 본다**. 원래 닿지 않던 대상이 «차단됨»으로 통과하지 않게 하기 위해서다. `default`의 파드와 정책은 건드리지 않는다.
 
-대상 목록의 정본은 두 스크립트의 `ALLOW`/`DENY`다. LLM Gateway는 허용, 공급자 LLM 주소는 임시 443이 닫힐 때까지 네트워크에서 막히지 않는다.
+대상 목록의 정본은 두 스크립트의 `ALLOW`/`DENY`다. LLM Gateway는 허용, 공급자 LLM 주소를 포함한 외부 주소는 직접 접속을 모두 막는다 — [`aura-egress-proxy`](egress-registration.md)로만 나간다.
 
 ```bash
 bash deploy/scripts/check-egress-block-verify.sh

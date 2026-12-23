@@ -19,7 +19,6 @@ ALLOW=(
   sql-mcp.sql-mcp.svc.cluster.local:8080
   kubernetes.default.svc.cluster.local:443
   aura-pg-pooler.aura.svc.cluster.local:5432
-  slack.com:443
 )
 DENY=(
   aura-pg-rw.aura.svc.cluster.local:5432
@@ -28,6 +27,7 @@ DENY=(
   nats.aura.svc.cluster.local:8222
   router-internal.fission.svc.cluster.local:8889
   didimrag-db.didimrag.svc.cluster.local:5432
+  slack.com:443
   example.com:80
 )
 

@@ -6,4 +6,3 @@ resources:
   - networkpolicy-sandbox-egress.yaml
   - networkpolicy-mcp-targets.yaml
   - networkpolicy-checkpoint-pooler.yaml
-  - networkpolicy-external-https.yaml
