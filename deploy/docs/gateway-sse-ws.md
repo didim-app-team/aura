@@ -33,7 +33,7 @@ NATS: Gateway는 **exact** `aura.stream.<run_id>` 구독. 페이로드 SoR = **A
 | `RUN_STARTED` / `RUN_FINISHED` / `RUN_ERROR` | 런 경계 |
 | `TEXT_MESSAGE_{START,CONTENT,END}` | 안정 `messageId` |
 | `TOOL_CALL_{START,ARGS,END,RESULT}` | 안정 `toolCallId` |
-| `CUSTOM` (`hitl.request` / `a2ui`) | HITL · A2UI |
+| `CUSTOM` (`hitl.request` / `hitl.resolved` / `a2ui`) | HITL 요청 · 결정 · A2UI |
 | `STATE_SNAPSHOT` | 재동기화 힌트 |
 
 ### 업링크
@@ -41,11 +41,11 @@ NATS: Gateway는 **exact** `aura.stream.<run_id>` 구독. 페이로드 SoR = **A
 | AG-UI / POST body `type` | control `type` |
 |--------------------------|----------------|
 | `cancel` | `cancel` (+ inflight `release`) |
-| `hitl.resume` | `hitl.resume` (+ Gateway 발급 `approval` · 계획) |
+| `hitl.resume` | `hitl.resume` (+ Gateway 발급 `approval`) |
 | `tool_result` | `tool_result` |
 | `a2ui.action` | `a2ui.action` |
 
-**도구 승인 (계획 1단계):** `hitl.resume` body `{interrupt_id, payload:{decision: approve|edit|reject, args?, comment?}}`. Gateway는 pass-through한 `hitl.request`로 대기 interrupt를 기록하고, 없거나 만료면 **409** `interrupt_not_pending`. `approve`/`edit`이면 인자 JCS 해시에 결속된 Ed25519 증명을 붙여 publish하고 `aura.events.agent.hitl.decided`를 남긴다 — [`hitl-approval.md`](hitl-approval.md) §4.3 · §5.
+**도구 승인:** `hitl.resume` body `{interrupt_id, payload:{decision: approve|edit|reject, args?, comment?}}`. Gateway는 pass-through한 `hitl.request`로 대기 interrupt를 기록하고, 없거나 만료면 **409** `interrupt_not_pending`. `approve`/`edit`이면 인자 JCS 해시에 결속된 Ed25519 증명을 붙여 publish하고 `aura.events.agent.hitl.decided`를 남긴다 — [`hitl-approval.md`](hitl-approval.md) §4.3 · §5.
 
 ## 검증
 

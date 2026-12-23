@@ -1,5 +1,7 @@
 /** CreateAgent form fingerprint — dirty → new ephemeral version (DESIGN.md). */
 
+import type { McpToolRef } from './sources';
+
 export type CreateAgentFormSlice = {
   goal: string;
   instructions: string;
@@ -8,6 +10,8 @@ export type CreateAgentFormSlice = {
   visibility: string;
   /** MCP version id → my overlay id (attached to cfg.tools[]). */
   overlays?: Record<string, string>;
+  /** `name@version` → tools that ask before running (['*'] = all) → cfg.tools[].approval_required. */
+  approvals?: Record<string, string[]>;
 };
 
 export function createAgentFormFingerprint(f: CreateAgentFormSlice): string {
@@ -19,6 +23,10 @@ export function createAgentFormFingerprint(f: CreateAgentFormSlice): string {
     tools,
     visibility: f.visibility,
     overlays: Object.entries(f.overlays ?? {}).sort(([a], [b]) => a.localeCompare(b)),
+    approvals: Object.entries(f.approvals ?? {})
+      .filter(([, names]) => names.length > 0)
+      .map(([key, names]) => [key, [...names].sort()] as const)
+      .sort(([a], [b]) => a.localeCompare(b)),
   });
 }
 
@@ -59,6 +67,17 @@ function toolKeys(raw: unknown[]): string[] {
   return out;
 }
 
+function toolApprovals(raw: unknown[]): Record<string, string[]> {
+  const out: Record<string, string[]> = {};
+  for (const t of raw) {
+    if (!t || typeof t !== 'object') continue;
+    const { server, version, approval_required: v } = t as Record<string, unknown>;
+    const names = Array.isArray(v) ? v.map(String) : v ? ['*'] : [];
+    if (names.length) out[mcpToolKey({ name: String(server), version: String(version) })] = names;
+  }
+  return out;
+}
+
 export type AgentFormValues = CreateAgentFormSlice & {
   visibility: 'private' | 'group' | 'tenant';
 };
@@ -82,6 +101,7 @@ export function formFromAgentConfig(
         : prompt;
   const t = Number(c.temperature);
   const vis = c.visibility;
+  const approvals = Array.isArray(c.tools) ? toolApprovals(c.tools) : {};
   const visibility: AgentFormValues['visibility'] =
     vis === 'group' ? 'group' : vis === 'tenant' || vis === 'public' ? 'tenant' : 'private';
   return {
@@ -89,6 +109,7 @@ export function formFromAgentConfig(
     instructions,
     temperature: Number.isFinite(t) && c.temperature != null ? t : 1,
     tools: Array.isArray(c.tools) ? toolKeys(c.tools) : [],
+    ...(Object.keys(approvals).length ? { approvals } : {}),
     visibility,
   };
 }
@@ -98,12 +119,17 @@ export function buildToolRefs(
   options: { id: string; name: string; version: string }[],
   selection: string[],
   overlayIds: Record<string, string>,
-): { server: string; version: string; overlay_id?: string }[] {
+  approvals: Record<string, string[]> = {},
+): McpToolRef[] {
   return options
     .filter((m) => isMcpToolSelected(selection, m))
-    .map((m) => ({
-      server: m.name,
-      version: m.version,
-      ...(overlayIds[m.id] ? { overlay_id: overlayIds[m.id] } : {}),
-    }));
+    .map((m) => {
+      const names = approvals[mcpToolKey(m)] ?? [];
+      return {
+        server: m.name,
+        version: m.version,
+        ...(overlayIds[m.id] ? { overlay_id: overlayIds[m.id] } : {}),
+        ...(names.length ? { approval_required: names.includes('*') ? ('*' as const) : names } : {}),
+      };
+    });
 }

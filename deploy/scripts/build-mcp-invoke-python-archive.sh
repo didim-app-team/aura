@@ -15,6 +15,7 @@ trap 'rm -rf "$STAGE"' EXIT
 cp "$SRC/handler.py" "$STAGE/"
 cp "$SRC/factory.py" "$STAGE/"
 cp "$SRC/nats_deps.py" "$STAGE/"
+cp "$ROOT/services/hitl/hitl_approval.py" "$STAGE/"
 cp "$ROOT/services/object-store/get_object.py" "$STAGE/"
 cp "$ROOT/services/nats-tls/nats_tls.py" "$STAGE/"
 cp "$ROOT/services/object-store/bundle_cache.py" "$STAGE/"
@@ -38,6 +39,7 @@ cp "$SRC/requirements.txt" "$STAGE/" 2>/dev/null || true
       "$ENV_IMG" \
       -c 'pip install --no-cache-dir -r /stage/requirements.txt -t /stage >/dev/null && find /stage -type d -name __pycache__ -prune -exec rm -rf {} + 2>/dev/null; true'
     [[ -d nats ]] || { echo "FAIL: pip install missing nats (nats-py)" >&2; exit 1; }
+    [[ -d cryptography ]] || { echo "FAIL: pip install missing cryptography" >&2; exit 1; }
     case "$TARGET_PLATFORM" in
       linux/amd64) WANT_ARCH=x86_64 ;;
       linux/arm64) WANT_ARCH=aarch64 ;;

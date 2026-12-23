@@ -1,7 +1,7 @@
 """Turn transcript parts for Chat History (parity with nodejs/transcript-parts.js).
 
 Consumes the AG-UI events this handler publishes (outside any bundle) and reduces them to
-the part shapes the Chat UI renders live: text · tool-call · a2ui. A2UI keeps the original
+the part shapes the Chat UI renders live: text · tool-call · a2ui · hitl (the decision only). A2UI keeps the original
 messages in order so the UI re-renders the same surface (chat-history-memory.md «조각»).
 """
 
@@ -85,6 +85,19 @@ class TranscriptCollector:
                 p["result"] = event.get("content")
                 if event.get("error") is not None:
                     p["status"] = "error"
+        elif t == "CUSTOM" and event.get("name") == "hitl.resolved":
+            v = event.get("value") if isinstance(event.get("value"), dict) else {}
+            self._parts.append(
+                {
+                    "type": "hitl",
+                    "interruptId": str(v.get("interrupt_id") or ""),
+                    "toolCallId": str(v.get("toolCallId") or ""),
+                    "server": str(v.get("server") or ""),
+                    "toolName": str(v.get("tool") or ""),
+                    "decision": str(v.get("decision") or ""),
+                    "argsHash": str(v.get("args_sha256") or "")[:8],
+                }
+            )
         elif t == "CUSTOM" and event.get("name") == "a2ui":
             msgs = _a2ui_messages(event.get("value"))
             if not msgs:
@@ -125,6 +138,8 @@ class TranscriptCollector:
                 out.append(item)
             elif p["type"] == "a2ui":
                 out.append({"type": "a2ui", "messages": p["messages"]})
+            elif p["type"] == "hitl":
+                out.append(dict(p))
         size = len(json.dumps(out, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
         if size <= PARTS_MAX_BYTES:
             return out

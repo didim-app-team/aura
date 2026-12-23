@@ -3,10 +3,10 @@
 use aura_gateway::{
     authorize_ws, build_resolve_request, connect_with_retry, event_release_target, handle_quota_rpc,
     handle_submit_http_with_runtime, handle_control_http, is_terminal_ag_ui,
-    is_terminal_invoke_event, normalize_stream_to_ag_ui, prepare_control_uplink,
+    is_terminal_invoke_event, normalize_stream_to_ag_ui,
     release_inflight_from_event, runtime_stamp_from_resolve, stamp_missing_seqs,
     stream_payload_is_terminal, InflightReleaseOnce, Limits, MemoryKv, NatsConnectPolicy,
-    Principal, RunRegistry, SseCancelRelease, TenantRateLimiter, RPC_CONTROL_RESOLVE,
+    ApprovalSigner, Principal, RunRegistry, SseCancelRelease, TenantRateLimiter, RPC_CONTROL_RESOLVE,
     TASK_AGENT_INVOKE,
 };
 use async_nats::jetstream;
@@ -38,6 +38,8 @@ struct RunHub {
 }
 
 struct AppState {
+    /// `None` = no key: tool approvals cannot be granted, only rejected.
+    signer: Option<ApprovalSigner>,
     registry: RunRegistry,
     limiter: TenantRateLimiter,
     nats: Option<async_nats::Client>,
@@ -82,6 +84,7 @@ async fn main() {
     };
 
     let state = Arc::new(AppState {
+        signer: signer_from_env(),
         registry: RunRegistry::new(),
         limiter: TenantRateLimiter::new(kv, Limits::default(), now),
         nats: nats.clone(),
@@ -113,6 +116,33 @@ async fn main() {
     axum::serve(listener, app).await.unwrap();
 }
 
+/// Secret `aura-hitl-signing` (hitl-approval.md §5). A key that is set but unreadable stops the
+/// start: running on would turn every approval into a 503 with no visible cause.
+fn signer_from_env() -> Option<ApprovalSigner> {
+    let pem = std::env::var("AURA_HITL_SIGNING_KEY").ok().filter(|s| !s.trim().is_empty());
+    let Some(pem) = pem else {
+        eprintln!("aura-gateway: AURA_HITL_SIGNING_KEY not set — tool approvals cannot be granted");
+        return None;
+    };
+    let signer = ApprovalSigner::from_pem(&pem).unwrap_or_else(|e| {
+        eprintln!("aura-gateway: {e}");
+        std::process::exit(1);
+    });
+    eprintln!(
+        "aura-gateway: tool approvals signed with kid={} public_key={}",
+        signer.kid(),
+        signer.public_key_base64()
+    );
+    if authn_bypass() {
+        eprintln!("aura-gateway: WARNING AURA_AUTHN_BYPASS is on — a request header alone decides who approved");
+    }
+    Some(signer)
+}
+
+fn authn_bypass() -> bool {
+    std::env::var("AURA_AUTHN_BYPASS").map(|v| v != "0").unwrap_or(true)
+}
+
 /// rpc-bridge → Service HTTP for `aura.rpc.gateway.quota` (peek/reset only).
 async fn quota_rpc(
     State(state): State<Arc<AppState>>,
@@ -129,9 +159,7 @@ async fn quota_rpc(
 fn principal_from(headers: &axum::http::HeaderMap) -> Principal {
     // AuthN edge issues tokens; Gateway consumes Principal only (no OIDC client).
     // Lab: AURA_AUTHN_BYPASS!=0 (default) allows X-Aura-* headers.
-    let bypass = std::env::var("AURA_AUTHN_BYPASS")
-        .map(|v| v != "0")
-        .unwrap_or(true);
+    let bypass = authn_bypass();
     let secret = std::env::var("AURA_AUTHN_HMAC_SECRET")
         .unwrap_or_else(|_| "aura-dev-hmac-change-me".into());
     let auth = headers
@@ -201,7 +229,7 @@ async fn hub_release_once(hub: &RunHub) {
 }
 
 async fn ensure_run_pump(
-    state: &AppState,
+    state: &Arc<AppState>,
     run_id: &str,
     subject: &str,
     release: Option<Arc<InflightReleaseOnce>>,
@@ -236,6 +264,8 @@ async fn ensure_run_pump(
     if let Some(nc) = state.nats.clone() {
         let hub_bg = hub.clone();
         let subject = subject.to_string();
+        let state_bg = state.clone();
+        let run_id_bg = run_id.to_string();
         tokio::spawn(async move {
             let Ok(mut sub) = nc.subscribe(subject).await else {
                 hub_bg.done.store(true, Ordering::SeqCst);
@@ -252,6 +282,7 @@ async fn ensure_run_pump(
                         let mut next = hub_bg.next_seq.lock().await;
                         stamp_missing_seqs(events, &mut next)
                             .into_iter()
+                            .inspect(|e| state_bg.registry.observe(&run_id_bg, e))
                             .filter_map(|e| serde_json::to_string(&e).ok())
                             .collect()
                     }
@@ -583,47 +614,14 @@ async fn ws_session(
                                 .await;
                             continue;
                         };
-                        match prepare_control_uplink(&run_id, &principal, &state.registry, &body) {
-                            Ok((subject, payload)) => {
-                                let is_cancel =
-                                    payload.get("type").and_then(|v| v.as_str()) == Some("cancel");
-                                if let Some(nc) = state.nats.as_ref() {
-                                    let bytes =
-                                        Bytes::from(serde_json::to_vec(&payload).unwrap_or_default());
-                                    if let Err(e) = nc.publish(subject.clone(), bytes).await {
-                                        let _ = socket
-                                            .send(Message::Text(
-                                                json!({"error": format!("control_publish_failed:{e}")})
-                                                    .to_string()
-                                                    .into(),
-                                            ))
-                                            .await;
-                                        continue;
-                                    }
-                                }
-                                if is_cancel {
-                                    if let Some(mut g) = cancel_guard.take() {
-                                        g.disarm();
-                                    }
-                                    hub_release_once(&hub).await;
-                                    if let Some(tid) = state.registry.tenant_of(&run_id) {
-                                        state.limiter.release(&tid, &run_id).await;
-                                    }
-                                }
-                                let _ = socket
-                                    .send(Message::Text(
-                                        json!({"ok": true, "control": payload}).to_string().into(),
-                                    ))
-                                    .await;
+                        let (status, out) = send_control(&state, &run_id, &principal, &body).await;
+                        if status < 300 && out["control"]["type"] == "cancel" {
+                            if let Some(mut g) = cancel_guard.take() {
+                                g.disarm();
                             }
-                            Err(e) => {
-                                let _ = socket
-                                    .send(Message::Text(
-                                        json!({"error": e.message}).to_string().into(),
-                                    ))
-                                    .await;
-                            }
+                            hub_release_once(&hub).await;
                         }
+                        let _ = socket.send(Message::Text(out.to_string().into())).await;
                     }
                     Some(Ok(Message::Close(_))) | None => break,
                     Some(Ok(_)) => {}
@@ -680,6 +678,45 @@ async fn ws_session(
     let _ = cancel_guard;
 }
 
+/// One uplink message (HTTP or WS). Events go to JetStream and wait for its ack; control is Core.
+async fn send_control(
+    state: &AppState,
+    run_id: &str,
+    principal: &Principal,
+    body: &Value,
+) -> (u16, Value) {
+    handle_control_http(
+        run_id,
+        principal,
+        &state.registry,
+        body,
+        |subject, message| {
+            let (Some(nc), Some(js)) = (state.nats.as_ref(), state.js.as_ref()) else {
+                return Err("nats_unavailable".into());
+            };
+            let bytes = Bytes::from(serde_json::to_vec(&message).unwrap_or_default());
+            tokio::task::block_in_place(|| {
+                tokio::runtime::Handle::current().block_on(async {
+                    if subject.starts_with("aura.events.") {
+                        js.publish(subject, bytes)
+                            .await
+                            .map_err(|e| format!("event_publish_failed:{e}"))?
+                            .await
+                            .map_err(|e| format!("event_publish_ack_failed:{e}"))?;
+                        return Ok(());
+                    }
+                    nc.publish(subject, bytes)
+                        .await
+                        .map_err(|e| format!("control_publish_failed:{e}"))
+                })
+            })
+        },
+        Some(&state.limiter),
+        state.signer.as_ref(),
+    )
+    .await
+}
+
 async fn control_uplink(
     State(state): State<Arc<AppState>>,
     Path(run_id): Path<String>,
@@ -687,29 +724,7 @@ async fn control_uplink(
     Json(body): Json<Value>,
 ) -> (axum::http::StatusCode, Json<Value>) {
     let principal = principal_from(&headers);
-    let nats = state.nats.clone();
-    let limiter = state.limiter.clone();
-    let (status, out) = handle_control_http(
-        &run_id,
-        &principal,
-        &state.registry,
-        &body,
-        move |subject, payload| {
-            let Some(nc) = nats else {
-                return Err("nats_unavailable".into());
-            };
-            let bytes = Bytes::from(serde_json::to_vec(&payload).unwrap_or_default());
-            tokio::task::block_in_place(|| {
-                tokio::runtime::Handle::current().block_on(async {
-                    nc.publish(subject, bytes)
-                        .await
-                        .map_err(|e| format!("control_publish_failed:{e}"))
-                })
-            })
-        },
-        Some(&limiter),
-    )
-    .await;
+    let (status, out) = send_control(&state, &run_id, &principal, &body).await;
     (
         axum::http::StatusCode::from_u16(status)
             .unwrap_or(axum::http::StatusCode::INTERNAL_SERVER_ERROR),

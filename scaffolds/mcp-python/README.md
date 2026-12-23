@@ -39,7 +39,7 @@ python3 -m venv .venv
 | **시크릿** | 이 샘플은 키 없음. Overlay를 쓰더라도 시크릿은 **키별 참조만** · plaintext 금지. |
 | **Egress** | 샌드박스 deny-default. 클러스터 실호출 전 allowlist에 **`api.open-meteo.com`** 등록. |
 | **격리** | 커스텀/미서명 → RuntimeClass **`gvisor`**. 서명되어도 Egress 완화 없음. |
-| **번들** | 소스 zip만 · `.venv` 금지 · 공유 Function deps만 (`fastapi` · `nats-py`). |
+| **번들** | 소스 zip만 · `.venv` 금지 · 공유 Function deps만 (`fastapi` · `nats-py` · `cryptography`). |
 | **PG** | `mcp_invoke` **PG 금지**. |
 | **프로토콜** | agent↔mcp = NATS RR. 제3자 HTTP는 Function 안에서만. |
 

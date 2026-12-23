@@ -4,6 +4,7 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import commentsUrl from '@/assets/icons/agent/chat/comments.svg';
 import symbolUrl from '@/assets/icons/agent/logo/symbol.svg';
+import { ApprovalCard, ApprovalResult } from '@/components/ApprovalCard';
 import { A2uiSurfaceView } from '@/components/A2uiSurface';
 import type { AgUiContentPart } from '@/lib/ag-ui-client';
 import { formatAttachmentSize } from '@/lib/attachments';
@@ -41,11 +42,8 @@ export type MessageThreadProps = {
   feedbackByMessage?: Map<string, 'up' | 'down'>;
   onFeedback?: (messageId: string, rating: 'up' | 'down' | null) => void;
   onA2uiAction?: (surfaceId: string, payload: unknown) => void;
-  onHitlResume?: (
-    interruptId: string,
-    decision: 'approve' | 'reject',
-    payload?: unknown,
-  ) => void;
+  /** Rejects when the Gateway did not take the answer (the approval card shows why). */
+  onHitlResume?: (interruptId: string, payload: unknown) => Promise<void>;
 };
 
 function HitlForm({
@@ -82,7 +80,7 @@ function HitlForm({
             } catch {
               /* keep string */
             }
-            onResume?.(interruptId, 'approve', parsed);
+            void onResume?.(interruptId, parsed).catch(() => {});
           }}
         >
           승인
@@ -90,7 +88,7 @@ function HitlForm({
         <button
           type="button"
           className="rounded-md border border-[var(--aura-chat-danger)] bg-[#FEE2E2] px-3 py-1.5 text-[var(--aura-chat-danger)]"
-          onClick={() => onResume?.(interruptId, 'reject', { rejected: true })}
+          onClick={() => void onResume?.(interruptId, { rejected: true }).catch(() => {})}
         >
           거절
         </button>
@@ -372,11 +370,22 @@ export function MessageThread({
                     </div>
                   ));
                 }
-                if (
-                  p.type === 'hitl' &&
-                  p.status !== 'approved' &&
-                  p.status !== 'rejected'
-                ) {
+                if (p.type === 'hitl') {
+                  if (p.status && p.status !== 'pending') {
+                    return (
+                      <ApprovalResult key={p.interruptId} status={p.status} tool={p.tool} argsHash={p.argsHash} />
+                    );
+                  }
+                  if (p.approval) {
+                    return (
+                      <ApprovalCard
+                        key={p.interruptId}
+                        approval={p.approval}
+                        active={busy && !m.restored}
+                        onDecide={onHitlResume && ((payload) => onHitlResume(p.interruptId, payload))}
+                      />
+                    );
+                  }
                   return (
                     <HitlForm
                       key={p.interruptId}

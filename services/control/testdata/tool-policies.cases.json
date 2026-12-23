@@ -1,0 +1,42 @@
+{
+  "cases": [
+    { "name": "no rows: everything runs without approval",
+      "tenant": [], "platform": [], "expect": {} },
+    { "name": "tenant row for every version applies",
+      "tenant": [{"version": null, "tool": "send_email", "mode": "required", "risk": "high", "timeout_s": 60, "approver": "self"}],
+      "platform": [],
+      "expect": {"send_email": {"mode": "required", "risk": "high", "timeout_s": 60, "approver": "self"}} },
+    { "name": "exact version beats every-version inside one tenant",
+      "tenant": [
+        {"version": null, "tool": "send", "mode": "required", "risk": "high", "timeout_s": 60, "approver": "self"},
+        {"version": "2", "tool": "send", "mode": "auto", "risk": "low", "timeout_s": 60, "approver": "self"}],
+      "platform": [],
+      "expect": {"send": {"mode": "auto", "risk": "low", "timeout_s": 60, "approver": "self"}} },
+    { "name": "exact tool beats * even when * names the version",
+      "tenant": [
+        {"version": "2", "tool": "*", "mode": "deny", "risk": "high", "timeout_s": 60, "approver": "self"},
+        {"version": null, "tool": "read", "mode": "auto", "risk": "low", "timeout_s": 60, "approver": "self"}],
+      "platform": [],
+      "expect": {
+        "*": {"mode": "deny", "risk": "high", "timeout_s": 60, "approver": "self"},
+        "read": {"mode": "auto", "risk": "low", "timeout_s": 60, "approver": "self"}} },
+    { "name": "a tenant cannot loosen the platform",
+      "tenant": [{"version": "2", "tool": "send", "mode": "auto", "risk": "low", "timeout_s": 300, "approver": "self"}],
+      "platform": [{"version": null, "tool": "send", "mode": "required", "risk": "high", "timeout_s": 60, "approver": "self"}],
+      "expect": {"send": {"mode": "required", "risk": "high", "timeout_s": 60, "approver": "self"}} },
+    { "name": "platform * also covers a tool only the tenant names",
+      "tenant": [{"version": null, "tool": "read", "mode": "auto", "risk": "low", "timeout_s": 60, "approver": "self"}],
+      "platform": [{"version": null, "tool": "*", "mode": "required", "risk": "medium", "timeout_s": 90, "approver": "self"}],
+      "expect": {
+        "*": {"mode": "required", "risk": "medium", "timeout_s": 90, "approver": "self"},
+        "read": {"mode": "required", "risk": "medium", "timeout_s": 90, "approver": "self"}} },
+    { "name": "same mode: higher risk, shorter wait",
+      "tenant": [{"version": null, "tool": "pay", "mode": "required", "risk": "critical", "timeout_s": 120, "approver": "self"}],
+      "platform": [{"version": null, "tool": "pay", "mode": "required", "risk": "high", "timeout_s": 60, "approver": "self"}],
+      "expect": {"pay": {"mode": "required", "risk": "critical", "timeout_s": 60, "approver": "self"}} },
+    { "name": "an unknown mode is a denial, not a pass",
+      "tenant": [{"version": null, "tool": "x", "mode": "surprise", "risk": "low", "timeout_s": 60, "approver": "self"}],
+      "platform": [],
+      "expect": {"x": {"mode": "deny", "risk": "low", "timeout_s": 60, "approver": "self"}} }
+  ]
+}

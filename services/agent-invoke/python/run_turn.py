@@ -8,6 +8,7 @@ from __future__ import annotations
 from typing import Any, Awaitable, Callable
 
 from a2a_client import a2a_run_turn, is_a2a_entrypoint
+from tool_gate import tightened
 
 MAX_AGENT_DEPTH = 2
 # Conversation history sent to the LLM (DESIGN «대화 이력» · parity with nodejs).
@@ -301,6 +302,7 @@ def _bind_mcp_plain(mcp_tool, principal, publish, run_id, stream, spec) -> dict[
                 "tool": call_tool,
                 "arguments": args,
                 "principal": principal,
+                "_gate": {"tool_call_id": started["tool_call_id"]},
             }
             if isinstance(call_overlay, str) and call_overlay:
                 call_req["overlay_id"] = call_overlay
@@ -376,6 +378,7 @@ def _bind_mcp_lc(mcp_tool, principal, publish, run_id, stream, spec):
                 "tool": tool_name,
                 "arguments": args,
                 "principal": principal,
+                "_gate": {"tool_call_id": started["tool_call_id"], "schema": _json_object_schema(spec.get("schema"))},
             }
             if overlay_id:
                 call_req["overlay_id"] = overlay_id
@@ -594,8 +597,16 @@ async def run_agent_turn(ctx: dict[str, Any], opts: dict[str, Any] | None = None
         return await raw_publish(run_id, with_agent(frame, agent_name))
 
     cfg = ctx.get("cfg") if isinstance(ctx.get("cfg"), dict) else {}
+    raw_mcp = ctx.get("mcp_tool")
+
+    async def gated_mcp(req: dict[str, Any]) -> Any:
+        # For the approval gate in the handler: which agent asks, and what its own cfg adds (hitl-approval.md §3.5).
+        info = {**(req.get("_gate") or {}), "agent": agent_name, "approval_required": tightened(cfg.get("tools"), req)}
+        return await raw_mcp({**req, "_gate": info})
+
+    mcp_tool = gated_mcp if callable(raw_mcp) else raw_mcp
     allowlist = await expand_server_tools(
-        ctx.get("mcp_tool"),
+        mcp_tool,
         ctx.get("principal"),
         cfg.get("tools") if isinstance(cfg.get("tools"), list) else None,
     )
@@ -605,7 +616,7 @@ async def run_agent_turn(ctx: dict[str, Any], opts: dict[str, Any] | None = None
         create_agent = _try_load_create_agent()
     # Injectable test doubles expect plain dict tools; live LangChain needs StructuredTool.
     tools = wrap_mcp_tools(
-        ctx.get("mcp_tool"),
+        mcp_tool,
         ctx.get("principal"),
         publish,
         ctx.get("run_id"),

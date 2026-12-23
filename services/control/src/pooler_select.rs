@@ -1,6 +1,7 @@
 //! Pooler SELECT for `aura.rpc.control.resolve` (Node `pooler-lookup.js` parity).
 //! Unit wire: [`RecordingClient`]. Live DSN: [`crate::sqlx_pooler`].
 
+use crate::tool_policies::{self, SELECT_TOOL_POLICIES_SQL};
 use crate::{build_resolve_response_with_overlay, validate_resolve_request};
 use aura_tenant_tx::SET_TENANT_GUC_SQL;
 use serde_json::{json, Value};
@@ -73,17 +74,14 @@ pub struct RecordingClient {
     pub user_row: Option<Value>,
     pub item_rows: Vec<Value>,
     pub member_group_rows: Vec<Value>,
+    /// (tenant_id, rows) — a tenant that is not listed has none.
+    pub policy_rows: Vec<(String, Vec<Value>)>,
+    pub policy_error: bool,
 }
 
 impl RecordingClient {
     pub fn with_rows(source: Option<Value>, user: Option<Value>) -> Self {
-        Self {
-            calls: Vec::new(),
-            source_row: source,
-            user_row: user,
-            item_rows: Vec::new(),
-            member_group_rows: Vec::new(),
-        }
+        Self { source_row: source, user_row: user, ..Self::default() }
     }
 }
 
@@ -92,6 +90,13 @@ impl PgClient for RecordingClient {
         self.calls.push((sql.to_string(), params.to_vec()));
         if sql.contains("set_config('app.tenant_id'") {
             return Ok(vec![json!("ok")]);
+        }
+        if sql.contains("FROM control_tool_policies") {
+            if self.policy_error {
+                return Err(PoolerSelectError::Query("policy_table_missing".into()));
+            }
+            let hit = self.policy_rows.iter().find(|(t, _)| Some(t.as_str()) == params[0].as_str());
+            return Ok(hit.map(|(_, r)| r.clone()).unwrap_or_default());
         }
         if sql.contains("FROM control_source_acl") {
             return Ok(vec![]);
@@ -181,8 +186,40 @@ pub fn platform_catalog_eligible(kind: &str, source: &Value, acl_rows: &[Value])
     is_global_catalog_agent(&agent_acl)
 }
 
+/// Caller tenant ∪ platform approval policies of one MCP version.
+fn load_tool_policies(
+    client: &mut dyn PgClient,
+    tenant_id: &str,
+    server: &str,
+    version: &str,
+) -> Result<Value, PoolerSelectError> {
+    let platform_id = crate::acl::platform_tenant_id_from_env();
+    let mut read = |t: &str| {
+        client.query(SET_TENANT_GUC_SQL, &[json!(t)])?;
+        client.query(SELECT_TOOL_POLICIES_SQL, &[json!(t), json!(server), json!(version)])
+    };
+    let tenant = read(tenant_id)?;
+    let platform = if platform_id == tenant_id { vec![] } else { read(&platform_id)? };
+    Ok(tool_policies::compose(&tenant, &platform))
+}
+
 /// Full resolve via Pooler SELECT SQL (RecordingClient unit path).
+/// `kind=mcp` also carries `tool_policies`; a failed policy read is reported, never dropped.
 pub fn resolve_with_pg_client(
+    req: &Value,
+    client: &mut dyn PgClient,
+) -> Result<Value, PoolerSelectError> {
+    let mut done = resolve_source_with_pg_client(req, client)?;
+    if req["kind"] == "mcp" && done["type"] == "control.resolve.done" {
+        let get = |k: &str| req[k].as_str().unwrap_or("");
+        let policies = load_tool_policies(client, get("tenant_id"), get("name"), get("version"))
+            .unwrap_or_else(|_| tool_policies::unavailable());
+        tool_policies::attach(&mut done, policies);
+    }
+    Ok(done)
+}
+
+fn resolve_source_with_pg_client(
     req: &Value,
     client: &mut dyn PgClient,
 ) -> Result<Value, PoolerSelectError> {
@@ -418,6 +455,29 @@ mod tests {
             !client.calls.iter().any(|(sql, _)| sql.contains("FROM user_meta")),
             "must not query user_meta when overlay_id is omitted"
         );
+    }
+
+    #[test]
+    fn mcp_resolve_carries_tool_policies_and_reports_a_failed_read() {
+        let tenant = "11111111-1111-1111-1111-111111111111";
+        let req = json!({
+            "tenant_id": tenant, "kind": "mcp", "name": "notion", "version": "1.0.0",
+            "principal": {"id": "user-1", "tenant_id": tenant}
+        });
+        let row = |mode: &str, tool: &str| json!({"version": null, "tool": tool, "mode": mode, "risk": "high", "timeout_s": 60, "approver": "self"});
+        let mut client = RecordingClient::with_rows(Some(fixture_source()), None);
+        client.policy_rows = vec![
+            (tenant.into(), vec![row("auto", "delete_page")]),
+            (crate::acl::platform_tenant_id_from_env(), vec![row("deny", "delete_page")]),
+        ];
+        let done = resolve_with_pg_client(&req, &mut client).unwrap();
+        assert_eq!(done["tool_policies"]["status"], "ok");
+        assert_eq!(done["tool_policies"]["tools"]["delete_page"]["mode"], "deny");
+
+        client.policy_error = true;
+        let done = resolve_with_pg_client(&req, &mut client).unwrap();
+        assert_eq!(done["type"], "control.resolve.done");
+        assert_eq!(done["tool_policies"], json!({"status": "unavailable"}));
     }
 
     #[test]

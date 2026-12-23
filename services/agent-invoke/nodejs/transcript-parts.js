@@ -3,7 +3,7 @@
 /**
  * Turn transcript parts for Chat History (chat-history-memory.md «조각»).
  * Consumes the AG-UI events this handler publishes (outside any bundle) and reduces
- * them to the same part shapes the Chat UI renders live: text · tool-call · a2ui.
+ * them to the same part shapes the Chat UI renders live: text · tool-call · a2ui · hitl (the decision only).
  * A2UI keeps the original messages in order so the UI re-renders the same surface.
  */
 
@@ -72,6 +72,17 @@ function createTranscriptCollector() {
         p.result = event.content;
         if (event.error != null) p.status = 'error';
       }
+    } else if (t === 'CUSTOM' && event.name === 'hitl.resolved') {
+      const v = event.value || {};
+      parts.push({
+        type: 'hitl',
+        interruptId: String(v.interrupt_id || ''),
+        toolCallId: String(v.toolCallId || ''),
+        server: String(v.server || ''),
+        toolName: String(v.tool || ''),
+        decision: String(v.decision || ''),
+        argsHash: String(v.args_sha256 || '').slice(0, 8),
+      });
     } else if (t === 'CUSTOM' && event.name === 'a2ui') {
       const msgs = a2uiMessagesOf(event.value);
       if (msgs.length === 0) return;
@@ -107,6 +118,8 @@ function createTranscriptCollector() {
         });
       } else if (p.type === 'a2ui') {
         out.push({ type: 'a2ui', messages: p.messages });
+      } else if (p.type === 'hitl') {
+        out.push({ ...p });
       }
     }
     if (Buffer.byteLength(JSON.stringify(out)) <= PARTS_MAX_BYTES) return out;

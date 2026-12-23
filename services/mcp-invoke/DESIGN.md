@@ -38,7 +38,7 @@ Streamable HTTP: [`deploy/docs/mcp-streamable-http.md`](../../deploy/docs/mcp-st
 
 ## 코드·cfg 갈래
 
-resolve 한 번에 `source`(`entrypoint`·`bundle_uri`·`checksum`·`sig_uri`)와 `cfg`가 온다. 브리지와 Fission Router는 Function 이름만 고른다. 외부 URL은 Function 안에서만 연다. Function 내부 resolve deps: `nats` 패키지 있으면 `aura.rpc.control.resolve` RR · 없으면 HTTP `AURA_CONTROL_RESOLVE_URL`(기본 `aura-control-resolve…/rpc`) — archive에 `node_modules`가 없는 랩 경로.
+resolve 한 번에 `source`(`entrypoint`·`bundle_uri`·`checksum`·`sig_uri`)와 `cfg`가 온다. 브리지와 Fission Router는 Function 이름만 고른다. 외부 URL은 Function 안에서만 연다. Function 내부 resolve deps: `nats` 패키지 있으면 `aura.rpc.control.resolve` RR · 없으면 HTTP `AURA_CONTROL_RESOLVE_URL`(기본 `aura-control-resolve…/rpc`)(NATS 연결 실패 시에도 HTTP).
 
 | 순서 | 조건 | 결과 |
 |------|------|------|
@@ -51,7 +51,7 @@ resolve 한 번에 `source`(`entrypoint`·`bundle_uri`·`checksum`·`sig_uri`)�
 
 ---
 
-## 승인 증명 검증 (HITL 2차 · 계획 1단계)
+## 승인 증명 검증 (HITL 2차)
 
 설계 정본: [`deploy/docs/hitl-approval.md`](../../deploy/docs/hitl-approval.md) §5 · 계약 §1 #22.
 
@@ -64,7 +64,7 @@ resolve 한 번에 `source`(`entrypoint`·`bundle_uri`·`checksum`·`sig_uri`)�
 | `required` | 요청 `approval` 검증: Ed25519 서명·`kid`(공개키 ConfigMap) · `exp` · `tid`/`server`/`version`/`tool` 일치 · **실제 `args`의 JCS SHA-256 = `args_sha256`** · `jti` 파드 로컬 미사용. 실패 시 `approval_required`/`approval_invalid` + `aura.events.mcp.tool.approval_denied` |
 | 정책 `unavailable` | `approval_policy_unavailable` (fail-closed) |
 
-검증은 factory·Streamable HTTP 호출 **이전**에 한다. 비밀키를 두지 않는다(테넌트 factory가 같은 프로세스). PG 금지는 그대로다.
+검증은 factory·Streamable HTTP 호출 **이전**에 한다. 비밀키를 두지 않는다(테넌트 factory가 같은 프로세스). 공용 구현은 [`services/hitl/`](../hitl/)이다. `shadow`에서는 막지 않고, `agent_invoke`가 이미 보고한 호출(`run_id` 있음)은 다시 보고하지 않는다. 이벤트 발행에 `nats`가 필요해 Node archive도 deps를 포함한다(`BUILD_INSTALL_DEPS` 기본 1); 따라서 resolve도 NATS RR이 기본이고 NATS가 없을 때만 HTTP다. PG 금지는 그대로다.
 
 ---
 
@@ -81,5 +81,6 @@ kubectl apply -k deploy/k8s/mcp-input-secrets   # ns aura-mcp-secrets + 리더 S
 bash deploy/scripts/check-bundle-inputs.sh       # inputs 선택 · 바인딩 · UI 게이트
 node services/mcp-invoke/nodejs/handler.selftest.js
 node services/mcp-invoke/nodejs/streamable-http.selftest.js
+node services/mcp-invoke/nodejs/approval.selftest.js   # 승인 증명 2차 검증
 # aura-mcp-invoke-orch (rs/) removed — SoR = Node/Python Function
 ```

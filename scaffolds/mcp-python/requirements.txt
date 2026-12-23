@@ -3,4 +3,5 @@
 # httpx not pinned (deferred) — weather sample uses stdlib urllib.
 fastapi>=0.115,<1
 nats-py>=2.16,<3
+cryptography>=46,<52
 pytest>=8,<9

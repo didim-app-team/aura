@@ -32,6 +32,9 @@ spec:
   configmaps:
     - name: aura-s3
       namespace: default
+    # Tool approval flag + public keys (ensure-hitl-signing.sh must run first).
+    - name: aura-hitl
+      namespace: default
   functionTimeout: 60
   idletimeout: 120
   # Cap concurrency to cut specialize/Untap races on Fission 1.27.0 (leak mitigation; not a root fix).

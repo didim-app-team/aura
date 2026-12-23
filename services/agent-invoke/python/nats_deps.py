@@ -94,6 +94,10 @@ async def create_nats_deps(
             return
         await nc.publish("aura.tasks.memory.capture", payload)
 
+    async def publish_event(event: dict[str, Any]) -> None:
+        """Envelope → JetStream, subject = its type. Returns once stored."""
+        await nc.jetstream().publish(event["type"], json.dumps(event).encode("utf-8"))
+
     async def close() -> None:
         if nc is not None and hasattr(nc, "drain"):
             await nc.drain()
@@ -108,6 +112,7 @@ async def create_nats_deps(
         "publish_stream": publish_stream,
         "subscribe_control": subscribe_control,
         "publish_capture": publish_capture,
+        "publish_event": publish_event,
         "close": close,
     }
 

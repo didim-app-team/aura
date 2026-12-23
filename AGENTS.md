@@ -102,6 +102,10 @@ This file provides guidance to AI coding assistants (Claude Code, Codex, Gemini,
 | `deploy/docs/hitl-approval.md` | 도구 실행 승인(HITL) 거버넌스 — 정책 `control_tool_policies`(조임만 · 미등록=`auto` · 조회 실패=거부) · `agent_invoke` 1차/`mcp_invoke` 2차 게이트 · Gateway Ed25519 승인 증명 · `aura.events.agent.hitl.*` → `control_audit` · 단계(in-process → interrupt·resume → `REASONING_*`) | `deploy/docs/` |
 | `deploy/docs/agent-a2a.md` | 제3자 **A2A v1.0** 에이전트 어댑터 (`aura:a2a` · `agent_invoke` 경계 · 이벤트→AG-UI · sub_agents) | `deploy/docs/` |
 | `services/agent-invoke/` | `agent_invoke` DESIGN + `nodejs/` · `python/` · testdata · checkpoints · archive | `services/agent-invoke/` |
+| `services/hitl/` | 도구 승인 공용 코드 (JCS 해시 · 정책 조회 · Ed25519 증명 검증 · 이벤트) — `approval.js`·`hitl_approval.py`, agent/mcp archive에 복사 | `services/hitl/` |
+| `deploy/sql/control_tool_policies.sql` | 도구 실행 정책 DDL + `control_audit.detail` (FORCE RLS) | `deploy/sql/` |
+| `deploy/scripts/ensure-hitl-signing.sh` | 승인 서명 키 Secret `aura/aura-hitl-signing` + ConfigMap `default/aura-hitl`(플래그·공개키) — Function 적용 **전에** 실행 | `deploy/scripts/` |
+| `deploy/dev/hitl-approval/` | 도구 승인 로컬 전 구간 하네스 (`smoke-hitl-approval-e2e.sh`) | `deploy/dev/` |
 | `services/llm-gateway/` | LLM Gateway 내부 DESIGN + client egress 가드 + Fallback/과금 집계 + **`aura-auto` 휴리스틱 라우터** + **exact-match `ResponseCache`**([`llm-gateway-cache.md`](deploy/docs/llm-gateway-cache.md)) + **하드 $ budget**([`llm-gateway-budget.md`](deploy/docs/llm-gateway-budget.md)) (`aura-llm-gateway`만) | `services/llm-gateway/` |
 | `services/otel/` | OTel attribute 허용 목록 + Function·NATS·PG span 빌더 (**서비스 미배선** · 의존하는 `services/control/secrets-mask.js`가 없어 현재 로드 불가) | `services/otel/` |
 | `services/compliance/` | `compliance.erase` 작업자 (Rust · 승인된 요청의 개인정보 파기 + 잔여 집계 · `.done`/`.partial`/`.error`) | `services/compliance/` |
@@ -120,7 +124,7 @@ This file provides guidance to AI coding assistants (Claude Code, Codex, Gemini,
 | `deploy/docs/service-rust-phase0.md` | 플랫폼 서비스 Rust **Phase 0** 기반 게이트 (workspace·CI·distroless·envelope/mTLS 패리티) | `deploy/docs/` |
 | `deploy/docs/service-rust-strangler-lab.md` | Rust Strangler **lab canary** 체크리스트 (shadow→canary→cutover→deprecate·롤백) | `deploy/docs/` |
 | `services/gateway/` | Gateway 내부 DESIGN + `run_id`/AG-UI B+ pass-through/`aura.control`/principal (`aura-gateway` Rust) | `services/gateway/` |
-| `deploy/scripts/` | `install-runtime.sh` · `ensure-streams.sh` · `ensure-task-bridge-consumers.sh` · `apply-product.sh` · **`apply-memory-ddl.sh`(memory DDL ensure)** · **`init-control-meta.sh` · `init-memory.sh`(랩 wipe)** · `check-*.sh` · `smoke-*.sh` (… · **svc-control resolve** · **admin-ui** · **`register-scaffold-bundles`** · **`smoke-gateway-agent-invoke`** · **`smoke-lab-e2e`** · **`smoke-memory-inject-e2e`** · **`smoke-gateway-after-seq`** · **`smoke-admin-register-invoke`** · **`check-bundle-inputs`** · **`smoke-bundle-inputs-e2e`** 포함) | `deploy/scripts/` |
+| `deploy/scripts/` | `install-runtime.sh` · `ensure-streams.sh` · `ensure-task-bridge-consumers.sh` · `apply-product.sh` · **`apply-memory-ddl.sh`(memory DDL ensure)** · **`init-control-meta.sh` · `init-memory.sh`(랩 wipe)** · `check-*.sh` · `smoke-*.sh` (… · **svc-control resolve** · **admin-ui** · **`register-scaffold-bundles`** · **`smoke-gateway-agent-invoke`** · **`smoke-lab-e2e`** · **`smoke-memory-inject-e2e`** · **`smoke-gateway-after-seq`** · **`smoke-admin-register-invoke`** · **`check-bundle-inputs`** · **`smoke-bundle-inputs-e2e`** · **`check-hitl-approval`** · **`smoke-hitl-approval-e2e`** 포함) | `deploy/scripts/` |
 
 규칙:
 
@@ -167,6 +171,7 @@ M6.1 진행: **Admin UI React** · Audit · PG SoR · Phase2 quota 조회·리�
 M6.2: **live `aura.rpc.gateway.quota`** (control-admin→rpc-bridge→Gateway `/rpc` · MemoryKv lab) · JetStream KV=`[~]`.  
 **Chat UI:** [`deploy/docs/chat-ui.md`](deploy/docs/chat-ui.md) · `check-chat-ui.sh` · `services/chat-ui` · 갤러리+빌더+`ephemeral` · admin-ui nginx `/chat/`+`/agent/` bake · **live SSE 게이트 PASS** · **AG-UI B+(seq/`after_seq`)+A2UI** · favorites/첨부/피드백/셀프서비스 · **Platform catalog ACL**(`tenant`/`global` · `AURA_PLATFORM_TENANT_ID`) · **local Login·비밀번호 변경** · Admin ACL Set password · secrets Key UI=admin.  
 **GHCR 이미지:** [`deploy/docs/ghcr-images.md`](deploy/docs/ghcr-images.md) · `check-ghcr-images.sh` · `images.yml` (gateway/llm/bridges/admin/control-resolve/memory-{capture,recall,batch}/compliance-erase · `latest`+`sha-<short>` · **linux/amd64+arm64** · keep 3 · 랩 `:local` 비상).  
+**도구 승인(HITL) 1단계:** [`hitl-approval.md`](deploy/docs/hitl-approval.md) · 구현됨 · 기본 `off` · 랩 미적용 · `check-hitl-approval.sh`.  
 **Lab E2E:** [`lab-e2e-suite.md`](deploy/docs/lab-e2e-suite.md) · `smoke-lab-e2e.sh` (register→inject→AG-UI invoke→`after_seq`).  
 다음: **미배선 해소**([ROADMAP 「실구현·배선 잔여」](ROADMAP.md#실구현배선-잔여-2026-12-22-코드-대조) · M4 `[ ]`) · async 콜드 p95 · M5 잔여(NATS Account·Opik) · Fair Queue JetStream KV · k8s GHCR 컷오버 · agent/MCP Function live canary([`ROADMAP.md`](ROADMAP.md)).
 

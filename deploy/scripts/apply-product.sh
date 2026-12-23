@@ -91,6 +91,9 @@ bash "$ROOT/deploy/scripts/apply-control-ddl.sh"
 echo "== memory + agent_checkpoints DDL (Pooler ensure; rows preserved) =="
 bash "$ROOT/deploy/scripts/apply-memory-ddl.sh"
 
+echo "== tool approval key + settings (before the Gateway and the Functions) =="
+bash "$ROOT/deploy/scripts/ensure-hitl-signing.sh"
+
 echo "== product kustomize =="
 PRODUCT=(
   gateway

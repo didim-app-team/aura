@@ -18,10 +18,11 @@ const {
   createSecretsStoreFromEnv,
   createInputSecretsStoreFromEnv,
 } = require('./secrets-store');
-const { createQuotaRpc } = require('./quota-rpc');
+const { createQuotaRpc, createMcpToolRpc } = require('./quota-rpc');
+const { runHitlAudit } = require('./hitl-audit');
 const { verifyHmacPrincipal } = require('./principal-hmac');
 
-function buildPool() {
+function buildPool(max = 10) {
   const password =
     process.env.PGPASSWORD ||
     process.env.AURA_DATABASE_PASSWORD ||
@@ -40,7 +41,7 @@ function buildPool() {
     database,
     user,
     password,
-    max: 10,
+    max,
     idleTimeoutMillis: 10_000,
   });
 }
@@ -131,11 +132,23 @@ async function main() {
     secretsStore: createSecretsStoreFromEnv(),
     inputSecretsStore: createInputSecretsStoreFromEnv(),
     quotaRpc,
+    mcpToolRpc: nc ? createMcpToolRpc({ nc }) : null,
   });
   server.listen(port, () => {
     // eslint-disable-next-line no-console
     console.log('aura-control-admin listening on', port);
   });
+  const natsUrl = (process.env.NATS_URL || '').trim();
+  if (natsUrl) {
+    // Own connection and pool: it must outlive a NATS restart and not take the API's connections.
+    const { connect } = require('nats');
+    const { natsTlsOptions } = require('../nats-tls/nats-tls');
+    runHitlAudit({
+      connect: async () =>
+        connect({ servers: natsUrl, maxReconnectAttempts: -1, ...natsTlsOptions() }),
+      pool: buildPool(1),
+    });
+  }
 }
 
 if (require.main === module) {

@@ -121,6 +121,10 @@ async function createNatsDeps(opts) {
       }
       nc.publish('aura.tasks.memory.capture', payload);
     },
+    /** Envelope → JetStream, subject = its type. Resolves once stored. */
+    async publishEvent(event) {
+      await nc.jetstream().publish(event.type, sc.encode(JSON.stringify(event)));
+    },
     async close() {
       if (nc && typeof nc.close === 'function') await nc.close();
     },

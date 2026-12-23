@@ -85,6 +85,17 @@ export function AuditPage() {
           </Button>
           <Button
             type="button"
+            variant="outline"
+            onClick={() => {
+              setAction('hitl');
+              setAppliedAction('hitl');
+              setCursor(undefined);
+            }}
+          >
+            Tool approvals
+          </Button>
+          <Button
+            type="button"
             disabled={!audit.data?.next_cursor}
             onClick={() => setCursor(audit.data?.next_cursor || undefined)}
           >
@@ -103,6 +114,7 @@ export function AuditPage() {
                 <th>action</th>
                 <th>resource</th>
                 <th>reason</th>
+                <th>detail</th>
               </tr>
             </thead>
             <tbody>
@@ -127,6 +139,9 @@ export function AuditPage() {
                       )}
                     </td>
                     <td>{row.reason || ''}</td>
+                    <td className="max-w-sm font-mono text-xs break-all text-neutral-600">
+                      {row.detail ? JSON.stringify(row.detail) : ''}
+                    </td>
                   </tr>
                 );
               })}

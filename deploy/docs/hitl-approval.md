@@ -11,9 +11,11 @@
 
 ---
 
-## 1. 문제와 현행
+> **상태:** 1단계 구현됨(기본 `off`). 랩 적용과 `on` 전환은 남아 있다 — 선행 조건은 §8.
 
-현재 HITL 배관(`CUSTOM hitl.request` → Chat `HitlForm` → `hitl.resume` → `RunControl.waitHitl`)은 있지만 **어떤 도구 호출에 승인이 필요한지 정하는 주체가 없다.** 핸들러는 `waitHitl`을 호출하지 않으므로 승인은 번들 작성자의 자발적 구현에 달려 있다. 또한:
+## 1. 문제 (구현 전 기준)
+
+기존 HITL 배관(`CUSTOM hitl.request` → Chat `HitlForm` → `hitl.resume` → `RunControl.waitHitl`)은 있었지만 **어떤 도구 호출에 승인이 필요한지 정하는 주체가 없다.** 핸들러는 `waitHitl`을 호출하지 않으므로 승인은 번들 작성자의 자발적 구현에 달려 있다. 또한:
 
 - 대기 상태가 Function 메모리에만 있다. `aura-agent-invoke`의 `functionTimeout`=120s가 턴 전체 상한이다.
 - 누가 무엇을 승인·거부했는지 감사 기록이 없다. `control_audit`은 관리 작업만 남는다.
@@ -129,6 +131,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_control_tool_policies
 | 목록 | `GET /v1/tool-policies?server=` | Admin Bearer |
 | upsert | `PUT /v1/tool-policies` body `{server, version?, tool, mode, risk, timeout_s?, reason?}` | Admin Bearer |
 | 삭제 | `DELETE /v1/tool-policies/:id` + `reason` | Admin Bearer |
+| 유효 모드 | `GET /v1/tool-policies/effective?server=&version=` (모드만) | Admin · Chat 유저 |
+| 도구 목록 | `GET /v1/mcp-tools?server=&version=` (`tools/list` 중계 + `annotations` 힌트) | Admin · Chat 유저 |
 
 - platform 행은 platform 테넌트 Admin만 쓴다. 테넌트 Admin은 platform 행을 **읽기만** 한다(자기 정책이 더 엄격할 때만 효과).
 - **Admin UI «Tool policies»**: MCP 서버 선택 → `tools/list` 결과(+ `annotations` 힌트 배지) 옆에서 도구별 모드·등급 지정 · 유효 모드 미리보기(platform ∪ 테넌트).
@@ -218,7 +222,7 @@ Gateway 처리 순서:
 
 1. **인가** — run 소유 principal만(기존 규칙). 1단계 `approver=self`.
 2. **대기 중 interrupt 확인** — Gateway는 스트림 pass-through 중 `hitl.request`를 보면 per-run 상태에 `{id, toolCallId, server, version, tool, args_sha256, expiresAt}`을 기록한다. 없거나 만료면 `409 interrupt_not_pending`. 이 상태는 run 소유 레지스트리(`RunRegistry`)와 같은 replica 로컬 범위다 — 현행 업링크 인가와 같은 전제이며, 멀티 replica 공유는 Fair Queue JetStream KV 이관 때 함께 옮긴다.
-3. **해시 계산** — `args_sha256 = SHA-256(JCS(args))`([RFC 8785](https://www.rfc-editor.org/rfc/rfc8785)). `approve`는 기록된 인자, `edit`는 `payload.args`로 계산한다. 에이전트가 보낸 해시를 믿지 않고 Gateway가 화면에 보낸 인자로 직접 계산한다.
+3. **해시 계산** — `args_sha256 = SHA-256(JCS(args))`([RFC 8785](https://www.rfc-editor.org/rfc/rfc8785)). `approve`는 기록된 인자, `edit`는 `payload.args`로 계산한다. 에이전트가 보낸 해시를 믿지 않고 Gateway가 화면에 보낸 인자로 직접 계산한다. 배정밀도 실수로 옮기면 값이 바뀌는 정수(예: 2^53+1)는 언어마다 다르게 읽히므로 **거부**한다.
 4. **서명** — `approve`·`edit`이면 §5 승인 증명을 발급해 업링크에 `approval`로 붙인다.
 5. **감사 이벤트** — `aura.events.agent.hitl.decided` 발행(결정 · 결정자 · 해시 · comment 길이만).
 6. **전달** — `aura.control.<run_id>`로 `hitl.resume` + `approval`.
@@ -228,7 +232,7 @@ Gateway 처리 순서:
 | 결과 | 동작 |
 |------|------|
 | `approve` | 원래 인자 + `approval`로 `aura.rpc.mcp.tool` |
-| `edit` | `payload.args`를 도구 입력 스키마로 검증 → 통과 시 그 인자 + `approval` · 실패 시 `TOOL_CALL_RESULT error=approval_args_invalid` |
+| `edit` | `payload.args`를 도구 입력 스키마로 검증 → 통과 시 그 인자 + `approval`, 도구 결과에 `edited_by_human`(실제 실행한 인자)을 붙여 LLM에 알림 · 스키마를 모르는 도구는 `editable=false` · 실패 시 `TOOL_CALL_RESULT error=approval_args_invalid` |
 | `reject` | 실행 안 함 · `TOOL_CALL_RESULT error=rejected_by_human` (+comment) → LLM이 대화를 이어감 |
 | 타임아웃 | 실행 안 함 · `error=hitl_timeout` · `aura.events.agent.hitl.expired` |
 | cancel | 기존 cancel 경로(`RUN_ERROR cancelled`) · `hitl.expired`(reason=cancelled) |
@@ -243,15 +247,15 @@ Gateway 처리 순서:
 |------|------|
 | 머리 | `server@version` · 도구 이름 · `risk` 배지 · 실행 에이전트(`metadata.agent`) |
 | 본문 | `message` · 인자 JSON(읽기 전용 · `editable`이면 편집 모드) |
-| 타이머 | `expiresAt` 카운트다운 · 만료 시 버튼 비활성 + «시간 초과» |
+| 타이머 | `expiresAt` 카운트다운 · 0이 되면 «마감 시간 지남»만 표시하고 버튼은 잠그지 않는다(사용자 시계가 틀릴 수 있음 · 늦었는지는 Gateway가 409로 판정) |
 | 버튼 | 승인 · 편집 후 승인 · 거부(사유 선택 입력) |
-| 결과 | 결정 후 카드는 결정·결정자·시각만 남기고 접힘 · 이어지는 `TOOL_CALL_RESULT` 카드와 같은 `toolCallId`로 묶음 |
+| 결과 | `CUSTOM hitl.resolved`(`interrupt_id`·`toolCallId`·`server`·`tool`·`decision`=`approved`\|`edited`\|`rejected`\|`expired`·`args_sha256`)를 받으면 도구·결정·해시 앞 8자 한 줄로 접힘 |
 | 재연결 | `after_seq` replay로 카드 복원 · `409 interrupt_not_pending`이면 «이미 처리됨/만료» 표시 |
 | 기록 | Chat History `parts`에 `hitl` 조각(결정·도구·해시 앞 8자) — 인자 원문은 기존 tool-call 조각 규칙(최대 길이)만 따름 |
 
 ### 4.4 대기 시간 제약 (1단계)
 
-- 턴 전체가 `functionTimeout`(현재 120s) 안에 끝나야 한다. 정책 `timeout_s` 기본 **60s**, 실효 대기 = `min(timeout_s, 남은 Function 시간 − 15s)`.
+- 턴 전체가 `functionTimeout`(현재 120s) 안에 끝나야 한다. 정책 `timeout_s` 기본 **60s**, 실효 대기 = `min(timeout_s, 남은 Function 시간 − 15s)`. 5초도 남지 않으면 묻지 않고 `hitl_timeout`.
 - 대기 중에도 Gateway Fair Queue inflight 슬롯을 점유한다. 테넌트 동시 실행 상한 산정 시 고려한다.
 - 더 긴 승인(결재·타인 승인)은 2단계 interrupt·resume에서만 지원한다.
 
@@ -279,6 +283,12 @@ Gateway가 발급하고 `mcp_invoke`가 검증한다. **Ed25519 서명** — Gat
 
 `mcp_invoke` 검증(`aura.rpc.mcp.tool` · async 공통): 자신의 resolve 결과에서 그 도구의 유효 모드가 `required`이면 — 서명·`kid` · `exp` · `tid`/`server`/`version`/`tool` 일치 · **실제 인자의 JCS 해시 = `args_sha256`** · `jti` 미사용 — 중 하나라도 실패 시 `approval_required` / `approval_invalid`로 거부한다. `deny`는 증명과 무관하게 거부한다.
 
+**형식:** `base64url(JSON 클레임) "." base64url(앞부분 ASCII에 대한 Ed25519 서명)`. `kid`는 설정값이 아니라 공개키(원시 32바이트) SHA-256의 앞 16자리 hex다. 공용 구현은 [`services/hitl/`](../../services/hitl/)(Node·Python), 서명은 Gateway `approval.rs`이고 셋이 같은 벡터(`services/gateway/testdata/hitl-approval.cases.json`)로 테스트한다.
+
+**키 배포:** `deploy/scripts/ensure-hitl-signing.sh` — Secret `aura/aura-hitl-signing`(없을 때만 생성) · ConfigMap `default/aura-hitl`(`AURA_HITL_ENFORCE` · `AURA_HITL_PUBLIC_KEYS`, 쉼표로 여러 개). Fission Function은 env를 줄 수 없어 ConfigMap을 `/configs/default/aura-hitl/`로 마운트한다. **ConfigMap이 없으면 Function이 뜨지 않으므로** 스크립트를 먼저 실행한다(`apply-product.sh` 순서).
+
+**키 교체:** 새 공개키를 ConfigMap에 추가 → Function 재특수화 → Secret 교체 · Gateway 재시작 → 2분 뒤 옛 공개키 제거.
+
 **재사용 방지 한계(1단계):** `jti`는 파드 로컬 캐시로만 막는다(최선). 결속(`tool_call_id`+인자 해시)과 짧은 `exp` 때문에 재사용해도 "같은 동작을 승인 직후 한 번 더"로 제한된다. 클러스터 단위 1회성(NATS KV)은 2단계.
 
 **에이전트 조임 한계:** `mcp_invoke`는 에이전트 `cfg`를 모르므로 `approval_required`(에이전트 조임)는 1차 게이트에서만 강제된다. 테넌트·플랫폼 정책은 2차까지 강제된다 — 우회를 막아야 하는 도구는 테넌트 정책으로 등록한다.
@@ -305,7 +315,7 @@ Gateway가 발급하고 `mcp_invoke`가 검증한다. **Ed25519 서명** — Gat
 | `hitl.expired` | `tool_call` | 〃 | `system` |
 | `hitl.bypass_denied` | `tool_call` | 〃 | run principal |
 
-`detail`에는 해시·식별자·등급만 넣고 인자 원문·comment 본문은 넣지 않는다(§9.3). 재처리 시 중복 방지는 `(action, resource_id)`+이벤트 id로 멱등 처리한다.
+`detail`에는 해시·식별자·등급만 넣고 인자 원문·comment 본문은 넣지 않는다(§9.3 · consumer가 허용한 키만 옮김). 행 `id`=이벤트 id라서 재전달돼도 중복되지 않는다. `shadow`에서 나온 행은 `detail.enforce="shadow"`다.
 
 Admin Audit 화면은 `hitl.*` 필터를 추가한다.
 
@@ -327,11 +337,15 @@ Admin Audit 화면은 `hitl.*` 필터를 추가한다.
 
 | 단계 | 범위 |
 |------|------|
-| **1** | 정책 DDL·resolve·Admin CRUD · `bindMcp` 게이트(Node/Python) · interrupt·결정·Ed25519 증명 · `mcp_invoke` 2차 검증 · 감사 consumer · Chat 승인 카드 · 플래그 `AURA_HITL_ENFORCE`(테넌트 단계 적용) |
+| **1** | 정책 DDL·resolve·Admin CRUD · `bindMcp` 게이트(Node/Python) · interrupt·결정·Ed25519 증명 · `mcp_invoke` 2차 검증 · 감사 consumer · Chat 승인 카드 · 플래그 `AURA_HITL_ENFORCE`(클러스터 공통) |
 | **2** | AG-UI 1.1 interrupt·resume — `RUN_FINISHED outcome=interrupt` + `agent_checkpoints` 재개 · 장시간 대기 · `approver=group:<id>\|tenant_admin` + 승인 대기함 · `critical` 본인 승인 금지 · 클러스터 단위 `jti` · A2A `INPUT_REQUIRED` 연결 |
 | **3** | 추론 이벤트(§7) |
 
-**롤아웃:** `AURA_HITL_ENFORCE=off`(기본) → `shadow`(판정·이벤트만, 차단 없음) → `on`. `AURA_ACL_ENFORCE`와 같은 방식이다.
+**롤아웃:** `AURA_HITL_ENFORCE=off`(기본) → `shadow`(판정·이벤트만, 차단 없음) → `on`. `AURA_ACL_ENFORCE`와 같은 방식이다. 플래그는 클러스터 공통이고, 미등록=`auto`라서 실제로 막히는 것은 정책을 등록한 테넌트뿐이다. 단 `on`에서는 정책 조회 실패가 모든 테넌트의 도구를 막는다. 알 수 없는 값은 오타로 보고 `on`으로 다룬다.
+
+플래그 변경: ConfigMap `default/aura-hitl` 수정 → agent/mcp Function 재특수화(이미 떠 있는 파드는 옛 값을 유지).
+
+**`on` 전 선행 조건:** ① `aura-control-resolve`가 `tool_policies`를 돌려주는 이미지로 배포됨(아니면 모든 도구가 거부됨) ② Gateway `AURA_AUTHN_BYPASS=0` — 켜져 있으면 `X-Aura-Principal-Id` 헤더만으로 남의 승인을 대신할 수 있다 ③ `shadow` 기간의 `hitl.bypass_denied`(게이트를 거치지 않는 호출자)가 없음.
 
 ---
 
@@ -360,4 +374,4 @@ Admin Audit 화면은 `hitl.*` 필터를 추가한다.
 | Gateway | 소유자 외 403 · 만료 409 · 해시 재계산 · 편집 해시 · 서명 (Rust) |
 | 2차 검증 | 증명 없음·위조·인자 변조·만료·서버 불일치 거부 · 번들의 직접 `aura.rpc.mcp.tool` 발행 차단 (Node·Python) |
 | 감사 | 이벤트 → `control_audit` 행 · 멱등 · 원문 미포함 |
-| 게이트 스크립트 | `check-hitl-approval.sh`(문서·DDL·selftest) · `smoke-hitl-approval-e2e.sh`(랩: 승인·거부·타임아웃·우회) |
+| 게이트 스크립트 | `check-hitl-approval.sh`(문서·DDL·selftest) · `smoke-hitl-approval-e2e.sh`(한 대에서 전 구간: 실제 Gateway·NATS·PG·핸들러·감사 consumer · Node/Python · 승인·편집·거부·타임아웃·차단·우회) |

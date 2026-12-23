@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any, Callable, Awaitable
 
 _resolve: Callable[[dict[str, Any]], Awaitable[dict[str, Any]]] | None = None
+_nc: Any = None
 
 
 def _tls_options() -> dict[str, Any]:
@@ -24,7 +25,7 @@ def _tls_options() -> dict[str, Any]:
 
 
 async def get_resolve() -> Callable[[dict[str, Any]], Awaitable[dict[str, Any]]]:
-    global _resolve
+    global _resolve, _nc
     if _resolve is not None:
         return _resolve
     import nats
@@ -40,5 +41,12 @@ async def get_resolve() -> Callable[[dict[str, Any]], Awaitable[dict[str, Any]]]
         )
         return json.loads(msg.data.decode("utf-8"))
 
+    _nc = nc
     _resolve = resolve
     return resolve
+
+
+async def publish_event(event: dict[str, Any]) -> None:
+    """Envelope → JetStream, subject = its type."""
+    await get_resolve()
+    await _nc.jetstream().publish(event["type"], json.dumps(event).encode("utf-8"))

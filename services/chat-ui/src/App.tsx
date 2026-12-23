@@ -16,6 +16,7 @@ import { MySecretsPanel } from '@/components/MySecretsPanel';
 import { checkMyInputs, type MissingInput } from '@/lib/my-inputs';
 import { StatePanel } from '@/components/StatePanel';
 import { ChatShell } from '@/components/shell/ChatShell';
+import { decisionError } from '@/lib/tool-approval';
 import { createAgUiClient } from '@/lib/ag-ui-client';
 import { toastMessageForApiError } from '@/lib/api-error';
 import {
@@ -594,15 +595,15 @@ export function App() {
     });
   }
 
-  function onHitlResume(
-    interruptId: string,
-    _decision: 'approve' | 'reject',
-    payload?: unknown,
-  ) {
-    if (!activeRunId) return;
-    void client.hitlResume(activeRunId, interruptId, payload).catch((err) => {
-      reportChatError(err);
-    });
+  async function onHitlResume(interruptId: string, payload: unknown): Promise<void> {
+    if (!activeRunId) throw new Error('run_id_missing');
+    try {
+      await client.hitlResume(activeRunId, interruptId, payload);
+    } catch (err) {
+      // The card explains a refused decision itself.
+      if (!decisionError(err)) reportChatError(err);
+      throw err;
+    }
   }
 
   function onToggleFavorite(id: string) {
