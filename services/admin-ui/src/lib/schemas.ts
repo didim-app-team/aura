@@ -42,6 +42,7 @@ export const createSourceSchema = z.object({
   sig_uri: z.string().optional(),
   config: configObjectSchema.default({}),
   inputs: z.array(z.unknown()).optional(),
+  egress_hosts: z.array(z.string()).optional(),
   secret_refs: z.record(z.string()).optional(),
 });
 
@@ -55,6 +56,7 @@ export const createPlatformCreateAgentSchema = z.object({
   sig_uri: z.string().optional(),
   config: configObjectSchema.default({}),
   inputs: z.array(z.unknown()).optional(),
+  egress_hosts: z.array(z.string()).optional(),
 });
 
 /** Platform external A2A agent — no Garage zip; server fills markers. */
@@ -66,6 +68,7 @@ export const createPlatformA2aSchema = z.object({
   runtime: z.enum(['nodejs', 'python']).default('nodejs'),
   sig_uri: z.string().optional(),
   inputs: z.array(z.unknown()).optional(),
+  egress_hosts: z.array(z.string()).optional(),
   secret_refs: z.record(z.string()).optional(),
   config: configObjectSchema.default({}).superRefine((val, ctx) => {
     if (typeof val.a2a_endpoint !== 'string' || !val.a2a_endpoint.trim()) {
@@ -96,6 +99,7 @@ export const createPlatformStreamableHttpSchema = z.object({
   runtime: z.enum(['nodejs', 'python']).default('nodejs'),
   sig_uri: z.string().optional(),
   inputs: z.array(z.unknown()).optional(),
+  egress_hosts: z.array(z.string()).optional(),
   secret_refs: z.record(z.string()).optional(),
   config: configObjectSchema.default({}).superRefine((val, ctx) => {
     if (typeof val.mcp_endpoint !== 'string' || !val.mcp_endpoint.trim()) {
@@ -119,6 +123,7 @@ export const createCustomSourceSchema = z
     sig_uri: z.string().optional(),
     config: configObjectSchema.default({}),
     inputs: z.array(z.unknown()).optional(),
+    egress_hosts: z.array(z.string()).optional(),
   })
   .superRefine((val, ctx) => {
     const fn = val.function;

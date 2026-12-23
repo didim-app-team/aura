@@ -38,7 +38,7 @@ npm test
 | 주제 | 규칙 |
 |------|------|
 | **시크릿** | 입력 항목 번들: 관리자 공통 값=공통 Secret 키(`secret_refs`) · 사용자=내 시크릿을 개인 오버레이 항목에 연결. Client Id/Secret을 cfg·번들·로그에 넣지 말 것. 값 없으면 `inputs_required`/`secrets_unresolved`. |
-| **Egress** | deny-default. 외부는 443만 열려 있다. 주소 등록제가 되면 **`openapi.naver.com`** 등록. |
+| **Egress** | deny-default. Admin 등록 화면의 External addresses에 **`openapi.naver.com`**를 적는다([`egress-registration.md`](../../deploy/docs/egress-registration.md)). |
 | **격리** | 비root(65532)로 실행. 임시 파일은 `/tmp`에 쓴다. 서명되어도 완화 없음. |
 | **번들** | 소스 zip만 · `node_modules` 금지 · 공유 Function deps만 (`nats`). |
 | **PG** | `mcp_invoke` **PG 금지**. |
@@ -82,6 +82,6 @@ Client Id/Secret 평문을 Config 값이나 Overlay 값에 넣지 않는다.
 
 ### 4) 라이브 호출 전
 
-1. Egress allowlist에 **`openapi.naver.com`** 등록.
+1. External addresses에 **`openapi.naver.com`** 등록.
 2. 공유 Function 로드용 **플랫폼 서명(`sig_uri`)** — 없으면 invoke 시 `bundle_untrusted` 가능. Admin 폼이 `sig_uri`를 비우면 서명 절차를 따로 맞춘다.
 3. agent의 `cfg.tools`에서 이 MCP를 쓰려면 server=`naver-search`, version=`1`, name=`naver_search` 로 가리킨다 (agent zip에는 이 코드를 복사하지 말 것).

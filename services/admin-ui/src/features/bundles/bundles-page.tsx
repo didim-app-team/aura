@@ -8,7 +8,9 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { EgressHostsField } from '@/components/egress-hosts-field';
 import { useAdminApi } from '@/hooks/use-admin-api';
+import { formatEgressText, parseEgressText } from '@/lib/egress-hosts';
 import { putBundle, sha256Checksum } from '@/lib/bundle-upload';
 import { readConfigDefaultsFromBundle } from '@/lib/bundle-config-defaults';
 import { readConfigSchemaFromBundle } from '@/lib/bundle-inputs';
@@ -80,6 +82,7 @@ export function BundlesPage() {
   const [status, setStatus] = useState<string | null>(null);
   const [createdId, setCreatedId] = useState<string | null>(null);
   const [activateOpen, setActivateOpen] = useState(false);
+  const [egressText, setEgressText] = useState('');
   const [prefillBanner, setPrefillBanner] = useState<string | null>(null);
   const [copyOverlays, setCopyOverlays] = useState(true);
   const [overlayCopyError, setOverlayCopyError] = useState<string | null>(null);
@@ -150,6 +153,7 @@ export function BundlesPage() {
     setEntries(
       fieldsFromSource(config, fromSource.data.inputs, fromSource.data.secret_refs || null)
     );
+    setEgressText(formatEgressText(fromSource.data.egress_hosts));
     setFile(null);
     setCreatedId(null);
     setStatus(null);
@@ -376,7 +380,13 @@ export function BundlesPage() {
       const built = buildConfigPayload(entries, inputCapabilities(raw.kind, raw.runtime));
       if (!built.ok) throw new Error(built.error);
       const config = built.value.config;
-      const inputsFields: { inputs?: unknown[]; secret_refs?: Record<string, string> } = {
+      const egressHosts = parseEgressText(egressText);
+      const optionalFields: {
+        inputs?: unknown[];
+        secret_refs?: Record<string, string>;
+        egress_hosts?: string[];
+      } = {
+        ...(egressHosts.length ? { egress_hosts: egressHosts } : {}),
         ...(built.value.inputs ? { inputs: built.value.inputs } : {}),
         ...(built.value.secret_refs ? { secret_refs: built.value.secret_refs } : {}),
       };
@@ -393,7 +403,7 @@ export function BundlesPage() {
           function: raw.function,
           runtime: 'custom',
           config,
-          ...inputsFields,
+          ...optionalFields,
         });
         const created = await api.post<{ source?: { id?: string; checksum?: string; bundle_uri?: string } }>(
           '/v1/sources',
@@ -417,7 +427,7 @@ export function BundlesPage() {
           entrypoint: ENTRYPOINT_CREATE_AGENT,
           runtime: raw.runtime === 'python' ? 'python' : 'nodejs',
           config,
-          ...inputsFields,
+          ...optionalFields,
         });
         const created = await api.post<{
           source?: { id?: string; checksum?: string; bundle_uri?: string };
@@ -440,7 +450,7 @@ export function BundlesPage() {
           entrypoint: ENTRYPOINT_A2A,
           runtime: raw.runtime === 'python' ? 'python' : 'nodejs',
           config,
-          ...inputsFields,
+          ...optionalFields,
         });
         const created = await api.post<{
           source?: { id?: string; checksum?: string; bundle_uri?: string };
@@ -463,7 +473,7 @@ export function BundlesPage() {
           entrypoint: ENTRYPOINT_STREAMABLE_HTTP,
           runtime: raw.runtime === 'python' ? 'python' : 'nodejs',
           config,
-          ...inputsFields,
+          ...optionalFields,
         });
         const created = await api.post<{
           source?: { id?: string; checksum?: string; bundle_uri?: string };
@@ -516,7 +526,7 @@ export function BundlesPage() {
           checksum: digest,
           runtime: raw.runtime,
           config,
-          ...inputsFields,
+          ...optionalFields,
         });
         const created = await api.post<{ source?: { id?: string } }>('/v1/sources', parsed);
         if (created.status >= 400) throw new Error(formatApiError(created));
@@ -764,7 +774,7 @@ export function BundlesPage() {
                 <p className="text-xs text-neutral-500">
                   Shared <span className="font-mono">aura-mcp-invoke-rpc</span> opens{' '}
                   <span className="font-mono">config.mcp_endpoint</span> — fill endpoint;
-                  no zip / Garage. Add egress host separately.
+                  no zip / Garage.
                 </p>
               ) : null}
               {epMode === ENTRYPOINT_MAIN_FACTORY ? (
@@ -851,6 +861,7 @@ export function BundlesPage() {
             </div>
           </div>
         ) : null}
+        <EgressHostsField id="src-egress-hosts" value={egressText} onChange={setEgressText} />
         <ConfigFieldsEditor id="src-config" fields={entries} onChange={setEntries} caps={fieldCaps} />
         <div className="flex flex-wrap gap-2">
           <Button
@@ -908,9 +919,9 @@ export function BundlesPage() {
             : isCreateAgent
               ? 'Flow: agent + aura:createAgent + cfg → pending (server markers) → Activate (no Garage).'
               : isA2a
-                ? 'Flow: agent + aura:a2a + a2a_endpoint → pending (server markers) → Activate (no Garage) · set egress host.'
+                ? 'Flow: agent + aura:a2a + a2a_endpoint → pending (server markers) → Activate (no Garage) · its external address is added for you.'
                 : isStreamableHttp
-                  ? 'Flow: mcp + aura:streamableHttp + mcp_endpoint → pending (server markers) → Activate (no Garage) · set egress host.'
+                  ? 'Flow: mcp + aura:streamableHttp + mcp_endpoint → pending (server markers) → Activate (no Garage) · its external address is added for you.'
                   : 'Flow: Download scaffold → zip (include config.defaults.json) → upload → Config auto-fill → Activate.'}
         </p>
         <ConfirmDialog

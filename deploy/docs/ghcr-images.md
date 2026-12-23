@@ -40,6 +40,7 @@ CD 계약: [`.factory/cd.yaml`](../../.factory/cd.yaml) · `deploy/scripts/apply
 | `ghcr.io/<owner>/aura-nats-task-bridge` | 저장소 루트 | `services/nats-task-bridge/Dockerfile` | `aura/nats-task-bridge:local` |
 | `ghcr.io/<owner>/aura-control-admin` | 저장소 루트 | `services/control/Dockerfile` | `aura/control-admin:local` |
 | `ghcr.io/<owner>/aura-control-resolve` | 저장소 루트 | `services/control/Dockerfile.resolve` | `aura/control-resolve:local` |
+| `ghcr.io/<owner>/aura-egress-proxy` | 저장소 루트 | `services/control/Dockerfile.egress-proxy` | `aura/egress-proxy:local` |
 | `ghcr.io/<owner>/aura-admin-ui` | 저장소 루트 | `services/admin-ui/Dockerfile` | `aura/admin-ui:local` |
 | `ghcr.io/<owner>/aura-memory-capture` | 저장소 루트 | `services/memory/Dockerfile.capture` | `aura/memory-capture:local` |
 | `ghcr.io/<owner>/aura-memory-recall` | 저장소 루트 | `services/memory/Dockerfile.recall` | `aura/memory-recall:local` |

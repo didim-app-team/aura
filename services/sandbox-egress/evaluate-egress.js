@@ -17,6 +17,7 @@ const SERVICES = Object.freeze({
   'nats.aura': { labels: { app: 'nats' }, ports: { 4222: 4222, 8222: 8222 } },
   'aura-llm-gateway.aura': { labels: { 'app.kubernetes.io/name': 'aura-llm-gateway' }, ports: { 8080: 8080 } },
   'aura-control-resolve.aura': { labels: { 'app.kubernetes.io/name': 'aura-control-resolve' }, ports: { 8080: 8080 } },
+  'aura-egress-proxy.aura': { labels: { 'app.kubernetes.io/name': 'aura-egress-proxy' }, ports: { 3128: 3128 } },
   'rustfs.aura': { labels: { app: 'aura-content', 'app.kubernetes.io/name': 'rustfs' }, ports: { 9000: 9000 } },
   'aura-control-admin.aura': { labels: { 'app.kubernetes.io/name': 'aura-control-admin' }, ports: { 8080: 8080 } },
   'aura-gateway.aura': { labels: { 'app.kubernetes.io/name': 'aura-gateway' }, ports: { 8080: 8080 } },

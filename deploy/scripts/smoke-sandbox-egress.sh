@@ -13,6 +13,7 @@ ALLOW=(
   nats.aura.svc.cluster.local:4222
   aura-llm-gateway.aura.svc.cluster.local:8080
   aura-control-resolve.aura.svc.cluster.local:8080
+  aura-egress-proxy.aura.svc.cluster.local:3128
   rustfs.aura.svc.cluster.local:9000
   storagesvc.fission.svc.cluster.local:80
   didimrag-engine.didimrag.svc.cluster.local:48082
@@ -38,7 +39,9 @@ kubectl kustomize "$ROOT/deploy/k8s/runtime-envs" \
 import json, sys
 import yaml
 env = next(d for d in yaml.safe_load_all(sys.stdin) if d["metadata"]["name"] == "aura-nodejs-async")
-c = env["spec"]["runtime"]["container"]
+rt = env["spec"]["runtime"]
+c = rt.get("container") or rt["podspec"]["containers"][0]  # Fission takes either
+c.pop("volumeMounts", None)
 c.update(image=env["spec"]["runtime"]["image"], command=["sleep", "600"], imagePullPolicy="IfNotPresent")
 print(json.dumps({"apiVersion": "v1", "kind": "Pod", "metadata": {"name": "probe"},
                   "spec": {"automountServiceAccountToken": False, "terminationGracePeriodSeconds": 0, "containers": [c]}}))

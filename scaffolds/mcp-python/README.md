@@ -37,7 +37,7 @@ python3 -m venv .venv
 | 주제 | 규칙 |
 |------|------|
 | **시크릿** | 이 샘플은 키 없음. Overlay를 쓰더라도 시크릿은 **키별 참조만** · plaintext 금지. |
-| **Egress** | deny-default. 외부는 443만 열려 있다. 주소 등록제가 되면 **`api.open-meteo.com`** 등록. |
+| **Egress** | deny-default. Admin 등록 화면의 External addresses에 **`api.open-meteo.com`**를 적는다([`egress-registration.md`](../../deploy/docs/egress-registration.md)). |
 | **격리** | 비root(65532)로 실행. 임시 파일은 `/tmp`에 쓴다. 서명되어도 완화 없음. |
 | **번들** | 소스 zip만 · `.venv` 금지 · 공유 Function deps만 (`fastapi` · `nats-py` · `cryptography`). |
 | **PG** | `mcp_invoke` **PG 금지**. |
@@ -76,6 +76,6 @@ API 키 없음 → **Overlay 생략 가능**.
 
 ### 4) 라이브 호출 전
 
-1. Egress allowlist에 **`api.open-meteo.com`** 등록.
+1. External addresses에 **`api.open-meteo.com`** 등록.
 2. 공유 Function 로드용 **플랫폼 서명(`sig_uri`)** — 없으면 invoke 시 `bundle_untrusted` 가능.
 3. agent의 `cfg.tools`에서 이 MCP를 쓰려면 server=`weather`, version=`1`, name=`weather` 로 가리킨다 (agent zip에는 이 코드를 복사하지 말 것).

@@ -15,7 +15,7 @@
 1. **내부 메모리 ≠ 외부 RAG.** 턴 시작 inject는 `aura.rpc.memory.recall` 응답만 ([`agent-inject-contract.md`](agent-inject-contract.md)). 외부 RAG는 **온디맨드** `aura.rpc.mcp.tool` → Streamable HTTP MCP만.
 2. **다중 RAG = 다중 MCP source.** 테넌트당 N개 `source_meta(kind=mcp)` + agent `cfg.tools` allowlist(`{ server, version, name }[]`). 종류별 플러그인 SDK·`rag_provider` 테이블 없음.
 3. **설치는 팩 밖 SoR.** 엔진·인덱스·스토어는 테넌트/업스트림. Aura가 받는 산출물은 **HTTPS MCP URL** (+ 선택 `secrets_ref`).
-4. **Egress.** 클러스터 안의 MCP는 `networkpolicy-mcp-targets.yaml`에 규칙이 있어야 닿는다. 클러스터 밖의 MCP는 443만 되고, 주소 등록제가 되면 등록한 주소만 된다([`mcp-bundle-isolation.md`](mcp-bundle-isolation.md)).
+4. **Egress.** 클러스터 안의 MCP는 `networkpolicy-mcp-targets.yaml`에 규칙이 있어야 닿는다. 클러스터 밖의 MCP는 Admin에 등록한 주소만 된다([`egress-registration.md`](egress-registration.md)).
 
 ---
 

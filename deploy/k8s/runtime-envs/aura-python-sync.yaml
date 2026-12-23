@@ -19,6 +19,11 @@ spec:
       env:
         - name: HOME
           value: /tmp
+        # External HTTPS goes through the proxy (deploy/docs/egress-registration.md); in-cluster names do not.
+        - name: HTTPS_PROXY
+          value: http://aura-egress-proxy.aura.svc.cluster.local:3128
+        - name: NO_PROXY
+          value: localhost,127.0.0.1,.svc,.svc.cluster.local,$(KUBERNETES_SERVICE_HOST)
       # Bundles run in this container: no root, no extra privileges. 65532 = the fetcher's user, who owns the files.
       securityContext:
         runAsNonRoot: true

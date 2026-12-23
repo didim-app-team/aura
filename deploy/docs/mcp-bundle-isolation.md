@@ -12,10 +12,10 @@
 
 | # | 층 | 막는 것 | 상태 |
 |---|----|---------|------|
-| 1 | 컨테이너 권한 축소 | 번들이 root·시스템 권한을 쓰는 것 | 매니페스트 있음 |
-| 2 | Egress NetworkPolicy | 번들이 DB·관리 API·내부망에 접속하는 것 | 매니페스트 있음 |
+| 1 | 컨테이너 권한 축소 | 번들이 root·시스템 권한을 쓰는 것 | 랩 적용 |
+| 2 | Egress NetworkPolicy | 번들이 DB·관리 API·내부망에 접속하는 것 | 랩 적용 |
 | 3 | 정적 분석 | 실수와 단순한 악성 코드가 활성화되는 것 | 미구현 |
-| 4 | 외부 주소 등록 + 프록시 | 등록하지 않은 외부로 데이터가 나가는 것 | 미구현 |
+| 4 | 외부 주소 등록 + 프록시 | 등록하지 않은 외부로 데이터가 나가는 것 | 구현 · 랩 배포 전 |
 
 플랫폼이 서명한 번들도 똑같이 적용한다. 서명·checksum은 «누가 만들었나»만 말하고 권한을 넓히지 않는다.
 
@@ -42,9 +42,10 @@ Gateway · LLM Gateway · NATS · Pooler · `svc-control`은 테넌트 코드를
 | 대상 | 정책 파일 (`deploy/k8s/sandbox-egress/`) |
 |------|------------------------------------------|
 | NATS 4222 · LLM Gateway · `control-resolve` · RustFS(object store `aura-content`) · Fission `storagesvc` · 클러스터 DNS | `networkpolicy-sandbox-egress.yaml` |
+| `aura-egress-proxy` 3128 (등록된 외부 주소) | `networkpolicy-sandbox-egress.yaml` |
 | K8s API (fetcher · 입력 시크릿 읽기) | `apply-sandbox-egress.sh`가 클러스터 주소로 생성 |
 | 클러스터 **안의** MCP·엔진 (`didimrag-engine` · `sql-mcp`) | `networkpolicy-mcp-targets.yaml` — 대상마다 규칙 하나 |
-| 공인 주소의 443 | `networkpolicy-external-https.yaml` — **임시**. 4번이 되면 파일을 지운다 |
+| 공인 주소의 443 | `networkpolicy-external-https.yaml` — **임시**. 프록시를 `enforce`로 바꿀 때 파일을 지운다 |
 
 막히는 것: PG·Pooler · `control-admin` · Gateway · NATS 모니터링 · 메타데이터 주소 · 사설 IP · 443 밖의 외부 포트.
 
@@ -74,13 +75,9 @@ kubectl -n default delete networkpolicy -l aura.sandbox/role=egress-allowlist   
 
 ---
 
-## 4. 외부 주소 등록 (미구현)
+## 4. 외부 주소 등록
 
-- **K8s 밖으로 나가는 주소만** 등록한다. 클러스터 안의 대상은 2번 정책의 일이다.
-- Admin에서 번들을 등록할 때 `host:port`로 적는다(`mcp_connectors/*/register.example.json`의 `egress_hosts`가 같은 뜻). 여러 개 가능.
-- **등록하면 바로 허용된다.** 승인 절차는 뒤로 미룬다. 누가 무엇을 등록했는지는 `control_audit`에 남긴다.
-- NetworkPolicy는 도메인을 모르므로 `aura-mcp-proxy`를 두고, 등록된 주소만 통과시킨다. 그 뒤 임시 443을 닫는다.
-- 여러 번들이 한 파드를 쓰므로 허용 목록은 **전체 공통**이다. 한 번들이 등록한 주소는 다른 번들도 접속할 수 있다.
+정본: [`egress-registration.md`](egress-registration.md). **K8s 밖으로 나가는 주소만** Admin에서 버전마다 등록하고, 등록하면 바로 허용된다. NetworkPolicy는 도메인을 모르므로 `aura-egress-proxy`가 등록된 주소만 통과시킨다. 처음에는 기록만 하는 `observe`로 켠다.
 
 `services/mcp-invoke/nodejs/egress-allowlist.js`는 판정 함수뿐이고 실행 경로에서 부르지 않는다.
 

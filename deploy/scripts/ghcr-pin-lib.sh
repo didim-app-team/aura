@@ -15,6 +15,7 @@ ghcr_package_for_local() {
     nats-task-bridge) echo aura-nats-task-bridge ;;
     control-admin) echo aura-control-admin ;;
     control-resolve) echo aura-control-resolve ;;
+    egress-proxy) echo aura-egress-proxy ;;
     admin-ui) echo aura-admin-ui ;;
     memory-capture) echo aura-memory-capture ;;
     memory-recall) echo aura-memory-recall ;;
@@ -57,6 +58,7 @@ deploy|aura-nats-rpc-bridge|bridge|nats-rpc-bridge
 deploy|aura-nats-task-bridge|bridge|nats-task-bridge
 deploy|aura-control-admin|control-admin|control-admin
 deploy|aura-control-resolve|resolve|control-resolve
+deploy|aura-egress-proxy|proxy|egress-proxy
 deploy|aura-admin-ui|admin-ui|admin-ui
 deploy|aura-memory-capture|worker|memory-capture
 deploy|aura-memory-recall|recall|memory-recall

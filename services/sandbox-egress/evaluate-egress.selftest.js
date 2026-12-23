@@ -12,6 +12,7 @@ for (const dest of [
   'nats.aura.svc.cluster.local:4222',
   'aura-llm-gateway.aura.svc.cluster.local:8080',
   'aura-control-resolve.aura.svc.cluster.local:8080',
+  'aura-egress-proxy.aura.svc.cluster.local:3128',
   'rustfs.aura.svc.cluster.local:9000',
   'storagesvc.fission.svc:80',
   'kube-dns.kube-system.svc.cluster.local:53',

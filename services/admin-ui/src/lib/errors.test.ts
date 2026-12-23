@@ -17,6 +17,12 @@ describe('formatApiError', () => {
     expect(msg).not.toMatch(/^\{/);
   });
 
+  it('names what was refused when detail is text', () => {
+    expect(
+      formatApiError({ status: 400, body: { error: 'egress_host_internal', detail: 'rustfs' } })
+    ).toBe('egress_host_internal: rustfs (400)');
+  });
+
   it('falls back for Error and unknown', () => {
     expect(formatApiError(new Error('boom'))).toBe('boom');
     expect(formatApiError('plain')).toBe('plain');

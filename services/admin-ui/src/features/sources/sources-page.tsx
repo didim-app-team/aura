@@ -7,12 +7,14 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { EgressHostsField } from '@/components/egress-hosts-field';
 import { useAdminApi } from '@/hooks/use-admin-api';
 import {
   triggerBundleDownload,
   type BundleDownloadBody,
 } from '@/lib/bundle-download';
 import { formatSourceLabel } from '@/lib/display';
+import { formatEgressText, parseEgressText } from '@/lib/egress-hosts';
 import { formatApiError } from '@/lib/errors';
 import { reasonSchema } from '@/lib/schemas';
 import {
@@ -55,6 +57,7 @@ export function SourcesPage() {
   );
   const [kindFilter, setKindFilter] = useState<string>(searchParams.get('kind') || '');
   const [nameFilter, setNameFilter] = useState<string>(searchParams.get('name') || '');
+  const [egress, setEgress] = useState<{ source: SourceRow; text: string } | null>(null);
   const [timeline, setTimeline] = useState<TimelineKey>(null);
 
   const focusId = searchParams.get('focus') || '';
@@ -152,6 +155,33 @@ export function SourcesPage() {
       setPending(null);
       qc.invalidateQueries({ queryKey: ['sources', tenantId] });
       qc.invalidateQueries({ queryKey: ['source-versions', tenantId] });
+    },
+    onError: (e) => pushToast(formatApiError(e), 'error'),
+  });
+
+  // The list has no addresses: read them first, so saving never drops one unseen.
+  const openEgress = useMutation({
+    mutationFn: async (source: SourceRow) => {
+      const r = await api.get<{ source: { egress_hosts?: string[] | null } }>(
+        `/v1/sources/${encodeURIComponent(source.id)}`
+      );
+      if (r.status >= 400) throw new Error(formatApiError(r));
+      return { source, text: formatEgressText(r.body.source.egress_hosts) };
+    },
+    onSuccess: setEgress,
+    onError: (e) => pushToast(formatApiError(e), 'error'),
+  });
+
+  const saveEgress = useMutation({
+    mutationFn: async ({ source, text }: { source: SourceRow; text: string }) => {
+      const r = await api.put(`/v1/sources/${encodeURIComponent(source.id)}/egress`, {
+        egress_hosts: parseEgressText(text),
+      });
+      if (r.status >= 400) throw new Error(formatApiError(r));
+    },
+    onSuccess: () => {
+      pushToast('External addresses saved', 'success');
+      setEgress(null);
     },
     onError: (e) => pushToast(formatApiError(e), 'error'),
   });
@@ -308,6 +338,17 @@ export function SourcesPage() {
                       >
                         Overlays
                       </Link>
+                      {s.status !== 'retired' && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          type="button"
+                          disabled={openEgress.isPending}
+                          onClick={() => openEgress.mutate(s)}
+                        >
+                          Addresses
+                        </Button>
+                      )}
                       {s.status === 'pending' && (
                         <Button
                           id="btn-activate"
@@ -377,6 +418,25 @@ export function SourcesPage() {
           </CardContent>
         </Card>
       ) : null}
+
+      <ConfirmDialog
+        open={!!egress}
+        title={egress ? `External addresses · ${formatSourceLabel(egress.source)}` : ''}
+        description={
+          egress ? (
+            <EgressHostsField
+              id="source-egress-hosts"
+              value={egress.text}
+              onChange={(text) => setEgress({ ...egress, text })}
+              disabled={saveEgress.isPending}
+            />
+          ) : null
+        }
+        confirmLabel="Save"
+        confirming={saveEgress.isPending}
+        onCancel={() => !saveEgress.isPending && setEgress(null)}
+        onConfirm={() => egress && saveEgress.mutate(egress)}
+      />
 
       <ConfirmDialog
         open={pending?.type === 'activate'}
