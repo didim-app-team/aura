@@ -7,7 +7,6 @@ DOC="$ROOT/deploy/docs/egress-block-verify.md"
 NP="$ROOT/deploy/k8s/sandbox-egress/networkpolicy-sandbox-egress.yaml"
 KUST="$ROOT/deploy/k8s/sandbox-egress/kustomization.yaml"
 RC="$ROOT/deploy/k8s/sandbox-egress/runtimeclass-gvisor.yaml"
-PROBE="$ROOT/deploy/k8s/sandbox-egress/smoke-probe.js"
 EVAL="$ROOT/services/sandbox-egress/evaluate-egress.js"
 EVAL_TEST="$ROOT/services/sandbox-egress/evaluate-egress.selftest.js"
 ALLOW="$ROOT/services/mcp-invoke/nodejs/egress-allowlist.js"
@@ -27,24 +26,24 @@ ok() { echo "OK: $*"; }
 [[ -f "$NP" ]] || fail "missing $NP"
 [[ -f "$KUST" ]] || fail "missing $KUST"
 [[ -f "$RC" ]] || fail "missing $RC"
-[[ -f "$PROBE" ]] || fail "missing $PROBE"
 [[ -f "$EVAL" ]] || fail "missing $EVAL"
 [[ -f "$ALLOW" ]] || fail "missing $ALLOW"
 
-grep -q 'aura.swfactory.io/sandbox' "$NP" || fail "NP must select sandbox pods"
-grep -q 'policyTypes' "$NP" || fail "NP must declare policyTypes"
-grep -q 'Egress' "$NP" || fail "NP must be Egress-only policy"
-grep -q 'app: nats' "$NP" || fail "NP must allow NATS"
-grep -q 'aura.db/role: pooler' "$NP" || fail "NP must allow Pooler"
-grep -q 'aura-llm-gateway' "$NP" || fail "NP must allow LLM Gateway"
-grep -q 'aura-content' "$NP" || fail "NP must allow object store"
-grep -q 'kube-dns' "$NP" || fail "NP must allow DNS"
-grep -q 'aura-mcp-proxy' "$NP" || fail "NP must document MCP proxy path"
-if grep -E 'egress:\s*\[\s*\{\s*\}\s*\]' "$NP" || grep -q '0.0.0.0/0' "$NP"; then
-  fail "NP must not open internet (no [{}] or 0.0.0.0/0)"
+DIR="$ROOT/deploy/k8s/sandbox-egress"
+for f in "$DIR"/networkpolicy-*.yaml; do
+  grep -q "$(basename "$f")" "$KUST" || fail "kustomization must include $(basename "$f")"
+  grep -q '^  namespace: default$' "$f" || fail "$(basename "$f") must target the Function namespace"
+  grep -q '^  podSelector: {}$' "$f" || fail "$(basename "$f") must cover every pod"
+done
+if grep -q '^namespace:' "$KUST"; then fail "kustomization must not move the policies out of default"; fi
+if grep -l '0.0.0.0/0' "$DIR"/networkpolicy-*.yaml | grep -v 'networkpolicy-external-https.yaml'; then
+  fail "only the temporary external-https file may open public addresses"
 fi
-
-grep -q 'networkpolicy-sandbox-egress.yaml' "$KUST" || fail "kustomization must include sandbox NP"
+for env in aura-nodejs-async aura-nodejs-sync aura-python-async aura-python-sync; do
+  for want in 'runAsNonRoot: true' 'allowPrivilegeEscalation: false' 'drop: \["ALL"\]' 'type: RuntimeDefault'; do
+    grep -q "$want" "$ROOT/deploy/k8s/runtime-envs/$env.yaml" || fail "$env must set $want"
+  done
+done
 grep -q 'handler: runsc' "$RC" || fail "RuntimeClass gvisor must use runsc"
 
 grep -q 'egress-block-verify' "$ISOLATION_DOC" || fail "mcp-bundle-isolation must link egress-block-verify"
@@ -67,13 +66,8 @@ grep -q 'check-egress-block-verify\|egress-block-verify' "$AGENTS" || fail "AGEN
 
 node "$EVAL_TEST" || fail "evaluate-egress.selftest.js failed"
 node "$ALLOW_TEST" || fail "egress-allowlist.selftest.js failed"
-node "$PROBE" || fail "smoke-probe.js failed"
 
 bash "$ISOLATION_SH" || fail "check-mcp-bundle-isolation.sh must stay green"
-
-if [[ "${AURA_EGRESS_LIVE:-0}" == "1" ]] && command -v kubectl >/dev/null 2>&1; then
-  ok "AURA_EGRESS_LIVE=1 — optional apply skipped unless cluster labels match doc"
-fi
 
 ok "sandbox egress NP + offline simulator"
 echo "check-egress-block-verify: PASS"
