@@ -1,0 +1,63 @@
+# NATS client certificate for the one Deployment of the including kustomization (deploy/docs/nats-mtls-secrets.md).
+# Secret nats-tls.<Deployment name>, made by deploy/scripts/nats-certs.sh. Without it: plaintext, as before.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+patches:
+  - target:
+      kind: Deployment
+    patch: |-
+      - op: add
+        path: /spec/template/spec/volumes
+        value:
+          - name: nats-tls
+            secret:
+              secretName: nats-tls.NAME
+              optional: true
+      - op: add
+        path: /spec/template/spec/containers/0/volumeMounts
+        value:
+          - name: nats-tls
+            mountPath: /etc/nats-tls
+            readOnly: true
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
+          name: NATS_TLS_CA_FILE
+          valueFrom:
+            secretKeyRef:
+              name: nats-tls.NAME
+              key: NATS_TLS_CA_FILE
+              optional: true
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
+          name: NATS_TLS_CERT_FILE
+          valueFrom:
+            secretKeyRef:
+              name: nats-tls.NAME
+              key: NATS_TLS_CERT_FILE
+              optional: true
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
+          name: NATS_TLS_KEY_FILE
+          valueFrom:
+            secretKeyRef:
+              name: nats-tls.NAME
+              key: NATS_TLS_KEY_FILE
+              optional: true
+replacements:
+  - source:
+      kind: Deployment
+      fieldPath: metadata.name
+    targets:
+      - select:
+          kind: Deployment
+        fieldPaths:
+          - spec.template.spec.volumes.[name=nats-tls].secret.secretName
+          - spec.template.spec.containers.0.env.[name=NATS_TLS_CA_FILE].valueFrom.secretKeyRef.name
+          - spec.template.spec.containers.0.env.[name=NATS_TLS_CERT_FILE].valueFrom.secretKeyRef.name
+          - spec.template.spec.containers.0.env.[name=NATS_TLS_KEY_FILE].valueFrom.secretKeyRef.name
+        options:
+          delimiter: "."
+          index: 1

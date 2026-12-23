@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Verify AURA_TASKS / AURA_EVENTS / AURA_DLQ exist with expected retention + subjects.
 set -euo pipefail
+# shellcheck source=nats-box-lib.sh
+source "$(dirname "${BASH_SOURCE[0]}")/nats-box-lib.sh"
 
 NATS_NS="${NATS_NS:-aura}"
 NATS_URL="${NATS_URL:-nats://nats.${NATS_NS}.svc.cluster.local:4222}"
@@ -20,8 +22,7 @@ cleanup() { kubectl -n "$NATS_NS" delete pod "$POD" --ignore-not-found --wait=fa
 cleanup
 trap cleanup EXIT
 
-kubectl -n "$NATS_NS" run "$POD" --restart=Never --image="$NATS_BOX_IMAGE" \
-  --command -- sleep 180
+run_nats_box "$NATS_NS" "$POD" "$NATS_BOX_IMAGE" 180
 kubectl -n "$NATS_NS" wait --for=condition=Ready "pod/$POD" --timeout=90s
 
 info_json() {

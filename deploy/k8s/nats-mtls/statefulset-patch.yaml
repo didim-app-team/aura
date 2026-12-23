@@ -3,21 +3,18 @@ kind: StatefulSet
 metadata:
   name: nats
   namespace: aura
+  labels:
+    # "true" | "mixed": install-runtime.sh and nats-certs.sh read the current mode here.
+    aura.swfactory.io/mtls: "true"
 spec:
   template:
-    metadata:
-      labels:
-        aura.swfactory.io/mtls: "true"
     spec:
       containers:
         - name: nats
-          args: ["-c", "/etc/nats/nats.conf"]
+          args: ["-c", "/etc/nats/conf/nats.conf"]
           volumeMounts:
-            - name: data
-              mountPath: /data
             - name: nats-conf
-              mountPath: /etc/nats/nats.conf
-              subPath: nats.conf
+              mountPath: /etc/nats/conf
               readOnly: true
             - name: nats-certs
               mountPath: /etc/nats/certs
@@ -29,10 +26,3 @@ spec:
         - name: nats-certs
           secret:
             secretName: aura-nats-mtls
-            items:
-              - key: ca.pem
-                path: ca.pem
-              - key: server-cert.pem
-                path: server-cert.pem
-              - key: server-key.pem
-                path: server-key.pem

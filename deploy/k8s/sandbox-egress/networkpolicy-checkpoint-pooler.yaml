@@ -1,0 +1,25 @@
+# Checkpoint live: agent_invoke reads/writes agent_checkpoints through the Pooler only.
+# PG primary (aura-pg-rw) stays closed. See deploy/docs/mcp-bundle-isolation.md.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: aura-sandbox-egress-checkpoint-pooler
+  namespace: default
+  labels:
+    app.kubernetes.io/part-of: aura
+    aura.sandbox/role: egress-allowlist
+spec:
+  podSelector: {}
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: aura
+          podSelector:
+            matchLabels:
+              cnpg.io/poolerName: aura-pg-pooler
+      ports:
+        - protocol: TCP
+          port: 5432

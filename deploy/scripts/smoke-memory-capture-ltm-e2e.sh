@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Lab live: JetStream capture topic LTM → persist (topic+items+graph) verify.
 set -euo pipefail
+# shellcheck source=nats-box-lib.sh
+source "$(dirname "${BASH_SOURCE[0]}")/nats-box-lib.sh"
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 NS="${AURA_NS:-aura}"
@@ -77,7 +79,7 @@ PY
 ok "ddl+partitions"
 
 echo "== 2 JetStream publish capture =="
-kubectl -n "$NS" run "$NATS_POD" --restart=Never --image="$NATS_IMAGE" --command -- sleep 180 >/dev/null
+run_nats_box "$NS" "$NATS_POD" "$NATS_IMAGE" 180 >/dev/null
 kubectl -n "$NS" wait --for=condition=Ready "pod/$NATS_POD" --timeout=90s >/dev/null
 
 PAYLOAD="$(python3 - <<PY

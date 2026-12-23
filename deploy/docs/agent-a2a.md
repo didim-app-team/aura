@@ -65,7 +65,7 @@ Egress는 MCP와 같이 NetworkPolicy/CNI에서 허용 호스트를 연다([`mcp
 }
 ```
 
-첫 턴은 `contextId`를 **만들지 않는다**(스펙 §3.4.1 · 서버 발급). 같은 Chat `session_id`의 다음 턴은 이전 응답의 서버 `contextId`를 그대로 보낸다. 이전 상태가 `TASK_STATE_INPUT_REQUIRED`(또는 `AUTH_REQUIRED`)이면 **같은 `taskId`+`contextId`**로 재개한다(스펙 §3.4.3). 완료(`COMPLETED`) 뒤에는 `contextId`만 보내고 새 task를 연다. 연속성 저장은 `agent_checkpoints` `kind=final`의 `state.a2a`(session 스코프). Chat HITL interrupt 연결은 이번 범위 밖이다.
+첫 턴은 `contextId`를 **만들지 않는다**(스펙 §3.4.1 · 서버 발급). 같은 Chat `session_id`의 다음 턴은 이전 응답의 서버 `contextId`를 그대로 보낸다. 이전 상태가 `TASK_STATE_INPUT_REQUIRED`(또는 `AUTH_REQUIRED`)이면 **같은 `taskId`+`contextId`**로 재개한다(스펙 §3.4.3). 완료(`COMPLETED`) 뒤에는 `contextId`만 보내고 새 task를 연다. 연속성 저장은 `agent_checkpoints` `kind=final`의 `state.a2a`(session + `principal_id` 스코프). Chat `input.a2a`는 연속성 SoR가 아니며 원격 `contextId`/`taskId`로 쓰지 않는다. Function은 Secret `aura-agent-pg`의 Pooler DSN으로 체크포인트를 읽고 쓴다. Chat HITL interrupt 연결은 이번 범위 밖이다.
 
 보내는 본문은 `input.text`뿐이다 — recall 메모리·대화 이력·첨부는 제3자에게 넘기지 않는다. 응답 `result`=`StreamResponse`(`task` | `message` | `statusUpdate` | `artifactUpdate` 중 하나). SSE는 `data:` 줄마다 JSON-RPC 응답 1건.
 

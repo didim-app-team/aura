@@ -15,7 +15,12 @@ need kubectl
 need helm
 
 echo "== 1/3 NATS JetStream (deploy/k8s/base) =="
-kubectl apply -k "$ROOT/deploy/k8s/base"
+# Keep the TLS mode of a running NATS: clients with a certificate refuse a plaintext server.
+case "$(kubectl -n aura get sts nats --ignore-not-found -o jsonpath='{.metadata.labels.aura\.swfactory\.io/mtls}')" in
+  true) kubectl apply -k "$ROOT/deploy/k8s/nats-mtls" ;;
+  mixed) kubectl apply -k "$ROOT/deploy/k8s/nats-mtls-mixed" ;;
+  *) kubectl apply -k "$ROOT/deploy/k8s/base" ;;
+esac
 kubectl -n aura rollout status sts/nats --timeout=180s
 
 echo "== 2/3 KEDA ${KEDA_CHART_VERSION} =="

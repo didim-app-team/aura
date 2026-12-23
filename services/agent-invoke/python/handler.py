@@ -459,7 +459,10 @@ async def invoke_once(task: dict[str, Any], deps: dict[str, Any] | None = None) 
             if callable(loader) and task.get("session_id"):
                 try:
                     a2a_prior = await loader(
-                        task["principal"]["tenant_id"], task.get("session_id"), task["agent"]
+                        task["principal"]["tenant_id"],
+                        task.get("session_id"),
+                        task["agent"],
+                        task["principal"]["id"],
                     )
                 except Exception:
                     a2a_prior = None
@@ -675,6 +678,16 @@ async def main(request: Request, deps: dict[str, Any] | None = None) -> Response
         d["llm_gateway_base_url"] = (
             os.environ.get("AURA_LLM_GATEWAY_URL") or DEFAULT_LLM_GATEWAY_URL
         )
+    if "checkpoints" not in d:
+        try:
+            from checkpoints import create_checkpoint_store, create_pooler_query, resolve_checkpoint_dsn
+
+            dsn = resolve_checkpoint_dsn()
+            if dsn:
+                q = await create_pooler_query(dsn)
+                d["checkpoints"] = create_checkpoint_store(q, getattr(q, "with_transaction", None))
+        except Exception as exc:
+            print(f"agent-invoke: checkpoints unavailable: {exc}", file=sys.stderr, flush=True)
     out = await invoke_once(task, d)
     return Response(
         content=json.dumps(out),

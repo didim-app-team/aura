@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
 # Rust, Node and Python clients against local nats-servers: plaintext, mTLS only, and both at once.
-# No cluster. Certificates, data and servers are temporary.
-# Needs: nats-server (NATS_SERVER_BIN), openssl, curl, cargo, node + `nats` (NODE_PATH), python + nats-py (PYTHON).
+# Uses the product's nats.conf, mixed.conf and nats-certs.sh. No cluster: a stand-in kubectl keeps
+# Secrets in a temporary directory. Certificates, data and servers are temporary too.
+# Needs: kubectl (client only), nats-server (NATS_SERVER_BIN), openssl, curl, cargo, node + `nats` (NODE_PATH), python + nats-py (PYTHON).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 NATS_SERVER_BIN="${NATS_SERVER_BIN:-nats-server}"
 PYTHON="${PYTHON:-python3}"
 fail() { echo "FAIL: $*" >&2; exit 1; }
-for bin in "$NATS_SERVER_BIN" openssl curl cargo node "$PYTHON"; do
+for bin in kubectl "$NATS_SERVER_BIN" openssl curl cargo node "$PYTHON"; do
   command -v "$bin" >/dev/null || fail "missing $bin"
 done
 node -e "require('nats')" 2>/dev/null || fail "node package nats not found (set NODE_PATH)"
@@ -22,37 +23,73 @@ PIDS=()
 cleanup() { kill "${PIDS[@]}" 2>/dev/null || true; wait 2>/dev/null || true; rm -rf "$TMP"; }
 trap cleanup EXIT
 
+# Stand-in kubectl: only what nats-certs.sh asks for.
+mkdir "$TMP/bin" "$TMP/good" "$TMP/other"
+KUBECTL_REAL="$(command -v kubectl)"
+export KUBECTL_REAL
+cat >"$TMP/bin/kubectl" <<'PY'
+#!/usr/bin/env python3
+import json, os, pathlib, subprocess, sys
+store, a = pathlib.Path(os.environ["FAKE_STORE"]), sys.argv[1:]
+store.mkdir(exist_ok=True)
+ns = a[a.index("-n") + 1]
+def keep(doc):
+    (store / (ns + "." + doc["metadata"]["name"])).write_text(json.dumps(doc, sort_keys=True))
+if "create" in a:
+    args = [x for x in a if x not in ("--dry-run=client", "-o", "yaml")]
+    out = subprocess.run([os.environ["KUBECTL_REAL"], *args, "--dry-run=client", "-o", "json"], check=True, capture_output=True).stdout
+    if "--dry-run=client" in a: sys.stdout.buffer.write(out)
+    else: keep(json.loads(out))
+elif "apply" in a: keep(json.load(sys.stdin))
+elif "rollout" in a: pass
+elif "sts" in a: print(os.environ.get("FAKE_MODE", ""), end="")
+elif "secret" in a:
+    f = store / f"{ns}.{a[a.index('secret') + 1]}"
+    path = next((x for x in a if x.startswith("jsonpath=")), "")
+    if not f.exists(): sys.exit(0 if "--ignore-not-found" in a else "not found")
+    if path: print(json.loads(f.read_text())["data"][path[len("jsonpath={.data."):-1].replace("\\.", ".")], end="")
+    else: print("secret/x")
+else: sys.exit(f"stand-in kubectl: {a}")
+PY
+chmod +x "$TMP/bin/kubectl"
+certs() { local ca="$1"; shift; PATH="$TMP/bin:$PATH" FAKE_STORE="$TMP/store-$ca" bash "$ROOT/deploy/scripts/nats-certs.sh" "$@"; }
+secret_file() { # ca secret key
+  python3 -c 'import base64,json,sys;sys.stdout.buffer.write(base64.b64decode(json.load(open(sys.argv[1]))["data"][sys.argv[2]]))' "$TMP/store-$1/$2" "$3"
+}
 # Two CAs: `good` is the server's, `other` must be refused.
 for ca in good other; do
-  mkdir "$TMP/$ca"
-  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 1 -subj "/CN=$ca" \
-    -keyout "$TMP/$ca/ca.key" -out "$TMP/$ca/ca.pem" 2>/dev/null
-  for n in server client; do
-    openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj "/CN=$n" \
-      -keyout "$TMP/$ca/$n-key.pem" -out "$TMP/$ca/$n.csr" 2>/dev/null
-    openssl x509 -req -in "$TMP/$ca/$n.csr" -CA "$TMP/$ca/ca.pem" -CAkey "$TMP/$ca/ca.key" \
-      -set_serial "$RANDOM" -days 1 -out "$TMP/$ca/$n-cert.pem" \
-      -extfile <(printf 'subjectAltName=DNS:localhost\nextendedKeyUsage=serverAuth,clientAuth\n') 2>/dev/null
-  done
+  certs "$ca" server >/dev/null
+  if certs "$ca" client aura-gateway >/dev/null 2>&1; then fail "client certificate before the server offers TLS"; fi
+  FAKE_MODE=mixed certs "$ca" client aura-gateway >/dev/null
+  for f in ca server-cert server-key; do secret_file "$ca" aura.aura-nats-mtls "$f.pem" >"$TMP/$ca/$f.pem"; done
+  for f in cert key; do secret_file "$ca" aura.nats-tls.aura-gateway "$f.pem" >"$TMP/$ca/client-$f.pem"; done
 done
+[[ "$(secret_file good aura.nats-tls.aura-gateway NATS_TLS_KEY_FILE)" == /etc/nats-tls/key.pem ]] || fail "Secret must carry the file paths"
+cp -r "$TMP/store-good" "$TMP/before"
+FAKE_MODE=mixed certs good client aura-gateway >/dev/null; certs good server >/dev/null
+diff -r "$TMP/before" "$TMP/store-good" >/dev/null || fail "a valid certificate must be kept"
+RENEW=1 FAKE_MODE=mixed certs good client aura-gateway >/dev/null
+[[ "$(secret_file good aura.nats-tls.aura-gateway cert.pem)" != "$(<"$TMP/good/client-cert.pem")" ]] || fail "RENEW=1 must issue a new certificate"
+echo "OK: nats-certs.sh issues, keeps and renews"
 # Right CA for the server, but a certificate signed by the other one.
 mkdir "$TMP/badcert"; cp "$TMP/good/ca.pem" "$TMP/badcert/"; cp "$TMP/other/"client-*.pem "$TMP/badcert/"
 
 # The product's nats.conf, with only paths and ports changed.
 free_ports() { node -e 'const n=require("net");const s=[1,2,3,4,5,6].map(()=>n.createServer().listen(0,"127.0.0.1"));setTimeout(()=>{console.log(s.map(x=>x.address().port).join(" "));process.exit()},100)'; }
 read -r -a PORTS <<<"$(free_ports)"
-declare -A PORT MON
+declare -A PORT MON CONF
 i=0
 for mode in plain mtls mixed; do
+  mkdir "$TMP/$mode"; CONF[$mode]="$TMP/$mode/nats.conf"
   PORT[$mode]=${PORTS[$i]}; MON[$mode]=${PORTS[$((i + 1))]}; i=$((i + 2))
   sed -e "s#/etc/nats/certs#$TMP/good#; s#\"/data\"#\"$TMP/js-$mode\"#" \
     -e "s#0.0.0.0:4222#127.0.0.1:${PORT[$mode]}#; s#0.0.0.0:8222#127.0.0.1:${MON[$mode]}#" \
-    "$ROOT/deploy/k8s/nats-mtls/nats.conf" >"$TMP/$mode.conf"
+    "$ROOT/deploy/k8s/nats-mtls/nats.conf" >"$TMP/$mode/nats.conf"
 done
-sed -i.bak '/^tls {/,/^}/d' "$TMP/plain.conf"
-echo 'allow_non_tls: true' >>"$TMP/mixed.conf"
+sed -i.bak '/^tls {/,/^}/d' "$TMP/plain/nats.conf"
+cp "$ROOT/deploy/k8s/nats-mtls/mixed.conf" "$TMP/mixed/"; CONF[mixed]="$TMP/mixed/mixed.conf"
 for mode in plain mtls mixed; do
-  "$NATS_SERVER_BIN" -c "$TMP/$mode.conf" >"$TMP/$mode.log" 2>&1 &
+  "$NATS_SERVER_BIN" -c "${CONF[$mode]}" >"$TMP/$mode.log" 2>&1 &
   PIDS+=($!)
   for _ in $(seq 50); do curl -fs "localhost:${MON[$mode]}/healthz" >/dev/null && break; sleep 0.1; done
   curl -fs "localhost:${MON[$mode]}/healthz" >/dev/null || { cat "$TMP/$mode.log" >&2; fail "nats-server $mode"; }

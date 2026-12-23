@@ -17,6 +17,8 @@ async function main() {
         return { rows: [{ id: 'id-1', seq: params[4] }] };
       }
       if (/FROM agent_checkpoints/.test(text) && /WHERE session_id/.test(text)) {
+        assert.ok(/principal_id/.test(text), 'A2A session load must filter principal_id');
+        assert.strictEqual(params[1], 'p1');
         return {
           rows: [
             {
@@ -93,12 +95,21 @@ async function main() {
     '11111111-1111-1111-1111-111111111111',
     's1',
     'remote',
+    'p1',
   );
   assert.deepStrictEqual(a2a, {
     task_id: 'task-s',
     context_id: 'ctx-s',
     state: 'TASK_STATE_INPUT_REQUIRED',
   });
+  assert.strictEqual(
+    await store.loadLatestA2aBySession(
+      '11111111-1111-1111-1111-111111111111',
+      's1',
+      'remote',
+    ),
+    null,
+  );
 
   console.log('OK: checkpoints.selftest');
 }

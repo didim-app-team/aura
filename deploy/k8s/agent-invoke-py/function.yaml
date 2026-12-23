@@ -26,6 +26,8 @@ spec:
   secrets:
     - name: aura-object-store-creds
       namespace: default
+    - name: aura-agent-pg
+      namespace: default
   configmaps:
     - name: aura-s3
       namespace: default

@@ -1,9 +1,15 @@
+# NATS that accepts mTLS clients only. Before every client has a certificate use ../nats-mtls-mixed
+# (deploy/docs/nats-mtls-secrets.md). Secret aura-nats-mtls comes from deploy/scripts/nats-certs.sh.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
-namespace: aura
 resources:
-  - ../base/nats.yaml
-  - configmap-nats-conf.yaml
-  - secret-nats-mtls.yaml
+  - ../base
 patches:
   - path: statefulset-patch.yaml
+configMapGenerator:
+  # The name gets a content hash, so a changed file restarts NATS.
+  - name: aura-nats-mtls-conf
+    namespace: aura
+    files:
+      - nats.conf
+      - mixed.conf
