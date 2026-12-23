@@ -30,7 +30,7 @@ if grep -Eq "accepted_stub|/\\*.*stub.*\\*/ SELECT" "$EMBED"; then
 fi
 if grep -Eq 'accepted_stub' "$HANDLERS"; then
   # recall/consolidate may still stub; embed path must not
-  if grep -n 'handle_embed_request' -A80 "$HANDLERS" | grep -q 'accepted_stub'; then
+  if grep -q 'accepted_stub' <<<"$(grep -n 'handle_embed_request' -A80 "$HANDLERS")"; then
     fail "handle_embed_request must not return accepted_stub"
   fi
 fi

@@ -54,7 +54,7 @@ MID="fb-smoke-msg-1"
 TOKEN="${AURA_ADMIN_BEARER:-}"
 if [[ -z "$TOKEN" ]]; then
   TOKEN="$(kubectl -n "$NS" get deploy aura-control-admin -o jsonpath='{range .spec.template.spec.containers[0].env[*]}{.name}{"="}{.value}{"\n"}{end}' \
-    | awk -F= '$1=="AURA_ADMIN_BEARER"{print $2; exit}')"
+    | awk -F= '$1=="AURA_ADMIN_BEARER" && !n++ {print $2}')"
 fi
 TOKEN="${TOKEN:-ops-dev-token}"
 
@@ -72,19 +72,19 @@ done
 H=(-H "authorization: Bearer $TOKEN" -H "x-aura-tenant-id: $TENANT" -H "x-aura-principal-id: $PRINCIPAL" -H "content-type: application/json")
 PUT="$(curl -sf -X PUT "http://127.0.0.1:18085/v1/feedback" "${H[@]}" \
   -d "{\"session_id\":\"$SID\",\"message_id\":\"$MID\",\"rating\":\"up\",\"run_id\":\"run-1\",\"agent_name\":\"demo\",\"agent_version\":\"1.0.0\"}")"
-echo "$PUT" | grep -q '"rating":"up"\|"rating": "up"' || fail "upsert: $PUT"
+grep -q '"rating":"up"\|"rating": "up"' <<<"$PUT" || fail "upsert: $PUT"
 ok "upsert"
 
 LIST="$(curl -sf "http://127.0.0.1:18085/v1/feedback?session_id=$SID" \
   -H "authorization: Bearer $TOKEN" -H "x-aura-tenant-id: $TENANT" -H "x-aura-principal-id: $PRINCIPAL")"
-echo "$LIST" | grep -q "$MID" || fail "list missing: $LIST"
+grep -q "$MID" <<<"$LIST" || fail "list missing: $LIST"
 ok "list"
 
 curl -sf -X DELETE "http://127.0.0.1:18085/v1/feedback/$MID" \
   -H "authorization: Bearer $TOKEN" -H "x-aura-tenant-id: $TENANT" -H "x-aura-principal-id: $PRINCIPAL" >/dev/null
 LIST2="$(curl -sf "http://127.0.0.1:18085/v1/feedback?session_id=$SID" \
   -H "authorization: Bearer $TOKEN" -H "x-aura-tenant-id: $TENANT" -H "x-aura-principal-id: $PRINCIPAL")"
-echo "$LIST2" | grep -q "$MID" && fail "still listed: $LIST2"
+grep -q "$MID" <<<"$LIST2" && fail "still listed: $LIST2"
 ok "clear"
 
 echo "smoke-chat-feedback: PASS (live)"

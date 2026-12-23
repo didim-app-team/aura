@@ -59,7 +59,7 @@ MCP_SRC="$(kubectl -n "$NS" exec "$POD" -- \
 TOKEN="${AURA_ADMIN_BEARER:-}"
 if [[ -z "$TOKEN" ]]; then
   TOKEN="$(kubectl -n "$NS" get deploy aura-control-admin -o jsonpath='{range .spec.template.spec.containers[0].env[*]}{.name}{"="}{.value}{"\n"}{end}' \
-    | awk -F= '$1=="AURA_ADMIN_BEARER"{print $2; exit}')"
+    | awk -F= '$1=="AURA_ADMIN_BEARER" && !n++ {print $2}')"
 fi
 TOKEN="${TOKEN:-ops-dev-token}"
 
@@ -78,7 +78,7 @@ H=(-H "authorization: Bearer $TOKEN" -H "x-aura-tenant-id: $TENANT" -H "content-
 
 UP="$(curl -sf -X POST "http://127.0.0.1:18087/v1/principals" "${H[@]}" \
   -d "{\"principal_id\":\"$PRINCIPAL\",\"display_name\":\"ACL Admin Smoke\"}")"
-echo "$UP" | grep -q "$PRINCIPAL" || fail "upsert principal: $UP"
+grep -q "$PRINCIPAL" <<<"$UP" || fail "upsert principal: $UP"
 ok "principal"
 
 G="$(curl -sf -X POST "http://127.0.0.1:18087/v1/groups" "${H[@]}" \
@@ -89,12 +89,12 @@ ok "group $GID"
 
 curl -sf -X PUT "http://127.0.0.1:18087/v1/groups/$GID/members/$PRINCIPAL" "${H[@]}" >/dev/null
 MEM="$(curl -sf "http://127.0.0.1:18087/v1/groups/$GID/members" "${H[@]}")"
-echo "$MEM" | grep -q "$PRINCIPAL" || fail "member missing: $MEM"
+grep -q "$PRINCIPAL" <<<"$MEM" || fail "member missing: $MEM"
 ok "member"
 
 ACL="$(curl -sf -X PUT "http://127.0.0.1:18087/v1/sources/$MCP_SRC/acl" "${H[@]}" \
   -d "{\"grants\":[{\"principal_id\":\"$PRINCIPAL\"}]}")"
-echo "$ACL" | grep -q "$PRINCIPAL" || fail "mcp grant: $ACL"
+grep -q "$PRINCIPAL" <<<"$ACL" || fail "mcp grant: $ACL"
 ok "mcp grant"
 
 curl -sf -X DELETE "http://127.0.0.1:18087/v1/groups/$GID/members/$PRINCIPAL" "${H[@]}" >/dev/null

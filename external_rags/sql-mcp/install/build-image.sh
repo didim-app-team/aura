@@ -36,7 +36,7 @@ trap cleanup EXIT
 echo "build-image: pin=$PIN platform=$PLATFORM image=$IMAGE"
 curl -fsSL "https://github.com/yoosungung/sql-mcp/archive/${PIN}.tar.gz" \
   | tar -xz -C "$WORKDIR"
-SRC="$(find "$WORKDIR" -maxdepth 1 -mindepth 1 -type d -name 'sql-mcp-*' | head -1)"
+SRC="$(find "$WORKDIR" -maxdepth 1 -mindepth 1 -type d -name 'sql-mcp-*' | sed -n 1p)"
 [[ -f "$SRC/deploy/Dockerfile" ]] || { echo "missing Dockerfile under $SRC (ls: $(ls -la "$WORKDIR"))" >&2; exit 1; }
 
 docker build --platform "$PLATFORM" -t "$IMAGE" -f "$SRC/deploy/Dockerfile" "$SRC"

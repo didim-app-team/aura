@@ -43,10 +43,10 @@ RESULT=$(kubectl -n "$NATS_NS" exec "$POD" -- \
   sh /tmp/smoke-async-poison-inner.sh)
 
 printf '%s\n' "$RESULT"
-echo "$RESULT" | grep -q OK_MAXDELIVER || fail "MaxDeliver!=${MAX_DELIVER}"
-echo "$RESULT" | grep -q OK_ERR_FAIL || fail "errorTopic missing for fail id"
-echo "$RESULT" | grep -q OK_ERR_BADJSON || fail "errorTopic missing for invalid JSON"
-echo "$RESULT" | grep -q OK_SETTLED || fail "consumer did not settle (infinite retry?)"
+grep -q OK_MAXDELIVER <<<"$RESULT" || fail "MaxDeliver!=${MAX_DELIVER}"
+grep -q OK_ERR_FAIL <<<"$RESULT" || fail "errorTopic missing for fail id"
+grep -q OK_ERR_BADJSON <<<"$RESULT" || fail "errorTopic missing for invalid JSON"
+grep -q OK_SETTLED <<<"$RESULT" || fail "consumer did not settle (infinite retry?)"
 ok "MaxDeliver=${MAX_DELIVER}"
 ok "errorTopic fail + invalid JSON for $POISON_ID"
 ok "consumer settled (acks/redelivered/unprocessed=0)"

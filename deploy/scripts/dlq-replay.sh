@@ -61,14 +61,14 @@ stream_last_seq() {
   nats stream info "$STREAM_DLQ" -s "$NATS_URL" --json 2>/dev/null \
     | python3 -c 'import json,sys; print(json.load(sys.stdin)["state"]["last_seq"])' \
     || nats stream info "$STREAM_DLQ" -s "$NATS_URL" \
-      | sed -n 's/.*Last Sequence: *\([0-9][0-9]*\).*/\1/p' | head -1
+      | sed -n 's/.*Last Sequence: *\([0-9][0-9]*\).*/\1/p' | sed -n 1p
 }
 
 stream_first_seq() {
   nats stream info "$STREAM_DLQ" -s "$NATS_URL" --json 2>/dev/null \
     | python3 -c 'import json,sys; print(json.load(sys.stdin)["state"]["first_seq"])' \
     || nats stream info "$STREAM_DLQ" -s "$NATS_URL" \
-      | sed -n 's/.*First Sequence: *\([0-9][0-9]*\).*/\1/p' | head -1
+      | sed -n 's/.*First Sequence: *\([0-9][0-9]*\).*/\1/p' | sed -n 1p
 }
 
 get_msg_json() {

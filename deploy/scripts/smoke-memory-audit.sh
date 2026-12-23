@@ -129,11 +129,11 @@ OUT="$(printf '%s\n' "$FULL_SQL" | kubectl -n "$NS" exec -i "$POD" -- \
   psql -v ON_ERROR_STOP=1 -At 2>&1)" || fail "psql apply failed:
 $OUT"
 
-printf '%s\n' "$OUT" | grep -qx 'b_sees_a=0' || fail "RLS: B must not see A (got):
+grep -qx 'b_sees_a=0' <<<"$OUT" || fail "RLS: B must not see A (got):
 $OUT"
-printf '%s\n' "$OUT" | grep -qx 'b_sees_own=1' || fail "RLS: B must see own row:
+grep -qx 'b_sees_own=1' <<<"$OUT" || fail "RLS: B must see own row:
 $OUT"
-printf '%s\n' "$OUT" | grep -qx 'a_own=1' || fail "A must see own row:
+grep -qx 'a_own=1' <<<"$OUT" || fail "A must see own row:
 $OUT"
 printf '%s\n' "$OUT" | grep -E '^part_a=memory_audit_[0-9]{4}_[0-9]{2}$' >/dev/null \
   || fail "row must land in monthly child:

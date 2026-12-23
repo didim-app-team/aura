@@ -23,8 +23,8 @@ grep -q 'control_attachments.sql' "$ROOT/deploy/scripts/apply-control-ddl.sh" \
 grep -q 'apply-control-ddl.sh' "$ROOT/deploy/scripts/apply-admin-ui.sh" \
   || fail "apply-admin-ui must run apply-control-ddl"
 PIN="$ROOT/deploy/scripts/apply-ghcr-pin.sh"
-ddl_line="$(grep -n 'bash .*apply-control-ddl.sh' "$PIN" | head -1 | cut -d: -f1)"
-pin_line="$(grep -n 'set image' "$PIN" | head -1 | cut -d: -f1)"
+ddl_line="$(grep -n 'bash .*apply-control-ddl.sh' "$PIN" | sed -n 1p | cut -d: -f1)"
+pin_line="$(grep -n 'set image' "$PIN" | sed -n 1p | cut -d: -f1)"
 [[ -n "$ddl_line" && -n "$pin_line" && "$ddl_line" -lt "$pin_line" ]] \
   || fail "apply-ghcr-pin must apply control DDL before pinning images"
 grep -Eq 'attachments\.js' "$ROOT/services/control/Dockerfile" \

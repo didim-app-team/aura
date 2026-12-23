@@ -42,7 +42,7 @@ grep -Eq 'for await \(const y of client\.subscribeRun' "$APP" \
 if grep -n 'visibilitychange\|subscribeRun\|client\.run' "$APP" \
   | grep -E 'client\.run\(' >/dev/null; then
   # allow client.run only outside reconnect — fail if run( appears in same file near onVis
-  if grep -A40 'function onVis' "$APP" | grep -Eq 'client\.run\(|/v1/agent/invoke'; then
+  if grep -Eq 'client\.run\(|/v1/agent/invoke' <<<"$(grep -A40 'function onVis' "$APP")"; then
     fail "visibility reconnect must not invoke/run"
   fi
 fi

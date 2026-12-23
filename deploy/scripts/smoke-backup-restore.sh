@@ -252,7 +252,7 @@ dump_all() { # everything in the database as text: schema with owners, grants, p
   q "$1" -d postgres -c "SELECT rolname, rolsuper, rolbypassrls, rolcanlogin, rolinherit, (SELECT string_agg(g.rolname, ',' ORDER BY g.rolname) FROM pg_auth_members m JOIN pg_roles g ON g.oid = m.roleid WHERE m.member = r.oid) FROM pg_roles r WHERE rolname !~ '^pg_' ORDER BY 1"
 }
 same() { # name a b
-  cmp -s "$2" "$3" || fail "$1 differs: $(diff "$2" "$3" | head -5 | cut -c1-200)"
+  cmp -s "$2" "$3" || fail "$1 differs: $(diff "$2" "$3" | sed -n 1,5p | cut -c1-200)"
   echo "OK: $1 identical ($(wc -l <"$2") lines)"
 }
 for x in a b; do

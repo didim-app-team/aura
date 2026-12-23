@@ -53,7 +53,7 @@ SRC="cccccccc-cccc-4ccc-8ccc-cccccccccccc"
 TOKEN="${AURA_ADMIN_BEARER:-}"
 if [[ -z "$TOKEN" ]]; then
   TOKEN="$(kubectl -n "$NS" get deploy aura-control-admin -o jsonpath='{range .spec.template.spec.containers[0].env[*]}{.name}{"="}{.value}{"\n"}{end}' \
-    | awk -F= '$1=="AURA_ADMIN_BEARER"{print $2; exit}')"
+    | awk -F= '$1=="AURA_ADMIN_BEARER" && !n++ {print $2}')"
 fi
 TOKEN="${TOKEN:-ops-dev-token}"
 
@@ -71,12 +71,12 @@ done
 H=(-H "authorization: Bearer $TOKEN" -H "x-aura-tenant-id: $TENANT" -H "x-aura-principal-id: $PRINCIPAL" -H "content-type: application/json")
 
 ME="$(curl -sf "http://127.0.0.1:18086/v1/me" "${H[@]}")"
-echo "$ME" | grep -q "$PRINCIPAL" || fail "me: $ME"
+grep -q "$PRINCIPAL" <<<"$ME" || fail "me: $ME"
 ok "me"
 
 PATCH="$(curl -sf -X PATCH "http://127.0.0.1:18086/v1/me" "${H[@]}" \
   -d '{"display_name":"Self Service Smoke"}')"
-echo "$PATCH" | grep -q 'Self Service Smoke' || fail "patch me: $PATCH"
+grep -q 'Self Service Smoke' <<<"$PATCH" || fail "patch me: $PATCH"
 ok "patch me"
 
 curl -sf "http://127.0.0.1:18086/v1/me/groups" "${H[@]}" >/dev/null
@@ -104,7 +104,7 @@ ok "seed source"
 
 VIS="$(curl -sf -X PUT "http://127.0.0.1:18086/v1/sources/${SRC}/visibility" "${H[@]}" \
   -d '{"visibility":"public"}')"
-echo "$VIS" | grep -q '"visibility":"public"\|"visibility": "public"' || fail "visibility: $VIS"
+grep -q '"visibility":"public"\|"visibility": "public"' <<<"$VIS" || fail "visibility: $VIS"
 ok "visibility"
 
 DENY="$(curl -s -o /tmp/ss-deny.json -w '%{http_code}' -X PUT \

@@ -51,8 +51,8 @@ for i in $(seq 1 30); do
 done
 
 MODE="$(curl -sf http://127.0.0.1:18088/auth/mode)"
-echo "$MODE" | grep -q '"mode":"oidc"\|"mode": "oidc"' || fail "mode: $MODE"
-echo "$MODE" | grep -q 'oidc_exchange' || fail "mode missing exchange: $MODE"
+grep -q '"mode":"oidc"\|"mode": "oidc"' <<<"$MODE" || fail "mode: $MODE"
+grep -q 'oidc_exchange' <<<"$MODE" || fail "mode missing exchange: $MODE"
 ok "mode"
 
 TENANT="11111111-1111-1111-1111-111111111111"
@@ -76,7 +76,7 @@ EX2="$(curl -sf -X POST http://127.0.0.1:18088/auth/oidc/exchange \
   -H "x-aura-oidc-gate: $GATE" \
   -H "x-aura-tenant-id: $TENANT" \
   -H "x-auth-request-user: hdr-user")"
-echo "$EX2" | grep -q 'hdr-user' || fail "header exchange: $EX2"
+grep -q 'hdr-user' <<<"$EX2" || fail "header exchange: $EX2"
 ok "header claims"
 
 echo "smoke-oidc-auth: PASS (live)"

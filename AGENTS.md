@@ -21,7 +21,7 @@ This file provides guidance to AI coding assistants (Claude Code, Codex, Gemini,
 | `.github/workflows/rust.yml` | Rust `cargo test` + `clippy -D warnings` + cargo를 쓰는 `check-*.sh` · 모든 PR | `.github/workflows/` |
 | `.github/workflows/tests.yml` · `.github/actions/test-deps/` | Node selftest · Python pytest · UI vitest+빌드 · `check-*.sh` · 모든 PR (클러스터·시크릿 불필요) | `.github/` |
 | `deploy/scripts/run-tests.sh` | 위 테스트를 로컬에서도 실행 (`node`·`python`·`checks`·`rust-checks` · 파일 이름으로 찾음) | `deploy/scripts/` |
-| `deploy/scripts/check-syntax.sh` | 테스트가 없는 파일까지 문법 검사 — 셸·JS·Python(없는 이름 사용 포함 · `services/ops/backup` 등) | `deploy/scripts/` |
+| `deploy/scripts/check-syntax.sh` | 테스트가 없는 파일까지 문법 검사 — 셸·JS·Python(없는 이름 사용 포함 · `services/ops/backup` 등) · `pipefail`에서 가끔 잘못 실패하는 `\| grep -q`·`\| head` 금지 | `deploy/scripts/` |
 | `requirements.lock` | CI·로컬 Python 테스트 의존성 고정 (`uv pip compile --universal --python-version 3.13 --generate-hashes requirements.txt -o requirements.lock`) | 루트 |
 | `ROADMAP.md` | 수행 계획(마일스톤·순서·미결정 항목) | 루트 |
 | `<comp>/DESIGN.md` | 컴포넌트 *내부* 설계 + `## Commands` | 코드 진입 시: `services/memory/`, `services/control/`, `runtimes/` 등 |

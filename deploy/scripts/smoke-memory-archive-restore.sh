@@ -22,7 +22,7 @@ throwaway_up
 
 echo "== throwaway object store =="
 # The version the product runs.
-IMAGE="$(grep -ohE 'rustfs/rustfs:[^ "]+' "$ROOT"/deploy/k8s/rustfs/*.yaml | head -1)"
+IMAGE="$(grep -ohE 'rustfs/rustfs:[^ "]+' "$ROOT"/deploy/k8s/rustfs/*.yaml | sed -n 1p)"
 [[ -n "$IMAGE" ]] || fail "rustfs image not found"
 export AURA_S3_ENDPOINT="http://localhost:$S3_PORT" AURA_S3_REGION=us-east-1 \
   ACCESS_KEY_ID=verify ACCESS_SECRET_KEY="verify-$$-$RANDOM$RANDOM"

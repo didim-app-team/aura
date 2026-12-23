@@ -79,10 +79,10 @@ OUT=$(kubectl -n "$NS" exec "$POD" -- \
       AURA_SMOKE_AGENT_VERSION="${AURA_SMOKE_AGENT_VERSION:-1-nodejs}" \
   sh /tmp/smoke-admin-register-invoke-inner.sh)
 printf '%s\n' "$OUT"
-echo "$OUT" | grep -q OK_SOURCES_ADMIN || fail "missing OK_SOURCES_ADMIN"
-echo "$OUT" | grep -q OK_SOURCES_UI || fail "missing OK_SOURCES_UI"
-echo "$OUT" | grep -q OK_INVOKE_NGINX_202 || fail "missing OK_INVOKE_NGINX_202"
-echo "$OUT" | grep -q INNER_PASS || fail "missing INNER_PASS"
+grep -q OK_SOURCES_ADMIN <<<"$OUT" || fail "missing OK_SOURCES_ADMIN"
+grep -q OK_SOURCES_UI <<<"$OUT" || fail "missing OK_SOURCES_UI"
+grep -q OK_INVOKE_NGINX_202 <<<"$OUT" || fail "missing OK_INVOKE_NGINX_202"
+grep -q INNER_PASS <<<"$OUT" || fail "missing INNER_PASS"
 
 ok "register → sources → invoke"
 echo "smoke-admin-register-invoke: PASS"

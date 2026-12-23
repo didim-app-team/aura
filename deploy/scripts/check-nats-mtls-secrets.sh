@@ -62,7 +62,7 @@ grep -q '../nats-client-tls/environment' "$ROOT/deploy/k8s/runtime-envs/kustomiz
 if command -v kubectl >/dev/null; then
   names=" $(bash "$CERTS" names | tr '\n' ' ') "
   kubectl kustomize "$ROOT/deploy/k8s/nats-mtls" >/dev/null || fail "nats-mtls does not render"
-  kubectl kustomize "$ROOT/deploy/k8s/nats-mtls-mixed" | grep -q '/etc/nats/conf/mixed.conf' || fail "nats-mtls-mixed must use mixed.conf"
+  grep -q '/etc/nats/conf/mixed.conf' <<<"$(kubectl kustomize "$ROOT/deploy/k8s/nats-mtls-mixed")" || fail "nats-mtls-mixed must use mixed.conf"
   for k in "$ROOT"/deploy/k8s/*/kustomization.yaml; do
     grep -q '../nats-client-tls/' "$k" || continue
     out="$(kubectl kustomize "$(dirname "$k")")" || fail "$k does not render"

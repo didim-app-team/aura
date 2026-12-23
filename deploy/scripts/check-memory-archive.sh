@@ -26,7 +26,7 @@ grep -Eq 'archive/episodic|archive/' "$DOC" || fail "doc must use archive/ prefi
 grep -Eqi 'needs_archive' "$TTL" || fail "ttl-drop doc must keep needs_archive handoff"
 grep -Eq 'archive/episodic|archive/' "$OBJ" || fail "object-store doc must define archive/ prefix"
 grep -q 'handle_archive_request' "$HANDLERS" || fail "handlers.rs must include handle_archive_request"
-if sed -n '/pub fn handle_archive_request/,/^}/p' "$HANDLERS" | grep -q 'stub'; then
+if grep -q 'stub' <<<"$(sed -n '/pub fn handle_archive_request/,/^}/p' "$HANDLERS")"; then
   fail "handle_archive_request must not be a stub"
 fi
 grep -q 'memory_archive_files.sql' "$ROOT/deploy/scripts/apply-memory-ddl.sh" || fail "archive DDL must be applied"
@@ -36,7 +36,7 @@ grep -Eq 'aura\.tasks\.memory\.archive' "$ARCH" || fail "ARCHITECTURE must name 
 grep -Eq '\[[ x]\].*aura\.tasks\.memory\.archive' "$ROADMAP" || fail "ROADMAP must track M4 archive"
 
 grep -q 'memory_archive_subjects' "$ROOT/deploy/sql/compliance_erase.sql" || fail "erase must find people who are only in the archive"
-sed -n '/^fn finish_partition/,/^}/p' "$ROOT/services/memory/src/archive.rs" | grep -q 'check_stored(' || fail "S3 must be checked again before the DROP"
+grep -q 'check_stored(' <<<"$(sed -n '/^fn finish_partition/,/^}/p' "$ROOT/services/memory/src/archive.rs")" || fail "S3 must be checked again before the DROP"
 (cd "$ROOT" && cargo test -p aura-memory --lib archive --offline) || fail "archive tests failed"
 
 CJ="$K8S_DIR/cronjob.yaml"

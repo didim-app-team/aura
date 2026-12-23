@@ -37,7 +37,7 @@ done
 grep -q 'memory_content_objects.sql' "$ROOT/deploy/scripts/apply-memory-ddl.sh" || fail "apply-memory-ddl must ensure memory_content_objects"
 [[ -f "$ROOT/deploy/docs/content-object-lifecycle.md" ]] || fail "missing content-object-lifecycle.md"
 grep -q 'object-gc:all:' "$ROOT/services/memory/src/batch_payload.rs" || fail "batch payload must build object-gc id"
-if sed -n '/pub fn handle_object_gc_request/,/^}/p' "$HANDLERS" | grep -q 'stub'; then
+if grep -q 'stub' <<<"$(sed -n '/pub fn handle_object_gc_request/,/^}/p' "$HANDLERS")"; then
   fail "handle_object_gc_request must not be a stub"
 fi
 grep -q 'handle_object_gc_request' "$HANDLERS" || fail "handlers must include object_gc"

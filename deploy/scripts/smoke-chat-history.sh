@@ -76,21 +76,21 @@ done
 
 H=(-H "x-aura-tenant-id: $TENANT" -H "x-aura-principal-id: $PRINCIPAL")
 LIST="$(curl -sf "http://127.0.0.1:18082/v1/chat/sessions" "${H[@]}")"
-echo "$LIST" | grep -q "$SID" || fail "list missing session: $LIST"
+grep -q "$SID" <<<"$LIST" || fail "list missing session: $LIST"
 ok "list"
 
 REN="$(curl -sf -X PATCH "http://127.0.0.1:18082/v1/chat/sessions/$SID" "${H[@]}" \
   -H 'content-type: application/json' -d '{"title":"Renamed"}')"
-echo "$REN" | grep -q 'Renamed' || fail "rename: $REN"
+grep -q 'Renamed' <<<"$REN" || fail "rename: $REN"
 ok "rename"
 
 HYD="$(curl -sf "http://127.0.0.1:18082/v1/chat/sessions/$SID/hydrate" "${H[@]}")"
-echo "$HYD" | grep -q 'summary about cats' || fail "hydrate: $HYD"
+grep -q 'summary about cats' <<<"$HYD" || fail "hydrate: $HYD"
 ok "hydrate"
 
 curl -sf -X DELETE "http://127.0.0.1:18082/v1/chat/sessions/$SID" "${H[@]}" >/dev/null
 LIST2="$(curl -sf "http://127.0.0.1:18082/v1/chat/sessions" "${H[@]}")"
-echo "$LIST2" | grep -q "$SID" && fail "hide failed still listed: $LIST2"
+grep -q "$SID" <<<"$LIST2" && fail "hide failed still listed: $LIST2"
 ok "hide"
 
 echo "smoke-chat-history: PASS (live)"

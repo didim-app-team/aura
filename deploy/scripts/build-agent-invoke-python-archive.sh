@@ -71,7 +71,7 @@ cp "$SRC/requirements.txt" "$STAGE/" 2>/dev/null || true
     linux/arm64) WANT_ARCH=aarch64 ;;
     *) echo "FAIL: unsupported AURA_TARGET_PLATFORM=$TARGET_PLATFORM" >&2; exit 1 ;;
   esac
-  BAD="$(find . -name '*-linux-musl*.so' ! -name "*-${WANT_ARCH}-linux-musl*.so" | head -5)"
+  BAD="$(find . -name '*-linux-musl*.so' ! -name "*-${WANT_ARCH}-linux-musl*.so" | sed -n 1,5p)"
   [[ -z "$BAD" ]] || { echo "FAIL: native wheels not $WANT_ARCH:" >&2; echo "$BAD" >&2; exit 1; }
   rm -f "$OUT"
   zip -qr "$OUT" .

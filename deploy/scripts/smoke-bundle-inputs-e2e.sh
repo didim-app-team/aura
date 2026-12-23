@@ -41,7 +41,7 @@ kubectl -n "$NS" rollout status deploy/aura-control-admin --timeout=120s >/dev/n
 
 psql_lab() {
   local pg
-  pg="$(kubectl -n "$NS" get pod -l cnpg.io/cluster=aura-pg,role=primary -o name | head -1)"
+  pg="$(kubectl -n "$NS" get pod -l cnpg.io/cluster=aura-pg,role=primary -o name | sed -n 1p)"
   [[ -n "$pg" ]] || return 1
   kubectl -n "$NS" exec -i "$pg" -c postgres -- psql -U postgres -d aura -v ON_ERROR_STOP=1 -At "$@"
 }
@@ -288,11 +288,11 @@ OUT=$(kubectl -n "$NS" exec "$POD" -- env \
   BEARER="${AURA_ADMIN_BEARER:-ops-dev-token}" \
   TENANT_ID="$TENANT" \
   node /tmp/inner.js 2>&1) || {
-  RUN_ID="$(sed -n 's/^RUN_ID=//p' <<<"$OUT" | head -1)"
+  RUN_ID="$(sed -n 's/^RUN_ID=//p' <<<"$OUT" | sed -n 1p)"
   printf '%s\n' "$OUT"
   fail "inner failed"
 }
-RUN_ID="$(sed -n 's/^RUN_ID=//p' <<<"$OUT" | head -1)"
+RUN_ID="$(sed -n 's/^RUN_ID=//p' <<<"$OUT" | sed -n 1p)"
 printf '%s\n' "$OUT"
 for m in OK_SHARED_SECRET OK_ACTIVATE_GATE OK_REGISTER_INPUTS OK_ADMIN_VALUE OK_BINDING_WINS OK_BINDING_PER_VERSION \
          OK_OTHER_PRINCIPAL_ADMIN OK_SECRET_FORBIDDEN OK_DELETE_FORCE_FALLBACK OK_INPUTS_REQUIRED OK_PRECHAT_CHECK; do

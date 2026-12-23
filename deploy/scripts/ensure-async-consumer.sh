@@ -44,14 +44,14 @@ done
 [[ "$ready" -eq 1 ]] || fail "consumer ${STREAM}/${CONSUMER} not found after wait"
 
 info=$(nexec nats consumer info "$STREAM" "$CONSUMER" -s "$NATS_URL")
-if echo "$info" | grep -q "Maximum Deliveries: *${MAX_DELIVER}"; then
+if grep -q "Maximum Deliveries: *${MAX_DELIVER}" <<<"$info"; then
   echo "OK: ${STREAM}/${CONSUMER} MaxDeliver=${MAX_DELIVER}"
 else
   echo "==> set MaxDeliver=${MAX_DELIVER} on ${STREAM}/${CONSUMER}"
   nexec nats consumer edit "$STREAM" "$CONSUMER" -s "$NATS_URL" \
     --max-deliver="$MAX_DELIVER" --force
   info=$(nexec nats consumer info "$STREAM" "$CONSUMER" -s "$NATS_URL")
-  echo "$info" | grep -q "Maximum Deliveries: *${MAX_DELIVER}" \
+  grep -q "Maximum Deliveries: *${MAX_DELIVER}" <<<"$info" \
     || fail "MaxDeliver not ${MAX_DELIVER} after edit"
   echo "OK: MaxDeliver=${MAX_DELIVER}"
 fi

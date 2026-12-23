@@ -287,7 +287,7 @@ OUT=$(kubectl -n "$NS" exec "$POD" -- \
       TENANT_NAME="$TENANT_NAME" BUNDLE_DIR=/tmp \
   node /tmp/register.js)
 printf '%s\n' "$OUT"
-echo "$OUT" | grep -q REGISTER_PASS || fail "missing REGISTER_PASS"
+grep -q REGISTER_PASS <<<"$OUT" || fail "missing REGISTER_PASS"
 ok "four scaffolds registered (or already active)"
 
 echo
