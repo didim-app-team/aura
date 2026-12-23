@@ -108,6 +108,7 @@ LLM Gateway 스트리밍 경로에서 직접 측정한다. `llm.ttft_ms` = 요�
 - opt-in SoR = `tenant_meta.capture_content`(`BOOLEAN NOT NULL DEFAULT false` · `control_meta.sql`). 켜고 끄기 = Admin `PATCH /v1/tenants/:id` `{ "capture_content": true|false }`(ops · `control_audit` `tenant.capture_content`) · 목록 `GET /v1/tenants`에 함께 표시 · Admin UI Tenant 화면 토글(이름 있는 테넌트만).
 - `aura.rpc.control.resolve`(`kind=agent`)의 done 응답에 호출자 테넌트 값 `capture_content`(bool)를 싣는다. 행이 없거나 읽기에 실패하면 `false`(원문을 실수로 남기지 않는 쪽).
 - `agent_invoke`(Node·Python)는 이 값이 `true`일 때만 LLM Gateway 요청에 `x-aura-capture-content: true`를 붙인다(하위 에이전트 포함). 런타임 스팬(agent·tool·mcp)에는 원문을 싣지 않는다.
+- memory 요약·임베딩 호출(`memory_capture`·배치)은 이 opt-in 대상이 아니다 — 헤더를 보내지 않으므로 해당 LLM 스팬에는 원문이 남지 않는다(메모리 저장 자체와는 무관 · 세션 전체 대화를 요약하므로 에이전트 한 턴보다 민감). 필요해지면 memory가 `tenant_meta.capture_content`를 읽어 헤더를 붙이는 별도 결정으로 다룬다.
 - opt-in 테넌트의 트레이스만 골든셋 추출 대상이다.
 - Phoenix는 `PHOENIX_ENABLE_AUTH=true` + ops 계정만. Service는 ClusterIP, 접근은 port-forward 또는 ops 전용 경로.
 - 인젝터는 수신용 HTTP Service를 열지 않고 NATS Core만 구독한다(NATS 클라이언트 mTLS는 `deploy/k8s/nats-client-tls/` 컴포넌트 공용).
