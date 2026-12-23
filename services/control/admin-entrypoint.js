@@ -35,7 +35,7 @@ function buildPool(max = 10) {
   if (!password) {
     throw new Error('AURA_DATABASE_PASSWORD required');
   }
-  return new Pool({
+  const pool = new Pool({
     host,
     port,
     database,
@@ -43,7 +43,15 @@ function buildPool(max = 10) {
     password,
     max,
     idleTimeoutMillis: 10_000,
+    // Opening a connection or waiting for a free one. Without it requests hang when all are busy.
+    connectionTimeoutMillis: 10_000,
   });
+  // An idle connection closed by the server is replaced on the next use; unhandled it ends the process.
+  pool.on('error', (err) => {
+    // eslint-disable-next-line no-console
+    console.error('aura-control-admin: idle database connection lost:', String((err && err.message) || err));
+  });
+  return pool;
 }
 
 function buildObjectStore() {

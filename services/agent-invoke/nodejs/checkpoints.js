@@ -150,15 +150,16 @@ function createCheckpointStore(opts) {
  * Build pg Pool query adapter. Lazy-require('pg') so handler shell stays clean.
  * Transaction pooling needs BEGIN…COMMIT on one client so set_config(..., true) sticks.
  * @param {{ connectionString: string }} opts
+ * @param {Function} [PoolClass] tests only
  */
-function createPoolerQuery(opts) {
+function createPoolerQuery(opts, PoolClass) {
   const o = opts || {};
   if (!o.connectionString) {
     const err = new Error('connection_string_required');
     throw err;
   }
   // eslint-disable-next-line import/no-extraneous-dependencies, global-require
-  const { Pool } = require('pg');
+  const Pool = PoolClass || require('pg').Pool;
   const pool = new Pool({ connectionString: o.connectionString });
   return {
     pool,
@@ -167,6 +168,11 @@ function createPoolerQuery(opts) {
     },
     async withTransaction(fn) {
       const client = await pool.connect();
+      let broken;
+      const onError = (err) => {
+        broken = err;
+      };
+      client.on('error', onError);
       try {
         await client.query('BEGIN');
         const out = await fn((text, params) => client.query(text, params));
@@ -175,12 +181,13 @@ function createPoolerQuery(opts) {
       } catch (err) {
         try {
           await client.query('ROLLBACK');
-        } catch (_) {
-          /* ignore */
+        } catch (rollbackErr) {
+          broken = rollbackErr; // may still be inside the transaction: do not reuse it
         }
         throw err;
       } finally {
-        client.release();
+        client.removeListener('error', onError);
+        client.release(broken);
       }
     },
   };
