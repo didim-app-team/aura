@@ -366,8 +366,8 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 - [x] createAgent → **LLM Gateway(ollama lab)** + MCP tool 스트림(Node/Python 패리티 · archive 재빌드)
 - [~] (후속) — `rust-env` 핫패스 PoC · `custom-env`
 - [x] **BYO Agent 표준 프로토콜 어댑터 = A2A v1.0 (P1 outbound + P2 sub_agents)** — `entrypoint=aura:a2a` + `cfg.a2a_endpoint` · 공유 `agent_invoke`(nodejs/python) JSON-RPC 클라이언트 · A2A 이벤트→`aura.stream` AG-UI · cancel→`CancelTask` · `cfg.sub_agents`로 원격 A2A 에이전트 조합 · `svc-control` 등록 마커 (§1 #21 · [`agent-a2a.md`](deploy/docs/agent-a2a.md)). **비범위:** 브리지 handler · BYO sidecar 기본 · LLM Gateway에 A2A/MCP 흡수 · AG-UI를 BYO 백엔드 표준으로 오인(AG-UI=Gateway↔Chat)
-- [ ] A2A 후속 — Admin UI `aura:a2a` 프리셋 · Agent Card 디스커버리 · 턴 간 `contextId` 연속성(INPUT_REQUIRED 재개) · 인증 헤더(`secrets_ref`) · lab 라이브 스모크
-- [ ] A2A P3 (미결정) — Gateway inbound A2A 서버(Agent Card 발행 · `SendStreamingMessage`→Fair Queue→`aura.tasks.agent.invoke`) · `verify_principal`·가시성 ACL 선행
+- [x] A2A 후속 — Admin UI `aura:a2a` 프리셋 · Agent Card 디스커버리 · 턴 간 `contextId` 연속성(INPUT_REQUIRED 재개) · 인증 헤더(`secrets_ref`) · lab 라이브 스모크
+- [~] A2A P3 (미결정) — Gateway inbound A2A 서버(Agent Card 발행 · `SendStreamingMessage`→Fair Queue→`aura.tasks.agent.invoke`) · `verify_principal`·가시성 ACL 선행 · **2026-12-23 Eric 보류**
 
 **성공 기준**
 
