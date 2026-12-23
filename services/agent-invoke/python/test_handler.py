@@ -115,6 +115,53 @@ async def test_mcp_tool_gets_server_runtime_and_principal(fixtures):
     assert [(r["name"], r["version"]) for r in mcp_resolves] == [("weather", "1"), ("naver-search", "1")]
 
 
+class _RecCheckpoints:
+    def __init__(self, latest=None, fail=False):
+        self.latest, self.fail, self.rows, self.loads = latest, fail, [], []
+
+    async def load_latest(self, tenant_id, run_id):
+        self.loads.append((tenant_id, run_id))
+        return self.latest
+
+    async def write(self, row):
+        if self.fail:
+            raise RuntimeError("pg down")
+        self.rows.append(row)
+        return {"id": f"ck-{len(self.rows)}", "seq": row["seq"]}
+
+
+@pytest.mark.asyncio
+async def test_turn_writes_final_checkpoint_and_resume_continues_seq(fixtures):
+    """agent-checkpoints.md — Python parity with Node: final row per turn; resume chains seq/parent."""
+
+    async def resolve(_req):
+        return {"runtime": "python", "cfg": {}}
+
+    async def run_turn(_task, _deps):
+        return {"text": "ok"}
+
+    store = _RecCheckpoints()
+    out = await invoke_once(fixtures["valid"], {"resolve": resolve, "run_turn": run_turn, "checkpoints": store})
+    assert out["ok"] is True and store.loads == []
+    (row,) = store.rows
+    assert (row["kind"], row["seq"], row["parent_id"]) == ("final", 1, None)
+    assert row["tenant_id"] == fixtures["valid"]["principal"]["tenant_id"]
+    assert row["run_id"] == fixtures["valid"]["run_id"]
+    assert row["state"]["output_text"] == "ok"
+
+    store = _RecCheckpoints(latest={"id": "ck-prev", "seq": 3})
+    await invoke_once({**fixtures["valid"], "resume": True},
+                      {"resolve": resolve, "run_turn": run_turn, "checkpoints": store})
+    assert store.loads == [(fixtures["valid"]["principal"]["tenant_id"], fixtures["valid"]["run_id"])]
+    (row,) = store.rows
+    assert (row["seq"], row["parent_id"]) == (4, "ck-prev")
+
+    # A checkpoint failure does not fail the answered turn.
+    out = await invoke_once(fixtures["valid"],
+                            {"resolve": resolve, "run_turn": run_turn, "checkpoints": _RecCheckpoints(fail=True)})
+    assert out["ok"] is True
+
+
 @pytest.mark.asyncio
 async def test_recall_injects_memory_and_turn_publishes_capture(fixtures):
     """Parity with Node: recall → packed memory in system prompt + mem: evidence; capture at turn end."""

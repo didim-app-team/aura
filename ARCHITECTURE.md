@@ -478,7 +478,7 @@ CREATE TABLE agent_checkpoints (
 
 append-only. resume는 동일 `(tenant_id, run_id)`의 최대 `seq`(후속 구현). writer·TTL GC는 본 절 Non-goal.
 
-> **구현 상태 (2026-12-23):** Node·Python writer와 agent-invoke Secret `aura-agent-pg`(전용 계정 `aura_agent` · [`agent-checkpoints.md`](deploy/docs/agent-checkpoints.md#db-계정)) · sandbox Pooler egress. A2A 연속성 읽기는 `session_id`+`principal_id`. createAgent Python resume는 잔여. 잔여 = [ROADMAP 「실구현·배선 잔여」](ROADMAP.md#실구현배선-잔여-2026-12-22-코드-대조).
+> **구현 상태 (2026-12-23):** Node·Python writer와 agent-invoke Secret `aura-agent-pg`(전용 계정 `aura_agent` · [`agent-checkpoints.md`](deploy/docs/agent-checkpoints.md#db-계정)) · sandbox Pooler egress. A2A 연속성 읽기는 `session_id`+`principal_id`. Node·Python 모두 성공한 턴마다 `final` 행 · `task.resume`이면 같은 run의 마지막 `seq`를 잇는다(턴 상태 복원은 HITL 2단계). 잔여 = [ROADMAP 「실구현·배선 잔여」](ROADMAP.md#실구현배선-잔여-2026-12-22-코드-대조).
 
 ### 6.2 메모리 DDL
 

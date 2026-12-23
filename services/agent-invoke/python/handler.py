@@ -221,6 +221,36 @@ def _recall_items(res: Any) -> list[Any]:
     return []
 
 
+async def _write_final_checkpoint(d: dict[str, Any], task: dict[str, Any], text: str) -> None:
+    """agent_checkpoints final row (parity with Node); resume continues the run's seq. Never fails the turn."""
+    store = d.get("checkpoints")
+    writer = getattr(store, "write", None)
+    if not callable(writer):
+        return
+    tenant_id = task["principal"]["tenant_id"]
+    try:
+        latest = None
+        loader = getattr(store, "load_latest", None) or getattr(store, "loadLatest", None)
+        if task.get("resume") and callable(loader):
+            latest = await loader(tenant_id, task["run_id"])
+        latest = latest if isinstance(latest, dict) else {}
+        await writer(
+            {
+                "tenant_id": tenant_id,
+                "run_id": task["run_id"],
+                "session_id": task.get("session_id") or "",
+                "principal_id": task["principal"]["id"],
+                "seq": int(latest.get("seq") or 0) + 1,
+                "parent_id": latest.get("id"),
+                "kind": "final",
+                "state": {"output_text": text or "", "agent": task["agent"], "version": task["version"]},
+                "content_ref": None,
+            }
+        )
+    except Exception as exc:
+        print(f"agent-invoke: checkpoint write failed: {exc}", file=sys.stderr, flush=True)
+
+
 async def _publish_capture(
     d: dict[str, Any], task: dict[str, Any], answer: str, parts: list[dict[str, Any]] | None = None
 ) -> None:
@@ -658,6 +688,7 @@ async def _invoke(task: dict[str, Any], deps: dict[str, Any] | None = None) -> d
                 task=task,
                 turn=turn if isinstance(turn, dict) else None,
             )
+            await _write_final_checkpoint(d, task, text or "")
             await _publish_capture(d, task, text or "", seen["transcript"].snapshot())
             return _done_body(task, text or "")
 
@@ -682,6 +713,7 @@ async def _invoke(task: dict[str, Any], deps: dict[str, Any] | None = None) -> d
                     task=task,
                     turn={"text": text, "toolResult": result.get("toolResult")},
                 )
+                await _write_final_checkpoint(d, task, text)
                 await _publish_capture(d, task, text, seen["transcript"].snapshot())
                 return result
 
@@ -730,6 +762,7 @@ async def _invoke(task: dict[str, Any], deps: dict[str, Any] | None = None) -> d
             task=task,
             turn=turn if isinstance(turn, dict) else None,
         )
+        await _write_final_checkpoint(d, task, text or "")
         await _publish_capture(d, task, text or "", seen["transcript"].snapshot())
         return _done_body(task, text or "")
     except RunCancelled:
