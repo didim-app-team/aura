@@ -6,6 +6,8 @@
  * so a redelivered event writes nothing.
  */
 
+const { takeConnection } = require('./tenant-tx');
+
 const DURABLE = 'aura_control_hitl_audit';
 const STREAM = 'AURA_EVENTS';
 const SUBJECTS = ['aura.events.agent.hitl.>', 'aura.events.mcp.tool.approval_denied'];
@@ -91,11 +93,11 @@ async function handleMessage(msg, pool) {
     msg.term('not_an_approval_event');
     return;
   }
-  let client;
+  let taken;
   let broken;
   try {
-    client = await pool.connect();
-    await writeAudit(client, row);
+    taken = await takeConnection(pool);
+    await writeAudit(taken.conn, row);
     msg.ack();
   } catch (err) {
     broken = err;
@@ -103,7 +105,7 @@ async function handleMessage(msg, pool) {
     if (isPoison(err)) msg.term('row_rejected');
     else msg.nak(10_000);
   } finally {
-    if (client) client.release(broken && !isPoison(broken) ? broken : undefined);
+    if (taken) taken.release(broken && !isPoison(broken) ? broken : undefined);
   }
 }
 

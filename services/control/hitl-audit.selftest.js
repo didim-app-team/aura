@@ -29,6 +29,8 @@ async function deliver(data, fail) {
   const queries = [];
   let released;
   const client = {
+    on() {},
+    removeListener() {},
     async query(text) {
       queries.push(text);
       if (fail && /INSERT/.test(text)) throw fail;

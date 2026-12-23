@@ -40,6 +40,7 @@ ACL 평가: [`src/acl.rs`](src/acl.rs) · DDL [`deploy/sql/control_acl.sql`](../
 | `src/bin/aura-control-resolve.rs` | sync HTTP RPC (`/rpc`) · live sqlx DSN · lab StubPooler / `AURA_RESOLVE_STUB_*` |
 | `admin-entrypoint.js` · `admin-http.js` · `admin-server.js` | **live** `aura-control-admin` (Pooler+RustFS) |
 | `src/main.rs` | Rust admin stub (parity) · live cutover=후속 |
+| `tenant-tx.js` | `withTenantTx` — 트랜잭션 하나 = 연결 하나. 풀을 받으면 연결을 빌려 끝까지 쓰고 반납, ROLLBACK 실패·끊긴 연결은 폐기. 콜백 안에서는 받은 client만 쓰고 `withTenantTx`를 다시 부르지 않는다(연결 2개 점유 → 서로 대기). 연결 대기는 최대 10초(`admin-entrypoint.js`) |
 | `crates/aura-tenant-tx` | `SET_TENANT_GUC_SQL` — `set_config(..., true)` only |
 | `crates/aura-otel` | `mask_secrets` |
 
@@ -98,6 +99,8 @@ bash deploy/scripts/check-nats-mtls-secrets.sh
 bash deploy/scripts/build-admin-images.sh
 bash deploy/scripts/check-admin-ui.sh
 bash deploy/scripts/check-admin-ui-mvp.sh
+node services/control/tenant-tx.selftest.js         # 트랜잭션 하나 = 연결 하나
+bash deploy/scripts/smoke-control-tenant-tx.sh      # 같은 테스트를 임시 PostgreSQL로 (클러스터 미사용)
 node services/control/secrets-store.selftest.js
 node services/control/inputs-schema.selftest.js     # bundle inputs schema
 node services/control/erasures.selftest.js          # 파기 계획·승인

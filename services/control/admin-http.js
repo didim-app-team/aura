@@ -1189,63 +1189,66 @@ async function listSourceVersions(client, tenantId, kind, name) {
 const BUNDLE_DOWNLOAD_MAX_BYTES = 8 * 1024 * 1024;
 
 async function downloadSourceBundle(client, objectStore, tenantId, actor, sourceId) {
-  return withTenantTx(client, tenantId, async (c) => {
+  const row = await withTenantTx(client, tenantId, async (c) => {
     const cur = await c.query(
       `SELECT id, kind, name, version, runtime, bundle_uri, checksum, status
          FROM source_meta
         WHERE tenant_id = $1::uuid AND id = $2::uuid LIMIT 1`,
       [tenantId, sourceId]
     );
-    const row = cur.rows && cur.rows[0];
-    if (!row) return { status: 404, body: { error: 'source_not_found' } };
-    if (row.runtime === 'custom' || !String(row.bundle_uri || '').startsWith('s3://')) {
-      return { status: 400, body: { error: 'bundle_not_downloadable' } };
-    }
+    return cur.rows && cur.rows[0];
+  });
+  // Read outside the transaction: a slow object store must not hold a database connection.
+  if (!row) return { status: 404, body: { error: 'source_not_found' } };
+  if (row.runtime === 'custom' || !String(row.bundle_uri || '').startsWith('s3://')) {
+    return { status: 400, body: { error: 'bundle_not_downloadable' } };
+  }
 
-    let buf;
-    try {
-      buf = await objectStore.getObject(row.bundle_uri, { tenantId });
-    } catch (err) {
-      const code = err && err.message;
-      if (
-        code === 'object_store_unconfigured' ||
-        code === 'bundle_uri_tenant_mismatch' ||
-        code === 'bundle_missing'
-      ) {
-        return { status: 422, body: { error: code } };
-      }
-      throw err;
+  let buf;
+  try {
+    buf = await objectStore.getObject(row.bundle_uri, { tenantId });
+  } catch (err) {
+    const code = err && err.message;
+    if (
+      code === 'object_store_unconfigured' ||
+      code === 'bundle_uri_tenant_mismatch' ||
+      code === 'bundle_missing'
+    ) {
+      return { status: 422, body: { error: code } };
     }
-    if (!buf) {
-      return { status: 422, body: { error: 'bundle_missing' } };
-    }
-    if (buf.length > BUNDLE_DOWNLOAD_MAX_BYTES) {
-      return { status: 413, body: { error: 'bundle_too_large', max_bytes: BUNDLE_DOWNLOAD_MAX_BYTES } };
-    }
+    throw err;
+  }
+  if (!buf) {
+    return { status: 422, body: { error: 'bundle_missing' } };
+  }
+  if (buf.length > BUNDLE_DOWNLOAD_MAX_BYTES) {
+    return { status: 413, body: { error: 'bundle_too_large', max_bytes: BUNDLE_DOWNLOAD_MAX_BYTES } };
+  }
 
-    await insertAudit(c, {
+  await withTenantTx(client, tenantId, (c) =>
+    insertAudit(c, {
       tenantId,
       actor,
       action: 'source.bundle.download',
       resource_type: 'source_meta',
       resource_id: row.id,
       reason: null,
-    });
+    })
+  );
 
-    return {
-      status: 200,
-      body: {
-        source_id: row.id,
-        kind: row.kind,
-        name: row.name,
-        version: row.version,
-        checksum: row.checksum,
-        filename: `${row.kind}-${row.name}-${row.version}.zip`,
-        byte_length: buf.length,
-        content_base64: Buffer.from(buf).toString('base64'),
-      },
-    };
-  });
+  return {
+    status: 200,
+    body: {
+      source_id: row.id,
+      kind: row.kind,
+      name: row.name,
+      version: row.version,
+      checksum: row.checksum,
+      filename: `${row.kind}-${row.name}-${row.version}.zip`,
+      byte_length: buf.length,
+      content_base64: Buffer.from(buf).toString('base64'),
+    },
+  };
 }
 
 async function activateSource(client, objectStore, tenantId, actor, sourceId) {

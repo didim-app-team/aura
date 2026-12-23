@@ -1,7 +1,7 @@
 'use strict';
 
 const assert = require('assert');
-const { createCheckpointStore } = require('./checkpoints');
+const { createCheckpointStore, createPoolerQuery } = require('./checkpoints');
 
 async function main() {
   const log = [];
@@ -110,6 +110,27 @@ async function main() {
     ),
     null,
   );
+
+  // One connection per transaction: returned after use, closed when its ROLLBACK failed.
+  for (const [rollbackFails, reused] of [[false, true], [true, false]]) {
+    const log = [];
+    let released = 'never';
+    const conn = {
+      on() {},
+      removeListener() {},
+      async query(text) {
+        log.push(text);
+        if (text === 'ROLLBACK' && rollbackFails) throw new Error('connection lost');
+        return { rows: [] };
+      },
+      release: (err) => (released = err),
+    };
+    const q = createPoolerQuery({ connectionString: 'x' }, class { async connect() { return conn; } });
+    await q.withTransaction((query) => query('SELECT 1'));
+    assert.deepStrictEqual([log, released], [['BEGIN', 'SELECT 1', 'COMMIT'], undefined]);
+    await assert.rejects(q.withTransaction(async () => { throw new Error('boom'); }), /boom/);
+    assert.strictEqual(released === undefined, reused);
+  }
 
   console.log('OK: checkpoints.selftest');
 }
