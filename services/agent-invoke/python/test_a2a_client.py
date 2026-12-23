@@ -6,7 +6,14 @@ import json
 
 import pytest
 
-from a2a_client import A2A_ENTRYPOINT, a2a_run_turn, build_a2a_request, is_a2a_entrypoint
+from a2a_client import (
+    A2A_ENTRYPOINT,
+    a2a_run_turn,
+    build_a2a_request,
+    is_a2a_entrypoint,
+    json_rpc_url_from_card,
+    well_known_card_url,
+)
 from handler import invoke_once
 from run_turn import run_agent_turn
 
@@ -24,10 +31,13 @@ class FakeTransport:
         self.responses = responses
         self.calls: list[dict] = []
 
-    async def __call__(self, url, headers, body):
-        self.calls.append({"url": url, "headers": headers, "body": json.loads(body)})
+    async def __call__(self, url, headers, body, method="POST"):
+        payload = json.loads(body) if body else None
+        if isinstance(payload, dict) and not payload:
+            payload = None
+        self.calls.append({"url": url, "headers": headers, "body": payload, "method": method})
         r = self.responses[len(self.calls) - 1] if len(self.calls) <= len(self.responses) else {"json": {}}
-        text = r["sse"] if "sse" in r else json.dumps(r["json"])
+        text = r["sse"] if "sse" in r else json.dumps(r["json"] if "json" in r else r.get("card") or {})
         chunks = r.get("chunks") or [text]
 
         async def gen():
@@ -283,3 +293,195 @@ async def test_handler_root_a2a():
     assert done["type"] == "agent.invoke.done"
     assert t.calls[0]["body"]["params"]["message"]["parts"][0]["text"] == "root ask"
     assert "root remote" in json.dumps(done)
+
+
+def test_card_helpers():
+    assert (
+        json_rpc_url_from_card(
+            {
+                "supportedInterfaces": [
+                    {"url": "https://grpc.example/a2a", "protocolBinding": "GRPC"},
+                    {"url": "https://remote.example.com/rpc", "protocolBinding": "JSONRPC"},
+                ]
+            }
+        )
+        == "https://remote.example.com/rpc"
+    )
+    assert well_known_card_url("https://remote.example.com/a2a") == (
+        "https://remote.example.com/.well-known/agent-card.json"
+    )
+
+
+@pytest.mark.asyncio
+async def test_discovery_fill_and_manual_fallback():
+    card = {
+        "supportedInterfaces": [{"url": ENDPOINT, "protocolBinding": "JSONRPC", "protocolVersion": "1.0"}]
+    }
+    t = FakeTransport(
+        [
+            {"json": card},
+            {"sse": sse([{"message": {"role": "ROLE_AGENT", "parts": [{"text": "via card"}]}}])},
+        ]
+    )
+    out = await a2a_run_turn(ctx(a2a_transport=t, cfg={"a2a_card_url": "https://remote.example.com/.well-known/agent-card.json"}))
+    assert out["text"] == "via card"
+    assert t.calls[-1]["url"] == ENDPOINT
+
+    t2 = FakeTransport(
+        [
+            {"status": 404, "json": {"error": "missing"}},
+            {"sse": sse([{"message": {"role": "ROLE_AGENT", "parts": [{"text": "manual ep"}]}}])},
+        ]
+    )
+    out2 = await a2a_run_turn(
+        ctx(
+            a2a_transport=t2,
+            cfg={
+                "a2a_endpoint": ENDPOINT,
+                "a2a_card_url": "https://remote.example.com/.well-known/agent-card.json",
+            },
+        )
+    )
+    assert out2["text"] == "manual ep"
+    assert t2.calls[-1]["url"] == ENDPOINT
+
+
+@pytest.mark.asyncio
+async def test_context_continuity_and_input_required_resume():
+    t1 = FakeTransport(
+        [{"sse": sse([{"task": {"id": "task-c", "contextId": "ctx-keep", "status": {"state": "TASK_STATE_COMPLETED"}}}])}]
+    )
+    await a2a_run_turn(ctx(a2a_transport=t1))
+    assert "contextId" not in t1.calls[0]["body"]["params"]["message"]
+
+    t2 = FakeTransport(
+        [{"sse": sse([{"task": {"id": "task-c2", "contextId": "ctx-keep", "status": {"state": "TASK_STATE_COMPLETED"}}}])}]
+    )
+    await a2a_run_turn(
+        ctx(
+            a2a_transport=t2,
+            a2a_prior={"task_id": "task-c", "context_id": "ctx-keep", "state": "TASK_STATE_COMPLETED"},
+        )
+    )
+    assert t2.calls[0]["body"]["params"]["message"]["contextId"] == "ctx-keep"
+    assert "taskId" not in t2.calls[0]["body"]["params"]["message"]
+
+    t3 = FakeTransport(
+        [{"sse": sse([{"task": {"id": "task-3", "contextId": "ctx-3", "status": {"state": "TASK_STATE_COMPLETED"}}}])}]
+    )
+    await a2a_run_turn(
+        ctx(
+            a2a_transport=t3,
+            input={"text": "Paris"},
+            a2a_prior={"task_id": "task-3", "context_id": "ctx-3", "state": "TASK_STATE_INPUT_REQUIRED"},
+        )
+    )
+    msg = t3.calls[0]["body"]["params"]["message"]
+    assert msg["taskId"] == "task-3" and msg["contextId"] == "ctx-3"
+    assert msg["parts"][0]["text"] == "Paris"
+
+
+@pytest.mark.asyncio
+async def test_secrets_ref_auth_header_and_plaintext_rejected():
+    t = FakeTransport([{"sse": sse([{"message": {"role": "ROLE_AGENT", "parts": [{"text": "authed"}]}}])}])
+
+    def resolve_secrets(ref):
+        assert ref == "k8s:secret/aura-a2a"
+        return {"token": "lab-secret-token"}
+
+    out = await a2a_run_turn(
+        ctx(
+            a2a_transport=t,
+            cfg={"a2a_endpoint": ENDPOINT, "a2a_secrets_ref": "k8s:secret/aura-a2a"},
+            resolve_secrets=resolve_secrets,
+        )
+    )
+    assert out["text"] == "authed"
+    assert t.calls[0]["headers"]["Authorization"] == "Bearer lab-secret-token"
+
+    with pytest.raises(RuntimeError, match="a2a_secrets_plaintext_forbidden"):
+        await a2a_run_turn(ctx(a2a_transport=FakeTransport([]), cfg={"a2a_endpoint": ENDPOINT, "token": "plain"}))
+
+
+@pytest.mark.asyncio
+async def test_handler_session_resume():
+    writes: list[dict] = []
+
+    class Store:
+        async def load_latest_a2a_by_session(self, _tenant, session_id, agent):
+            assert session_id == "sess-1" and agent == "remote"
+            last = writes[-1] if writes else None
+            return (last or {}).get("state", {}).get("a2a")
+
+        async def write(self, row):
+            writes.append(row)
+            return {"id": "ck", "seq": row["seq"]}
+
+        async def load_latest(self, *_a):
+            return None
+
+    t1 = FakeTransport(
+        [
+            {
+                "sse": sse(
+                    [
+                        {
+                            "statusUpdate": {
+                                "taskId": "task-s",
+                                "contextId": "ctx-s",
+                                "status": {
+                                    "state": "TASK_STATE_INPUT_REQUIRED",
+                                    "message": {"role": "ROLE_AGENT", "parts": [{"text": "Where?"}]},
+                                },
+                            }
+                        }
+                    ]
+                )
+            }
+        ]
+    )
+    async def resolve(_req):
+        return {"runtime": "python", "cfg": {"a2a_endpoint": ENDPOINT}, "source": {"entrypoint": "aura:a2a"}}
+
+    done = await invoke_once(
+        {
+            "run_id": "019a0000-0000-7000-8000-0000000000b1",
+            "agent": "remote",
+            "version": "1",
+            "session_id": "sess-1",
+            "stream": False,
+            "input": {"text": "book"},
+            "principal": {"id": "u", "tenant_id": "t"},
+        },
+        {
+            "resolve": resolve,
+            "a2a_transport": t1,
+            "checkpoints": Store(),
+            "llm_gateway_base_url": None,
+        },
+    )
+    assert done["type"] == "agent.invoke.done"
+    assert any(w.get("kind") == "final" and (w.get("state") or {}).get("a2a", {}).get("context_id") == "ctx-s" for w in writes)
+
+    t2 = FakeTransport(
+        [{"sse": sse([{"task": {"id": "task-s", "contextId": "ctx-s", "status": {"state": "TASK_STATE_COMPLETED"}}}])}]
+    )
+    await invoke_once(
+        {
+            "run_id": "019a0000-0000-7000-8000-0000000000b2",
+            "agent": "remote",
+            "version": "1",
+            "session_id": "sess-1",
+            "stream": False,
+            "input": {"text": "Paris"},
+            "principal": {"id": "u", "tenant_id": "t"},
+        },
+        {
+            "resolve": resolve,
+            "a2a_transport": t2,
+            "checkpoints": Store(),
+            "llm_gateway_base_url": None,
+        },
+    )
+    msg = t2.calls[0]["body"]["params"]["message"]
+    assert msg["contextId"] == "ctx-s" and msg["taskId"] == "task-s"

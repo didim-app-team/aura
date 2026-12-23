@@ -449,19 +449,61 @@ async def invoke_once(task: dict[str, Any], deps: dict[str, Any] | None = None) 
         from a2a_client import a2a_run_turn, is_a2a_entrypoint
 
         if is_a2a_entrypoint((source or {}).get("entrypoint")):
+            a2a_prior = None
+            checkpoints = d.get("checkpoints")
+            loader = None
+            if checkpoints is not None:
+                loader = getattr(checkpoints, "load_latest_a2a_by_session", None) or getattr(
+                    checkpoints, "loadLatestA2aBySession", None
+                )
+            if callable(loader) and task.get("session_id"):
+                try:
+                    a2a_prior = await loader(
+                        task["principal"]["tenant_id"], task.get("session_id"), task["agent"]
+                    )
+                except Exception:
+                    a2a_prior = None
             turn = await a2a_run_turn(
                 {
                     "run_id": task["run_id"],
                     "agent": task["agent"],
                     "version": task["version"],
+                    "session_id": task.get("session_id"),
                     "input": task.get("input") or {},
                     "cfg": cfg,
+                    "secrets_ref": resolved.get("secrets_ref") if isinstance(resolved, dict) else None,
+                    "secret_refs": resolved.get("secret_refs") if isinstance(resolved, dict) else None,
+                    "resolve_secrets": d.get("resolve_secrets") or d.get("resolveSecrets"),
+                    "a2a_prior": a2a_prior,
                     "stream": stream,
                     "publish_stream": publish,
                     "run_control": control,
                     "a2a_transport": d.get("a2a_transport"),
                 }
             )
+            writer = getattr(checkpoints, "write", None) if checkpoints is not None else None
+            if callable(writer):
+                try:
+                    await writer(
+                        {
+                            "tenant_id": task["principal"]["tenant_id"],
+                            "run_id": task["run_id"],
+                            "session_id": task.get("session_id") or "",
+                            "principal_id": task["principal"]["id"],
+                            "seq": 1,
+                            "parent_id": None,
+                            "kind": "final",
+                            "state": {
+                                "output_text": turn.get("text") or "",
+                                "agent": task["agent"],
+                                "version": task["version"],
+                                "a2a": turn.get("a2a"),
+                            },
+                            "content_ref": None,
+                        }
+                    )
+                except Exception:
+                    pass
             await _finish_stream(
                 stream=stream, publish=publish, seen=seen, run_id=task["run_id"], task=task, turn=turn
             )

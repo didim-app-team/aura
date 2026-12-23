@@ -82,6 +82,39 @@ function createCheckpointStore(opts) {
         return res && res.rows && res.rows[0] ? res.rows[0] : null;
       });
     },
+
+    /**
+     * Latest A2A continuity snapshot for a chat session + agent name.
+     */
+    async loadLatestA2aBySession(tenantId, sessionId, agent) {
+      if (!sessionId) return null;
+      return withTenant(tenantId, async () => {
+        const res = await query(
+          `SELECT state
+             FROM agent_checkpoints
+            WHERE session_id = $1
+              AND kind = 'final'
+            ORDER BY created_at DESC
+            LIMIT 20`,
+          [sessionId],
+        );
+        const rows = (res && res.rows) || [];
+        for (const row of rows) {
+          let state = row && row.state;
+          if (typeof state === 'string') {
+            try {
+              state = JSON.parse(state);
+            } catch (_) {
+              state = null;
+            }
+          }
+          if (!state || typeof state !== 'object') continue;
+          if (agent && state.agent && state.agent !== agent) continue;
+          if (state.a2a && typeof state.a2a === 'object') return state.a2a;
+        }
+        return null;
+      });
+    },
   };
 }
 

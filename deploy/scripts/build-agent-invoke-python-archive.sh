@@ -26,6 +26,7 @@ cp "$SRC/attachments.py" "$STAGE/"
 cp "$SRC/tool_gate.py" "$STAGE/"
 cp "$ROOT/services/hitl/hitl_approval.py" "$STAGE/"
 cp "$SRC/a2a_client.py" "$STAGE/"
+cp "$ROOT/services/secrets-resolver/resolve_secrets.py" "$STAGE/"
 # LLM egress client (archive layout: llm_gateway_client.py next to llm_gateway_model.py)
 cp "$ROOT/services/llm-gateway/clients/client.py" "$STAGE/llm_gateway_client.py"
 cp "$ROOT/services/object-store/get_object.py" "$STAGE/"

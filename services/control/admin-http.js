@@ -875,6 +875,20 @@ async function createSource(client, tenantId, actor, body, principalId = null, i
   if (a2a && !(typeof config.a2a_endpoint === 'string' && Boolean(config.a2a_endpoint))) {
     return { status: 400, body: { error: 'a2a_endpoint_required' } };
   }
+  if (a2a) {
+    for (const k of ['token', 'authorization', 'api_key', 'apiKey', 'bearer', 'password', 'a2a_token']) {
+      if (config[k] != null && config[k] !== '') {
+        return { status: 400, body: { error: 'a2a_secrets_plaintext_forbidden' } };
+      }
+    }
+    if (
+      typeof config.a2a_secrets_ref === 'string' &&
+      config.a2a_secrets_ref &&
+      !/^(k8s:secret\/|secret:\/\/)/i.test(config.a2a_secrets_ref.trim())
+    ) {
+      return { status: 400, body: { error: 'a2a_secrets_plaintext_forbidden' } };
+    }
+  }
   if (body.kind === 'agent' && principalId && !config.owner_principal_id) {
     config.owner_principal_id = String(principalId);
   }

@@ -16,6 +16,18 @@ async function main() {
         assert.ok(!/memory_/.test(text));
         return { rows: [{ id: 'id-1', seq: params[4] }] };
       }
+      if (/FROM agent_checkpoints/.test(text) && /WHERE session_id/.test(text)) {
+        return {
+          rows: [
+            {
+              state: {
+                agent: 'remote',
+                a2a: { task_id: 'task-s', context_id: 'ctx-s', state: 'TASK_STATE_INPUT_REQUIRED' },
+              },
+            },
+          ],
+        };
+      }
       if (/FROM agent_checkpoints/.test(text)) {
         return {
           rows: [
@@ -76,6 +88,17 @@ async function main() {
   );
   assert.strictEqual(latest.kind, 'turn');
   assert.ok(log.some((e) => /set_config/.test(e.text)));
+
+  const a2a = await store.loadLatestA2aBySession(
+    '11111111-1111-1111-1111-111111111111',
+    's1',
+    'remote',
+  );
+  assert.deepStrictEqual(a2a, {
+    task_id: 'task-s',
+    context_id: 'ctx-s',
+    state: 'TASK_STATE_INPUT_REQUIRED',
+  });
 
   console.log('OK: checkpoints.selftest');
 }
