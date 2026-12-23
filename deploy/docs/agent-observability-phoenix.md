@@ -17,7 +17,7 @@
 | 항목 | 결정 |
 |------|------|
 | 수집 | **`aura-otlp-ingester`** (Rust · ns `aura` Deployment) — NATS Core `aura.otel.traces` queue-group 구독 → 메모리 버퍼 → `phoenix` 스키마 SQLx 벌크 INSERT (§5) |
-| 관측 UI | Arize Phoenix (버전 핀 · 무수정) · **읽기 전용 · 평소 `replicas=0`**, ops가 볼 때만 1로 올린다 · **Phoenix 내장 보존 삭제 비활성**(`PHOENIX_DEFAULT_RETENTION_POLICY_DAYS=0`) (§6) |
+| 관측 UI | Arize Phoenix (버전 핀 · 무수정) · **읽기 전용 · 기본 `replicas=1`**(메모리가 급하면 0으로 내려도 수집에는 영향 없음) · **Phoenix 내장 보존 삭제 비활성**(`PHOENIX_DEFAULT_RETENTION_POLICY_DAYS=0`) (§6) |
 | 전송 | 각 컴포넌트 → NATS Core **`aura.otel.traces`** 발행(protobuf 배치 ≤512 KiB · JetStream 금지) → 인젝터. Collector 없음 · Phoenix에는 보내지 않는다 |
 | 실행·관측 채널 분리 | 실행 메시지(`aura.tasks.*`·`aura.rpc.*`·내부 HTTP)에는 W3C `traceparent` 헤더만 전파하고, 스팬 본문은 별도 Core 채널 `aura.otel.traces`로만 보낸다 |
 | 저장 | `aura-pg` 안 **스키마 `phoenix`** (`PHOENIX_SQL_DATABASE_SCHEMA` · Pooler 경유) · 테이블 정의 정본은 핀한 Phoenix 버전의 SQLAlchemy 모델·마이그레이션 |
@@ -41,7 +41,7 @@ Gateway ──traceparent(NATS hdr)──► task-bridge ──HTTP hdr──►
    └──── 각자 NATS Core pub `aura.otel.traces` (hdr: x-project-name · protobuf 배치) ────► aura-otlp-ingester
                                                                                                    │ 벌크 INSERT(SQLx)
                                                                                                    ▼
-                                                     Phoenix (평소 0대 · 읽기 전용 · 보존삭제 OFF) ──► aura-pg(schema phoenix)
+                                                     Phoenix (기본 1대 · 읽기 전용 · 보존삭제 OFF) ──► aura-pg(schema phoenix)
 ```
 
 - **트레이스 통합 기준은 `traceparent`다.** 스팬 속성 이름(`aura.*`)은 검색·필터용이고, 워터폴 트리는 OTLP의 `trace_id`·`parent_span_id`로 묶인다.
@@ -148,7 +148,7 @@ LLM Gateway 스트리밍 경로에서 직접 측정한다. `llm.ttft_ms` = 요�
 
 ## 6. Phoenix 배포 메모
 
-- 읽기 전용 운용: 스팬을 받지 않으며 평소 `replicas=0`. ops가 볼 때만 `kubectl scale --replicas=1`로 올리고 끝나면 내린다.
+- 읽기 전용 운용: 스팬을 받지 않으며 기본 `replicas=1`. 메모리를 아끼려면 `kubectl scale --replicas=0`으로 내려도 되고(수집은 인젝터가 하므로 영향 없음) 다시 1로 올리면 된다.
 - **Phoenix 내장 보존 삭제 비활성:** `PHOENIX_DEFAULT_RETENTION_POLICY_DAYS=0`으로 고정하고 UI/API에서도 보존 정책(`project_trace_retention_policies`)을 만들지 않는다. Phoenix가 떠 있는 동안에도 백그라운드 삭제 작업이 돌지 않는다.
 - Phoenix는 기동할 때 마이그레이션을 실행한다. 핀하지 않은 버전으로 띄우면 §5.5에 따라 인젝터가 적재를 멈춘다. 첫 설치·버전 교체 때는 Job `aura-phoenix-migrate-<version>`(`python -m phoenix.server.main db migrate`)이 먼저 스키마를 만든다.
 - Phoenix 기동 시 `project_trace_retention_policies`에 기본 행(id 0 · `max_days=0`)이 생기는데, 0일은 삭제하지 않는 값이라 그대로 둔다.
@@ -169,7 +169,7 @@ LLM Gateway 스트리밍 경로에서 직접 측정한다. `llm.ttft_ms` = 요�
 | 1 | **속성 정책 라이브러리** — Node·Rust·Python 허용 목록 확장 · 원문 opt-in redact/절삭 · 검사 순서 통일 · 공용 fixture · Node 마스킹 자체 포함 | 3언어 fixture 테스트 PASS · `check-otel-function-nats-pg.sh` PASS |
 | 2 | **`traceparent` 전파** — NATS 헤더(Gateway→브리지→`agent_invoke`→`mcp_invoke`) · LLM Gateway HTTP 헤더(+`X-Aura-Session-Id`/`X-Aura-Run-Id`) | 왕복 보존 테스트 — **코드 완료** |
 | 3 | **NATS 스팬 exporter 래퍼 + LLM Gateway 스팬** — Node·Python·Rust `aura.otel.traces` 배치 발행(≤64스팬·512 KiB)·드롭 · `llm-gateway` `aura-nats` 연결 · TTFT/TPOT · 엔진 스냅샷 · opt-in 헤더 | 가짜 구독자 테스트 · 드롭 테스트 — **코드 완료** · opt-in SoR `tenant_meta.capture_content` → resolve → `agent_invoke` 헤더 송신(§4) |
-| 4 | **`agent_invoke`/`mcp_invoke` 스팬** — agent·tool 스팬(Node·Python) · LLM 중복 금지 | 단위 — **코드 완료** · 잔여: 랩 트레이스 1개 끝까지 |
-| 5 | **OTLP 인젝터** — `services/otlp-ingester/`(Rust) · NATS Core 구독·더블 버퍼·SQLx 벌크 INSERT·누적 컬럼·5일 보존 삭제·리비전 검사(§5) · `deploy/k8s/otlp-ingester/` | Phoenix 적재 결과 비교 픽스처 · 채널 포화 드롭 · 리비전 불일치 거부 — **코드 완료 · 로컬 E2E PASS**(`deploy/dev/otlp-ingester/run-live-tests.sh`) · 잔여: 랩에서 트레이스 1개가 Phoenix UI에 보임 |
-| 6 | **Phoenix 매니페스트** — `deploy/k8s/phoenix/` · `replicas=0` 기본 · `PHOENIX_DEFAULT_RETENTION_POLICY_DAYS=0` · 스키마·인증 · 연결 경로 실측 | 로컬 실측 PASS(transaction PgBouncer · 비루트 · 인증) · 잔여: 랩 스모크(올려서 조회 → 내림) |
+| 4 | **`agent_invoke`/`mcp_invoke` 스팬** — agent·tool 스팬(Node·Python) · LLM 중복 금지 | 단위 — **코드 완료 · 랩 PASS**(2026-12-23 · `agent.run`→`agent.invoke`→`llm`·`tool`→`mcp.invoke` 한 트레이스 · Fission Router가 덮어쓰는 `traceparent`는 `x-aura-traceparent`로 우회) |
+| 5 | **OTLP 인젝터** — `services/otlp-ingester/`(Rust) · NATS Core 구독·더블 버퍼·SQLx 벌크 INSERT·누적 컬럼·5일 보존 삭제·리비전 검사(§5) · `deploy/k8s/otlp-ingester/` | Phoenix 적재 결과 비교 픽스처 · 채널 포화 드롭 · 리비전 불일치 거부 — **코드 완료 · 로컬 E2E PASS**(`deploy/dev/otlp-ingester/run-live-tests.sh`) · **랩 PASS**(2026-12-23 · 트레이스가 Phoenix GraphQL로 조회됨) |
+| 6 | **Phoenix 매니페스트** — `deploy/k8s/phoenix/` · `replicas=1` 기본 · `PHOENIX_DEFAULT_RETENTION_POLICY_DAYS=0` · 스키마·인증 · 연결 경로 실측 | 로컬 실측 PASS(transaction PgBouncer · 비루트 · 인증) · **랩 PASS**(2026-12-23 · 로그인 → 프로젝트·스팬 조회 · 테넌트 id = 프로젝트명) |
 | 7 | **DeepEval 개발자 PC 스위트 + 골든셋 추출 스크립트** | 로컬 PASS |

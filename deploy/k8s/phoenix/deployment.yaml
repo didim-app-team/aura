@@ -1,5 +1,5 @@
 # Arize Phoenix UI — read-only over aura-pg schema phoenix (written by aura-otlp-ingester).
-# replicas: 0 by default; ops scale to 1 while looking, then back to 0 (deploy/docs/agent-observability-phoenix.md §6).
+# replicas: 1 by default (read-only UI; it receives no spans). Scale to 0 only to free memory (deploy/docs/agent-observability-phoenix.md §6).
 # Built-in retention is off (PHOENIX_DEFAULT_RETENTION_POLICY_DAYS=0): only the ingester deletes (5 days).
 # Version pin = services/otlp-ingester PHOENIX_VERSION / EXPECTED_REVISION. Bump all three together.
 apiVersion: apps/v1
@@ -12,7 +12,7 @@ metadata:
     app.kubernetes.io/part-of: aura
     app.kubernetes.io/name: aura-phoenix
 spec:
-  replicas: 0
+  replicas: 1
   selector:
     matchLabels:
       app.kubernetes.io/name: aura-phoenix
