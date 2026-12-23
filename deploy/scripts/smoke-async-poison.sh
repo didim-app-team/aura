@@ -2,6 +2,8 @@
 # V0.3 live gate: poison (fail + invalid JSON) → errorTopic; MaxDeliver finite; no infinite retry.
 # AURA_DLQ path is ① Term (smoke-dlq-term.sh) — this slice accepts errortopic residual only.
 set -euo pipefail
+# shellcheck source=nats-box-lib.sh
+source "$(dirname "${BASH_SOURCE[0]}")/nats-box-lib.sh"
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 NATS_NS="${NATS_NS:-aura}"
@@ -30,8 +32,7 @@ MAX_DELIVER="$MAX_DELIVER" bash "$ENSURE"
 cleanup() { kubectl -n "$NATS_NS" delete pod "$POD" --ignore-not-found --wait=false >/dev/null 2>&1 || true; }
 trap cleanup EXIT
 
-kubectl -n "$NATS_NS" run "$POD" --restart=Never --image="$NATS_BOX_IMAGE" \
-  --command -- sleep 600
+run_nats_box "$NATS_NS" "$POD" "$NATS_BOX_IMAGE" 600
 kubectl -n "$NATS_NS" wait --for=condition=Ready "pod/$POD" --timeout=90s
 kubectl -n "$NATS_NS" cp "$INNER" "$POD:/tmp/smoke-async-poison-inner.sh"
 
@@ -42,10 +43,10 @@ RESULT=$(kubectl -n "$NATS_NS" exec "$POD" -- \
   sh /tmp/smoke-async-poison-inner.sh)
 
 printf '%s\n' "$RESULT"
-echo "$RESULT" | grep -q OK_MAXDELIVER || fail "MaxDeliver!=${MAX_DELIVER}"
-echo "$RESULT" | grep -q OK_ERR_FAIL || fail "errorTopic missing for fail id"
-echo "$RESULT" | grep -q OK_ERR_BADJSON || fail "errorTopic missing for invalid JSON"
-echo "$RESULT" | grep -q OK_SETTLED || fail "consumer did not settle (infinite retry?)"
+grep -q OK_MAXDELIVER <<<"$RESULT" || fail "MaxDeliver!=${MAX_DELIVER}"
+grep -q OK_ERR_FAIL <<<"$RESULT" || fail "errorTopic missing for fail id"
+grep -q OK_ERR_BADJSON <<<"$RESULT" || fail "errorTopic missing for invalid JSON"
+grep -q OK_SETTLED <<<"$RESULT" || fail "consumer did not settle (infinite retry?)"
 ok "MaxDeliver=${MAX_DELIVER}"
 ok "errorTopic fail + invalid JSON for $POISON_ID"
 ok "consumer settled (acks/redelivered/unprocessed=0)"

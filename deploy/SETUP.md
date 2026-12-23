@@ -13,7 +13,8 @@ agent/mcp async: [`k8s/nats-task-bridge`](k8s/nats-task-bridge/) → Router (`ru
 **이 문서 범위:** 컨트롤 플레인 설치·스모크 + JetStream 스트림 사전 생성 + async/sync 분리(V0.1) + async MQT echo + V0.3 poison→errorTopic + V0.2 sync Core RR + **V0.4 `AURA_DLQ` ① Term**.  
 **후속:** Fission MQT Term 미들웨어 이식 · async 콜드 p95.  
 **M1 PG+Pooler:** 제품=CloudNativePG `Pooler`([docs/pg-pooler-smoke-plan.md](docs/pg-pooler-smoke-plan.md) · [`k8s/pg-pooler`](k8s/pg-pooler/)) — `install-pg-pooler.sh` / `check-pg-pooler.sh` / **V1.1** `smoke-pg-pooler.sh`(+ `rls-smoke-fixture.sql`).  
-**M1 PG HA 초안:** [docs/pg-ha-pitr-topology.md](docs/pg-ha-pitr-topology.md) · `k8s/pg-pooler/cluster-ha.draft.yaml` · `check-pg-ha.sh` — **RPO ≤ 5m · RTO ≤ 1h**. **M4 드릴(확정):** [docs/pg-pitr-drill.md](docs/pg-pitr-drill.md) · `check-pg-pitr-drill.sh` · lab-1 실측 충족. **M5 캘린더:** [docs/pg-pitr-drill-calendar.md](docs/pg-pitr-drill-calendar.md) · `check-pg-pitr-drill-calendar.sh`.
+**M1 PG HA 초안:** [docs/pg-ha-pitr-topology.md](docs/pg-ha-pitr-topology.md) · `k8s/pg-pooler/cluster-ha.draft.yaml` · `check-pg-ha.sh` — **RPO ≤ 5m · RTO ≤ 1h**. **M4 드릴(확정):** [docs/pg-pitr-drill.md](docs/pg-pitr-drill.md) · `check-pg-pitr-drill.sh` · lab-1 실측 충족. **M5 캘린더:** [docs/pg-pitr-drill-calendar.md](docs/pg-pitr-drill-calendar.md) · `check-pg-pitr-drill-calendar.sh`.  
+**백업·복구:** [docs/backup-restore.md](docs/backup-restore.md) — 암호화 백업 파일 · 빈 환경 복구 · 자동 백업은 꺼 둠.
 
 ## 전제
 
@@ -332,7 +333,7 @@ bash deploy/scripts/build-hardcoded-memory-images.sh
 | 런북 | [`docs/memory-control-hardcode.md`](docs/memory-control-hardcode.md) · [`docs/memory-capture-inline-pipeline.md`](docs/memory-capture-inline-pipeline.md) · [`docs/memory-batch-cronjobs.md`](docs/memory-batch-cronjobs.md) |
 | capture | Deployment `aura-memory-capture` · 이미지 `aura/memory-capture` · JetStream `aura.tasks.memory.capture` · inline extract→embed→store · **replicas=1** |
 | recall | Deployment+Service `aura-memory-recall` · 이미지 `aura/memory-recall` · rpc-bridge → Service HTTP · lab **replicas=1** |
-| batch | CronJob only (`consolidate`/`ttl`/`archive`/`object_gc`) · 이미지 `aura/memory-batch` · **상시 Deployment 없음** · UTC 일 1회 |
+| batch | CronJob only (`ttl`/`archive`/`object_gc`/`embed`) · 이미지 `aura/memory-batch` · **상시 Deployment 없음** · UTC 일 1회(embed만 매시 · [`docs/memory-embedding.md`](docs/memory-embedding.md)) |
 | store/embed | 단독 Deployment **퇴역** (capture in-process 모듈) |
 | 테넌트 GUC | `crates/aura-tenant-tx` · `set_config('app.tenant_id', $1, true)` |
 | Non-goals | live sqlx UPSERT · Fission MQT for memory · NATS 스케줄러 |
@@ -378,6 +379,7 @@ bash deploy/scripts/check-agent-checkpoints.sh   # DDL + FORCE RLS + ownership d
 | 문서 | [`docs/agent-checkpoints.md`](docs/agent-checkpoints.md) · [`../services/agent-invoke/DESIGN.md`](../services/agent-invoke/DESIGN.md) |
 | DDL | [`sql/agent_checkpoints.sql`](sql/agent_checkpoints.sql) — FORCE RLS · UNIQUE`(tenant_id, run_id, seq)` · kind `turn`/`tool`/`final` |
 | 쓰기 | **`agent_invoke`만** (Zero Direct Write 예외) · Pooler + `set_config(..., true)` |
+| DB 계정 | `aura_agent` · `ensure-agent-checkpoint-dsn.sh`(DDL 다음 · 제품 적용에 포함) · `smoke-agent-db-role.sh` |
 | Non-goals | Pooler writer 본구현 · resume API · TTL/partition GC · 라이브 apply 필수 |
 
 ### `aura.rpc.control.resolve` 브리지 · Warm Core RR (M3)
@@ -415,8 +417,8 @@ bash deploy/scripts/check-svc-control-resolve.sh      # DDL + resolve wire (no c
 ```bash
 bash deploy/scripts/check-mcp-invoke-dual.sh   # DESIGN + MQT + RPC Warm≥2 + selftest (no cluster)
 bash deploy/scripts/check-mcp-streamable-http.sh   # Streamable HTTP adapter + selftest (no live network)
-bash deploy/scripts/check-mcp-bundle-isolation.sh  # RuntimeClass/Egress/서명 정책 (doc-only)
-bash deploy/scripts/check-egress-block-verify.sh   # NP+RuntimeClass 매니페스트 + offline simulator (no live CNI)
+bash deploy/scripts/check-mcp-bundle-isolation.sh  # 격리 정책 (doc-only)
+bash deploy/scripts/check-egress-block-verify.sh   # NP·Environment 권한 + offline simulator
 bash deploy/scripts/check-llm-gateway.sh          # LLM Gateway 최소 + Function egress guard (no cluster)
 bash deploy/scripts/check-llm-gateway-fallback-billing.sh  # Fallback 모델 + 테넌트 과금 대시보드 (no live provider)
 bash deploy/scripts/check-llm-gateway-router.sh   # aura-auto 휴리스틱 콘텐츠 라우터 (no live provider)
@@ -426,7 +428,7 @@ bash deploy/scripts/check-high-risk-tenant-nodepool.sh  # 고위험 RuntimeClass
 bash deploy/scripts/check-dlq-replay.sh                 # DLQ Replay 런북 + plan selftest (no live NATS)
 bash deploy/scripts/check-nats-mtls-secrets.sh  # NATS mTLS overlay + secrets mask/TTL cache (no live cert)
 bash deploy/scripts/check-otel-function-nats-pg.sh  # OTel Function·NATS·PG attrs + allowlist (no live collector)
-bash deploy/scripts/check-compliance-erase.sh       # compliance.erase crypto-shred draft (no live OpenBao)
+bash deploy/scripts/check-compliance-erase.sh       # compliance.erase (개인정보 파기)
 bash deploy/scripts/check-service-rust-phase0.sh    # Rust Phase 0 workspace · envelope/mTLS · clippy (live NATS optional)
 ```
 
@@ -437,11 +439,11 @@ bash deploy/scripts/check-service-rust-phase0.sh    # Rust Phase 0 workspace · 
 | sync | `aura.rpc.mcp.tool` · NATS=`aura-nats-rpc-bridge` · Function `aura-mcp-invoke-rpc` **poolmgr** |
 | 매니페스트 | `k8s/mcp-invoke/` (MQT) · `k8s/mcp-invoke-rpc/` (poolmgr; **MQT 없음**) · `k8s/nats-rpc-bridge/` · `k8s/sandbox-egress/` · `k8s/llm-gateway/` |
 | PG | **금지** (Zero Direct Write) |
-| 격리 | RuntimeClass 기본=`gvisor` · Egress deny-default allowlist · 서명 vs 커스텀 ([`docs/mcp-bundle-isolation.md`](docs/mcp-bundle-isolation.md)) · 차단 검증 ([`docs/egress-block-verify.md`](docs/egress-block-verify.md)) · M5 고위험=`kata`+전용 노드풀 ([`docs/high-risk-tenant-nodepool.md`](docs/high-risk-tenant-nodepool.md) · `check-high-risk-tenant-nodepool.sh`) |
+| 격리 | 비root·seccomp Environment · `default` 전체 Egress deny-default (`apply-sandbox-egress.sh` · `smoke-sandbox-egress.sh`) ([`docs/mcp-bundle-isolation.md`](docs/mcp-bundle-isolation.md)) · 차단 검증 ([`docs/egress-block-verify.md`](docs/egress-block-verify.md)) · M5 고위험=`kata`+전용 노드풀 ([`docs/high-risk-tenant-nodepool.md`](docs/high-risk-tenant-nodepool.md) · `check-high-risk-tenant-nodepool.sh`) |
 | LLM | Function → `aura-llm-gateway`만 ([`docs/llm-gateway.md`](docs/llm-gateway.md) · `check-llm-gateway.sh`) · M5 Fallback/과금 [`docs/llm-gateway-fallback-billing.md`](docs/llm-gateway-fallback-billing.md) · `check-llm-gateway-fallback-billing.sh` · M5.1 라우터 [`docs/llm-gateway-router.md`](docs/llm-gateway-router.md) · `check-llm-gateway-router.sh` · M5 exact-match cache [`docs/llm-gateway-cache.md`](docs/llm-gateway-cache.md) · `check-llm-gateway-cache.sh` · M5 hard $ budget [`docs/llm-gateway-budget.md`](docs/llm-gateway-budget.md) · `check-llm-gateway-budget.sh` |
-| NATS TLS | overlay [`k8s/nats-mtls/`](k8s/nats-mtls/) · mask/TTL [`docs/nats-mtls-secrets.md`](docs/nats-mtls-secrets.md) · `check-nats-mtls-secrets.sh` |
+| NATS TLS | overlay [`k8s/nats-mtls/`](k8s/nats-mtls/) · 인증서 `nats-certs.sh` · 전환 절차·mask/TTL [`docs/nats-mtls-secrets.md`](docs/nats-mtls-secrets.md) · `check-nats-mtls-secrets.sh` |
 | OTel (M4) | Function·NATS·PG attrs + mask [`docs/otel-function-nats-pg.md`](docs/otel-function-nats-pg.md) · `check-otel-function-nats-pg.sh` · [`../services/otel/`](../services/otel/) |
-| erase (M4) | crypto-shred + content_ref [`docs/compliance-erase.md`](docs/compliance-erase.md) · `check-compliance-erase.sh` · [`../services/compliance/`](../services/compliance/) · `k8s/compliance-erase/` |
+| erase (M4) | 개인정보 파기 [`docs/compliance-erase.md`](docs/compliance-erase.md) · `check-compliance-erase.sh` · [`../services/compliance/`](../services/compliance/) · `k8s/compliance-erase/` |
 | Non-goals | CNI FQDN/egress-proxy **라이브 프로브** · live provider 키 CI · SPA 과금 UI · live NATS SDK · full MCP initialize (Streamable HTTP client: `streamable-http.js`) · **live cert apply CI 필수** (mTLS 매니페스트·selftest만) · **OTel Collector live apply CI 필수** |
 
 ### Gateway · `run_id` · SSE/WS · principal (M3)
@@ -474,8 +476,10 @@ bash deploy/scripts/check-gateway-fair-queue.sh   # Token Bucket + max_inflight 
 | 알고리즘 | Token Bucket + `max_inflight` · 키=`tenant_id` |
 | 기본 수치 | rate **10**/s · burst **30** · inflight **20** |
 | 거부 | **429** (`rate_limited` / `max_inflight_exceeded`) · JetStream 미적재 |
-| 상태 | CAS KV `quota.{tenant_id}` (memory 테스트 · NATS KV 권장) |
-| Non-goals | live NATS KV 클라이언트 · live done 구독 Deployment · F1 샤딩 |
+| 상태 | JetStream KV `aura_quota` · `quota.{tenant_id}` — Gateway가 첫 요청 때 생성(사전 작업 없음) |
+| 로컬 확인 | `bash deploy/scripts/smoke-gateway-quota-kv.sh` (nats-server 필요 · no cluster) |
+| 주의 | 실행 정보·`after_seq` 버퍼·승인 대기가 파드 메모리라 Gateway는 **1대 유지** |
+| Non-goals | done 구독 별도 Deployment · F1 샤딩 |
 
 ### Gateway · inflight `release` + bypass re-check (M3 · §2.2)
 
@@ -495,7 +499,7 @@ bash deploy/scripts/check-gateway-inflight-release.sh   # terminal release + ens
 bash deploy/scripts/check-object-store-content-ref.sh   # doc gate: RustFS + 256KB ref-only + schema
 bash deploy/scripts/check-object-store-rustfs.sh         # aura-content 매니페스트 · Function Secret · activate 리더
 bash deploy/scripts/check-object-store-orphan-gc.sh  # 90d + object_gc CronJob ([docs/memory-object-gc.md](docs/memory-object-gc.md))
-bash deploy/scripts/check-compliance-erase.sh          # OpenBao Transit crypto-shred + refs/ erase draft
+bash deploy/scripts/check-compliance-erase.sh          # compliance.erase static + unit
 ```
 
 | 항목 | M2 고정 |
@@ -506,24 +510,24 @@ bash deploy/scripts/check-compliance-erase.sh          # OpenBao Transit crypto-
 | 매니페스트 | [`k8s/rustfs/`](k8s/rustfs/) 단일 노드 · Secret `aura-object-store-creds` · ConfigMap `aura-s3` · 랩 `bootstrap.sh` |
 | 규칙 | >256KB 또는 PII → `content_ref` only · public ACL 금지 · `enc.kid` |
 | 번들 읽기 | agent/mcp 기본 `loadBundle`=Pod LRU→`GetObject` · activate는 캐시 없음 |
-| 고아 GC | grace **90일** · `aura.tasks.memory.object_gc` · live 참조 시 스킵 (구현=M4) |
-| erase 초안 | KMS=**OpenBao Transit** · [`docs/compliance-erase.md`](docs/compliance-erase.md) · `check-compliance-erase.sh` · shred→PG redact→`refs/` Delete |
+| 고아 GC | grace **90일** · `aura.tasks.memory.object_gc` · live 참조 시 스킵 · 미리보기 `AURA_OBJECT_GC_DRY_RUN=1` |
+| erase | 계획→승인→24시간 유예(취소) `/v1/erasures` · [`docs/compliance-erase.md`](docs/compliance-erase.md) · DDL 순서 control → memory · 탈퇴/해지=[`docs/offboarding.md`](docs/offboarding.md) |
 | Non-goals | CI 라이브 RustFS · SDK 업로드 · live OpenBao destroy CI |
 
 ### memory TTL 정책 + 월 파티션 DROP (M1 수치 · M4 job)
 
 ```bash
 bash deploy/scripts/check-memory-ttl.sh       # 14d/24mo/12mo + DROP CronJob + needs_archive
-bash deploy/scripts/check-memory-archive.sh   # Parquet → DETACH/DROP CronJob
+bash deploy/scripts/check-memory-archive.sh   # Parquet → 검증 → DROP CronJob
 ```
 
 | 항목 | 고정 |
 |------|------|
 | 수치 | [`docs/memory-ttl-policy.md`](docs/memory-ttl-policy.md) — short **14일** · epi **24개월** · audit **12개월** · 일 1회 |
-| M4 DROP | [`docs/memory-ttl-drop.md`](docs/memory-ttl-drop.md) · CronJob `k8s/memory-ttl/` · handlers=`services/memory/src/handlers.rs` |
+| M4 DROP | [`docs/memory-ttl-drop.md`](docs/memory-ttl-drop.md) · CronJob `k8s/memory-ttl/` · `services/memory/src/ttl.rs` · 미리보기 `AURA_TTL_DRY_RUN=1` |
 | short_term / audit | 만료 월 파티션 **DROP RESTRICT** |
 | episodic | 콜드 → `needs_archive` (archive 후 DROP) |
-| 태스크 | `aura.tasks.memory.ttl` / consumer `aura_memory_ttl` |
+| 태스크 | `aura.tasks.memory.ttl` (식별용 · consumer 없음 · CronJob 실행) |
 
 ### PG Multi-AZ / PITR (M1 초안 · apply 비범위)
 

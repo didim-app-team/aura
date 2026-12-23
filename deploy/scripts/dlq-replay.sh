@@ -15,8 +15,10 @@ usage() {
 Usage:
   dlq-replay.sh list
   dlq-replay.sh inspect --seq N
-  dlq-replay.sh replay --dry-run [--seq N] [--id ID] [--src-prefix P] [--max-batch N]
-  dlq-replay.sh replay --confirm [--seq N] [--id ID] [--src-prefix P] [--max-batch N]
+  dlq-replay.sh replay --dry-run [--seq N] [--id ID] [--src-prefix P] [--max-batch N] [--allow-rerun]
+  dlq-replay.sh replay --confirm [--seq N] [--id ID] [--src-prefix P] [--max-batch N] [--allow-rerun]
+
+--allow-rerun: also tasks marked may_have_run. Their tools (mail, ...) may run a second time.
 
 Env: NATS_URL STREAM_DLQ MAX_BATCH
 EOF
@@ -39,6 +41,7 @@ SRC_PREFIX=""
 MODE=""
 CONFIRM=0
 DRY=0
+ALLOW_RERUN=0
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -48,6 +51,7 @@ while [[ $# -gt 0 ]]; do
     --max-batch) MAX_BATCH="$2"; shift 2 ;;
     --dry-run) DRY=1; shift ;;
     --confirm) CONFIRM=1; shift ;;
+    --allow-rerun) ALLOW_RERUN=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) fail "unknown arg: $1" ;;
   esac
@@ -57,14 +61,14 @@ stream_last_seq() {
   nats stream info "$STREAM_DLQ" -s "$NATS_URL" --json 2>/dev/null \
     | python3 -c 'import json,sys; print(json.load(sys.stdin)["state"]["last_seq"])' \
     || nats stream info "$STREAM_DLQ" -s "$NATS_URL" \
-      | sed -n 's/.*Last Sequence: *\([0-9][0-9]*\).*/\1/p' | head -1
+      | sed -n 's/.*Last Sequence: *\([0-9][0-9]*\).*/\1/p' | sed -n 1p
 }
 
 stream_first_seq() {
   nats stream info "$STREAM_DLQ" -s "$NATS_URL" --json 2>/dev/null \
     | python3 -c 'import json,sys; print(json.load(sys.stdin)["state"]["first_seq"])' \
     || nats stream info "$STREAM_DLQ" -s "$NATS_URL" \
-      | sed -n 's/.*First Sequence: *\([0-9][0-9]*\).*/\1/p' | head -1
+      | sed -n 's/.*First Sequence: *\([0-9][0-9]*\).*/\1/p' | sed -n 1p
 }
 
 get_msg_json() {
@@ -104,7 +108,7 @@ try:
 except Exception:
     pass
 seq = m.get("seq", m.get("sequence", "?"))
-print("seq=%s subject=%s id=%s src=%s" % (seq, subj, obj.get("id", ""), obj.get("src", "")))
+print("seq=%s subject=%s id=%s src=%s error=%s may_have_run=%s" % (seq, subj, obj.get("id", ""), obj.get("src", ""), obj.get("error", ""), obj.get("may_have_run", "")))
 ' 2>/dev/null || echo "seq=$seq (unparsed)"
       fi
       seq=$((seq + 1))
@@ -178,7 +182,7 @@ PY
     )
 
     PLAN=$(
-      RECORDS_JSON="$RECORDS_JSON" MODE="$MODE" MAX_BATCH="$MAX_BATCH" \
+      RECORDS_JSON="$RECORDS_JSON" MODE="$MODE" MAX_BATCH="$MAX_BATCH" ALLOW_RERUN="$ALLOW_RERUN" \
       SRC_PREFIX="$SRC_PREFIX" IDS="$(IFS=,; echo "${IDS[*]:-}")" SEQS="$(IFS=,; echo "${SEQS[*]:-}")" \
       node -e '
 const { planReplay } = require(process.argv[1]);
@@ -192,6 +196,7 @@ const plan = planReplay({
   ids: ids.length ? ids : undefined,
   seqs: seqs.length ? seqs : undefined,
   src_prefix: process.env.SRC_PREFIX || undefined,
+  allow_rerun: process.env.ALLOW_RERUN === "1",
 });
 process.stdout.write(JSON.stringify(plan, null, 2) + "\n");
 ' "$REPLAY_JS"

@@ -58,10 +58,9 @@ impl WorkerConfig {
     }
 }
 
-/// Connect (lab plaintext by default) and run pull consume loop until process exit.
+/// Connect and run pull consume loop until process exit.
 pub async fn run_jetstream_worker(cfg: WorkerConfig, handler: Handler) -> Result<(), WorkerError> {
-    let opts = aura_nats::connect_options_insecure_for_lab();
-    let client = aura_nats::connect(&cfg.nats_url, opts)
+    let client = aura_nats::connect_from_env(&cfg.nats_url)
         .await
         .map_err(|e| WorkerError::Nats(e.to_string()))?;
     let js = jetstream::new(client);

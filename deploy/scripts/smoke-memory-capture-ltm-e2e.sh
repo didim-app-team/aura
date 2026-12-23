@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Lab live: JetStream capture topic LTM → persist (topic+items+graph) verify.
 set -euo pipefail
+# shellcheck source=nats-box-lib.sh
+source "$(dirname "${BASH_SOURCE[0]}")/nats-box-lib.sh"
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 NS="${AURA_NS:-aura}"
@@ -77,7 +79,7 @@ PY
 ok "ddl+partitions"
 
 echo "== 2 JetStream publish capture =="
-kubectl -n "$NS" run "$NATS_POD" --restart=Never --image="$NATS_IMAGE" --command -- sleep 180 >/dev/null
+run_nats_box "$NS" "$NATS_POD" "$NATS_IMAGE" 180 >/dev/null
 kubectl -n "$NS" wait --for=condition=Ready "pod/$NATS_POD" --timeout=90s >/dev/null
 
 PAYLOAD="$(python3 - <<PY
@@ -133,13 +135,13 @@ SQL
 )"
 echo "$VERIFY"
 
-echo "$VERIFY" | grep -q 'topics=1' || fail "expected topics=1 ($VERIFY)"
-echo "$VERIFY" | grep -Eq 'items=[1-9]' || fail "expected items>=1 ($VERIFY)"
-echo "$VERIFY" | grep -q 'short_term' || fail "expected short_term ($VERIFY)"
-echo "$VERIFY" | grep -q 'episodic' || fail "expected episodic ($VERIFY)"
-echo "$VERIFY" | grep -q 'alice=1' || fail "expected Alice node ($VERIFY)"
-echo "$VERIFY" | grep -q 'bob=1' || fail "expected Bob node ($VERIFY)"
-echo "$VERIFY" | grep -Eq 'edges=[1-9]' || fail "expected Alice-Bob edge ($VERIFY)"
+grep -q 'topics=1' <<<"$VERIFY" || fail "expected topics=1 ($VERIFY)"
+grep -Eq 'items=[1-9]' <<<"$VERIFY" || fail "expected items>=1 ($VERIFY)"
+grep -q 'short_term' <<<"$VERIFY" || fail "expected short_term ($VERIFY)"
+grep -q 'episodic' <<<"$VERIFY" || fail "expected episodic ($VERIFY)"
+grep -q 'alice=1' <<<"$VERIFY" || fail "expected Alice node ($VERIFY)"
+grep -q 'bob=1' <<<"$VERIFY" || fail "expected Bob node ($VERIFY)"
+grep -Eq 'edges=[1-9]' <<<"$VERIFY" || fail "expected Alice-Bob edge ($VERIFY)"
 
 ok "capture LTM persist verified"
 echo "smoke-memory-capture-ltm-e2e: PASS"

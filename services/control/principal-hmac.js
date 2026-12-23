@@ -87,6 +87,8 @@ function isChatUserPath(method, path) {
   if (/^\/v1\/me\/secrets\/[^/]+$/.test(p) && (m === 'PUT' || m === 'DELETE')) return true;
   if (p === '/v1/me/inputs/check' && m === 'GET') return true;
   if (/^\/v1\/me\/inputs\/[0-9a-f-]{36}$/i.test(p) && (m === 'GET' || m === 'PUT')) return true;
+  // Builder badges: effective approval modes and tool names, read-only (hitl-approval.md §3.6).
+  if ((p === '/v1/tool-policies/effective' || p === '/v1/mcp-tools') && m === 'GET') return true;
   if (p === '/v1/chat/sessions' || p.startsWith('/v1/chat/sessions/')) return true;
   if (p === '/v1/favorites' || p.startsWith('/v1/favorites/')) return true;
   if (p === '/v1/feedback' || p.startsWith('/v1/feedback/')) return true;

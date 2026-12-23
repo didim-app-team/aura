@@ -67,27 +67,31 @@ kubectl -n "$NS" run "$POD" --restart=Never --image="$CURL_IMAGE" \
   --command -- sleep 3600 >/dev/null
 kubectl -n "$NS" wait --for=condition=Ready "pod/$POD" --timeout=60s >/dev/null
 kubectl -n "$NS" cp "$INNER" "$POD:/tmp/smoke-gateway-agent-invoke-inner.sh"
+kubectl -n "$NS" cp "$ROOT/deploy/scripts/smoke-tool-result.sh" "$POD:/tmp/smoke-tool-result.sh"
 
 echo "== 2/2 in-cluster invoke + authorize =="
+TOKEN="$(bash "$ROOT/deploy/scripts/mint-user-token.sh" "${AURA_TENANT_ID:-11111111-1111-4111-8111-111111111111}" "${AURA_PRINCIPAL_ID:-smoke-principal-a}")"
+TOKEN_OTHER="$(bash "$ROOT/deploy/scripts/mint-user-token.sh" "${AURA_TENANT_ID:-11111111-1111-4111-8111-111111111111}" "${AURA_PRINCIPAL_OTHER:-smoke-principal-b}")"
 OUT=$(kubectl -n "$NS" exec "$POD" -- \
   env GATEWAY_BASE="$GATEWAY_BASE" \
       AURA_TENANT_ID="${AURA_TENANT_ID:-11111111-1111-4111-8111-111111111111}" \
-      AURA_PRINCIPAL_ID="${AURA_PRINCIPAL_ID:-smoke-principal-a}" \
-      AURA_PRINCIPAL_OTHER="${AURA_PRINCIPAL_OTHER:-smoke-principal-b}" \
+      AURA_USER_TOKEN="$TOKEN" \
+      AURA_USER_TOKEN_OTHER="$TOKEN_OTHER" \
       AURA_SMOKE_AGENT="${AURA_SMOKE_AGENT:-research-agent}" \
-      AURA_SMOKE_AGENT_VERSION="${AURA_SMOKE_AGENT_VERSION:-1-nodejs}" \
+      AURA_SMOKE_AGENT_VERSION="${AURA_SMOKE_AGENT_VERSION:-${SCAFFOLD_VERSION:-1}-nodejs}" \
+      AURA_SMOKE_TOOL_VERSION="${AURA_SMOKE_TOOL_VERSION:-${SCAFFOLD_VERSION:-1}}" \
   sh /tmp/smoke-gateway-agent-invoke-inner.sh)
 printf '%s\n' "$OUT"
 
-echo "$OUT" | grep -q OK_INVOKE_202 || fail "missing OK_INVOKE_202"
-echo "$OUT" | grep -q OK_EVENTS_OWNER || fail "missing OK_EVENTS_OWNER"
-echo "$OUT" | grep -q OK_SSE_MCP_AND_RESPONSE || fail "missing OK_SSE_MCP_AND_RESPONSE"
-echo "$OUT" | grep -q OK_EVENTS_403 || fail "missing OK_EVENTS_403"
-echo "$OUT" | grep -q OK_EVENTS_404 || fail "missing OK_EVENTS_404"
-echo "$OUT" | grep -q INNER_PASS || fail "missing INNER_PASS"
-echo "$OUT" | grep -q stream_pump_deferred_to_canary && fail "live SSE required — soft-skip not allowed"
+grep -q OK_INVOKE_202 <<<"$OUT" || fail "missing OK_INVOKE_202"
+grep -q OK_EVENTS_OWNER <<<"$OUT" || fail "missing OK_EVENTS_OWNER"
+grep -q OK_SSE_MCP_AND_RESPONSE <<<"$OUT" || fail "missing OK_SSE_MCP_AND_RESPONSE"
+grep -q OK_EVENTS_403 <<<"$OUT" || fail "missing OK_EVENTS_403"
+grep -q OK_EVENTS_404 <<<"$OUT" || fail "missing OK_EVENTS_404"
+grep -q INNER_PASS <<<"$OUT" || fail "missing INNER_PASS"
+grep -q stream_pump_deferred_to_canary <<<"$OUT" && fail "live SSE required — soft-skip not allowed"
 
-run_id=$(echo "$OUT" | sed -n 's/^RUN_ID=//p' | head -1)
+run_id=$(echo "$OUT" | sed -n 's/^RUN_ID=//p' | sed -n 1p)
 [[ -n "$run_id" ]] || fail "missing RUN_ID"
 python3 - "$run_id" <<'PY'
 import sys, uuid

@@ -1,0 +1,425 @@
+{
+ "note": "Test key: Ed25519 seed = 32 bytes of 0x07. Checked by the Rust signer and the Node/Python verifiers.",
+ "public_key": "6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw=",
+ "args": {
+  "to": "a@example.com",
+  "subject": "한글",
+  "n": 1.5
+ },
+ "claims": {
+  "args_sha256": "059fc3b26c15d9e278cb9cffcd6e3fbad4ec467629d9059f6621f285071dfead",
+  "decided_by": "alice",
+  "decision": "approve",
+  "exp": 1800000120,
+  "iat": 1800000000,
+  "interrupt_id": "i1",
+  "jti": "01930000-0000-7000-8000-000000000001",
+  "kid": "fe812c12f3ab4ce6",
+  "run_id": "r1",
+  "server": "gmail",
+  "tid": "t1",
+  "tool": "send_email",
+  "tool_call_id": "call-1",
+  "v": 1,
+  "version": "3"
+ },
+ "token": "eyJhcmdzX3NoYTI1NiI6IjA1OWZjM2IyNmMxNWQ5ZTI3OGNiOWNmZmNkNmUzZmJhZDRlYzQ2NzYyOWQ5MDU5ZjY2MjFmMjg1MDcxZGZlYWQiLCJkZWNpZGVkX2J5IjoiYWxpY2UiLCJkZWNpc2lvbiI6ImFwcHJvdmUiLCJleHAiOjE4MDAwMDAxMjAsImlhdCI6MTgwMDAwMDAwMCwiaW50ZXJydXB0X2lkIjoiaTEiLCJqdGkiOiIwMTkzMDAwMC0wMDAwLTcwMDAtODAwMC0wMDAwMDAwMDAwMDEiLCJraWQiOiJmZTgxMmMxMmYzYWI0Y2U2IiwicnVuX2lkIjoicjEiLCJzZXJ2ZXIiOiJnbWFpbCIsInRpZCI6InQxIiwidG9vbCI6InNlbmRfZW1haWwiLCJ0b29sX2NhbGxfaWQiOiJjYWxsLTEiLCJ2IjoxLCJ2ZXJzaW9uIjoiMyJ9.US7cWpG5NPmCZe6cRfSGk807iWGTl8oGT6veZBJe5groagIut6p1ar9zirGfqs4WJe9ELJBtxIuMy4wN-yiLAQ",
+ "jcs": [
+  {
+   "json": "{}",
+   "canonical": "{}"
+  },
+  {
+   "json": "{\"b\":1,\"a\":[true,null,\"x\"]}",
+   "canonical": "{\"a\":[true,null,\"x\"],\"b\":1}"
+  },
+  {
+   "json": "{\"n\":1.0,\"m\":-0.0,\"big\":1e21,\"small\":1e-7,\"e\":0.000001,\"f\":333333333.33333329,\"g\":123456789012345680000,\"h\":-1.5e-10,\"i\":100,\"j\":4.5,\"k\":1.7976931348623157e308,\"l\":5e-324}",
+   "canonical": "{\"big\":1e+21,\"e\":0.000001,\"f\":333333333.3333333,\"g\":123456789012345680000,\"h\":-1.5e-10,\"i\":100,\"j\":4.5,\"k\":1.7976931348623157e+308,\"l\":5e-324,\"m\":0,\"n\":1,\"small\":1e-7}"
+  },
+  {
+   "json": "{\"n\":9007199254740992}",
+   "canonical": "{\"n\":9007199254740992}"
+  },
+  {
+   "json": "{\"\\ud83d\\ude00\":1,\"\\ufb33\":2,\"\\u20ac\":3,\"a\":4}",
+   "canonical": "{\"a\":4,\"€\":3,\"😀\":1,\"דּ\":2}"
+  },
+  {
+   "json": "{\"s\":\"한글 \\u001f\\n\\t\\\"\\\\/ \\u007f\\u2028\"}",
+   "canonical": "{\"s\":\"한글 \\u001f\\n\\t\\\"\\\\/  \"}"
+  },
+  {
+   "json": "{\"__proto__\":{\"x\":1},\"a\":{\"b\":{}}}",
+   "canonical": "{\"__proto__\":{\"x\":1},\"a\":{\"b\":{}}}"
+  },
+  {
+   "json": "{\"n\":9007199254740993}",
+   "canonical": null
+  }
+ ],
+ "verify": [
+  {
+   "token": "eyJhcmdzX3NoYTI1NiI6IjA1OWZjM2IyNmMxNWQ5ZTI3OGNiOWNmZmNkNmUzZmJhZDRlYzQ2NzYyOWQ5MDU5ZjY2MjFmMjg1MDcxZGZlYWQiLCJkZWNpZGVkX2J5IjoiYWxpY2UiLCJkZWNpc2lvbiI6ImFwcHJvdmUiLCJleHAiOjE4MDAwMDAxMjAsImlhdCI6MTgwMDAwMDAwMCwiaW50ZXJydXB0X2lkIjoiaTEiLCJqdGkiOiIwMTkzMDAwMC0wMDAwLTcwMDAtODAwMC0wMDAwMDAwMDAwMDEiLCJraWQiOiJmZTgxMmMxMmYzYWI0Y2U2IiwicnVuX2lkIjoicjEiLCJzZXJ2ZXIiOiJnbWFpbCIsInRpZCI6InQxIiwidG9vbCI6InNlbmRfZW1haWwiLCJ0b29sX2NhbGxfaWQiOiJjYWxsLTEiLCJ2IjoxLCJ2ZXJzaW9uIjoiMyJ9.US7cWpG5NPmCZe6cRfSGk807iWGTl8oGT6veZBJe5groagIut6p1ar9zirGfqs4WJe9ELJBtxIuMy4wN-yiLAQ",
+   "args": {
+    "to": "a@example.com",
+    "subject": "한글",
+    "n": 1.5
+   },
+   "now": 1800000010,
+   "public_keys": "6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw=",
+   "name": "valid",
+   "expect": null,
+   "call": {
+    "tid": "t1",
+    "server": "gmail",
+    "version": "3",
+    "tool": "send_email"
+   }
+  },
+  {
+   "token": "eyJhcmdzX3NoYTI1NiI6IjA1OWZjM2IyNmMxNWQ5ZTI3OGNiOWNmZmNkNmUzZmJhZDRlYzQ2NzYyOWQ5MDU5ZjY2MjFmMjg1MDcxZGZlYWQiLCJkZWNpZGVkX2J5IjoiYWxpY2UiLCJkZWNpc2lvbiI6ImFwcHJvdmUiLCJleHAiOjE4MDAwMDAxMjAsImlhdCI6MTgwMDAwMDAwMCwiaW50ZXJydXB0X2lkIjoiaTEiLCJqdGkiOiIwMTkzMDAwMC0wMDAwLTcwMDAtODAwMC0wMDAwMDAwMDAwMDEiLCJraWQiOiJmZTgxMmMxMmYzYWI0Y2U2IiwicnVuX2lkIjoicjEiLCJzZXJ2ZXIiOiJnbWFpbCIsInRpZCI6InQxIiwidG9vbCI6InNlbmRfZW1haWwiLCJ0b29sX2NhbGxfaWQiOiJjYWxsLTEiLCJ2IjoxLCJ2ZXJzaW9uIjoiMyJ9.US7cWpG5NPmCZe6cRfSGk807iWGTl8oGT6veZBJe5groagIut6p1ar9zirGfqs4WJe9ELJBtxIuMy4wN-yiLAQ",
+   "args": {
+    "n": 1.5,
+    "subject": "한글",
+    "to": "a@example.com"
+   },
+   "now": 1800000010,
+   "public_keys": "6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw=",
+   "name": "argument order does not matter",
+   "expect": null,
+   "call": {
+    "tid": "t1",
+    "server": "gmail",
+    "version": "3",
+    "tool": "send_email"
+   }
+  },
+  {
+   "token": null,
+   "args": {
+    "to": "a@example.com",
+    "subject": "한글",
+    "n": 1.5
+   },
+   "now": 1800000010,
+   "public_keys": "6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw=",
+   "name": "no proof",
+   "expect": "approval_required",
+   "call": {
+    "tid": "t1",
+    "server": "gmail",
+    "version": "3",
+    "tool": "send_email"
+   }
+  },
+  {
+   "token": "abc",
+   "args": {
+    "to": "a@example.com",
+    "subject": "한글",
+    "n": 1.5
+   },
+   "now": 1800000010,
+   "public_keys": "6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw=",
+   "name": "not a proof",
+   "expect": "approval_invalid",
+   "call": {
+    "tid": "t1",
+    "server": "gmail",
+    "version": "3",
+    "tool": "send_email"
+   }
+  },
+  {
+   "token": {
+    "a": 1
+   },
+   "args": {
+    "to": "a@example.com",
+    "subject": "한글",
+    "n": 1.5
+   },
+   "now": 1800000010,
+   "public_keys": "6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw=",
+   "name": "not a string",
+   "expect": "approval_invalid",
+   "call": {
+    "tid": "t1",
+    "server": "gmail",
+    "version": "3",
+    "tool": "send_email"
+   }
+  },
+  {
+   "token": "eyJhcmdzX3NoYTI1NiI6IjA1OWZjM2IyNmMxNWQ5ZTI3OGNiOWNmZmNkNmUzZmJhZDRlYzQ2NzYyOWQ5MDU5ZjY2MjFmMjg1MDcxZGZlYWQiLCJkZWNpZGVkX2J5IjoibWFsbG9yeSIsImRlY2lzaW9uIjoiYXBwcm92ZSIsImV4cCI6MTgwMDAwMDEyMCwiaWF0IjoxODAwMDAwMDAwLCJpbnRlcnJ1cHRfaWQiOiJpMSIsImp0aSI6IjAxOTMwMDAwLTAwMDAtNzAwMC04MDAwLTAwMDAwMDAwMDAwMSIsImtpZCI6ImZlODEyYzEyZjNhYjRjZTYiLCJydW5faWQiOiJyMSIsInNlcnZlciI6ImdtYWlsIiwidGlkIjoidDEiLCJ0b29sIjoic2VuZF9lbWFpbCIsInRvb2xfY2FsbF9pZCI6ImNhbGwtMSIsInYiOjEsInZlcnNpb24iOiIzIn0.US7cWpG5NPmCZe6cRfSGk807iWGTl8oGT6veZBJe5groagIut6p1ar9zirGfqs4WJe9ELJBtxIuMy4wN-yiLAQ",
+   "args": {
+    "to": "a@example.com",
+    "subject": "한글",
+    "n": 1.5
+   },
+   "now": 1800000010,
+   "public_keys": "6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw=",
+   "name": "claims changed after signing",
+   "expect": "approval_invalid",
+   "call": {
+    "tid": "t1",
+    "server": "gmail",
+    "version": "3",
+    "tool": "send_email"
+   }
+  },
+  {
+   "token": "eyJhcmdzX3NoYTI1NiI6IjA1OWZjM2IyNmMxNWQ5ZTI3OGNiOWNmZmNkNmUzZmJhZDRlYzQ2NzYyOWQ5MDU5ZjY2MjFmMjg1MDcxZGZlYWQiLCJkZWNpZGVkX2J5IjoiYWxpY2UiLCJkZWNpc2lvbiI6ImFwcHJvdmUiLCJleHAiOjE4MDAwMDAxMjAsImlhdCI6MTgwMDAwMDAwMCwiaW50ZXJydXB0X2lkIjoiaTEiLCJqdGkiOiIwMTkzMDAwMC0wMDAwLTcwMDAtODAwMC0wMDAwMDAwMDAwMDEiLCJraWQiOiJmZTgxMmMxMmYzYWI0Y2U2IiwicnVuX2lkIjoicjEiLCJzZXJ2ZXIiOiJnbWFpbCIsInRpZCI6InQxIiwidG9vbCI6InNlbmRfZW1haWwiLCJ0b29sX2NhbGxfaWQiOiJjYWxsLTEiLCJ2IjoxLCJ2ZXJzaW9uIjoiMyJ9.US7cWpG5NPmCZe6cRfSGk807iWGTl8oGT6veZBJe5groagIut6p1ar9zirGfqs4WJe9ELJBtxIuMy4wN-yiLAQ",
+   "args": {
+    "to": "a@example.com",
+    "subject": "한글",
+    "n": 1.5
+   },
+   "now": 1800000010,
+   "public_keys": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+   "name": "unknown key",
+   "expect": "approval_invalid",
+   "call": {
+    "tid": "t1",
+    "server": "gmail",
+    "version": "3",
+    "tool": "send_email"
+   }
+  },
+  {
+   "token": "eyJhcmdzX3NoYTI1NiI6IjA1OWZjM2IyNmMxNWQ5ZTI3OGNiOWNmZmNkNmUzZmJhZDRlYzQ2NzYyOWQ5MDU5ZjY2MjFmMjg1MDcxZGZlYWQiLCJkZWNpZGVkX2J5IjoiYWxpY2UiLCJkZWNpc2lvbiI6ImFwcHJvdmUiLCJleHAiOjE4MDAwMDAxMjAsImlhdCI6MTgwMDAwMDAwMCwiaW50ZXJydXB0X2lkIjoiaTEiLCJqdGkiOiIwMTkzMDAwMC0wMDAwLTcwMDAtODAwMC0wMDAwMDAwMDAwMDEiLCJraWQiOiJmZTgxMmMxMmYzYWI0Y2U2IiwicnVuX2lkIjoicjEiLCJzZXJ2ZXIiOiJnbWFpbCIsInRpZCI6InQxIiwidG9vbCI6InNlbmRfZW1haWwiLCJ0b29sX2NhbGxfaWQiOiJjYWxsLTEiLCJ2IjoxLCJ2ZXJzaW9uIjoiMyJ9.US7cWpG5NPmCZe6cRfSGk807iWGTl8oGT6veZBJe5groagIut6p1ar9zirGfqs4WJe9ELJBtxIuMy4wN-yiLAQ",
+   "args": {
+    "to": "a@example.com",
+    "subject": "한글",
+    "n": 1.5
+   },
+   "now": 1800000010,
+   "public_keys": "",
+   "name": "no key configured",
+   "expect": "approval_invalid",
+   "call": {
+    "tid": "t1",
+    "server": "gmail",
+    "version": "3",
+    "tool": "send_email"
+   }
+  },
+  {
+   "token": "eyJhcmdzX3NoYTI1NiI6IjA1OWZjM2IyNmMxNWQ5ZTI3OGNiOWNmZmNkNmUzZmJhZDRlYzQ2NzYyOWQ5MDU5ZjY2MjFmMjg1MDcxZGZlYWQiLCJkZWNpZGVkX2J5IjoiYWxpY2UiLCJkZWNpc2lvbiI6ImFwcHJvdmUiLCJleHAiOjE4MDAwMDAxMjAsImlhdCI6MTgwMDAwMDAwMCwiaW50ZXJydXB0X2lkIjoiaTEiLCJqdGkiOiIwMTkzMDAwMC0wMDAwLTcwMDAtODAwMC0wMDAwMDAwMDAwMDEiLCJraWQiOiJmZTgxMmMxMmYzYWI0Y2U2IiwicnVuX2lkIjoicjEiLCJzZXJ2ZXIiOiJnbWFpbCIsInRpZCI6InQxIiwidG9vbCI6InNlbmRfZW1haWwiLCJ0b29sX2NhbGxfaWQiOiJjYWxsLTEiLCJ2IjoxLCJ2ZXJzaW9uIjoiMyJ9.US7cWpG5NPmCZe6cRfSGk807iWGTl8oGT6veZBJe5groagIut6p1ar9zirGfqs4WJe9ELJBtxIuMy4wN-yiLAQ",
+   "args": {
+    "to": "a@example.com",
+    "subject": "한글",
+    "n": 1.5
+   },
+   "now": 1800000010,
+   "public_keys": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=,6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw=",
+   "name": "old and new key during rotation",
+   "expect": null,
+   "call": {
+    "tid": "t1",
+    "server": "gmail",
+    "version": "3",
+    "tool": "send_email"
+   }
+  },
+  {
+   "token": "eyJhcmdzX3NoYTI1NiI6IjA1OWZjM2IyNmMxNWQ5ZTI3OGNiOWNmZmNkNmUzZmJhZDRlYzQ2NzYyOWQ5MDU5ZjY2MjFmMjg1MDcxZGZlYWQiLCJkZWNpZGVkX2J5IjoiYWxpY2UiLCJkZWNpc2lvbiI6ImFwcHJvdmUiLCJleHAiOjE4MDAwMDAxMjAsImlhdCI6MTgwMDAwMDAwMCwiaW50ZXJydXB0X2lkIjoiaTEiLCJqdGkiOiIwMTkzMDAwMC0wMDAwLTcwMDAtODAwMC0wMDAwMDAwMDAwMDEiLCJraWQiOiJmZTgxMmMxMmYzYWI0Y2U2IiwicnVuX2lkIjoicjEiLCJzZXJ2ZXIiOiJnbWFpbCIsInRpZCI6InQxIiwidG9vbCI6InNlbmRfZW1haWwiLCJ0b29sX2NhbGxfaWQiOiJjYWxsLTEiLCJ2IjoxLCJ2ZXJzaW9uIjoiMyJ9.US7cWpG5NPmCZe6cRfSGk807iWGTl8oGT6veZBJe5groagIut6p1ar9zirGfqs4WJe9ELJBtxIuMy4wN-yiLAQ",
+   "args": {
+    "to": "evil@example.com",
+    "subject": "한글",
+    "n": 1.5
+   },
+   "now": 1800000010,
+   "public_keys": "6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw=",
+   "name": "arguments changed",
+   "expect": "approval_invalid",
+   "call": {
+    "tid": "t1",
+    "server": "gmail",
+    "version": "3",
+    "tool": "send_email"
+   }
+  },
+  {
+   "token": "eyJhcmdzX3NoYTI1NiI6IjA1OWZjM2IyNmMxNWQ5ZTI3OGNiOWNmZmNkNmUzZmJhZDRlYzQ2NzYyOWQ5MDU5ZjY2MjFmMjg1MDcxZGZlYWQiLCJkZWNpZGVkX2J5IjoiYWxpY2UiLCJkZWNpc2lvbiI6ImFwcHJvdmUiLCJleHAiOjE4MDAwMDAxMjAsImlhdCI6MTgwMDAwMDAwMCwiaW50ZXJydXB0X2lkIjoiaTEiLCJqdGkiOiIwMTkzMDAwMC0wMDAwLTcwMDAtODAwMC0wMDAwMDAwMDAwMDEiLCJraWQiOiJmZTgxMmMxMmYzYWI0Y2U2IiwicnVuX2lkIjoicjEiLCJzZXJ2ZXIiOiJnbWFpbCIsInRpZCI6InQxIiwidG9vbCI6InNlbmRfZW1haWwiLCJ0b29sX2NhbGxfaWQiOiJjYWxsLTEiLCJ2IjoxLCJ2ZXJzaW9uIjoiMyJ9.US7cWpG5NPmCZe6cRfSGk807iWGTl8oGT6veZBJe5groagIut6p1ar9zirGfqs4WJe9ELJBtxIuMy4wN-yiLAQ",
+   "args": {
+    "to": "a@example.com",
+    "subject": "한글",
+    "n": 1.5
+   },
+   "now": 1800000120,
+   "public_keys": "6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw=",
+   "name": "expired",
+   "expect": "approval_invalid",
+   "call": {
+    "tid": "t1",
+    "server": "gmail",
+    "version": "3",
+    "tool": "send_email"
+   }
+  },
+  {
+   "token": "eyJhcmdzX3NoYTI1NiI6IjA1OWZjM2IyNmMxNWQ5ZTI3OGNiOWNmZmNkNmUzZmJhZDRlYzQ2NzYyOWQ5MDU5ZjY2MjFmMjg1MDcxZGZlYWQiLCJkZWNpZGVkX2J5IjoiYWxpY2UiLCJkZWNpc2lvbiI6ImFwcHJvdmUiLCJleHAiOjE4MDAwMDM2MDAsImlhdCI6MTgwMDAwMDAwMCwiaW50ZXJydXB0X2lkIjoiaTEiLCJqdGkiOiIwMTkzMDAwMC0wMDAwLTcwMDAtODAwMC0wMDAwMDAwMDAwMDEiLCJraWQiOiJmZTgxMmMxMmYzYWI0Y2U2IiwicnVuX2lkIjoicjEiLCJzZXJ2ZXIiOiJnbWFpbCIsInRpZCI6InQxIiwidG9vbCI6InNlbmRfZW1haWwiLCJ0b29sX2NhbGxfaWQiOiJjYWxsLTEiLCJ2IjoxLCJ2ZXJzaW9uIjoiMyJ9.wsTziWUcJhNILV3PXCsQTNW5xhYJUGyMHBMsmEL4ZOzUwtGaC9ePTJnGDy4VHRLMTXp3zPCpcv0EV3xTFLS2Dw",
+   "args": {
+    "to": "a@example.com",
+    "subject": "한글",
+    "n": 1.5
+   },
+   "now": 1800000010,
+   "public_keys": "6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw=",
+   "name": "lives longer than allowed",
+   "expect": "approval_invalid",
+   "call": {
+    "tid": "t1",
+    "server": "gmail",
+    "version": "3",
+    "tool": "send_email"
+   }
+  },
+  {
+   "token": "eyJhcmdzX3NoYTI1NiI6IjA1OWZjM2IyNmMxNWQ5ZTI3OGNiOWNmZmNkNmUzZmJhZDRlYzQ2NzYyOWQ5MDU5ZjY2MjFmMjg1MDcxZGZlYWQiLCJkZWNpZGVkX2J5IjoiYWxpY2UiLCJkZWNpc2lvbiI6ImFwcHJvdmUiLCJleHAiOjE4MDAwMDAxMjAsImlhdCI6MTgwMDAwMDAwMCwiaW50ZXJydXB0X2lkIjoiaTEiLCJqdGkiOiIwMTkzMDAwMC0wMDAwLTcwMDAtODAwMC0wMDAwMDAwMDAwMDEiLCJraWQiOiJmZTgxMmMxMmYzYWI0Y2U2IiwicnVuX2lkIjoicjEiLCJzZXJ2ZXIiOiJnbWFpbCIsInRpZCI6InQxIiwidG9vbCI6InNlbmRfZW1haWwiLCJ0b29sX2NhbGxfaWQiOiJjYWxsLTEiLCJ2IjoxLCJ2ZXJzaW9uIjoiMyJ9.US7cWpG5NPmCZe6cRfSGk807iWGTl8oGT6veZBJe5groagIut6p1ar9zirGfqs4WJe9ELJBtxIuMy4wN-yiLAQ",
+   "args": {
+    "to": "a@example.com",
+    "subject": "한글",
+    "n": 1.5
+   },
+   "now": 1799999900,
+   "public_keys": "6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw=",
+   "name": "issued in the future",
+   "expect": "approval_invalid",
+   "call": {
+    "tid": "t1",
+    "server": "gmail",
+    "version": "3",
+    "tool": "send_email"
+   }
+  },
+  {
+   "token": "eyJhcmdzX3NoYTI1NiI6IjA1OWZjM2IyNmMxNWQ5ZTI3OGNiOWNmZmNkNmUzZmJhZDRlYzQ2NzYyOWQ5MDU5ZjY2MjFmMjg1MDcxZGZlYWQiLCJkZWNpZGVkX2J5IjoiYWxpY2UiLCJkZWNpc2lvbiI6InJlamVjdCIsImV4cCI6MTgwMDAwMDEyMCwiaWF0IjoxODAwMDAwMDAwLCJpbnRlcnJ1cHRfaWQiOiJpMSIsImp0aSI6IjAxOTMwMDAwLTAwMDAtNzAwMC04MDAwLTAwMDAwMDAwMDAwMSIsImtpZCI6ImZlODEyYzEyZjNhYjRjZTYiLCJydW5faWQiOiJyMSIsInNlcnZlciI6ImdtYWlsIiwidGlkIjoidDEiLCJ0b29sIjoic2VuZF9lbWFpbCIsInRvb2xfY2FsbF9pZCI6ImNhbGwtMSIsInYiOjEsInZlcnNpb24iOiIzIn0.gtr_fkRzh_DkBt7khzySuD95CrCpFv_ypVpTJ0b68XjGCeSQPmmidI0t0cwjRYsItPecOovZQG3CSfVaSv7qAw",
+   "args": {
+    "to": "a@example.com",
+    "subject": "한글",
+    "n": 1.5
+   },
+   "now": 1800000010,
+   "public_keys": "6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw=",
+   "name": "a rejection is not an approval",
+   "expect": "approval_invalid",
+   "call": {
+    "tid": "t1",
+    "server": "gmail",
+    "version": "3",
+    "tool": "send_email"
+   }
+  },
+  {
+   "token": "eyJhcmdzX3NoYTI1NiI6IjA1OWZjM2IyNmMxNWQ5ZTI3OGNiOWNmZmNkNmUzZmJhZDRlYzQ2NzYyOWQ5MDU5ZjY2MjFmMjg1MDcxZGZlYWQiLCJkZWNpZGVkX2J5IjoiYWxpY2UiLCJkZWNpc2lvbiI6ImFwcHJvdmUiLCJleHAiOjE4MDAwMDAxMjAsImlhdCI6MTgwMDAwMDAwMCwiaW50ZXJydXB0X2lkIjoiaTEiLCJqdGkiOiIwMTkzMDAwMC0wMDAwLTcwMDAtODAwMC0wMDAwMDAwMDAwMDEiLCJraWQiOiJmZTgxMmMxMmYzYWI0Y2U2IiwicnVuX2lkIjoicjEiLCJzZXJ2ZXIiOiJnbWFpbCIsInRpZCI6InQxIiwidG9vbCI6InNlbmRfZW1haWwiLCJ0b29sX2NhbGxfaWQiOiJjYWxsLTEiLCJ2IjoyLCJ2ZXJzaW9uIjoiMyJ9.Ua-MjoVfgYE6cAG1Vvc9M_x6NFrcoejDs3so2FjALF6-evnxfgEzMZAV9Dw3iEB51qqMMqWkKnPS6PN4SvR-Bg",
+   "args": {
+    "to": "a@example.com",
+    "subject": "한글",
+    "n": 1.5
+   },
+   "now": 1800000010,
+   "public_keys": "6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw=",
+   "name": "unknown proof version",
+   "expect": "approval_invalid",
+   "call": {
+    "tid": "t1",
+    "server": "gmail",
+    "version": "3",
+    "tool": "send_email"
+   }
+  },
+  {
+   "token": "eyJhcmdzX3NoYTI1NiI6IjA1OWZjM2IyNmMxNWQ5ZTI3OGNiOWNmZmNkNmUzZmJhZDRlYzQ2NzYyOWQ5MDU5ZjY2MjFmMjg1MDcxZGZlYWQiLCJkZWNpZGVkX2J5IjoiYWxpY2UiLCJkZWNpc2lvbiI6ImFwcHJvdmUiLCJleHAiOjE4MDAwMDAxMjAsImlhdCI6MTgwMDAwMDAwMCwiaW50ZXJydXB0X2lkIjoiaTEiLCJqdGkiOiIiLCJraWQiOiJmZTgxMmMxMmYzYWI0Y2U2IiwicnVuX2lkIjoicjEiLCJzZXJ2ZXIiOiJnbWFpbCIsInRpZCI6InQxIiwidG9vbCI6InNlbmRfZW1haWwiLCJ0b29sX2NhbGxfaWQiOiJjYWxsLTEiLCJ2IjoxLCJ2ZXJzaW9uIjoiMyJ9.EjKx4u6eADKazBe4eLyFPTWdzBlhV-pjiLgwB6xBn_JswlL3aMRAvm2vw-bwY6q51vXo-B8Gm1qYjG8N0bb7BQ",
+   "args": {
+    "to": "a@example.com",
+    "subject": "한글",
+    "n": 1.5
+   },
+   "now": 1800000010,
+   "public_keys": "6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw=",
+   "name": "no one-time id",
+   "expect": "approval_invalid",
+   "call": {
+    "tid": "t1",
+    "server": "gmail",
+    "version": "3",
+    "tool": "send_email"
+   }
+  },
+  {
+   "token": "eyJhcmdzX3NoYTI1NiI6IjA1OWZjM2IyNmMxNWQ5ZTI3OGNiOWNmZmNkNmUzZmJhZDRlYzQ2NzYyOWQ5MDU5ZjY2MjFmMjg1MDcxZGZlYWQiLCJkZWNpZGVkX2J5IjoiYWxpY2UiLCJkZWNpc2lvbiI6ImFwcHJvdmUiLCJleHAiOjE4MDAwMDAxMjAsImlhdCI6MTgwMDAwMDAwMCwiaW50ZXJydXB0X2lkIjoiaTEiLCJqdGkiOiIwMTkzMDAwMC0wMDAwLTcwMDAtODAwMC0wMDAwMDAwMDAwMDEiLCJraWQiOiJmZTgxMmMxMmYzYWI0Y2U2IiwicnVuX2lkIjoicjEiLCJzZXJ2ZXIiOiJnbWFpbCIsInRpZCI6InQxIiwidG9vbCI6InNlbmRfZW1haWwiLCJ0b29sX2NhbGxfaWQiOiJjYWxsLTEiLCJ2IjoxLCJ2ZXJzaW9uIjoiMyJ9.US7cWpG5NPmCZe6cRfSGk807iWGTl8oGT6veZBJe5groagIut6p1ar9zirGfqs4WJe9ELJBtxIuMy4wN-yiLAQ",
+   "args": {
+    "to": "a@example.com",
+    "subject": "한글",
+    "n": 1.5
+   },
+   "now": 1800000010,
+   "public_keys": "6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw=",
+   "name": "other tid",
+   "call": {
+    "tid": "other",
+    "server": "gmail",
+    "version": "3",
+    "tool": "send_email"
+   },
+   "expect": "approval_invalid"
+  },
+  {
+   "token": "eyJhcmdzX3NoYTI1NiI6IjA1OWZjM2IyNmMxNWQ5ZTI3OGNiOWNmZmNkNmUzZmJhZDRlYzQ2NzYyOWQ5MDU5ZjY2MjFmMjg1MDcxZGZlYWQiLCJkZWNpZGVkX2J5IjoiYWxpY2UiLCJkZWNpc2lvbiI6ImFwcHJvdmUiLCJleHAiOjE4MDAwMDAxMjAsImlhdCI6MTgwMDAwMDAwMCwiaW50ZXJydXB0X2lkIjoiaTEiLCJqdGkiOiIwMTkzMDAwMC0wMDAwLTcwMDAtODAwMC0wMDAwMDAwMDAwMDEiLCJraWQiOiJmZTgxMmMxMmYzYWI0Y2U2IiwicnVuX2lkIjoicjEiLCJzZXJ2ZXIiOiJnbWFpbCIsInRpZCI6InQxIiwidG9vbCI6InNlbmRfZW1haWwiLCJ0b29sX2NhbGxfaWQiOiJjYWxsLTEiLCJ2IjoxLCJ2ZXJzaW9uIjoiMyJ9.US7cWpG5NPmCZe6cRfSGk807iWGTl8oGT6veZBJe5groagIut6p1ar9zirGfqs4WJe9ELJBtxIuMy4wN-yiLAQ",
+   "args": {
+    "to": "a@example.com",
+    "subject": "한글",
+    "n": 1.5
+   },
+   "now": 1800000010,
+   "public_keys": "6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw=",
+   "name": "other server",
+   "call": {
+    "tid": "t1",
+    "server": "other",
+    "version": "3",
+    "tool": "send_email"
+   },
+   "expect": "approval_invalid"
+  },
+  {
+   "token": "eyJhcmdzX3NoYTI1NiI6IjA1OWZjM2IyNmMxNWQ5ZTI3OGNiOWNmZmNkNmUzZmJhZDRlYzQ2NzYyOWQ5MDU5ZjY2MjFmMjg1MDcxZGZlYWQiLCJkZWNpZGVkX2J5IjoiYWxpY2UiLCJkZWNpc2lvbiI6ImFwcHJvdmUiLCJleHAiOjE4MDAwMDAxMjAsImlhdCI6MTgwMDAwMDAwMCwiaW50ZXJydXB0X2lkIjoiaTEiLCJqdGkiOiIwMTkzMDAwMC0wMDAwLTcwMDAtODAwMC0wMDAwMDAwMDAwMDEiLCJraWQiOiJmZTgxMmMxMmYzYWI0Y2U2IiwicnVuX2lkIjoicjEiLCJzZXJ2ZXIiOiJnbWFpbCIsInRpZCI6InQxIiwidG9vbCI6InNlbmRfZW1haWwiLCJ0b29sX2NhbGxfaWQiOiJjYWxsLTEiLCJ2IjoxLCJ2ZXJzaW9uIjoiMyJ9.US7cWpG5NPmCZe6cRfSGk807iWGTl8oGT6veZBJe5groagIut6p1ar9zirGfqs4WJe9ELJBtxIuMy4wN-yiLAQ",
+   "args": {
+    "to": "a@example.com",
+    "subject": "한글",
+    "n": 1.5
+   },
+   "now": 1800000010,
+   "public_keys": "6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw=",
+   "name": "other version",
+   "call": {
+    "tid": "t1",
+    "server": "gmail",
+    "version": "other",
+    "tool": "send_email"
+   },
+   "expect": "approval_invalid"
+  },
+  {
+   "token": "eyJhcmdzX3NoYTI1NiI6IjA1OWZjM2IyNmMxNWQ5ZTI3OGNiOWNmZmNkNmUzZmJhZDRlYzQ2NzYyOWQ5MDU5ZjY2MjFmMjg1MDcxZGZlYWQiLCJkZWNpZGVkX2J5IjoiYWxpY2UiLCJkZWNpc2lvbiI6ImFwcHJvdmUiLCJleHAiOjE4MDAwMDAxMjAsImlhdCI6MTgwMDAwMDAwMCwiaW50ZXJydXB0X2lkIjoiaTEiLCJqdGkiOiIwMTkzMDAwMC0wMDAwLTcwMDAtODAwMC0wMDAwMDAwMDAwMDEiLCJraWQiOiJmZTgxMmMxMmYzYWI0Y2U2IiwicnVuX2lkIjoicjEiLCJzZXJ2ZXIiOiJnbWFpbCIsInRpZCI6InQxIiwidG9vbCI6InNlbmRfZW1haWwiLCJ0b29sX2NhbGxfaWQiOiJjYWxsLTEiLCJ2IjoxLCJ2ZXJzaW9uIjoiMyJ9.US7cWpG5NPmCZe6cRfSGk807iWGTl8oGT6veZBJe5groagIut6p1ar9zirGfqs4WJe9ELJBtxIuMy4wN-yiLAQ",
+   "args": {
+    "to": "a@example.com",
+    "subject": "한글",
+    "n": 1.5
+   },
+   "now": 1800000010,
+   "public_keys": "6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw=",
+   "name": "other tool",
+   "call": {
+    "tid": "t1",
+    "server": "gmail",
+    "version": "3",
+    "tool": "other"
+   },
+   "expect": "approval_invalid"
+  }
+ ]
+}

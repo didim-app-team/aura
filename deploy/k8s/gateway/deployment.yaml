@@ -10,6 +10,8 @@ metadata:
     app.kubernetes.io/part-of: aura
     app.kubernetes.io/name: aura-gateway
 spec:
+  # Keep 1: run ownership, the after_seq buffer and pending approvals live in pod memory.
+  # Only the quota counters are shared (deploy/docs/gateway-fair-queue.md).
   replicas: 1
   selector:
     matchLabels:
@@ -35,6 +37,19 @@ spec:
               value: nats://nats.aura.svc.cluster.local:4222
             - name: PORT
               value: "8080"
+            # Same secret as aura-auth mint (chat-authn-edge · verify_principal). Required.
+            - name: AURA_HMAC_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: aura-hmac
+                  key: AURA_HMAC_SECRET
+            # Signs tool approvals (ensure-hitl-signing.sh). Without it approvals answer 503.
+            - name: AURA_HITL_SIGNING_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: aura-hitl-signing
+                  key: AURA_HITL_SIGNING_KEY
+                  optional: true
           readinessProbe:
             httpGet:
               path: /healthz

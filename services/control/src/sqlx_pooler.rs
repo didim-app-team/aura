@@ -10,6 +10,7 @@ use crate::pooler_select::{
     platform_catalog_eligible, user_secrets_namespace, PoolerSelectError,
     SELECT_SOURCE_META_SQL, SELECT_USER_META_BY_ID_SQL, SELECT_USER_META_ITEMS_SQL,
 };
+use crate::tool_policies::{self, SELECT_TOOL_POLICIES_SQL};
 use crate::{build_resolve_response_with_overlay, validate_resolve_request};
 use aura_tenant_tx::SET_TENANT_GUC_SQL;
 use chrono::{DateTime, Utc};
@@ -97,8 +98,75 @@ pub async fn connect_pool(database_url: &str) -> Result<PgPool, PoolerSelectErro
         .map_err(|e| PoolerSelectError::Query(e.to_string()))
 }
 
-/// Full resolve: BEGIN → GUC → source_meta (+ platform fallback) → bundle ACL → optional overlay_id TX + ACL + items.
+/// Full resolve. `kind=mcp` also carries `tool_policies` (hitl-approval.md §3.4); a failed policy
+/// read is reported as `unavailable`, never dropped.
 pub async fn resolve_with_sqlx_pool(
+    pool: &PgPool,
+    req: &Value,
+) -> Result<Value, PoolerSelectError> {
+    let mut done = resolve_source_with_sqlx_pool(pool, req).await?;
+    if req["kind"] == "mcp" && done["type"] == "control.resolve.done" {
+        let get = |k: &str| req[k].as_str().unwrap_or("");
+        let policies = match load_tool_policies(pool, get("tenant_id"), get("name"), get("version")).await {
+            Ok(p) => p,
+            Err(e) => {
+                eprintln!("aura-control-resolve: tool policy read failed: {e}");
+                tool_policies::unavailable()
+            }
+        };
+        tool_policies::attach(&mut done, policies);
+    }
+    Ok(done)
+}
+
+async fn load_tool_policies(
+    pool: &PgPool,
+    tenant_id: &str,
+    server: &str,
+    version: &str,
+) -> Result<Value, PoolerSelectError> {
+    let platform_id = platform_tenant_id_from_env();
+    let tenant = tool_policy_rows(pool, tenant_id, server, version).await?;
+    let platform = if platform_id == tenant_id {
+        vec![]
+    } else {
+        tool_policy_rows(pool, &platform_id, server, version).await?
+    };
+    Ok(tool_policies::compose(&tenant, &platform))
+}
+
+async fn tool_policy_rows(
+    pool: &PgPool,
+    tenant_id: &str,
+    server: &str,
+    version: &str,
+) -> Result<Vec<Value>, PoolerSelectError> {
+    let q = |e: sqlx::Error| PoolerSelectError::Query(e.to_string());
+    let mut tx = pool.begin().await.map_err(q)?;
+    sqlx::query(SET_TENANT_GUC_SQL).bind(tenant_id).execute(&mut *tx).await.map_err(q)?;
+    let rows = sqlx::query(SELECT_TOOL_POLICIES_SQL)
+        .bind(tenant_id)
+        .bind(server)
+        .bind(version)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(q)?;
+    tx.commit().await.map_err(q)?;
+    rows.iter()
+        .map(|r| {
+            Ok(json!({
+                "version": r.try_get::<Option<String>, _>("version").map_err(q)?,
+                "tool": r.try_get::<String, _>("tool").map_err(q)?,
+                "mode": r.try_get::<String, _>("mode").map_err(q)?,
+                "risk": r.try_get::<String, _>("risk").map_err(q)?,
+                "timeout_s": r.try_get::<i32, _>("timeout_s").map_err(q)?,
+            }))
+        })
+        .collect()
+}
+
+/// BEGIN → GUC → source_meta (+ platform fallback) → bundle ACL → optional overlay_id TX + ACL + items.
+async fn resolve_source_with_sqlx_pool(
     pool: &PgPool,
     req: &Value,
 ) -> Result<Value, PoolerSelectError> {

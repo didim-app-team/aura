@@ -3,15 +3,21 @@ import { useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { CopyableId } from '@/components/copyable-id';
+import { Drawer } from '@/components/drawer';
+import { ScanLabel, ScanResultView } from '@/components/scan-result';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { EgressHostsField } from '@/components/egress-hosts-field';
 import { useAdminApi } from '@/hooks/use-admin-api';
 import {
   triggerBundleDownload,
   type BundleDownloadBody,
 } from '@/lib/bundle-download';
+import { scanTargets, type ScanResult, type ScanSummary } from '@/lib/bundle-scan';
 import { formatSourceLabel } from '@/lib/display';
+import { formatEgressText, parseEgressText } from '@/lib/egress-hosts';
 import { formatApiError } from '@/lib/errors';
 import { reasonSchema } from '@/lib/schemas';
 import {
@@ -19,6 +25,7 @@ import {
   parseSourceInUse,
   type RetireDependent,
 } from '@/lib/retire-dependents';
+import { filterSources } from '@/lib/source-filter';
 import { cn } from '@/lib/utils';
 import { useSession } from '@/stores/session';
 import { useToast } from '@/stores/toast';
@@ -32,7 +39,10 @@ type SourceRow = {
   status: string;
   checksum?: string;
   created_at?: string;
+  catalog?: string;
 };
+
+type ScanBody = { source_id: string; scannable: boolean; scan: ScanResult | null };
 
 type PendingAction =
   | { type: 'activate'; source: SourceRow }
@@ -52,7 +62,10 @@ export function SourcesPage() {
     searchParams.get('status') || ''
   );
   const [kindFilter, setKindFilter] = useState<string>(searchParams.get('kind') || '');
+  const [nameFilter, setNameFilter] = useState<string>(searchParams.get('name') || '');
+  const [egress, setEgress] = useState<{ source: SourceRow; text: string } | null>(null);
   const [timeline, setTimeline] = useState<TimelineKey>(null);
+  const [scanSource, setScanSource] = useState<SourceRow | null>(null);
 
   const focusId = searchParams.get('focus') || '';
 
@@ -79,22 +92,82 @@ export function SourcesPage() {
     },
   });
 
-  const filtered = useMemo(() => {
-    return (list.data || []).filter((s) => {
-      if (statusFilter && s.status !== statusFilter) return false;
-      if (kindFilter && s.kind !== kindFilter) return false;
-      return true;
-    });
-  }, [list.data, statusFilter, kindFilter]);
+  const scans = useQuery({
+    queryKey: ['bundle-scans', tenantId],
+    enabled: !!tenantId,
+    queryFn: async () => {
+      const r = await api.get<{ scans: (ScanSummary & { source_id: string })[] }>('/v1/bundle-scans');
+      if (r.status >= 400) throw new Error(formatApiError(r));
+      return new Map((r.body.scans || []).map((s) => [s.source_id, s]));
+    },
+  });
 
-  function syncFilters(nextStatus: string, nextKind: string) {
+  const scanDetail = useQuery({
+    queryKey: ['bundle-scan', tenantId, scanSource?.id],
+    enabled: !!tenantId && !!scanSource,
+    queryFn: async () => {
+      const r = await api.get<ScanBody>(`/v1/sources/${encodeURIComponent(scanSource!.id)}/scan`);
+      if (r.status >= 400) throw new Error(formatApiError(r));
+      return r.body;
+    },
+  });
+
+  const refreshScans = () => {
+    qc.invalidateQueries({ queryKey: ['bundle-scans', tenantId] });
+    qc.invalidateQueries({ queryKey: ['bundle-scan', tenantId] });
+  };
+
+  const scanOne = useMutation({
+    mutationFn: async (id: string) => {
+      const r = await api.post<ScanBody>(`/v1/sources/${encodeURIComponent(id)}/scan`);
+      if (r.status >= 400) throw new Error(formatApiError(r));
+    },
+    onSuccess: refreshScans,
+    onError: (e) => pushToast(formatApiError(e), 'error'),
+  });
+
+  // One request at a time: the server scans one bundle at a time.
+  const scanActive = useMutation({
+    mutationFn: async (targets: SourceRow[]) => {
+      let scanned = 0;
+      let failed = 0;
+      for (const t of targets) {
+        const r = await api.post<ScanBody & { error?: string }>(`/v1/sources/${encodeURIComponent(t.id)}/scan`);
+        if (r.status < 400) scanned += 1;
+        else if (r.body?.error !== 'bundle_not_scannable') failed += 1;
+      }
+      return { scanned, failed };
+    },
+    onSuccess: ({ scanned, failed }) =>
+      pushToast(
+        failed ? `Scanned ${scanned}, ${failed} request(s) failed` : `Scanned ${scanned} active bundle(s)`,
+        failed ? 'error' : 'success'
+      ),
+    onError: (e) => pushToast(formatApiError(e), 'error'),
+    onSettled: refreshScans,
+  });
+
+  const filtered = useMemo(
+    () =>
+      filterSources(list.data || [], {
+        status: statusFilter,
+        kind: kindFilter,
+        name: nameFilter,
+      }),
+    [list.data, statusFilter, kindFilter, nameFilter]
+  );
+
+  function syncFilters(nextStatus: string, nextKind: string, nextName: string) {
     setStatusFilter(nextStatus);
     setKindFilter(nextKind);
+    setNameFilter(nextName);
     const next = new URLSearchParams(searchParams);
     if (nextStatus) next.set('status', nextStatus);
     else next.delete('status');
     if (nextKind) next.set('kind', nextKind);
     else next.delete('kind');
+    if (nextName.trim()) next.set('name', nextName.trim());
+    else next.delete('name');
     setSearchParams(next, { replace: true });
   }
 
@@ -107,6 +180,7 @@ export function SourcesPage() {
     onSuccess: () => {
       pushToast('Source activated', 'success');
       setPending(null);
+      refreshScans();
       qc.invalidateQueries({ queryKey: ['sources', tenantId] });
       qc.invalidateQueries({ queryKey: ['source-versions', tenantId] });
     },
@@ -148,6 +222,34 @@ export function SourcesPage() {
     onError: (e) => pushToast(formatApiError(e), 'error'),
   });
 
+  // The list has no addresses: read them first, so saving never drops one unseen.
+  const openEgress = useMutation({
+    mutationFn: async (source: SourceRow) => {
+      const r = await api.get<{ source: { egress_hosts?: string[] | null } }>(
+        `/v1/sources/${encodeURIComponent(source.id)}`
+      );
+      if (r.status >= 400) throw new Error(formatApiError(r));
+      return { source, text: formatEgressText(r.body.source.egress_hosts) };
+    },
+    onSuccess: setEgress,
+    onError: (e) => pushToast(formatApiError(e), 'error'),
+  });
+
+  const saveEgress = useMutation({
+    mutationFn: async ({ source, text }: { source: SourceRow; text: string }) => {
+      const r = await api.put(`/v1/sources/${encodeURIComponent(source.id)}/egress`, {
+        egress_hosts: parseEgressText(text),
+      });
+      if (r.status >= 400) throw new Error(formatApiError(r));
+    },
+    onSuccess: () => {
+      pushToast('External addresses saved', 'success');
+      setEgress(null);
+      refreshScans();
+    },
+    onError: (e) => pushToast(formatApiError(e), 'error'),
+  });
+
   const download = useMutation({
     mutationFn: async (id: string) => {
       const r = await api.get<BundleDownloadBody>(`/v1/sources/${encodeURIComponent(id)}/bundle`);
@@ -172,13 +274,25 @@ export function SourcesPage() {
       <Card>
         <CardHeader className="flex flex-row items-center justify-between gap-2 space-y-0">
           <CardTitle>Sources</CardTitle>
-          <Link
-            id="btn-create-source"
-            to="/bundles"
-            className="inline-flex h-8 items-center justify-center rounded-md bg-neutral-900 px-3 text-xs font-medium text-white hover:bg-neutral-800"
-          >
-            Create
-          </Link>
+          <div className="flex gap-2">
+            <Button
+              id="btn-scan-active"
+              size="sm"
+              variant="outline"
+              type="button"
+              disabled={scanActive.isPending || !scanTargets(list.data || []).length}
+              onClick={() => scanActive.mutate(scanTargets(list.data || []))}
+            >
+              {scanActive.isPending ? 'Scanning…' : 'Scan active bundles'}
+            </Button>
+            <Link
+              id="btn-create-source"
+              to="/bundles"
+              className="inline-flex h-8 items-center justify-center rounded-md bg-neutral-900 px-3 text-xs font-medium text-white hover:bg-neutral-800"
+            >
+              Create
+            </Link>
+          </div>
         </CardHeader>
         <CardContent className="space-y-4">
           <div className="flex flex-wrap gap-3">
@@ -188,7 +302,7 @@ export function SourcesPage() {
                 id="filter-status"
                 className="h-9 rounded-md border border-neutral-300 bg-white px-2 text-sm"
                 value={statusFilter}
-                onChange={(e) => syncFilters(e.target.value, kindFilter)}
+                onChange={(e) => syncFilters(e.target.value, kindFilter, nameFilter)}
               >
                 <option value="">all</option>
                 <option value="pending">pending</option>
@@ -202,16 +316,30 @@ export function SourcesPage() {
                 id="filter-kind"
                 className="h-9 rounded-md border border-neutral-300 bg-white px-2 text-sm"
                 value={kindFilter}
-                onChange={(e) => syncFilters(statusFilter, e.target.value)}
+                onChange={(e) => syncFilters(statusFilter, e.target.value, nameFilter)}
               >
                 <option value="">all</option>
                 <option value="agent">agent</option>
                 <option value="mcp">mcp</option>
               </select>
             </div>
+            <div className="space-y-1">
+              <Label htmlFor="filter-name">Name</Label>
+              <Input
+                id="filter-name"
+                type="search"
+                className="w-64"
+                placeholder="Search name"
+                value={nameFilter}
+                onChange={(e) => syncFilters(statusFilter, kindFilter, e.target.value)}
+              />
+            </div>
           </div>
           {list.isError && (
             <p className="text-sm text-red-600">{formatApiError(list.error)}</p>
+          )}
+          {scans.isError && (
+            <p className="text-sm text-red-600">Scan results: {formatApiError(scans.error)}</p>
           )}
           <div className="overflow-auto">
             <table className="w-full text-left text-sm">
@@ -222,6 +350,7 @@ export function SourcesPage() {
                   <th>version</th>
                   <th>runtime</th>
                   <th>status</th>
+                  <th>scan</th>
                   <th>id</th>
                   <th />
                 </tr>
@@ -248,6 +377,20 @@ export function SourcesPage() {
                     <td>{s.version}</td>
                     <td>{s.runtime}</td>
                     <td>{s.status}</td>
+                    <td className="pr-2">
+                      {s.runtime === 'custom' || s.catalog === 'platform' || !scans.data ? (
+                        <span className="text-neutral-400">-</span>
+                      ) : (
+                        <button
+                          type="button"
+                          className="underline-offset-2 hover:underline"
+                          title="Scan result"
+                          onClick={() => setScanSource(s)}
+                        >
+                          <ScanLabel scan={scans.data.get(s.id)} />
+                        </button>
+                      )}
+                    </td>
                     <td>
                       <CopyableId value={s.id} />
                     </td>
@@ -289,6 +432,17 @@ export function SourcesPage() {
                       >
                         Overlays
                       </Link>
+                      {s.status !== 'retired' && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          type="button"
+                          disabled={openEgress.isPending}
+                          onClick={() => openEgress.mutate(s)}
+                        >
+                          Addresses
+                        </Button>
+                      )}
                       {s.status === 'pending' && (
                         <Button
                           id="btn-activate"
@@ -312,6 +466,13 @@ export function SourcesPage() {
                     </td>
                   </tr>
                 ))}
+                {list.data && filtered.length === 0 ? (
+                  <tr>
+                    <td colSpan={8} className="py-4 text-neutral-500">
+                      No matching sources.
+                    </td>
+                  </tr>
+                ) : null}
               </tbody>
             </table>
           </div>
@@ -352,6 +513,54 @@ export function SourcesPage() {
         </Card>
       ) : null}
 
+      <Drawer
+        open={!!scanSource}
+        size="lg"
+        title={scanSource ? `Bundle scan · ${formatSourceLabel(scanSource)}` : ''}
+        onClose={() => setScanSource(null)}
+        footer={
+          scanDetail.data?.scannable ? (
+            <Button
+              size="sm"
+              type="button"
+              disabled={scanOne.isPending}
+              onClick={() => scanSource && scanOne.mutate(scanSource.id)}
+            >
+              {scanOne.isPending ? 'Scanning…' : scanDetail.data.scan ? 'Scan again' : 'Scan now'}
+            </Button>
+          ) : null
+        }
+      >
+        {scanDetail.isError ? (
+          <p className="text-sm text-red-600">{formatApiError(scanDetail.error)}</p>
+        ) : scanDetail.isLoading || !scanDetail.data ? (
+          <p className="text-sm text-neutral-500">Loading…</p>
+        ) : scanDetail.data.scannable ? (
+          <ScanResultView scan={scanDetail.data.scan} />
+        ) : (
+          <p className="text-sm text-neutral-600">This source has no bundle files to scan.</p>
+        )}
+      </Drawer>
+
+      <ConfirmDialog
+        open={!!egress}
+        title={egress ? `External addresses · ${formatSourceLabel(egress.source)}` : ''}
+        description={
+          egress ? (
+            <EgressHostsField
+              id="source-egress-hosts"
+              value={egress.text}
+              onChange={(text) => setEgress({ ...egress, text })}
+              disabled={saveEgress.isPending}
+            />
+          ) : null
+        }
+        confirmLabel="Save"
+        confirming={saveEgress.isPending}
+        onCancel={() => !saveEgress.isPending && setEgress(null)}
+        onConfirm={() => egress && saveEgress.mutate(egress)}
+      />
+
       <ConfirmDialog
         open={pending?.type === 'activate'}
         title="Activate source?"
@@ -364,6 +573,11 @@ export function SourcesPage() {
               <p className="font-mono text-xs text-neutral-500">
                 {pending.source.checksum || 'server will re-check Garage sha256'}
               </p>
+              {scans.data?.has(pending.source.id) ? (
+                <p>
+                  Bundle scan: <ScanLabel scan={scans.data.get(pending.source.id)} />
+                </p>
+              ) : null}
             </div>
           ) : null
         }

@@ -102,7 +102,7 @@ DENY_CODE="$(curl -s -o /tmp/acl-deny.json -w '%{http_code}' -X POST http://127.
   -H 'Content-Type: application/json' \
   -d "{\"tenant_id\":\"$TENANT\",\"kind\":\"agent\",\"name\":\"$SNAME\",\"version\":\"$SVER\",\"principal\":{\"id\":\"stranger\",\"tenant_id\":\"$TENANT\"}}")"
 DENY="$(cat /tmp/acl-deny.json)"
-echo "$DENY" | grep -q 'acl_denied' || fail "expected acl_denied (http $DENY_CODE) got $DENY"
+grep -q 'acl_denied' <<<"$DENY" || fail "expected acl_denied (http $DENY_CODE) got $DENY"
 ok "stranger denied"
 
 ALLOW_CODE="$(curl -s -o /tmp/acl-allow.json -w '%{http_code}' -X POST http://127.0.0.1:18081/rpc \
@@ -110,7 +110,7 @@ ALLOW_CODE="$(curl -s -o /tmp/acl-allow.json -w '%{http_code}' -X POST http://12
   -d "{\"tenant_id\":\"$TENANT\",\"kind\":\"agent\",\"name\":\"$SNAME\",\"version\":\"$SVER\",\"principal\":{\"id\":\"owner-acl\",\"tenant_id\":\"$TENANT\"}}")"
 ALLOW="$(cat /tmp/acl-allow.json)"
 [[ "$ALLOW_CODE" == "200" ]] || fail "allow http $ALLOW_CODE body $ALLOW"
-echo "$ALLOW" | grep -q 'control.resolve.done' || fail "expected done got $ALLOW"
+grep -q 'control.resolve.done' <<<"$ALLOW" || fail "expected done got $ALLOW"
 ok "owner allowed"
 
 # Platform catalog: global agent visible via other-tenant resolve fallback
@@ -160,7 +160,7 @@ PLAT_CODE="$(curl -s -o /tmp/acl-plat.json -w '%{http_code}' -X POST http://127.
   -d "{\"tenant_id\":\"$TENANT\",\"kind\":\"agent\",\"name\":\"$PNAME\",\"version\":\"$PVER\",\"principal\":{\"id\":\"other-tenant-user\",\"tenant_id\":\"$TENANT\"}}")"
 PLAT="$(cat /tmp/acl-plat.json)"
 [[ "$PLAT_CODE" == "200" ]] || fail "platform fallback http $PLAT_CODE body $PLAT"
-echo "$PLAT" | grep -q 'control.resolve.done' || fail "expected platform resolve.done got $PLAT"
+grep -q 'control.resolve.done' <<<"$PLAT" || fail "expected platform resolve.done got $PLAT"
 ok "platform global resolve fallback"
 
 echo "smoke-acl-enforce: PASS (live)"

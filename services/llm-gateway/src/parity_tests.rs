@@ -373,6 +373,100 @@ fn circuit_breaker_opens_after_failures() {
     );
 }
 
+/// Local HTTP provider that answers every call with `status`; returns its base URL and call count.
+fn http_provider(status: u16) -> (String, Arc<AtomicU32>) {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let calls = Arc::new(AtomicU32::new(0));
+    let seen = Arc::clone(&calls);
+    std::thread::spawn(move || {
+        for conn in listener.incoming() {
+            let mut conn = conn.unwrap();
+            seen.fetch_add(1, Ordering::SeqCst);
+            let mut req = Vec::new();
+            let mut buf = [0u8; 4096];
+            // Headers, then content-length bytes of body.
+            loop {
+                let n = conn.read(&mut buf).unwrap();
+                req.extend_from_slice(&buf[..n]);
+                let text = String::from_utf8_lossy(&req).to_lowercase();
+                let Some(head) = text.find("\r\n\r\n") else {
+                    assert!(n > 0, "request ended early");
+                    continue;
+                };
+                let len: usize = text
+                    .split("content-length: ")
+                    .nth(1)
+                    .and_then(|r| r.split("\r\n").next())
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(0);
+                if n == 0 || req.len() >= head + 4 + len {
+                    break;
+                }
+            }
+            let _ = write!(conn, "HTTP/1.1 {status} X\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{{}}");
+        }
+    });
+    (url, calls)
+}
+
+/// Calls a provider answering `status` three times with threshold 2; returns (last status, calls made).
+fn three_calls(status: u16, stream: bool) -> (u16, u32) {
+    let (url, calls) = http_provider(status);
+    let providers: Vec<Box<dyn ChatProvider>> = vec![Box::new(OpenAiCompatProvider::new("p", url, None, None))];
+    let billing = BillingStore::default();
+    let cb = CircuitBreaker::new(2, 60_000, Arc::new(|| 1_000_000u64));
+    let body = json!({"model":"m","messages":[{"role":"user","content":"x"}]});
+    let mut last = 0;
+    for _ in 0..3 {
+        let out = if stream {
+            chat_completions_stream(
+                "t", &body, None, &tiers(), &providers, &billing, None, Some(&cb), None, None, &mut |_| {},
+            )
+        } else {
+            chat_completions("t", &body, None, &tiers(), &providers, &billing, None, Some(&cb), None, None)
+        };
+        last = out.status;
+    }
+    (last, calls.load(Ordering::SeqCst))
+}
+
+#[test]
+fn provider_faults_open_circuit() {
+    for status in [408, 429, 500, 503] {
+        assert_eq!(three_calls(status, false), (503, 2), "status {status}");
+        assert_eq!(three_calls(status, true), (503, 2), "stream, status {status}");
+    }
+}
+
+#[test]
+fn rejected_requests_do_not_open_circuit() {
+    for status in [400, 404, 413, 422] {
+        assert_eq!(three_calls(status, false), (502, 3), "status {status}");
+        assert_eq!(three_calls(status, true), (502, 3), "stream, status {status}");
+    }
+}
+
+#[test]
+fn circuit_retries_after_cooldown() {
+    let now = Arc::new(std::sync::atomic::AtomicU64::new(1_000_000));
+    let clock = Arc::clone(&now);
+    let cb = CircuitBreaker::new(2, 30_000, Arc::new(move || clock.load(Ordering::SeqCst)));
+    cb.record_failure("p");
+    assert!(cb.allow("p"));
+    cb.record_failure("p");
+    assert!(!cb.allow("p"));
+    now.fetch_add(30_000, Ordering::SeqCst);
+    assert!(cb.allow("p"), "cooldown over");
+    cb.record_failure("p");
+    assert!(!cb.allow("p"), "one more failure opens it again");
+    now.fetch_add(30_000, Ordering::SeqCst);
+    cb.record_success("p");
+    cb.record_failure("p");
+    assert!(cb.allow("p"), "success resets the count");
+}
+
 #[test]
 fn fallback_skips_open_circuit() {
     let billing = BillingStore::default();

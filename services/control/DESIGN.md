@@ -40,6 +40,7 @@ ACL 평가: [`src/acl.rs`](src/acl.rs) · DDL [`deploy/sql/control_acl.sql`](../
 | `src/bin/aura-control-resolve.rs` | sync HTTP RPC (`/rpc`) · live sqlx DSN · lab StubPooler / `AURA_RESOLVE_STUB_*` |
 | `admin-entrypoint.js` · `admin-http.js` · `admin-server.js` | **live** `aura-control-admin` (Pooler+RustFS) |
 | `src/main.rs` | Rust admin stub (parity) · live cutover=후속 |
+| `tenant-tx.js` | `withTenantTx` — 트랜잭션 하나 = 연결 하나. 풀을 받으면 연결을 빌려 끝까지 쓰고 반납, ROLLBACK 실패·끊긴 연결은 폐기. 콜백 안에서는 받은 client만 쓰고 `withTenantTx`를 다시 부르지 않는다(연결 2개 점유 → 서로 대기). 연결 대기는 최대 10초(`admin-entrypoint.js`) |
 | `crates/aura-tenant-tx` | `SET_TENANT_GUC_SQL` — `set_config(..., true)` only |
 | `crates/aura-otel` | `mask_secrets` |
 
@@ -64,24 +65,25 @@ ACL 평가: [`src/acl.rs`](src/acl.rs) · DDL [`deploy/sql/control_acl.sql`](../
 | 규칙 | 내용 |
 |------|------|
 | INSERT | `status=pending` |
-| activate | nodejs/python zip: Garage GetObject → sha256 == row.checksum → `pending→active`. **custom** / **`aura:createAgent`** / **`aura:streamableHttp`**: Garage 스킵 · 마커만 확인 → `pending→active` + audit |
+| activate | nodejs/python zip: Garage GetObject → sha256 == row.checksum → `pending→active`. **custom** / **`aura:createAgent`** / **`aura:a2a`** / **`aura:streamableHttp`**: Garage 스킵 · 마커만 확인 → `pending→active` + audit |
 | custom create | `function`=Router 이름(접두사 allowlist) · `entrypoint` NULL · `bundle_uri`/`checksum` 서버 마커 · 업로드 금지 · **외부 RAG Deployment에 쓰지 말 것** |
 | createAgent create | `entrypoint=aura:createAgent` · agent only · `platform://createAgent/…` 마커 · 업로드 금지 |
 | a2a create | `entrypoint=aura:a2a` · agent only · `config.a2a_endpoint` 필수 · `function` NULL · `platform://a2a/…` 마커 · 업로드 금지 · 호출=공유 `agent_invoke` ([`agent-a2a.md`](../../deploy/docs/agent-a2a.md)) |
 | streamableHttp create | `entrypoint=aura:streamableHttp` · mcp only · `config.mcp_endpoint` 필수 · `runtime=nodejs|python` · `function` NULL · `platform://streamable-http/…` 마커 · 업로드 금지 · 호출=공유 `aura-mcp-invoke-rpc` |
 | bundle download | `GET …/sources/{id}/bundle` · s3 only · custom/`platform://` 거부 · base64 ≤8MiB · audit |
 | retire | `active→retired` + `reason` + audit |
-| overlays | PUT upsert · DELETE+reason · audit |
+| overlays | `user_meta` 헤더 + `user_meta_items` · PUT upsert · DELETE+reason · audit ([`bundle-inputs-user-secrets.md`](../../deploy/docs/bundle-inputs-user-secrets.md) §9) |
 | secrets | `GET /v1/secrets` 이름·키 메타 · `PUT /v1/secrets/{name}` write-only · injectable `secretsStore`(live=K8s) · audit `secret.upsert` |
 | audit | `GET /v1/audit` · limit·cursor·`action`(optional) · RLS SELECT |
 | favorites | `GET/PUT/DELETE /v1/favorites` · `control_favorites` · principal 스코프([`chat-favorites.md`](../../deploy/docs/chat-favorites.md)) |
-| attachments | `POST /v1/attachments/presign` · `refs/` SigV4 PUT([`chat-attachments.md`](../../deploy/docs/chat-attachments.md)) |
+| attachments | `POST /v1/attachments/presign` · `refs/` SigV4 PUT · 소유자 기록 `control_attachments`([`chat-attachments.md`](../../deploy/docs/chat-attachments.md)) |
+| erasures | `GET/POST /v1/erasures` · `GET /v1/erasures/{id}` · `POST /v1/erasures/{id}/approve`·`/cancel` · ops만 · 승인은 `job_runs` 등록만(24시간 유예 · 삭제는 전부 작업자) · audit에는 `request_id`만([`compliance-erase.md`](../../deploy/docs/compliance-erase.md)) |
 | feedback | `GET/PUT/DELETE /v1/feedback` · `control_chat_feedback` + audit([`chat-feedback.md`](../../deploy/docs/chat-feedback.md)) |
 | tenants | `tenant_meta` ∪ DISTINCT · POST(`display_name`, `id?` 자동 UUID) · PATCH rename |
 | 콘텐츠 | UPDATE 경로 없음 |
 | Phase 2 quota | `GET/POST …/quotas` · live `quotaRpc`=`aura.rpc.gateway.quota`(NATS · `quota-rpc.js`) · injectable 테스트 · 한도 수정 금지 · **KV 직접 금지** |
-| tool policies (계획) | `GET/PUT/DELETE /v1/tool-policies` · `control_tool_policies` · ops(Admin)만 — Chat 셀프서비스 없음 · audit `tool_policy.put\|delete` ([`hitl-approval.md`](../../deploy/docs/hitl-approval.md) §3) |
-| HITL 감사 (계획) | JetStream durable `aura_control_hitl_audit`(`aura.events.agent.hitl.>` · `aura.events.mcp.tool.approval_denied`) → `control_audit`(`detail` JSONB · 이벤트 id 멱등) · ack는 INSERT 커밋 후 ([`hitl-approval.md`](../../deploy/docs/hitl-approval.md) §6) |
+| tool policies | `tool-policies.js` · `GET/PUT/DELETE /v1/tool-policies` · `control_tool_policies` · 쓰기는 ops(Admin)만 · Chat 유저는 `/v1/tool-policies/effective`·`/v1/mcp-tools` 조회만 · audit `tool_policy.put\|delete` ([`hitl-approval.md`](../../deploy/docs/hitl-approval.md) §3) |
+| HITL 감사 | `hitl-audit.js` · JetStream durable `aura_control_hitl_audit`(`aura.events.agent.hitl.>` · `aura.events.mcp.tool.approval_denied`) → `control_audit`(`detail` JSONB · 이벤트 id 멱등) · ack는 INSERT 커밋 후 ([`hitl-approval.md`](../../deploy/docs/hitl-approval.md) §6) |
 
 **resolve `tool_policies` (계획):** `kind=mcp` resolve는 호출 테넌트 TX ∪ platform TX의 정책을 합성(가장 엄격 · 같은 테넌트 안에서는 정확 버전 > 전 버전, 정확 도구 > `*`)해 도구별 유효 정책을 돌려준다. 조회 오류는 resolve 실패가 아니라 `tool_policies.status=unavailable`로 표시한다 — 소비자가 fail-closed. Rust `pooler_select`·Node `pooler-lookup.js` 패리티.
 
@@ -97,13 +99,21 @@ bash deploy/scripts/check-nats-mtls-secrets.sh
 bash deploy/scripts/build-admin-images.sh
 bash deploy/scripts/check-admin-ui.sh
 bash deploy/scripts/check-admin-ui-mvp.sh
+node services/control/tenant-tx.selftest.js         # 트랜잭션 하나 = 연결 하나
+node services/control/bundle-upload.selftest.js     # 등록된 버전의 파일은 바뀌지 않는다
+bash deploy/scripts/smoke-bundle-upload.sh          # 같은 테스트를 임시 PostgreSQL·RustFS로 (클러스터 미사용)
+bash deploy/scripts/smoke-control-tenant-tx.sh      # 같은 테스트를 임시 PostgreSQL로 (클러스터 미사용)
 node services/control/secrets-store.selftest.js
 node services/control/inputs-schema.selftest.js     # bundle inputs schema
+node services/control/erasures.selftest.js          # 파기 계획·승인
 node services/control/inputs-admin.selftest.js      # /v1/me/secrets · /v1/me/inputs
+node services/control/bundle-scan.selftest.js       # 번들 정적 분석 (bundle-static-scan.md)
 node services/control/bundle-identity.selftest.js   # name_taken (bundle-identity.md)
 node services/control/retire-dependents.selftest.js # retire source_in_use (bundle-identity.md §6)
 node services/control/resolve-bindings.selftest.js
 node services/control/quota-rpc.selftest.js
+node services/control/tool-policies.selftest.js    # 정책 합성 · CRUD
+node services/control/hitl-audit.selftest.js       # 승인 이벤트 → control_audit
 node services/control/favorites.selftest.js
 node services/control/attachments.selftest.js
 node services/control/feedback.selftest.js

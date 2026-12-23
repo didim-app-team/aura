@@ -26,8 +26,13 @@ spec:
   secrets:
     - name: aura-object-store-creds
       namespace: default
+    - name: aura-agent-pg
+      namespace: default
   configmaps:
     - name: aura-s3
+      namespace: default
+    # Tool approval flag + public keys (ensure-hitl-signing.sh must run first).
+    - name: aura-hitl
       namespace: default
   functionTimeout: 120
   idletimeout: 120

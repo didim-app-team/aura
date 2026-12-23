@@ -1,31 +1,31 @@
 //! aura-memory-ttl — CronJob one-shot (no always-on Deployment).
+//! `AURA_TTL_DRY_RUN=1` lists what would be dropped and changes nothing (no event either).
 
+use aura_memory::batch_event::{env_flag_or_exit, run_job};
 use aura_memory::batch_payload::build_batch_payload;
 use aura_memory::handlers::handle_ttl_request;
+use aura_memory::{TTL_DONE_EVENT, TTL_ERROR_EVENT, TTL_TASK};
 use chrono::Utc;
+use serde_json::json;
 
 fn main() {
-    let tenant_id = std::env::var("TENANT_ID")
-        .unwrap_or_else(|_| "00000000-0000-0000-0000-000000000000".into());
-    let envelope = match build_batch_payload("aura.tasks.memory.ttl", &tenant_id, Utc::now()) {
-        Ok(v) => v,
-        Err(e) => {
-            eprintln!("aura-memory-ttl payload: {e}");
-            std::process::exit(2);
-        }
-    };
-    let raw = envelope.to_string();
-    match handle_ttl_request(raw.as_bytes()) {
-        Ok((status, body)) if (200..400).contains(&status) => {
-            eprintln!("aura-memory-ttl ok status={status} body={body}");
-        }
-        Ok((status, body)) => {
-            eprintln!("aura-memory-ttl failed status={status} body={body}");
-            std::process::exit(1);
-        }
-        Err(e) => {
-            eprintln!("aura-memory-ttl error: {e}");
-            std::process::exit(1);
-        }
-    }
+    let dry_run = env_flag_or_exit("aura-memory-ttl", "AURA_TTL_DRY_RUN");
+    // Partitions are shared by all tenants; the envelope tenant is only an identifier.
+    let mut envelope = build_batch_payload(
+        TTL_TASK,
+        "00000000-0000-0000-0000-000000000000",
+        Utc::now(),
+    )
+    .expect("ttl is a known batch subject");
+    envelope["payload"]["dry_run"] = json!(dry_run);
+    run_job(
+        "aura-memory-ttl",
+        dry_run,
+        TTL_DONE_EVENT,
+        TTL_ERROR_EVENT,
+        |run_id| {
+            envelope["payload"]["run_id"] = json!(run_id);
+            handle_ttl_request(envelope.to_string().as_bytes())
+        },
+    )
 }

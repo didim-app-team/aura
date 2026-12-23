@@ -18,10 +18,11 @@ const {
   createSecretsStoreFromEnv,
   createInputSecretsStoreFromEnv,
 } = require('./secrets-store');
-const { createQuotaRpc } = require('./quota-rpc');
+const { createQuotaRpc, createMcpToolRpc } = require('./quota-rpc');
+const { runHitlAudit } = require('./hitl-audit');
 const { verifyHmacPrincipal } = require('./principal-hmac');
 
-function buildPool() {
+function buildPool(max = 10) {
   const password =
     process.env.PGPASSWORD ||
     process.env.AURA_DATABASE_PASSWORD ||
@@ -34,15 +35,23 @@ function buildPool() {
   if (!password) {
     throw new Error('AURA_DATABASE_PASSWORD required');
   }
-  return new Pool({
+  const pool = new Pool({
     host,
     port,
     database,
     user,
     password,
-    max: 10,
+    max,
     idleTimeoutMillis: 10_000,
+    // Opening a connection or waiting for a free one. Without it requests hang when all are busy.
+    connectionTimeoutMillis: 10_000,
   });
+  // An idle connection closed by the server is replaced on the next use; unhandled it ends the process.
+  pool.on('error', (err) => {
+    // eslint-disable-next-line no-console
+    console.error('aura-control-admin: idle database connection lost:', String((err && err.message) || err));
+  });
+  return pool;
 }
 
 function buildObjectStore() {
@@ -50,11 +59,10 @@ function buildObjectStore() {
     async getObject(uri, opts) {
       return getObject(uri, { tenantId: opts && opts.tenantId });
     },
-    async presignPut({ bundle_uri, tenant_id, key }) {
+    async presignPut({ bundle_uri, tenant_id }) {
       return presignPut({
         bundle_uri,
         tenant_id,
-        key,
       });
     },
     presignPutRef(opts) {
@@ -104,7 +112,8 @@ async function connectNats() {
   }
   try {
     const { connect } = require('nats');
-    const nc = await connect({ servers: url });
+    const { natsTlsOptions } = require('../nats-tls/nats-tls');
+    const nc = await connect({ servers: url, ...natsTlsOptions() });
     // eslint-disable-next-line no-console
     console.log('aura-control-admin nats connected', url);
     return nc;
@@ -130,11 +139,23 @@ async function main() {
     secretsStore: createSecretsStoreFromEnv(),
     inputSecretsStore: createInputSecretsStoreFromEnv(),
     quotaRpc,
+    mcpToolRpc: nc ? createMcpToolRpc({ nc }) : null,
   });
   server.listen(port, () => {
     // eslint-disable-next-line no-console
     console.log('aura-control-admin listening on', port);
   });
+  const natsUrl = (process.env.NATS_URL || '').trim();
+  if (natsUrl) {
+    // Own connection and pool: it must outlive a NATS restart and not take the API's connections.
+    const { connect } = require('nats');
+    const { natsTlsOptions } = require('../nats-tls/nats-tls');
+    runHitlAudit({
+      connect: async () =>
+        connect({ servers: natsUrl, maxReconnectAttempts: -1, ...natsTlsOptions() }),
+      pool: buildPool(1),
+    });
+  }
 }
 
 if (require.main === module) {

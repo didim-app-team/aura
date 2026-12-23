@@ -2,6 +2,8 @@
 # Ensure task-bridge JetStream pull consumers: AckWait ≥ fetch+margin, MaxDeliver finite.
 # Idempotent. Matches services/nats-task-bridge DEFAULT_ACK_WAIT_MS (150s) / MaxDeliver=5.
 set -euo pipefail
+# shellcheck source=nats-box-lib.sh
+source "$(dirname "${BASH_SOURCE[0]}")/nats-box-lib.sh"
 
 NATS_NS="${NATS_NS:-aura}"
 NATS_URL="${NATS_URL:-nats://nats.${NATS_NS}.svc.cluster.local:4222}"
@@ -22,8 +24,7 @@ kubectl -n "$NATS_NS" rollout status sts/nats --timeout=120s >/dev/null
 cleanup() { kubectl -n "$NATS_NS" delete pod "$POD" --ignore-not-found --wait=false >/dev/null 2>&1 || true; }
 trap cleanup EXIT
 
-kubectl -n "$NATS_NS" run "$POD" --restart=Never --image="$NATS_BOX_IMAGE" \
-  --command -- sleep 180
+run_nats_box "$NATS_NS" "$POD" "$NATS_BOX_IMAGE" 180
 kubectl -n "$NATS_NS" wait --for=condition=Ready "pod/$POD" --timeout=90s
 
 nexec() { kubectl -n "$NATS_NS" exec "$POD" -- "$@"; }
@@ -50,9 +51,9 @@ ensure_one() {
   fi
   local info
   info=$(nexec nats consumer info "$STREAM" "$durable" -s "$NATS_URL")
-  echo "$info" | grep -Eq "Ack Wait: *150(\.00)?s|Ack Wait: *2m30s" \
+  grep -Eq "Ack Wait: *150(\.00)?s|Ack Wait: *2m30s" <<<"$info" \
     || fail "${durable}: AckWait not ~150s after ensure (got: $(echo "$info" | grep -i 'Ack Wait' || true))"
-  echo "$info" | grep -q "Maximum Deliveries: *${MAX_DELIVER}" \
+  grep -q "Maximum Deliveries: *${MAX_DELIVER}" <<<"$info" \
     || fail "${durable}: MaxDeliver not ${MAX_DELIVER}"
   echo "OK: ${STREAM}/${durable} AckWait≈150s MaxDeliver=${MAX_DELIVER}"
 }

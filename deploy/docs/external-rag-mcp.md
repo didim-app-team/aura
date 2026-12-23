@@ -15,7 +15,7 @@
 1. **내부 메모리 ≠ 외부 RAG.** 턴 시작 inject는 `aura.rpc.memory.recall` 응답만 ([`agent-inject-contract.md`](agent-inject-contract.md)). 외부 RAG는 **온디맨드** `aura.rpc.mcp.tool` → Streamable HTTP MCP만.
 2. **다중 RAG = 다중 MCP source.** 테넌트당 N개 `source_meta(kind=mcp)` + agent `cfg.tools` allowlist(`{ server, version, name }[]`). 종류별 플러그인 SDK·`rag_provider` 테이블 없음.
 3. **설치는 팩 밖 SoR.** 엔진·인덱스·스토어는 테넌트/업스트림. Aura가 받는 산출물은 **HTTPS MCP URL** (+ 선택 `secrets_ref`).
-4. **Egress.** 등록된 MCP 호스트(FQDN)만 샌드박스 allowlist **교집합** — 호스트는 **다수** 허용([`mcp-bundle-isolation.md`](mcp-bundle-isolation.md) #5 · `mcpHosts[]`). 미등록 = 차단.
+4. **Egress.** 클러스터 안의 MCP는 `networkpolicy-mcp-targets.yaml`에 규칙이 있어야 닿는다. 클러스터 밖의 MCP는 Admin에 등록한 주소만 된다([`egress-registration.md`](egress-registration.md)).
 
 ---
 
@@ -45,7 +45,7 @@ external_rags/<name>/
 1. 테넌트/랩이 `install/`(또는 자체 SoR)로 MCP HTTPS 엔드포인트를 띄운다.
 2. Admin `POST /v1/sources` — `kind=mcp`, `runtime=nodejs`|`python`, `entrypoint=aura:streamableHttp`, `config.transport=streamable_http`, `config.mcp_endpoint=https://…` ([`mcp-streamable-http.md`](mcp-streamable-http.md)). zip/`runtime=custom`/RAG별 Fission Function **금지** — 호출은 공유 `aura-mcp-invoke-rpc`(+py)만.
 3. Agent `cfg.tools`에 `{ server, version, name }` 추가(해당 MCP의 tool 이름).
-4. 테넌트 egress allowlist(`mcpHosts` / `aura-mcp-egress-hosts`)에 **엔드포인트 호스트**를 넣는다 — RAG가 여러 개면 호스트도 여러 개.
+4. 클러스터 안의 MCP면 [`networkpolicy-mcp-targets.yaml`](../k8s/sandbox-egress/networkpolicy-mcp-targets.yaml)에 규칙을 더하고 `apply-sandbox-egress.sh`를 실행한다 — RAG가 여러 개면 규칙도 여러 개.
 
 팩별 JSON 조각: `external_rags/<name>/register/`.
 

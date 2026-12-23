@@ -5,3 +5,5 @@ resources:
   - aura-nodejs-sync.yaml
   - aura-python-async.yaml
   - aura-python-sync.yaml
+components:
+  - ../nats-client-tls/environment

@@ -44,7 +44,7 @@
 |------|-------------|-----------|------|
 | `content_ref` 본문 | **`aura-content`** | `tenants/{tenant_id}/refs/{yyyy}/{mm}/{content_id}` | — |
 | 콜드 episodic Parquet (M4) | **`aura-content`** (동일 버킷) | `tenants/{tenant_id}/archive/episodic/{yyyy}/{mm}/…` | content_ref와 **버킷 공유**, prefix 분리 |
-| 번들 스토어 (`source_meta.bundle_uri`) | **`aura-content`** | `tenants/{tenant_id}/bundles/{kind}/{name}/{version}/…` | content_ref와 **버킷 공유**; resolve 계약 [`svc-control-resolve.md`](svc-control-resolve.md) |
+| 번들 스토어 (`source_meta.bundle_uri`) | **`aura-content`** | `tenants/{tenant_id}/bundles/{kind}/{name}/{version}/{uuid}` (2026-12-23 이전 등록분은 `…/{version}`) | content_ref와 **버킷 공유**; resolve 계약 [`svc-control-resolve.md`](svc-control-resolve.md) |
 | PG Barman WAL/base | **`aura-pg`** (별도) | `aura-pg/…` ([`cluster-ha.draft.yaml`](../k8s/pg-pooler/cluster-ha.draft.yaml)) | **자격증명·버킷 비공유** — 앱 content 키로 백업 버킷 접근 금지 |
 
 `s3://aura-content/tenants/{tenant_id}/refs/…` 가 정본 경로 가정이다.
@@ -115,7 +115,7 @@ NATS envelope `content_ref` 필드(§8). `null` = 인라인 `payload`만 사용.
 | NCP vs AWS vs self-host 디스크 비용 | **`@eric` escalate** |
 | SDK Put/Get 본구현 · 업로드 헬퍼 | 후속 티켓 (store/capture 경로) |
 | 고아 GC 알고리즘 | **고정** — [`object-store-orphan-gc.md`](object-store-orphan-gc.md) (V2.2 · 구현=M4) |
-| Parquet archive job | M4 |
+| Parquet archive job | M4 · 구현 |
 
 ---
 

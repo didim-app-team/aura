@@ -33,7 +33,7 @@ wait_ready() {
       return
     fi
     # Fallback: TCP via kubectl run
-    if kubectl -n "$NS" get pod -l app.kubernetes.io/name=rustfs -o jsonpath='{.items[0].status.containerStatuses[0].ready}' 2>/dev/null | grep -q true; then
+    if [[ "$(kubectl -n "$NS" get pod -l app.kubernetes.io/name=rustfs -o jsonpath='{.items[0].status.containerStatuses[0].ready}' 2>/dev/null)" == true ]]; then
       echo "OK: rustfs pod Ready"
       return
     fi
@@ -56,7 +56,7 @@ AWSCLI_IMAGE="${AURA_AWSCLI_IMAGE:-amazon/aws-cli:2.27.25}"
 s3_bootstrap_and_mirror() {
   root_keys
   local garage_ak="" garage_sk=""
-  if kubectl -n "$NS" get pod -l app.kubernetes.io/name=garage -o name 2>/dev/null | grep -q .; then
+  if [[ -n "$(kubectl -n "$NS" get pod -l app.kubernetes.io/name=garage -o name 2>/dev/null)" ]]; then
     garage_ak="$(kubectl -n "$NS" get secret aura-object-store-creds -o jsonpath='{.data.ACCESS_KEY_ID}' 2>/dev/null | base64 -d || true)"
     garage_sk="$(kubectl -n "$NS" get secret aura-object-store-creds -o jsonpath='{.data.ACCESS_SECRET_KEY}' 2>/dev/null | base64 -d || true)"
   fi

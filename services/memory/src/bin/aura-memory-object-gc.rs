@@ -1,37 +1,31 @@
 //! aura-memory-object-gc — CronJob one-shot (no always-on Deployment).
+//! `AURA_OBJECT_GC_DRY_RUN=1` lists what would be deleted and changes nothing (no event either).
 
+use aura_memory::batch_event::{env_flag_or_exit, run_job};
 use aura_memory::batch_payload::build_batch_payload;
 use aura_memory::handlers::handle_object_gc_request;
-use aura_memory::s3_env::s3_env_from_env;
+use aura_memory::{OBJECT_GC_DONE_EVENT, OBJECT_GC_ERROR_EVENT, OBJECT_GC_TASK};
 use chrono::Utc;
+use serde_json::json;
 
 fn main() {
-    match s3_env_from_env() {
-        Some(s3) => eprintln!("aura-memory-object-gc: S3 endpoint={}", s3.endpoint),
-        None => eprintln!("aura-memory-object-gc: no AURA_S3_* — lab stub mode"),
-    }
-    let tenant_id = std::env::var("TENANT_ID")
-        .unwrap_or_else(|_| "00000000-0000-0000-0000-000000000000".into());
-    let envelope =
-        match build_batch_payload("aura.tasks.memory.object_gc", &tenant_id, Utc::now()) {
-            Ok(v) => v,
-            Err(e) => {
-                eprintln!("aura-memory-object-gc payload: {e}");
-                std::process::exit(2);
-            }
-        };
-    let raw = envelope.to_string();
-    match handle_object_gc_request(raw.as_bytes()) {
-        Ok((status, body)) if (200..400).contains(&status) => {
-            eprintln!("aura-memory-object-gc ok status={status} body={body}");
-        }
-        Ok((status, body)) => {
-            eprintln!("aura-memory-object-gc failed status={status} body={body}");
-            std::process::exit(1);
-        }
-        Err(e) => {
-            eprintln!("aura-memory-object-gc error: {e}");
-            std::process::exit(1);
-        }
-    }
+    let dry_run = env_flag_or_exit("aura-memory-object-gc", "AURA_OBJECT_GC_DRY_RUN");
+    // Every tenant found in the bucket is processed; the envelope tenant is only an identifier.
+    let mut envelope = build_batch_payload(
+        OBJECT_GC_TASK,
+        "00000000-0000-0000-0000-000000000000",
+        Utc::now(),
+    )
+    .expect("object_gc is a known batch subject");
+    envelope["payload"]["dry_run"] = json!(dry_run);
+    run_job(
+        "aura-memory-object-gc",
+        dry_run,
+        OBJECT_GC_DONE_EVENT,
+        OBJECT_GC_ERROR_EVENT,
+        |run_id| {
+            envelope["payload"]["run_id"] = json!(run_id);
+            handle_object_gc_request(envelope.to_string().as_bytes())
+        },
+    )
 }

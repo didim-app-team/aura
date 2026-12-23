@@ -4,9 +4,23 @@ from __future__ import annotations
 
 import json
 import os
+import sys
+from pathlib import Path
 from typing import Any, Awaitable, Callable
 
 _deps: dict[str, Any] | None = None
+
+
+def _tls_options() -> dict[str, Any]:
+    here = Path(__file__).resolve().parent
+    for cand in (here, here.parent.parent / "nats-tls"):
+        if (cand / "nats_tls.py").exists():
+            if str(cand) not in sys.path:
+                sys.path.insert(0, str(cand))
+            break
+    from nats_tls import nats_tls_options
+
+    return nats_tls_options()
 
 
 def build_stream_subject(run_id: str) -> str:
@@ -30,7 +44,7 @@ async def create_nats_deps(
 
     url = servers or os.environ.get("NATS_URL") or "nats://nats.aura.svc.cluster.local:4222"
     connector = connect or nats.connect
-    nc = await connector(url)
+    nc = await connector(url, **_tls_options())
 
     async def request_json(subject: str, payload: dict[str, Any] | None) -> dict[str, Any]:
         msg = await nc.request(
@@ -80,6 +94,10 @@ async def create_nats_deps(
             return
         await nc.publish("aura.tasks.memory.capture", payload)
 
+    async def publish_event(event: dict[str, Any]) -> None:
+        """Envelope → JetStream, subject = its type. Returns once stored."""
+        await nc.jetstream().publish(event["type"], json.dumps(event).encode("utf-8"))
+
     async def close() -> None:
         if nc is not None and hasattr(nc, "drain"):
             await nc.drain()
@@ -94,6 +112,7 @@ async def create_nats_deps(
         "publish_stream": publish_stream,
         "subscribe_control": subscribe_control,
         "publish_capture": publish_capture,
+        "publish_event": publish_event,
         "close": close,
     }
 

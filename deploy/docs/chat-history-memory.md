@@ -42,11 +42,12 @@ FORCE RLS + `set_config('app.tenant_id', $1, true)`.
 | text | `{type:"text", text}` | `TEXT_MESSAGE_*` (messageId별 연결) |
 | tool-call | `{type:"tool-call", toolCallId, toolName, argsText, result, status:"complete"\|"error"}` | `TOOL_CALL_START/ARGS/END/RESULT` |
 | a2ui | `{type:"a2ui", messages:[…]}` — **A2UI 메시지 원본 순서 그대로** | `CUSTOM name=a2ui` (`value`) |
+| hitl | `{type:"hitl", interruptId, toolCallId, server, toolName, decision, argsHash}` — 결정만(대기 카드·인자 없음) | `CUSTOM name=hitl.resolved` |
 
 A2UI는 렌더 결과가 아니라 원본 메시지를 저장하고 UI가 라이브와 같은 `applyA2uiMessages`(Chat 카탈로그)로 다시 그린다 → 같은 화면. 카탈로그에서 빠진 컴포넌트는 라이브와 같이 거부 표시. `hitl.request`·`STATE_SNAPSHOT`·`RAW`는 저장하지 않는다.  
 **크기:** `argsText`·`result`는 각 8 KiB(문자)에서 자르고 `truncated:true`. 직렬화한 `parts`가 256 KiB를 넘으면 a2ui·tool 본문을 빼고 `{…, omitted:true}`만 남긴다(텍스트는 `content`에 유지). 큰 조각의 `content_ref`(Object Store) = 후속.  
 **다시 연 세션의 A2UI:** 원 run이 끝나 action을 받을 곳이 없으므로 **보기 전용**(버튼 비활성).
-**수명:** 세션 행과 같다 — hide=`hidden_at`이면 hydrate가 원문도 돌려주지 않는다(행은 보존). TTL·`compliance.erase` 대상은 세션·원문을 **함께** 다룬다(현재 둘 다 TTL 없음 · erase는 crypto-shred 계획 단계 = M5 잔여).
+**수명:** 세션 행과 같다 — hide=`hidden_at`이면 hydrate가 원문도 돌려주지 않는다(행은 보존). TTL·`compliance.erase` 대상은 세션·원문을 **함께** 다룬다(현재 둘 다 TTL 없음 · 파기된 대화에 승인 전 턴을 다시 쓰면 `session_erased`로 거부, 이후 턴은 저장 — [`compliance-erase.md`](compliance-erase.md)).
 
 **UI 즉시 반영:** capture는 run 종료 몇 초 뒤 비동기로 끝난다. Chat UI는 전송 즉시 사이드바에 `pending` 행(제목=첫 메시지)을 넣고, run 종료 3s·10s 뒤 list를 다시 받아 서버 행으로 바꾼다. 서버에 끝내 없는 `pending` 행은 10분 뒤 버린다.
 

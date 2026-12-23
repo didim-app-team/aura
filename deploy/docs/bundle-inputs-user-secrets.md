@@ -116,7 +116,7 @@ CREATE TABLE IF NOT EXISTS control_user_secrets (
 );
 
 -- 사용자 개인 항목은 user_meta(헤더) + user_meta_items(키·값)에 저장 (§9 · ARCHITECTURE §6.1.1)
--- control_input_bindings 는 제거됨 (ensure SQL 이 DROP)
+-- control_input_bindings 는 제거됨 (ensure SQL 은 테이블을 지우지 않음 · 옛 클러스터는 값을 옮긴 뒤 수동 DROP)
 -- control_user_secrets · user_meta_items 모두 ENABLE + FORCE RLS · tenant_id = current_setting('app.tenant_id')
 ```
 
@@ -285,7 +285,7 @@ RBAC: control-admin SA → `aura-mcp-secrets` secrets get/create/update/patch/de
 | 오버레이 헤더 upsert/삭제(Admin) | `overlay.upsert` · `overlay.delete` | `<source_id>:<principal>` |
 
 - 값·ref는 audit·OTel attribute에 넣지 않는다.
-- `compliance.erase`(principal 삭제) 시 `control_user_secrets`·`user_meta`(+`user_meta_items`) 행과 라벨 `principal-hash`의 K8s Secret을 함께 지운다 — 구현 항목.
+- `compliance.erase`는 승인 24시간 뒤 작업자(삭제 권한만 가진 SA `aura-compliance-erase`)가 개인 시크릿의 K8s 값 → 그것을 쓰는 `user_meta_items` → `control_user_secrets` 행 순으로 지운다. `user_meta`(자산 설정)는 지우지 않고 잔여로 보고한다([`compliance-erase.md`](compliance-erase.md)).
 
 ---
 

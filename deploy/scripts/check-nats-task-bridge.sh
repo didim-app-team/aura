@@ -28,7 +28,7 @@ fi
 if grep -q 'initContainers' "$ROOT/deploy/k8s/nats-rpc-bridge/deployment.yaml"; then
   fail "rpc-bridge must not use initContainers"
 fi
-grep -q 'aura/nats-rpc-bridge' "$ROOT/deploy/k8s/nats-rpc-bridge/deployment.yaml" \
+grep -q '/aura-nats-rpc-bridge:' "$ROOT/deploy/k8s/nats-rpc-bridge/deployment.yaml" \
   || fail "rpc-bridge must use baked image"
 
 DEP="$ROOT/deploy/k8s/nats-task-bridge/deployment.yaml"
@@ -37,7 +37,9 @@ grep -Eq 'replicas:[[:space:]]*[1-9]' "$DEP" \
 grep -q 'TASK_MAX_INFLIGHT' "$DEP" || fail "task-bridge must set TASK_MAX_INFLIGHT"
 grep -q 'TASK_ACK_WAIT_MS' "$DEP" || fail "task-bridge must set TASK_ACK_WAIT_MS"
 grep -q 'TASK_WORKING_INTERVAL_MS' "$DEP" || fail "task-bridge must set TASK_WORKING_INTERVAL_MS"
-grep -q 'InflightGate' "$TASK_RS" || fail "task-bridge must use InflightGate"
+grep -q 'Semaphore' "$TASK_RS" || fail "task-bridge must cap inflight tasks"
+grep -q 'aura.dlq.' "$TASK_RS" || fail "task-bridge must store dead letters"
+grep -q 'terminationGracePeriodSeconds: 220' "$DEP" || fail "task-bridge must have time to finish started tasks"
 grep -q 'tokio::spawn' "$TASK_RS" || fail "task-bridge loop must spawn dispatch"
 grep -q 'working' "$TASK_RS" || fail "task-bridge must heartbeat working"
 grep -q 'ensure_task_consumer' "$TASK_RS" || fail "task-bridge must ensure consumer AckWait"

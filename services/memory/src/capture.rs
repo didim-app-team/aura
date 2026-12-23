@@ -3,6 +3,7 @@
 //! Contract: deploy/docs/memory-capture-topic-ltm.md
 
 use crate::chat_history::{chat_messages_from_turns, ChatTurnMessage};
+use crate::embed::{embed_captured, Embedder, GatewayEmbedder};
 use crate::persist::{persist_capture_result, PersistCaptureInput, PersistError};
 use crate::sqlx_client::open_pg_client;
 use crate::store::PgClient;
@@ -20,6 +21,9 @@ use uuid::Uuid;
 pub const TASK_SUBJECT: &str = "aura.tasks.memory.capture";
 pub const DONE_SUBJECT: &str = "aura.events.memory.capture.done";
 pub const ERROR_SUBJECT: &str = "aura.events.memory.capture.error";
+
+/// The worker has 60 s per message and up to two LLM calls of 20 s before this.
+const EMBED_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// Topic count above which title-only / embedding Top-N should be used (lab default).
 pub const TOPIC_CANDIDATE_TOP_N_THRESHOLD: usize = 12;
@@ -635,6 +639,9 @@ pub fn handle_capture_turn(
         .topic
         .clone()
         .unwrap_or_else(|| plan.topic.to_value());
+    // After the commit: the rows are safe whatever the Gateway does.
+    let embedder = GatewayEmbedder::from_env(EMBED_TIMEOUT);
+    let embedding = embed_captured(&mut client, embedder.as_ref().map(|e| e as &dyn Embedder), tenant_id, &persisted.items);
     let items_out = if persisted.items.is_empty() {
         plan.items
     } else {
@@ -648,17 +655,25 @@ pub fn handle_capture_turn(
         persisted.graph,
         embedded,
     )
-    .map(|env| (env, used))
+    .map(|mut env| {
+        env.payload["embedding"] = embedding;
+        (env, used)
+    })
 }
 
 fn load_existing_topics<C: PgClient>(
     client: &mut C,
     tenant_id: &str,
     session_id: &str,
+    principal_id: Option<&str>,
+    turn_id: Option<&str>,
 ) -> Vec<Value> {
     use crate::store::with_tenant_tx;
     with_tenant_tx(client, tenant_id, |c| {
-        c.query(LIST_TOPICS_BY_SESSION_SQL, &[json!(session_id)])
+        c.query(
+            LIST_TOPICS_BY_SESSION_SQL,
+            &[json!(session_id), json!(principal_id.unwrap_or("")), json!(turn_id.unwrap_or(""))],
+        )
     })
     .unwrap_or_default()
 }
@@ -693,6 +708,11 @@ pub fn handle_capture_request(raw: &[u8]) -> Result<(u16, String), CaptureError>
     // Summary input = question + answer (recent_turns), never question-only when the answer is there.
     let transcript = transcript_from_payload(&payload);
 
+    let principal_id = payload
+        .pointer("/principal/id")
+        .or_else(|| payload.get("principal_id"))
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string());
     let mut existing = payload
         .get("existing_summaries")
         .and_then(|v| v.as_array())
@@ -700,7 +720,13 @@ pub fn handle_capture_request(raw: &[u8]) -> Result<(u16, String), CaptureError>
         .unwrap_or_default();
     if existing.is_empty() {
         if let Ok(mut client) = open_pg_client() {
-            existing = load_existing_topics(&mut client, &tenant_id, session_id);
+            existing = load_existing_topics(
+                &mut client,
+                &tenant_id,
+                session_id,
+                principal_id.as_deref(),
+                turn_id,
+            );
         }
     }
     let triples_override = payload
@@ -708,11 +734,6 @@ pub fn handle_capture_request(raw: &[u8]) -> Result<(u16, String), CaptureError>
         .and_then(|v| v.as_array())
         .cloned();
 
-    let principal_id = payload
-        .pointer("/principal/id")
-        .or_else(|| payload.get("principal_id"))
-        .and_then(|v| v.as_str())
-        .map(|s| s.to_string());
     let agent_name = payload
         .get("agent_name")
         .or_else(|| payload.get("name"))

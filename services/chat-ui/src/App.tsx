@@ -16,6 +16,7 @@ import { MySecretsPanel } from '@/components/MySecretsPanel';
 import { checkMyInputs, type MissingInput } from '@/lib/my-inputs';
 import { StatePanel } from '@/components/StatePanel';
 import { ChatShell } from '@/components/shell/ChatShell';
+import { decisionError } from '@/lib/tool-approval';
 import { createAgUiClient } from '@/lib/ag-ui-client';
 import { toastMessageForApiError } from '@/lib/api-error';
 import {
@@ -172,6 +173,9 @@ export function App() {
       session: labMode ? null : session,
       adminBearer: settingsBearer,
     }) ?? '';
+
+  // Never the ops bearer: it is not a person.
+  const gatewayToken = labMode ? undefined : session?.token;
 
   const refreshMissingInputs = useCallback(async () => {
     if (!tenantId || !principalId || !agentName || !agentVersion) {
@@ -334,9 +338,9 @@ export function App() {
     () =>
       createAgUiClient({
         gatewayBase: '/agent',
-        headers: { tenantId, principalId },
+        headers: { tenantId, principalId, token: gatewayToken },
       }),
-    [tenantId, principalId],
+    [tenantId, principalId, gatewayToken],
   );
 
   const reasoningOptions = useMemo(() => {
@@ -594,15 +598,15 @@ export function App() {
     });
   }
 
-  function onHitlResume(
-    interruptId: string,
-    _decision: 'approve' | 'reject',
-    payload?: unknown,
-  ) {
-    if (!activeRunId) return;
-    void client.hitlResume(activeRunId, interruptId, payload).catch((err) => {
-      reportChatError(err);
-    });
+  async function onHitlResume(interruptId: string, payload: unknown): Promise<void> {
+    if (!activeRunId) throw new Error('run_id_missing');
+    try {
+      await client.hitlResume(activeRunId, interruptId, payload);
+    } catch (err) {
+      // The card explains a refused decision itself.
+      if (!decisionError(err)) reportChatError(err);
+      throw err;
+    }
   }
 
   function onToggleFavorite(id: string) {
@@ -1016,6 +1020,7 @@ export function App() {
         tenantId={tenantId}
         principalId={principalId}
         adminBearer={adminBearer}
+        gatewayToken={gatewayToken}
         onClose={() => setCreateOpen(false)}
         onPublished={(a) => {
           void refreshAgents().then(() =>
@@ -1035,6 +1040,7 @@ export function App() {
         tenantId={tenantId}
         principalId={principalId}
         adminBearer={adminBearer}
+        gatewayToken={gatewayToken}
         agent={settingsAgent ?? undefined}
         favorite={settingsAgent ? favorites.has(settingsAgent.id) : false}
         onToggleFavorite={

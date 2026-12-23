@@ -6,7 +6,7 @@
 
 **이 문서 범위:** [A2A v1.0](https://a2a-protocol.org/latest/specification/) **JSON-RPC 클라이언트** — Aura 에이전트(루트 또는 서브에이전트)가 제3자 A2A 에이전트를 호출한다. HTTP는 `agent_invoke` Function 안에서만 연다.
 
-**Non-goals (후속):** Aura 에이전트를 A2A 서버로 노출(Gateway inbound · Agent Card 발행) · Agent Card 디스커버리(`/.well-known/agent-card.json`) · 턴 간 `contextId` 연속성 · push notification · 인증 헤더(`secrets_ref` 로더 — MCP와 같은 후속) · gRPC / HTTP+JSON 바인딩 · v0.3 호환 · 라이브 네트워크 스모크(selftest는 fake transport만).
+**Non-goals (후속):** Aura 에이전트를 A2A 서버로 노출(Gateway inbound · Agent Card 발행) · push notification · gRPC / HTTP+JSON 바인딩 · v0.3 호환 · Overlay/HITL interrupt 연결 · 공식 A2A SDK.
 
 ---
 
@@ -32,15 +32,21 @@
 | `bundle_uri` / `checksum` | `platform://a2a/<name>@<version>` 마커 · activate는 마커만 확인 |
 | `config.a2a_endpoint` | 필수 (`a2a_endpoint_required`) · JSON-RPC POST URL |
 
+Admin UI Bundles **agent** 프리셋에 `aura:a2a`가 있다. zip/Garage 없음 · Config에 `a2a_endpoint` 시드. Agent Card URL을 주면 `/.well-known/agent-card.json`에서 `protocolBinding=JSONRPC` URL을 읽어 `a2a_endpoint`를 채우거나 검증한다. 디스커버리 실패 시 **수동 `a2a_endpoint`를 유지**한다.
+
 ## resolve `cfg`
 
 | 필드 | 의미 |
 |------|------|
 | `a2a_endpoint` | JSON-RPC URL (Agent Card `supportedInterfaces[].url` 중 `protocolBinding=JSONRPC`) |
+| `a2a_card_url` | (선택) Agent Card URL 또는 origin. 없으면 `a2a_endpoint` origin의 `/.well-known/agent-card.json`을 best-effort로 읽는다 |
 | `a2a_streaming` | 기본 `true` → `SendStreamingMessage`(SSE) · `false` → `SendMessage` |
 | `a2a_protocol_version` | 기본 `1.0` → `A2A-Version` 헤더 |
+| `a2a_secrets_ref` | (선택) `k8s:secret/<name>` 참조만. 평문 토큰 금지 |
 
-Egress는 MCP와 같이 NetworkPolicy/CNI에서 허용 호스트를 연다([`mcp-bundle-isolation.md`](mcp-bundle-isolation.md)). 어댑터는 `http(s)` 스킴만 받는다.
+외부 `a2a_endpoint`의 주소는 Admin에서 등록할 때 자동으로 허용된다. Agent Card가 다른 호스트를 가리키면 직접 추가한다([`egress-registration.md`](egress-registration.md)). 어댑터는 `http(s)` 스킴만 받는다.
+
+인증 헤더는 **시크릿 로더만** 붙인다: `cfg.a2a_secrets_ref` → resolve `secret_refs.token|authorization|a2a` → resolve `secrets_ref`. `secrets-resolver`가 `k8s:secret/<name>`을 materialize하고 `Authorization: Bearer …`를 요청에 넣는다. cfg에 `token`/`authorization`/`api_key` 등 평문이 있으면 `a2a_secrets_plaintext_forbidden`. Authorization 값은 로그하지 않는다.
 
 ---
 
@@ -59,7 +65,9 @@ Egress는 MCP와 같이 NetworkPolicy/CNI에서 허용 호스트를 연다([`mcp
 }
 ```
 
-`contextId`는 보내지 않는다(클라이언트 생성 금지 권고 · 스펙 §3.4.1). 보내는 것은 `input.text`뿐이다 — recall 메모리·대화 이력·첨부는 제3자에게 넘기지 않는다. 응답 `result`=`StreamResponse`(`task` | `message` | `statusUpdate` | `artifactUpdate` 중 하나). SSE는 `data:` 줄마다 JSON-RPC 응답 1건.
+첫 턴은 `contextId`를 **만들지 않는다**(스펙 §3.4.1 · 서버 발급). 같은 Chat `session_id`의 다음 턴은 이전 응답의 서버 `contextId`를 그대로 보낸다. 이전 상태가 `TASK_STATE_INPUT_REQUIRED`(또는 `AUTH_REQUIRED`)이면 **같은 `taskId`+`contextId`**로 재개한다(스펙 §3.4.3). 완료(`COMPLETED`) 뒤에는 `contextId`만 보내고 새 task를 연다. 연속성 저장은 `agent_checkpoints` `kind=final`의 `state.a2a`(session + `principal_id` 스코프). Chat `input.a2a`는 연속성 SoR가 아니며 원격 `contextId`/`taskId`로 쓰지 않는다. Function은 Secret `aura-agent-pg`의 Pooler DSN으로 체크포인트를 읽고 쓴다. Chat HITL interrupt 연결은 이번 범위 밖이다.
+
+보내는 본문은 `input.text`뿐이다 — recall 메모리·대화 이력·첨부는 제3자에게 넘기지 않는다. 응답 `result`=`StreamResponse`(`task` | `message` | `statusUpdate` | `artifactUpdate` 중 하나). SSE는 `data:` 줄마다 JSON-RPC 응답 1건.
 
 ## 이벤트 → Aura 매핑
 
@@ -69,7 +77,7 @@ Egress는 MCP와 같이 NetworkPolicy/CNI에서 허용 호스트를 연다([`mcp
 | `message.parts[].text` (agent) | `token` 프레임 |
 | `task` / `statusUpdate` | `task_id` · `context_id` · `state` 기록 |
 | `TASK_STATE_COMPLETED` | 턴 정상 종료 |
-| `TASK_STATE_INPUT_REQUIRED` / `AUTH_REQUIRED` | 턴 정상 종료 · `status.message` 텍스트를 답으로 · `a2a.state` 기록 |
+| `TASK_STATE_INPUT_REQUIRED` / `AUTH_REQUIRED` | 턴 정상 종료 · `status.message` 텍스트를 답으로 · `a2a.state` 기록 · 다음 턴 재개 |
 | `TASK_STATE_FAILED` / `REJECTED` | `a2a_task_failed` / `a2a_task_rejected` |
 | `TASK_STATE_CANCELED` | `cancelled` |
 | JSON-RPC `error` | `a2a_rpc_error` (`detail`=원격 메시지) |
@@ -89,9 +97,11 @@ Egress는 MCP와 같이 NetworkPolicy/CNI에서 허용 호스트를 연다([`mcp
 
 | 경로 | 역할 |
 |------|------|
-| [`services/agent-invoke/nodejs/a2a-client.js`](../../services/agent-invoke/nodejs/a2a-client.js) | 요청 빌드 · SSE/JSON 파싱 · `a2aRunTurn` |
+| [`services/agent-invoke/nodejs/a2a-client.js`](../../services/agent-invoke/nodejs/a2a-client.js) | 요청 빌드 · Agent Card · SSE/JSON 파싱 · `a2aRunTurn` |
 | [`services/agent-invoke/python/a2a_client.py`](../../services/agent-invoke/python/a2a_client.py) | 패리티 · `a2a_run_turn` |
 | [`services/control/admin-http.js`](../../services/control/admin-http.js) | `aura:a2a` 등록·activate 마커 |
+| [`services/admin-ui/src/lib/entrypoint-presets.ts`](../../services/admin-ui/src/lib/entrypoint-presets.ts) | Bundles `aura:a2a` 프리셋 |
+| [`deploy/scripts/smoke-a2a-live.sh`](../scripts/smoke-a2a-live.sh) | lab/로컬 라이브 HTTP 스모크 (Agent Card · contextId · INPUT_REQUIRED · Authorization) |
 
 ## Commands
 
@@ -99,4 +109,5 @@ Egress는 MCP와 같이 NetworkPolicy/CNI에서 허용 호스트를 연다([`mcp
 node services/agent-invoke/nodejs/a2a-client.selftest.js
 (cd services/agent-invoke/python && ../../../.venv/bin/pytest test_a2a_client.py -q)
 node services/control/admin-http.selftest.js
+bash deploy/scripts/smoke-a2a-live.sh
 ```

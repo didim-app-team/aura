@@ -1,7 +1,6 @@
 -- Personal secrets (profile "시크릿 관리") + overlay key/value items (deploy/docs/bundle-inputs-user-secrets.md §9).
 -- Values live only in K8s Secrets (ns aura-mcp-secrets); PG keeps metadata + refs.
--- Apply: non-destructive ensure for active tables; drops retired control_input_bindings.
--- Lab wipe: control_meta_reset.sql.
+-- Apply: non-destructive ensure (apply-admin-ui.sh refuses table drops). Lab wipe: control_meta_reset.sql.
 
 BEGIN;
 
@@ -56,8 +55,5 @@ DROP POLICY IF EXISTS user_meta_items_tenant ON user_meta_items;
 CREATE POLICY user_meta_items_tenant ON user_meta_items
   FOR ALL USING (tenant_id::text = current_setting('app.tenant_id', true))
   WITH CHECK (tenant_id::text = current_setting('app.tenant_id', true));
-
--- Retired bindings table replaced by user_meta + user_meta_items.
-DROP TABLE IF EXISTS control_input_bindings CASCADE;
 
 COMMIT;

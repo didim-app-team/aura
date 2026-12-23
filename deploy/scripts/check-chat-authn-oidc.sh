@@ -24,12 +24,10 @@ grep -Eq 'oidc_exchange|OidcExchangeRequest|/auth/oidc/exchange|/auth/mode' \
   || fail "aura-auth must expose oidc exchange + mode"
 
 # Still no OIDC client crates in GW or aura-auth
-if grep -RInE 'openidconnect|openid::' "$ROOT/services/gateway/src" "$ROOT/services/auth/src" 2>/dev/null \
-  | head -1 | grep -q .; then
+if grep -RInE 'openidconnect|openid::' "$ROOT/services/gateway/src" "$ROOT/services/auth/src" 2>/dev/null; then
   fail "gateway/aura-auth must not embed OIDC client crates"
 fi
-if grep -RInE 'use oauth2::' "$ROOT/services/gateway/src" "$ROOT/services/auth/src" 2>/dev/null \
-  | head -1 | grep -q .; then
+if grep -RInE 'use oauth2::' "$ROOT/services/gateway/src" "$ROOT/services/auth/src" 2>/dev/null; then
   fail "gateway/aura-auth must not use oauth2 client crate"
 fi
 

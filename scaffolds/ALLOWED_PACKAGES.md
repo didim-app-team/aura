@@ -15,7 +15,7 @@ Admin에 **업로드하는 것은 소스 파일(`main.js`/`main.py`)만** — `n
 | `mcp-nodejs` | `package.json` | [`services/mcp-invoke/nodejs/package.json`](../services/mcp-invoke/nodejs/package.json) |
 | `mcp-python` | `requirements.txt` | [`services/mcp-invoke/python/requirements.txt`](../services/mcp-invoke/python/requirements.txt) |
 
-scaffold 쪽 `package.json` / `requirements.txt` 는 위 핀의 **미러**(로컬 `npm i` / `pip install -r` 용). 버전을 바꿀 때는 **플랫폼 핀을 먼저** 고치고 scaffold 미러를 맞춘다.
+scaffold 쪽 `package.json` / `requirements.txt` 는 위 핀의 **미러**(로컬 `npm i` / `pip install -r` 용). 버전을 바꿀 때는 **플랫폼 핀을 먼저** 고치고 scaffold 미러를 맞춘다. 패키지를 더하거나 빼면 [`bundle-scan-rules.js`](../services/control/bundle-scan-rules.js)의 목록도 고친다(다르면 `bundle-scan.selftest.js`가 실패).
 
 ## 요약 (현재 미러)
 
@@ -29,7 +29,7 @@ scaffold 쪽 `package.json` / `requirements.txt` 는 위 핀의 **미러**(로�
 `fastapi` · `langchain` · `langchain-core` · `nats-py` · `psycopg[binary]` (+ 로컬 `pytest`)
 
 ### mcp · python
-`fastapi` · `nats-py` (+ 로컬 `pytest`) · PG 금지(Node `mcp`와 동일)
+`fastapi` · `nats-py` · `cryptography`(플랫폼 승인 증명 검증용) (+ 로컬 `pytest`) · PG 금지(Node `mcp`와 동일)
 
 **보류:** `httpx` — scaffold `weather`는 stdlib `urllib`로 충분. 공유 Function archive 전부에 들어가므로 필요해질 때만 **플랫폼 `services/mcp-invoke/python/requirements.txt`를 먼저** 핀한 뒤 미러.
 

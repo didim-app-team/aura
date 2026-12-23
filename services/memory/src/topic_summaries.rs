@@ -21,10 +21,12 @@ INSERT INTO memory_topic_summaries (\
   updated_at = now()\
 RETURNING topic_id, session_id, topic_title, turn_count, last_processed_turn_id";
 
+/// While a compliance.erase waits, a turn only continues topics from its own side of the approval.
 pub const LIST_TOPICS_BY_SESSION_SQL: &str = "\
 SELECT topic_id, topic_title, summary_text, turn_count, last_processed_turn_id, updated_at \
 FROM memory_topic_summaries \
 WHERE session_id = $1 \
+AND memory_same_erase_side($2, last_processed_turn_id, updated_at, $3) \
 ORDER BY updated_at DESC";
 
 #[derive(Debug, Clone, PartialEq, Eq)]

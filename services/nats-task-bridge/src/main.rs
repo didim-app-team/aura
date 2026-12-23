@@ -4,9 +4,11 @@ use std::env;
 
 use aura_nats_task_bridge::{
     desired_ack_wait_ms, run_task_bridge, TaskBridgeConfig, DEFAULT_FETCH_TIMEOUT_MS,
-    DEFAULT_MAX_DELIVER, DEFAULT_MAX_INFLIGHT, DEFAULT_ROUTER_URL, DEFAULT_STREAM,
-    DEFAULT_WORKING_INTERVAL_MS,
+    DEFAULT_MAX_DELIVER, DEFAULT_MAX_INFLIGHT, DEFAULT_ROUTER_URL, DEFAULT_START_WINDOW_MS,
+    DEFAULT_STREAM, DEFAULT_WORKING_INTERVAL_MS,
 };
+
+use tokio::signal::unix::{signal, SignalKind};
 
 #[tokio::main]
 async fn main() {
@@ -22,6 +24,10 @@ async fn main() {
         .ok()
         .and_then(|s| s.parse().ok())
         .unwrap_or(DEFAULT_FETCH_TIMEOUT_MS);
+    let start_window_ms = env::var("TASK_START_WINDOW_MS")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(DEFAULT_START_WINDOW_MS);
     let ack_wait_ms = env::var("TASK_ACK_WAIT_MS")
         .ok()
         .and_then(|s| s.parse().ok())
@@ -35,18 +41,22 @@ async fn main() {
         .and_then(|s| s.parse().ok())
         .unwrap_or(DEFAULT_WORKING_INTERVAL_MS);
 
-    if let Err(e) = run_task_bridge(TaskBridgeConfig {
+    let mut term = signal(SignalKind::terminate()).expect("SIGTERM handler");
+    let shutdown = async move {
+        term.recv().await;
+    };
+    let cfg = TaskBridgeConfig {
         nats_url,
         router_url,
         stream,
         max_inflight,
         fetch_timeout_ms,
+        start_window_ms,
         ack_wait_ms,
         max_deliver,
         working_interval_ms,
-    })
-    .await
-    {
+    };
+    if let Err(e) = run_task_bridge(cfg, shutdown).await {
         eprintln!("nats-task-bridge fatal: {e}");
         std::process::exit(1);
     }

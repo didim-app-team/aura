@@ -5,3 +5,5 @@ resources:
   - serviceaccount.yaml
   - deployment.yaml
   - service.yaml
+components:
+  - ../nats-client-tls/deployment

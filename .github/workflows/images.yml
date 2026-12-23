@@ -12,6 +12,7 @@ on:
       - "services/nats-rpc-bridge/**"
       - "services/nats-task-bridge/**"
       - "services/control/**"
+      - "services/nats-tls/**"
       - "services/admin-ui/**"
       - "services/chat-ui/**"
       - "services/memory/**"
@@ -20,6 +21,7 @@ on:
       - "crates/**"
       - "Cargo.toml"
       - "Cargo.lock"
+      - "services/ops/backup/**"
       - "scaffolds/**"
       - ".github/workflows/images.yml"
   workflow_dispatch:
@@ -117,6 +119,19 @@ jobs:
             platform: linux/arm64
             arch: arm64
             runner: ubuntu-24.04-arm
+          # aura-egress-proxy
+          - name: aura-egress-proxy
+            context: .
+            file: services/control/Dockerfile.egress-proxy
+            platform: linux/amd64
+            arch: amd64
+            runner: ubuntu-latest
+          - name: aura-egress-proxy
+            context: .
+            file: services/control/Dockerfile.egress-proxy
+            platform: linux/arm64
+            arch: arm64
+            runner: ubuntu-24.04-arm
           # aura-admin-ui
           - name: aura-admin-ui
             context: .
@@ -195,6 +210,19 @@ jobs:
             platform: linux/arm64
             arch: arm64
             runner: ubuntu-24.04-arm
+          # aura-backup
+          - name: aura-backup
+            context: services/ops/backup
+            file: services/ops/backup/Dockerfile
+            platform: linux/amd64
+            arch: amd64
+            runner: ubuntu-latest
+          - name: aura-backup
+            context: services/ops/backup
+            file: services/ops/backup/Dockerfile
+            platform: linux/arm64
+            arch: arm64
+            runner: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v5
 
@@ -253,12 +281,14 @@ jobs:
           - aura-nats-task-bridge
           - aura-control-admin
           - aura-control-resolve
+          - aura-egress-proxy
           - aura-admin-ui
           - aura-memory-capture
           - aura-memory-recall
           - aura-memory-batch
           - aura-compliance-erase
           - aura-auth
+          - aura-backup
     steps:
       - uses: actions/download-artifact@v7
         with:
@@ -313,12 +343,14 @@ jobs:
           - aura-nats-task-bridge
           - aura-control-admin
           - aura-control-resolve
+          - aura-egress-proxy
           - aura-admin-ui
           - aura-memory-capture
           - aura-memory-recall
           - aura-memory-batch
           - aura-compliance-erase
           - aura-auth
+          - aura-backup
     steps:
       - name: Retain last 3 tagged versions
         uses: dataaxiom/ghcr-cleanup-action@v1

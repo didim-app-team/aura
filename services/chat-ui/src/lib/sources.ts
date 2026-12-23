@@ -13,6 +13,8 @@ export type AgentSource = {
   visibility?: Visibility;
   ownerPrincipalId?: string;
   goal?: string;
+  /** User-facing name (`display_name`); unset → show `name`. */
+  displayName?: string;
   /** Short blurb for CreateAgent tool cards (config.description · goal). */
   description?: string;
   catalog?: 'tenant' | 'platform';
@@ -38,6 +40,7 @@ function mapAgentRow(r: Record<string, unknown>): AgentSource {
       : typeof r.goal === 'string'
         ? r.goal
         : undefined;
+  const displayName = config.display_name ?? r.display_name;
   const descriptionRaw =
     (typeof config.description === 'string' && config.description) ||
     (typeof r.description === 'string' && r.description) ||
@@ -60,6 +63,10 @@ function mapAgentRow(r: Record<string, unknown>): AgentSource {
     ownerPrincipalId:
       typeof owner === 'string' && owner ? owner : undefined,
     goal,
+    displayName:
+      typeof displayName === 'string' && displayName.trim()
+        ? displayName.trim()
+        : undefined,
     description: descriptionRaw || undefined,
     catalog,
   };
@@ -175,7 +182,13 @@ export async function listActiveMcpSources(
 
 /** Server-level MCP ref: agent-invoke expands it via tools/list at turn start. */
 /** `overlay_id` = my `user_meta` overlay of that MCP version (resolve merges its items). */
-export type McpToolRef = { server: string; version: string; overlay_id?: string };
+export type McpToolRef = {
+  server: string;
+  version: string;
+  overlay_id?: string;
+  /** Tools that ask before running, on top of the tenant's policy (hitl-approval.md §3.5). */
+  approval_required?: string[] | '*';
+};
 
 export type CreateAgentBody = {
   /** Lineage key (builder slug) — bundle-identity.md §2.1. */

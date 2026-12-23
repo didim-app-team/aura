@@ -71,9 +71,6 @@ bash "$ROOT/deploy/scripts/build-mcp-invoke-python-archive.sh"
 bash "$ROOT/deploy/scripts/build-hardcoded-memory-images.sh" \
   || echo "WARN: docker build hardcoded images deferred (need docker)"
 
-echo "== shared runtime Environments (nodejs + python) =="
-kubectl apply -k "$ROOT/deploy/k8s/runtime-envs"
-
 echo "== task-bridge JetStream consumers (AckWait≥150s) =="
 bash "$ROOT/deploy/scripts/ensure-task-bridge-consumers.sh" \
   || echo "WARN: ensure-task-bridge-consumers deferred — bridge jsm ensure on start"
@@ -85,8 +82,17 @@ kubectl apply -k "$ROOT/deploy/k8s/nats-task-bridge"
 # Legacy ConfigMap mount retired (M3.6).
 kubectl -n aura delete configmap aura-nats-rpc-bridge-app --ignore-not-found
 
+echo "== control DDL (compliance_erase.sql in the memory step reads these tables) =="
+bash "$ROOT/deploy/scripts/apply-control-ddl.sh"
+
 echo "== memory + agent_checkpoints DDL (Pooler ensure; rows preserved) =="
 bash "$ROOT/deploy/scripts/apply-memory-ddl.sh"
+
+echo "== tool approval key + settings (before the Gateway and the Functions) =="
+bash "$ROOT/deploy/scripts/ensure-hitl-signing.sh"
+
+echo "== login token key (before auth, control-admin and the Gateway) =="
+bash "$ROOT/deploy/scripts/ensure-hmac-secret.sh"
 
 echo "== product kustomize =="
 PRODUCT=(
@@ -97,7 +103,9 @@ PRODUCT=(
   memory-archive
   memory-ttl
   memory-object-gc
+  memory-embed-job
   control-resolve
+  egress-proxy
   compliance-erase
 )
 for name in "${PRODUCT[@]}"; do
@@ -132,6 +140,17 @@ bash "$ROOT/deploy/scripts/apply-local-auth.sh"
 echo "== oauth2-proxy (lab replicas=0; IdP Secret optional) =="
 kubectl apply -k "$ROOT/deploy/k8s/oauth2-proxy"
 
+# The Environments send external HTTPS to the proxy: it must be up first.
+kubectl -n aura rollout status deploy/aura-egress-proxy --timeout=180s
+echo "== shared runtime Environments (nodejs + python) =="
+kubectl apply -k "$ROOT/deploy/k8s/runtime-envs"
+
+echo "== egress allowlist for the Function namespace =="
+bash "$ROOT/deploy/scripts/apply-sandbox-egress.sh"
+
+echo "== agent checkpoint Pooler DSN (Function ns secret) =="
+bash "$ROOT/deploy/scripts/ensure-agent-checkpoint-dsn.sh"
+
 echo "== agent/mcp functions (task-bridge; no language MQT) =="
 # Retire legacy agent/mcp MessageQueueTriggers (M3.6 multi-runtime).
 kubectl -n default delete messagequeuetrigger.fission.io/aura-agent-invoke \
@@ -155,6 +174,9 @@ apply_pkg_zip_storagesvc aura-mcp-invoke-py aura-python-async \
   "$ROOT/deploy/k8s/mcp-invoke-py/archive.zip" async mcp-invoke
 apply_pkg_zip_storagesvc aura-mcp-invoke-rpc-py aura-python-sync \
   "$ROOT/deploy/k8s/mcp-invoke-rpc-py/archive.zip" sync mcp-invoke
+
+echo "== Functions onto the new Packages and Environments =="
+bash "$ROOT/deploy/scripts/refresh-functions.sh"
 
 echo "== prune retired memory/control/compliance Fission CRDs =="
 for fn in aura-memory-store aura-memory-capture aura-memory-embed aura-memory-recall \

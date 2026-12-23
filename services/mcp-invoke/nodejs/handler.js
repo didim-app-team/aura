@@ -22,6 +22,17 @@ function requireObjectStore(file) {
   throw err;
 }
 
+function requireNatsTls() {
+  const candidates = [
+    path.join(__dirname, 'nats-tls.js'),
+    path.join(__dirname, '..', '..', 'nats-tls', 'nats-tls.js'),
+  ];
+  for (const p of candidates) {
+    if (fs.existsSync(p)) return require(p);
+  }
+  throw new Error('nats_tls_module_missing');
+}
+
 function requireSelectInputs() {
   const candidates = [
     path.join(__dirname, 'select-inputs.js'),
@@ -32,6 +43,58 @@ function requireSelectInputs() {
   }
   const err = new Error('secrets_resolver_module_missing');
   err.status = 500;
+  throw err;
+}
+
+function requireHitl() {
+  const packed = path.join(__dirname, 'hitl-approval.js');
+  return require(fs.existsSync(packed) ? packed : path.join(__dirname, '..', '..', 'hitl', 'approval.js'));
+}
+const { setting, enforceMode, publicKeys, createJtiCache, checkCall, hitlEvent } = requireHitl();
+
+const EVENT_DENIED = 'aura.events.mcp.tool.approval_denied';
+const claimJti = createJtiCache();
+
+/**
+ * Second check of tool approval (hitl-approval.md §5): the caller may be a bundle that skipped
+ * agent_invoke's gate, so the policy and the proof are read again here.
+ */
+async function assertApproved(req, resolved, d) {
+  const enforce = d.hitlEnforce || enforceMode();
+  if (enforce === 'off' || req.action !== 'call') return;
+  const error = checkCall({
+    resolved,
+    req,
+    keys: publicKeys(d.hitlPublicKeys || setting('AURA_HITL_PUBLIC_KEYS')),
+    claimJti: d.claimJti || claimJti,
+    now: Date.now() / 1000,
+  });
+  if (!error) return;
+  // In shadow nobody is asked, so a call agent_invoke already reported would show up twice.
+  if (enforce === 'on' || !req.run_id) {
+    try {
+      const { server, version, tool, run_id: runId, tool_call_id: toolCallId, principal } = req;
+      if (d.publishEvent) {
+        await d.publishEvent(
+          hitlEvent(EVENT_DENIED, principal.tenant_id, {
+            run_id: runId || null,
+            tool_call_id: toolCallId || null,
+            server,
+            version,
+            tool,
+            principal_id: principal.id,
+            reason: error,
+            enforce,
+          }),
+        );
+      }
+    } catch (e) {
+      console.warn('hitl: approval_denied event failed:', String((e && e.message) || e));
+    }
+  }
+  if (enforce !== 'on') return;
+  const err = new Error(error);
+  err.status = 403;
   throw err;
 }
 
@@ -180,6 +243,8 @@ async function invokeToolOnce(req, deps) {
     err.status = 500;
     throw err;
   }
+
+  await assertApproved(req, resolved, d);
 
   const { cfg, secrets } = await selectResolvedInputs(resolved, d);
   const factory = await buildFactory(cfg, {
@@ -334,6 +399,57 @@ function isRpcContext(context) {
   return false;
 }
 
+/** One connection per pod. A failed connect is not kept: the next call tries again. */
+function natsReady() {
+  if (!global.__auraMcpNats) {
+    global.__auraMcpNats = (async () => {
+      const { connect, StringCodec } = require('nats');
+      const nc = await connect({
+        servers: process.env.NATS_URL || 'nats://nats.aura.svc.cluster.local:4222',
+        ...requireNatsTls().natsTlsOptions(),
+      });
+      const sc = StringCodec();
+      return {
+        async resolve(payload) {
+          const msg = await nc.request(
+            'aura.rpc.control.resolve',
+            sc.encode(JSON.stringify(payload || {})),
+            { timeout: 5000 },
+          );
+          return JSON.parse(sc.decode(msg.data));
+        },
+        /** Envelope → JetStream, subject = its type. */
+        async publishEvent(event) {
+          await nc.jetstream().publish(event.type, sc.encode(JSON.stringify(event)));
+        },
+      };
+    })();
+    global.__auraMcpNats.catch(() => {
+      global.__auraMcpNats = null;
+    });
+  }
+  return global.__auraMcpNats;
+}
+
+async function resolveHttp(r) {
+  const url =
+    process.env.AURA_CONTROL_RESOLVE_URL ||
+    'http://aura-control-resolve.aura.svc.cluster.local:8080/rpc';
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(r || {}),
+  });
+  const text = await res.text();
+  try {
+    return JSON.parse(text);
+  } catch (err) {
+    const e = new Error('resolve_http_invalid_json');
+    e.status = 502;
+    throw e;
+  }
+}
+
 module.exports = async function (context) {
   let req;
   try {
@@ -355,53 +471,23 @@ module.exports = async function (context) {
     resolve: context && context.resolve,
     runTool: context && context.runTool,
     listTools: context && context.listTools,
+    publishEvent: context && context.publishEvent,
     fetchImpl: context && context.fetchImpl,
   };
 
   if (!deps.resolve) {
-    const natsUrl =
-      process.env.NATS_URL || 'nats://nats.aura.svc.cluster.local:4222';
-    const resolveHttp =
-      process.env.AURA_CONTROL_RESOLVE_URL ||
-      'http://aura-control-resolve.aura.svc.cluster.local:8080/rpc';
-    try {
-      // Lazy NATS RR → aura.rpc.control.resolve (same as agent_invoke).
-      if (!global.__auraMcpNatsResolve) {
-        // eslint-disable-next-line global-require
-        const { connect, StringCodec } = require('nats');
-        global.__auraMcpNatsResolve = (async () => {
-          const nc = await connect({ servers: natsUrl });
-          const sc = StringCodec();
-          return async (payload) => {
-            const msg = await nc.request(
-              'aura.rpc.control.resolve',
-              sc.encode(JSON.stringify(payload || {})),
-              { timeout: 5000 },
-            );
-            return JSON.parse(sc.decode(msg.data));
-          };
-        })();
+    // NATS RR → aura.rpc.control.resolve (same as agent_invoke); HTTP to the Service when NATS is not there.
+    deps.resolve = async (r) => {
+      let nats;
+      try {
+        nats = await natsReady();
+      } catch (err) {
+        console.error(`mcp-invoke: NATS unavailable, resolving over HTTP: ${err.message}`);
+        return resolveHttp(r);
       }
-      const ready = global.__auraMcpNatsResolve;
-      deps.resolve = async (r) => (await ready)(r);
-    } catch (_) {
-      // Lab/archive without node_modules/nats: HTTP to control-resolve Service.
-      deps.resolve = async (r) => {
-        const res = await fetch(resolveHttp, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify(r || {}),
-        });
-        const text = await res.text();
-        try {
-          return JSON.parse(text);
-        } catch (err) {
-          const e = new Error('resolve_http_invalid_json');
-          e.status = 502;
-          throw e;
-        }
-      };
-    }
+      return nats.resolve(r);
+    };
+    if (!deps.publishEvent) deps.publishEvent = async (e) => (await natsReady()).publishEvent(e);
   }
 
   if (isRpcContext(context)) {

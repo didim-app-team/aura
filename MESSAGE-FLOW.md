@@ -17,7 +17,7 @@ Aura **전체 시스템 메시지·호출 흐름** 다이어그램이다.
 | `aura.stream.*` | NATS **Core** pub/sub | AG-UI 이벤트+`seq` (유실 허용; Gateway `after_seq` buffer) | Gateway 구독 |
 | `aura.control.*` | NATS **Core** pub/sub | Gateway→agent 업링크 (cancel/HITL/…) | agent exact 구독 |
 | `aura.events.*` | JetStream Limits | 완료·감사 정본 | MQT/`task-bridge` `respTopic`/`errorTopic` |
-| `aura.dlq.*` | JetStream Limits | MaxDeliver 초과 격리 | Term 경로 |
+| `aura.dlq.*` | JetStream Limits | 실행하지 못했거나 결과를 모르는 task 격리 | Term 경로 |
 
 ```mermaid
 flowchart LR
@@ -43,9 +43,9 @@ flowchart LR
   GW -->|cancel/HITL| CTRL
   CTRL --> AI
   CAP -->|capture.done| EVENTS
-  MEM -->|consolidated/ttl/archive/gc| EVENTS
+  MEM -->|consolidated/ttl/archived/gc| EVENTS
   AI <-->|resolve/recall/mcp| RPC
-  TASKS -.->|MaxDeliver Term| DLQ
+  TASKS -.->|답 없음 · Term| DLQ
   STREAM --> GW
 ```
 
@@ -190,7 +190,7 @@ sequenceDiagram
   end
 ```
 
-실패 시 Function 비-2xx → task-bridge가 `aura.events.agent.invoke.error`로 적재. poison은 MaxDeliver 후 `aura.dlq.>` Term(ARCHITECTURE §3.2).
+실패 시 Function 비-2xx → task-bridge가 `aura.events.agent.invoke.error`로 적재. 답을 받지 못한 task는 `aura.dlq.>`에 저장한 뒤 Term하고 다시 실행하지 않는다(ARCHITECTURE §3.2). 두 경우 모두 Chat에는 `RUN_ERROR`가 간다.
 
 와이어 상세: [`deploy/docs/nats-task-bridge.md`](deploy/docs/nats-task-bridge.md) · [`deploy/docs/agent-invoke-mqt.md`](deploy/docs/agent-invoke-mqt.md) · [`deploy/docs/agent-invoke-create-agent.md`](deploy/docs/agent-invoke-create-agent.md) · [`deploy/docs/mcp-tools-list.md`](deploy/docs/mcp-tools-list.md) · [`deploy/docs/gateway-sse-ws.md`](deploy/docs/gateway-sse-ws.md) · [`deploy/docs/multi-env-followup.md`](deploy/docs/multi-env-followup.md).
 
@@ -288,6 +288,8 @@ sequenceDiagram
   Cap->>GW: POST /v1/embeddings (skip short_term)
   Cap->>Ev: aura.events.memory.capture.done
   Note over Cron: one-shot /aura-memory-{ttl,archive,object-gc} (UTC daily · no promote)
+  Cron->>GW: /aura-memory-embed hourly: POST /v1/embeddings (rows without a current vector)
+  Cron->>PG: upsert memory_embeddings
 ```
 
 대화 턴 중 **읽기**는 sync: `agent_invoke` → `aura.rpc.memory.recall` → bridge → `aura-memory-recall` → Pooler.
@@ -311,7 +313,8 @@ sequenceDiagram
   Bridge->>Router: POST /fission-function/name
   Router->>Fn: specialize_plus_invoke
   alt aura.rpc.memory.recall
-    Fn->>Pool: SELECT + iterative_scan
+    Fn->>Fn: query vector via llm-gateway /v1/embeddings (1s · 실패 시 BM25만)
+    Fn->>Pool: SELECT short_term + BM25 + vector
     Pool-->>Fn: rows
   else aura.rpc.control.resolve
     Fn->>Ctrl: HTTP read meta

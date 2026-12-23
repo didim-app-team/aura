@@ -149,14 +149,15 @@ function authorizeGet(url, cred) {
   return signRequest('GET', url, cred, EMPTY_PAYLOAD_HASH, null);
 }
 
-function authorizePut(url, cred, contentType) {
+function authorizePut(url, cred, contentType, extra) {
   // Body is uploaded by the client after presign; UNSIGNED-PAYLOAD is required.
   return signRequest('PUT', url, cred, 'UNSIGNED-PAYLOAD', {
     'content-type': contentType || 'application/octet-stream',
+    ...(extra || {}),
   });
 }
 
-function presignAuraPut(opts, uriField, assertFn) {
+function presignAuraPut(opts, uriField, assertFn, extraHeaders) {
   const o = opts || {};
   const tenantId = o.tenant_id || o.tenantId;
   const uri = o[uriField];
@@ -171,7 +172,7 @@ function presignAuraPut(opts, uriField, assertFn) {
   const out = {
     upload_url: url.toString(),
     [uriField]: uri,
-    headers: authorizePut(url, cred, contentType),
+    headers: authorizePut(url, cred, contentType, extraHeaders),
   };
   const path = browserUploadPath(url, o);
   if (path) out.upload_path = path;
@@ -192,11 +193,12 @@ function browserUploadPath(url, o) {
 }
 
 /**
- * Presign a path-style PUT against aura-content (Admin Bundles upload).
+ * Presign a path-style PUT against aura-content (Admin Bundles upload). The signed `if-none-match: *`
+ * makes the store refuse (412) when the path already has a file, so the address cannot replace one.
  * @param {{ bundle_uri: string, tenant_id?: string, tenantId?: string, content_type?: string, endpoint?: string, region?: string, accessKeyId?: string, secretAccessKey?: string, env?: object }} opts
  */
 function presignPut(opts) {
-  const signed = presignAuraPut(opts, 'bundle_uri', assertBundleUri);
+  const signed = presignAuraPut(opts, 'bundle_uri', assertBundleUri, { 'if-none-match': '*' });
   return {
     upload_url: signed.upload_url,
     ...(signed.upload_path ? { upload_path: signed.upload_path } : {}),

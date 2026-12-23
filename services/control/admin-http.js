@@ -21,6 +21,7 @@ const {
   principalFromHeaders,
 } = require('./favorites');
 const { presignAttachment } = require('./attachments');
+const { createErasure, getErasure, listErasures, approveErasure, cancelErasure } = require('./erasures');
 const { listFeedback, upsertFeedback, clearFeedback } = require('./feedback');
 const {
   getMe,
@@ -52,8 +53,13 @@ const {
   adminValueMissing,
 } = require('./inputs-schema');
 const inputsAdmin = require('./inputs-admin');
+const { normalizeEgressHosts, egressHostOfUrl } = require('./egress-hosts');
+const toolPolicies = require('./tool-policies');
 const { checkBundleIdentity } = require('./bundle-identity');
 const { findRetireDependents, retireBlocked } = require('./retire-dependents');
+const bundleScans = require('./bundle-scans');
+const { RULES: BUNDLE_SCAN_RULES } = require('./bundle-scan-rules');
+const { createScanRunner } = require('./bundle-scan-runner');
 
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -81,6 +87,9 @@ const CONTENT_IMMUTABLE = new Set([
  * @param {{ list: Function, upsert: Function, meta: Function, remove: Function, namespace: string }} [opts.inputSecretsStore]
  *   ns aura-mcp-secrets — admin shared + personal input secrets (bundle-inputs-user-secrets.md §3.1)
  * @param {(req: object) => Promise<{status:number,body:object}>} [opts.chatHistoryProxy]
+ * @param {(req: object) => Promise<object>} [opts.mcpToolRpc] aura.rpc.mcp.tool (tools/list for the policy screen)
+ * @param {(buf: Buffer, opts: object) => Promise<object>} [opts.scanBundle] static bundle scan (bundle-static-scan.md)
+ * @param {object} [opts.bundleScanRules] rule → { action: 'warn'|'deny' }
  */
 function createAdminHandlers(opts = {}) {
   const client = opts.client;
@@ -117,6 +126,12 @@ function createAdminHandlers(opts = {}) {
     opts.inputSecretsStore && typeof opts.inputSecretsStore.meta === 'function'
       ? opts.inputSecretsStore
       : null;
+  const scanDeps = {
+    client,
+    objectStore,
+    scan: opts.scanBundle || createScanRunner(),
+    rules: opts.bundleScanRules || BUNDLE_SCAN_RULES,
+  };
   const chatProxy =
     typeof opts.chatHistoryProxy === 'function'
       ? opts.chatHistoryProxy
@@ -189,10 +204,16 @@ function createAdminHandlers(opts = {}) {
     }
 
     if (method === 'POST' && path === '/v1/bundles/presign') {
-      return presign(objectStore, tenantId, req.body || {});
+      return presign(client, objectStore, tenantId, req.body || {});
     }
     if (method === 'POST' && path === '/v1/attachments/presign') {
-      return presignAttachment(objectStore, tenantId, req.body || {});
+      return presignAttachment(
+        objectStore,
+        client,
+        tenantId,
+        headers['x-aura-principal-id'],
+        req.body || {}
+      );
     }
 
     const selfPrincipal = principalFromHeaders(req.headers || {});
@@ -239,6 +260,38 @@ function createAdminHandlers(opts = {}) {
       if (method === 'PUT') {
         return inputsAdmin.putMyInputs(client, tenantId, selfPrincipal, sourceId, req.body || {});
       }
+    }
+
+    // Personal-data erase (compliance-erase.md). Ops only: not in isChatUserPath.
+    if (path === '/v1/erasures') {
+      if (method === 'GET') return listErasures(client, tenantId);
+      if (method === 'POST') return createErasure(client, tenantId, actor, req.body || {});
+    }
+    const erasure = path.match(/^\/v1\/erasures\/([^/]+)(\/approve|\/cancel)?$/);
+    if (erasure) {
+      const requestId = decodeURIComponent(erasure[1]);
+      if (method === 'GET' && !erasure[2]) return getErasure(client, tenantId, requestId);
+      if (method === 'POST' && erasure[2] === '/approve') {
+        return approveErasure(client, tenantId, actor, requestId, req.body || {});
+      }
+      if (method === 'POST' && erasure[2] === '/cancel') return cancelErasure(client, tenantId, actor, requestId);
+    }
+
+    // Tool approval policies (hitl-approval.md §3.6). Chat users may only read effective modes and tool names.
+    if (path === '/v1/tool-policies') {
+      if (method === 'GET') return toolPolicies.listToolPolicies(client, tenantId, req.query || {});
+      if (method === 'PUT') return toolPolicies.putToolPolicy(client, tenantId, actor, req.body || {});
+    }
+    if (method === 'GET' && path === '/v1/tool-policies/effective') {
+      return toolPolicies.effectiveToolPolicies(client, tenantId, req.query || {});
+    }
+    if (method === 'GET' && path === '/v1/mcp-tools') {
+      return toolPolicies.listMcpTools(client, opts.mcpToolRpc, tenantId, selfPrincipal, req.query || {});
+    }
+    const toolPolicy = path.match(/^\/v1\/tool-policies\/([^/]+)$/);
+    if (method === 'DELETE' && toolPolicy) {
+      const reason = (req.body && req.body.reason) || (req.query && req.query.reason);
+      return toolPolicies.deleteToolPolicy(client, tenantId, actor, decodeURIComponent(toolPolicy[1]), reason);
     }
 
     if (method === 'GET' && path === '/v1/principals') {
@@ -328,10 +381,39 @@ function createAdminHandlers(opts = {}) {
       );
     }
     if (method === 'POST' && path === '/v1/sources') {
-      return createSource(client, tenantId, actor, req.body || {}, selfPrincipal, inputSecretsStore);
+      // Egress is open to every tenant's bundles once registered, so Chat users may not add to it.
+      const created = await createSource(client, tenantId, actor, req.body || {}, selfPrincipal, inputSecretsStore, {
+        allowEgress: role !== 'user',
+      });
+      return withRegistrationScan(scanDeps, tenantId, created);
     }
     if (method === 'GET' && path === '/v1/sources') {
       return listSources(client, tenantId, req.query || {}, selfPrincipal);
+    }
+
+    const egressPut = path.match(/^\/v1\/sources\/([^/]+)\/egress$/);
+    if (method === 'PUT' && egressPut) {
+      return putSourceEgress(client, tenantId, actor, decodeURIComponent(egressPut[1]), req.body || {});
+    }
+
+    if (method === 'GET' && path === '/v1/bundle-scans') return bundleScans.listScans(client, tenantId);
+    const scanOne = path.match(/^\/v1\/sources\/([^/]+)\/scan$/);
+    if (scanOne && method === 'GET') {
+      return bundleScans.getScan(client, tenantId, decodeURIComponent(scanOne[1]));
+    }
+    if (scanOne && method === 'POST') {
+      const sourceId = decodeURIComponent(scanOne[1]);
+      return bundleScans.postScan(scanDeps, tenantId, sourceId, (c, detail) =>
+        insertAudit(c, {
+          tenantId,
+          actor,
+          action: 'source.scan',
+          resource_type: 'source_meta',
+          resource_id: sourceId,
+          reason: null,
+          detail,
+        })
+      );
     }
 
     const visPut = path.match(/^\/v1\/sources\/([^/]+)\/visibility$/);
@@ -412,7 +494,7 @@ function createAdminHandlers(opts = {}) {
 
     const activate = path.match(/^\/v1\/sources\/([^/]+)\/activate$/);
     if (method === 'POST' && activate) {
-      return activateSource(client, objectStore, tenantId, actor, activate[1]);
+      return activateWithScan(scanDeps, tenantId, actor, decodeURIComponent(activate[1]));
     }
     const retire = path.match(/^\/v1\/sources\/([^/]+)\/retire$/);
     if (method === 'POST' && retire) {
@@ -636,22 +718,45 @@ async function invokeQuota(quotaRpc, quotaLimiter, op, tenantId) {
   return { status: 400, body: { error: 'quota_op_invalid' } };
 }
 
-async function presign(objectStore, tenantId, body) {
+/** Every upload gets its own path below the version; the server picks it. */
+const bundlePrefix = (tenantId, kind, name, version) =>
+  `s3://aura-content/tenants/${tenantId}/bundles/${kind}/${name}/${version}/`;
+
+function isIssuedBundleUri(uri, tenantId, { kind, name, version }) {
+  const prefix = bundlePrefix(tenantId, kind, name, version);
+  return typeof uri === 'string' && uri.startsWith(prefix) && UUID_RE.test(uri.slice(prefix.length));
+}
+
+/**
+ * Upload address for a new version. The file of a registered version never changes: a taken version gets
+ * no address, no two addresses share a path, and presignPut signs "only if nothing is stored there yet".
+ */
+async function presign(client, objectStore, tenantId, body) {
   const kind = body.kind;
   const name = body.name;
   const version = body.version;
   if (!kind || !name || !version) {
     return { status: 400, body: { error: 'kind_name_version_required' } };
   }
-  const key = `tenants/${tenantId}/bundles/${kind}/${name}/${version}`;
-  const bundle_uri = body.bundle_uri || `s3://aura-content/${key}`;
-  if (!bundle_uri.includes(`/tenants/${tenantId}/bundles/`)) {
-    return { status: 400, body: { error: 'bundle_uri_tenant_mismatch' } };
+  if (body.bundle_uri) {
+    return { status: 400, body: { error: 'bundle_uri_not_allowed' } };
   }
+  const bundle_uri = bundlePrefix(tenantId, kind, name, version) + crypto.randomUUID();
+  if (/\.\.|\?/.test(bundle_uri)) {
+    return { status: 400, body: { error: 'bundle_uri_invalid' } };
+  }
+  const taken = await withTenantTx(client, tenantId, async (c) => {
+    const r = await c.query(
+      `SELECT 1 AS taken FROM source_meta
+        WHERE tenant_id = $1::uuid AND kind = $2 AND name = $3 AND version = $4`,
+      [tenantId, kind, name, version]
+    );
+    return (r.rows || []).length > 0;
+  });
+  if (taken) return { status: 409, body: { error: 'version_exists' } };
   const signed = await objectStore.presignPut({
     tenant_id: tenantId,
     bundle_uri,
-    key,
   });
   return {
     status: 200,
@@ -767,7 +872,15 @@ function assertCustomFunction(kind, functionName) {
   return 'kind_invalid';
 }
 
-async function createSource(client, tenantId, actor, body, principalId = null, inputSecretsStore = null) {
+async function createSource(
+  client,
+  tenantId,
+  actor,
+  body,
+  principalId = null,
+  inputSecretsStore = null,
+  { allowEgress = false } = {}
+) {
   if (!['agent', 'mcp'].includes(body.kind)) {
     return { status: 400, body: { error: 'kind_invalid' } };
   }
@@ -834,6 +947,36 @@ async function createSource(client, tenantId, actor, body, principalId = null, i
   if (a2a && !(typeof config.a2a_endpoint === 'string' && Boolean(config.a2a_endpoint))) {
     return { status: 400, body: { error: 'a2a_endpoint_required' } };
   }
+  if (a2a) {
+    for (const k of ['token', 'authorization', 'api_key', 'apiKey', 'bearer', 'password', 'a2a_token']) {
+      if (config[k] != null && config[k] !== '') {
+        return { status: 400, body: { error: 'a2a_secrets_plaintext_forbidden' } };
+      }
+    }
+    if (
+      typeof config.a2a_secrets_ref === 'string' &&
+      config.a2a_secrets_ref &&
+      !/^(k8s:secret\/|secret:\/\/)/i.test(config.a2a_secrets_ref.trim())
+    ) {
+      return { status: 400, body: { error: 'a2a_secrets_plaintext_forbidden' } };
+    }
+  }
+  let egressHosts = null;
+  if (body.egress_hosts != null && !allowEgress) {
+    return { status: 403, body: { error: 'egress_admin_only' } };
+  }
+  if (allowEgress) {
+    const endpoint = streamableHttp ? config.mcp_endpoint : a2a ? config.a2a_endpoint : null;
+    const endpointHost = endpoint ? egressHostOfUrl(endpoint) : null;
+    try {
+      const hosts = normalizeEgressHosts(body.egress_hosts == null ? [] : body.egress_hosts);
+      const all = endpointHost ? normalizeEgressHosts([...hosts, endpointHost]) : hosts;
+      if (all.length) egressHosts = all;
+    } catch (err) {
+      if (!err.code) throw err;
+      return { status: 400, body: { error: err.code, detail: err.detail } };
+    }
+  }
   if (body.kind === 'agent' && principalId && !config.owner_principal_id) {
     config.owner_principal_id = String(principalId);
   }
@@ -872,6 +1015,9 @@ async function createSource(client, tenantId, actor, body, principalId = null, i
     if (!String(checksum).startsWith('sha256:')) {
       return { status: 400, body: { error: 'checksum_sha256_required' } };
     }
+    if (!isIssuedBundleUri(bundle_uri, tenantId, body)) {
+      return { status: 400, body: { error: 'bundle_uri_invalid' } };
+    }
   }
 
   try {
@@ -892,9 +1038,9 @@ async function createSource(client, tenantId, actor, body, principalId = null, i
       const ephemeral = body.ephemeral === true;
       const ins = await c.query(
         `INSERT INTO source_meta
-           (id, tenant_id, kind, name, version, entrypoint, function, bundle_uri, checksum, sig_uri, config, runtime, status, ephemeral, inputs, secret_refs)
-         VALUES ($1,$2::uuid,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb,$12,'pending',$13,$14::jsonb,$15::jsonb)
-         RETURNING id, tenant_id, kind, name, version, entrypoint, function, bundle_uri, checksum, sig_uri, config, runtime, status, ephemeral, inputs, secret_refs, created_at`,
+           (id, tenant_id, kind, name, version, entrypoint, function, bundle_uri, checksum, sig_uri, config, runtime, status, ephemeral, inputs, secret_refs, egress_hosts)
+         VALUES ($1,$2::uuid,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb,$12,'pending',$13,$14::jsonb,$15::jsonb,$16::jsonb)
+         RETURNING id, tenant_id, kind, name, version, entrypoint, function, bundle_uri, checksum, sig_uri, config, runtime, status, ephemeral, inputs, secret_refs, egress_hosts, created_at`,
         [
           id,
           tenantId,
@@ -911,6 +1057,7 @@ async function createSource(client, tenantId, actor, body, principalId = null, i
           ephemeral,
           inputs == null ? null : JSON.stringify(inputs),
           secretRefs == null ? null : JSON.stringify(secretRefs),
+          egressHosts == null ? null : JSON.stringify(egressHosts),
         ]
       );
       await insertAudit(c, {
@@ -920,6 +1067,7 @@ async function createSource(client, tenantId, actor, body, principalId = null, i
         resource_type: 'source_meta',
         resource_id: id,
         reason: body.reason || null,
+        detail: egressHosts && { egress_hosts: egressHosts },
       });
       return ins.rows[0];
     });
@@ -1026,7 +1174,7 @@ async function getSource(client, tenantId, sourceId) {
   const row = await withTenantTx(client, tenantId, async (c) => {
     const res = await c.query(
       `SELECT id, tenant_id, kind, name, version, entrypoint, function, bundle_uri,
-              checksum, config, runtime, status, ephemeral, inputs, secret_refs, created_at
+              checksum, config, runtime, status, ephemeral, inputs, secret_refs, egress_hosts, created_at
          FROM source_meta
         WHERE tenant_id = $1::uuid AND id = $2::uuid LIMIT 1`,
       [tenantId, sourceId]
@@ -1034,7 +1182,7 @@ async function getSource(client, tenantId, sourceId) {
     return res.rows && res.rows[0];
   });
   if (!row) return { status: 404, body: { error: 'source_not_found' } };
-  for (const k of ['config', 'inputs', 'secret_refs']) {
+  for (const k of ['config', 'inputs', 'secret_refs', 'egress_hosts']) {
     if (row[k] && typeof row[k] === 'string') {
       try {
         row[k] = JSON.parse(row[k]);
@@ -1045,7 +1193,41 @@ async function getSource(client, tenantId, sourceId) {
   }
   if (row.inputs === undefined) row.inputs = null;
   if (row.secret_refs === undefined) row.secret_refs = null;
+  if (row.egress_hosts === undefined) row.egress_hosts = null;
   return { status: 200, body: { source: row } };
+}
+
+/** Replaces the external addresses of one version. An operator permission, not bundle content (egress-registration.md). */
+async function putSourceEgress(client, tenantId, actor, sourceId, body) {
+  if (!UUID_RE.test(sourceId)) return { status: 404, body: { error: 'source_not_found' } };
+  let hosts;
+  try {
+    hosts = normalizeEgressHosts(body.egress_hosts);
+  } catch (err) {
+    if (!err.code) throw err;
+    return { status: 400, body: { error: err.code, detail: err.detail } };
+  }
+  return withTenantTx(client, tenantId, async (c) => {
+    const cur = await c.query(
+      `SELECT egress_hosts FROM source_meta WHERE tenant_id = $1::uuid AND id = $2::uuid FOR UPDATE`,
+      [tenantId, sourceId]
+    );
+    if (!cur.rows || !cur.rows[0]) return { status: 404, body: { error: 'source_not_found' } };
+    await c.query(
+      `UPDATE source_meta SET egress_hosts = $3::jsonb WHERE tenant_id = $1::uuid AND id = $2::uuid`,
+      [tenantId, sourceId, hosts.length ? JSON.stringify(hosts) : null]
+    );
+    await insertAudit(c, {
+      tenantId,
+      actor,
+      action: 'source.egress',
+      resource_type: 'source_meta',
+      resource_id: sourceId,
+      reason: body.reason || null,
+      detail: { before: cur.rows[0].egress_hosts || [], after: hosts },
+    });
+    return { status: 200, body: { source_id: sourceId, egress_hosts: hosts } };
+  });
 }
 
 async function listSourceVersions(client, tenantId, kind, name) {
@@ -1065,66 +1247,104 @@ async function listSourceVersions(client, tenantId, kind, name) {
 const BUNDLE_DOWNLOAD_MAX_BYTES = 8 * 1024 * 1024;
 
 async function downloadSourceBundle(client, objectStore, tenantId, actor, sourceId) {
-  return withTenantTx(client, tenantId, async (c) => {
+  const row = await withTenantTx(client, tenantId, async (c) => {
     const cur = await c.query(
       `SELECT id, kind, name, version, runtime, bundle_uri, checksum, status
          FROM source_meta
         WHERE tenant_id = $1::uuid AND id = $2::uuid LIMIT 1`,
       [tenantId, sourceId]
     );
-    const row = cur.rows && cur.rows[0];
-    if (!row) return { status: 404, body: { error: 'source_not_found' } };
-    if (row.runtime === 'custom' || !String(row.bundle_uri || '').startsWith('s3://')) {
-      return { status: 400, body: { error: 'bundle_not_downloadable' } };
-    }
+    return cur.rows && cur.rows[0];
+  });
+  // Read outside the transaction: a slow object store must not hold a database connection.
+  if (!row) return { status: 404, body: { error: 'source_not_found' } };
+  if (row.runtime === 'custom' || !String(row.bundle_uri || '').startsWith('s3://')) {
+    return { status: 400, body: { error: 'bundle_not_downloadable' } };
+  }
 
-    let buf;
-    try {
-      buf = await objectStore.getObject(row.bundle_uri, { tenantId });
-    } catch (err) {
-      const code = err && err.message;
-      if (
-        code === 'object_store_unconfigured' ||
-        code === 'bundle_uri_tenant_mismatch' ||
-        code === 'bundle_missing'
-      ) {
-        return { status: 422, body: { error: code } };
-      }
-      throw err;
+  let buf;
+  try {
+    buf = await objectStore.getObject(row.bundle_uri, { tenantId });
+  } catch (err) {
+    const code = err && err.message;
+    if (
+      code === 'object_store_unconfigured' ||
+      code === 'bundle_uri_tenant_mismatch' ||
+      code === 'bundle_missing'
+    ) {
+      return { status: 422, body: { error: code } };
     }
-    if (!buf) {
-      return { status: 422, body: { error: 'bundle_missing' } };
-    }
-    if (buf.length > BUNDLE_DOWNLOAD_MAX_BYTES) {
-      return { status: 413, body: { error: 'bundle_too_large', max_bytes: BUNDLE_DOWNLOAD_MAX_BYTES } };
-    }
+    throw err;
+  }
+  if (!buf) {
+    return { status: 422, body: { error: 'bundle_missing' } };
+  }
+  if (buf.length > BUNDLE_DOWNLOAD_MAX_BYTES) {
+    return { status: 413, body: { error: 'bundle_too_large', max_bytes: BUNDLE_DOWNLOAD_MAX_BYTES } };
+  }
 
-    await insertAudit(c, {
+  await withTenantTx(client, tenantId, (c) =>
+    insertAudit(c, {
       tenantId,
       actor,
       action: 'source.bundle.download',
       resource_type: 'source_meta',
       resource_id: row.id,
       reason: null,
-    });
+    })
+  );
 
-    return {
-      status: 200,
-      body: {
-        source_id: row.id,
-        kind: row.kind,
-        name: row.name,
-        version: row.version,
-        checksum: row.checksum,
-        filename: `${row.kind}-${row.name}-${row.version}.zip`,
-        byte_length: buf.length,
-        content_base64: Buffer.from(buf).toString('base64'),
-      },
-    };
-  });
+  return {
+    status: 200,
+    body: {
+      source_id: row.id,
+      kind: row.kind,
+      name: row.name,
+      version: row.version,
+      checksum: row.checksum,
+      filename: `${row.kind}-${row.name}-${row.version}.zip`,
+      byte_length: buf.length,
+      content_base64: Buffer.from(buf).toString('base64'),
+    },
+  };
 }
 
-async function activateSource(client, objectStore, tenantId, actor, sourceId) {
+/** Scan at registration, so the warnings are there before anyone activates. Never changes the outcome. */
+async function withRegistrationScan(deps, tenantId, created) {
+  const row = created.status === 201 && created.body.source;
+  if (!row || !bundleScans.isScannable(row)) return created;
+  const { result } = await bundleScans.scanTarget(deps, tenantId, row);
+  await bundleScans.saveQuietly(deps.client, tenantId, row.id, result);
+  const scan = bundleScans.summaryOf(bundleScans.viewOf(result, row.egress_hosts, deps.rules));
+  return { status: 201, body: { ...created.body, scan } };
+}
+
+/**
+ * Scan, then activate the same bytes. The scan runs outside the activation transaction, and with every
+ * rule on 'warn' neither a finding nor a failed scan stops the activation (bundle-static-scan.md).
+ */
+async function activateWithScan(deps, tenantId, actor, sourceId) {
+  const { client, objectStore } = deps;
+  const row = await bundleScans.loadTarget(client, tenantId, sourceId);
+  if (!row || row.status !== 'pending' || !bundleScans.isScannable(row)) {
+    return activateSource(client, objectStore, tenantId, actor, sourceId);
+  }
+  const { buf, result } = await bundleScans.scanTarget(deps, tenantId, row);
+  // Unreadable or changed bytes: activation reports that error itself.
+  if (!buf || result.error === 'checksum_mismatch') {
+    return activateSource(client, objectStore, tenantId, actor, sourceId);
+  }
+  const view = bundleScans.viewOf(result, row.egress_hosts, deps.rules);
+  await bundleScans.saveQuietly(client, tenantId, sourceId, result);
+  const refused = bundleScans.refusal(view, deps.rules);
+  if (refused) return refused;
+  const same = { getObject: async () => buf };
+  const out = await activateSource(client, same, tenantId, actor, sourceId, bundleScans.auditDetail(view));
+  if (out.status === 200) out.body.scan = bundleScans.summaryOf(view);
+  return out;
+}
+
+async function activateSource(client, objectStore, tenantId, actor, sourceId, auditDetail = null) {
   return withTenantTx(client, tenantId, async (c) => {
     const cur = await c.query(
       `SELECT id, status, bundle_uri, checksum, runtime, entrypoint, function, kind, name, version,
@@ -1212,6 +1432,7 @@ async function activateSource(client, objectStore, tenantId, actor, sourceId) {
       resource_type: 'source_meta',
       resource_id: sourceId,
       reason: null,
+      detail: auditDetail,
     });
     return { status: 200, body: { source: { id: sourceId, status: 'active' } } };
   });
@@ -1778,7 +1999,7 @@ async function listAudit(client, tenantId, query) {
 
   const rows = await withTenantTx(client, tenantId, async (c) => {
     const res = await c.query(
-      `SELECT id::text AS id, actor, action, resource_type, resource_id, reason, at
+      `SELECT id::text AS id, actor, action, resource_type, resource_id, reason, detail, at
          FROM control_audit
         WHERE tenant_id = $1::uuid
           AND ($2::text IS NULL OR at < (SELECT at FROM control_audit WHERE id = $2::uuid AND tenant_id = $1::uuid))
@@ -1794,11 +2015,11 @@ async function listAudit(client, tenantId, query) {
   return { status: 200, body: { items: rows, next_cursor } };
 }
 
-async function insertAudit(c, { tenantId, actor, action, resource_type, resource_id, reason }) {
+async function insertAudit(c, { tenantId, actor, action, resource_type, resource_id, reason, detail = null }) {
   await c.query(
-    `INSERT INTO control_audit (tenant_id, actor, action, resource_type, resource_id, reason)
-     VALUES ($1::uuid, $2, $3, $4, $5, $6)`,
-    [tenantId, actor, action, resource_type, resource_id, reason]
+    `INSERT INTO control_audit (tenant_id, actor, action, resource_type, resource_id, reason, detail)
+     VALUES ($1::uuid, $2, $3, $4, $5, $6, $7::jsonb)`,
+    [tenantId, actor, action, resource_type, resource_id, reason, detail && JSON.stringify(detail)]
   );
 }
 

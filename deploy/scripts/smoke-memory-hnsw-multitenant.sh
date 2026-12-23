@@ -176,12 +176,12 @@ if [[ $psql_rc -ne 0 ]]; then
   fail "psql apply failed (rc=$psql_rc): $OUT"
 fi
 
-printf '%s\n' "$OUT" | grep -Eq '^ext_ver=0\.(8|9|[1-9][0-9])' \
+grep -Eq '^ext_ver=0\.(8|9|[1-9][0-9])' <<<"$OUT" \
   || fail "pgvector must be >= 0.8: $OUT"
-printf '%s\n' "$OUT" | grep -qx "a_rows=${A_ROWS}" || fail "A seed size mismatch: $OUT"
-printf '%s\n' "$OUT" | grep -qx "b_rows=${B_ROWS}" || fail "B seed size mismatch: $OUT"
-printf '%s\n' "$OUT" | grep -qx 'b_sees_a=0' || fail "RLS must hide A from B: $OUT"
-printf '%s\n' "$OUT" | grep -qx 'off_b=0' || fail "OFF contrast must yield B=0 (trap): $OUT"
+grep -qx "a_rows=${A_ROWS}" <<<"$OUT" || fail "A seed size mismatch: $OUT"
+grep -qx "b_rows=${B_ROWS}" <<<"$OUT" || fail "B seed size mismatch: $OUT"
+grep -qx 'b_sees_a=0' <<<"$OUT" || fail "RLS must hide A from B: $OUT"
+grep -qx 'off_b=0' <<<"$OUT" || fail "OFF contrast must yield B=0 (trap): $OUT"
 ON_LINE="$(printf '%s\n' "$OUT" | grep -E '^on_b=[0-9]+$' | tail -n1 || true)"
 [[ -n "$ON_LINE" ]] || fail "missing on_b= line: $OUT"
 ON_N="${ON_LINE#on_b=}"

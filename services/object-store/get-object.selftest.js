@@ -112,6 +112,8 @@ async function main() {
   assert.ok(signed.headers.Authorization);
   assert.equal(signed.headers['x-amz-content-sha256'], 'UNSIGNED-PAYLOAD');
   assert.equal(signed.headers['content-type'], 'application/octet-stream');
+  assert.equal(signed.headers['if-none-match'], '*');
+  assert.match(signed.headers.Authorization, /SignedHeaders=[^,]*if-none-match/, 'the condition is signed');
 
   const refUri = `s3://aura-content/tenants/${TENANT}/refs/2026/12/cid-1`;
   assert.equal(assertRefsUri(refUri, TENANT), `tenants/${TENANT}/refs/2026/12/cid-1`);
@@ -125,6 +127,7 @@ async function main() {
   );
   assert.ok(refSigned.upload_url.includes('/refs/'));
   assert.equal(refSigned.headers['content-type'], 'text/plain');
+  assert.equal(refSigned.headers['if-none-match'], undefined);
   assert.equal(refSigned.upload_path, undefined, 'no browser path unless configured');
   assert.equal(signed.upload_path, undefined);
 

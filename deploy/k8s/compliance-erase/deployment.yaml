@@ -1,4 +1,15 @@
-# compliance-erase JetStream Deployment (Fission MQT replaced).
+# Runs approved erase requests (deploy/docs/compliance-erase.md).
+# aura.tasks.compliance.erase only wakes it up; the target is read from compliance_requests.
+# The ServiceAccount may only delete Secrets in aura-mcp-secrets (../mcp-input-secrets/rbac-compliance-erase.yaml).
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: aura-compliance-erase
+  namespace: aura
+  labels:
+    app.kubernetes.io/part-of: aura
+    app.kubernetes.io/name: aura-compliance-erase
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -22,6 +33,7 @@ spec:
         app.kubernetes.io/part-of: aura
         app.kubernetes.io/name: aura-compliance-erase
     spec:
+      serviceAccountName: aura-compliance-erase
       imagePullSecrets:
         - name: ghcr-pull
       containers:
@@ -29,24 +41,55 @@ spec:
           image: ghcr.io/didim-app-team/aura-compliance-erase:sha-0c08a52
           imagePullPolicy: IfNotPresent
           env:
+            - name: AURA_USER_SECRETS_NAMESPACE
+              value: aura-mcp-secrets
             - name: NATS_URL
               value: nats://nats.aura.svc.cluster.local:4222
-            - name: STREAM
-              value: AURA_TASKS
-            - name: TASK_SUBJECT
-              value: aura.tasks.compliance.erase
-            - name: DURABLE
-              value: aura_compliance_erase
-            - name: RESP_TOPIC
-              value: aura.events.compliance.erase.done
-            - name: ERROR_TOPIC
-              value: aura.events.compliance.erase.error
             - name: AURA_DATABASE_HOST
               valueFrom:
                 configMapKeyRef:
                   name: aura-pg-dsn
                   key: AURA_DATABASE_HOST
-                  optional: true
+            - name: AURA_DATABASE_PORT
+              valueFrom:
+                configMapKeyRef:
+                  name: aura-pg-dsn
+                  key: AURA_DATABASE_PORT
+            - name: AURA_DATABASE_NAME
+              valueFrom:
+                configMapKeyRef:
+                  name: aura-pg-dsn
+                  key: AURA_DATABASE_NAME
+            - name: AURA_DATABASE_USER
+              valueFrom:
+                configMapKeyRef:
+                  name: aura-pg-dsn
+                  key: AURA_DATABASE_USER
+            - name: AURA_DATABASE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: aura-pg-app
+                  key: password
+            - name: AURA_S3_ENDPOINT
+              valueFrom:
+                configMapKeyRef:
+                  name: aura-s3
+                  key: AURA_S3_ENDPOINT
+            - name: AURA_S3_REGION
+              valueFrom:
+                configMapKeyRef:
+                  name: aura-s3
+                  key: AURA_S3_REGION
+            - name: ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: aura-object-store-creds
+                  key: ACCESS_KEY_ID
+            - name: ACCESS_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: aura-object-store-creds
+                  key: ACCESS_SECRET_KEY
           resources:
             requests:
               cpu: 25m

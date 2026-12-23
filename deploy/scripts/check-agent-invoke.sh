@@ -71,6 +71,11 @@ node "$INVOKE_DIR/checkpoints.selftest.js" || fail "checkpoints.selftest.js fail
 node "$INVOKE_DIR/tool-frames.selftest.js" || fail "tool-frames.selftest.js failed"
 node "$INVOKE_DIR/transcript-parts.selftest.js" || fail "transcript-parts.selftest.js failed"
 node "$INVOKE_DIR/a2a-client.selftest.js" || fail "a2a-client.selftest.js failed"
+grep -q 'aura-agent-pg' "$ROOT/deploy/k8s/agent-invoke/function.yaml" \
+  || fail "agent-invoke Function must mount aura-agent-pg"
+grep -q 'aura-agent-pg' "$ROOT/deploy/k8s/agent-invoke-py/function.yaml" \
+  || fail "agent-invoke-py Function must mount aura-agent-pg"
+bash "$ROOT/deploy/scripts/smoke-a2a-live.sh" || fail "smoke-a2a-live.sh failed"
 
 MQT="$K8S_DIR/mqt.yaml"
 FN="$K8S_DIR/function.yaml"
@@ -90,7 +95,13 @@ grep -q 'npm required' "$BUILD" || fail "build script must FAIL when npm missing
 grep -q 'BUILD_INSTALL_DEPS:-full' "$BUILD" || fail "build script default deps must be full"
 
 # npm missing → must fail closed (do not produce a tiny sources-only zip).
-if ! (export PATH="/usr/bin:/bin"; bash "$BUILD") >/tmp/aura-agent-archive-no-npm.out 2>&1; then
+# Linux keeps npm in /usr/bin, so take everything there except npm.
+NO_NPM="$(mktemp -d)"
+trap 'rm -rf "$NO_NPM"' EXIT
+for dir in /bin/ /usr/bin/; do
+  find "$dir" -maxdepth 1 ! -type d ! -name npm -exec sh -c 'd=$1; shift; ln -sf "$@" "$d"' _ "$NO_NPM" {} +
+done
+if ! (export PATH="$NO_NPM"; bash "$BUILD") >/tmp/aura-agent-archive-no-npm.out 2>&1; then
   grep -q 'npm required' /tmp/aura-agent-archive-no-npm.out \
     || fail "no-npm build must mention 'npm required' (got $(head -c 200 /tmp/aura-agent-archive-no-npm.out))"
 else

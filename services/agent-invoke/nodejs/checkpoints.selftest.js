@@ -1,7 +1,7 @@
 'use strict';
 
 const assert = require('assert');
-const { createCheckpointStore } = require('./checkpoints');
+const { createCheckpointStore, createPoolerQuery } = require('./checkpoints');
 
 async function main() {
   const log = [];
@@ -15,6 +15,20 @@ async function main() {
       if (/INSERT INTO agent_checkpoints/.test(text)) {
         assert.ok(!/memory_/.test(text));
         return { rows: [{ id: 'id-1', seq: params[4] }] };
+      }
+      if (/FROM agent_checkpoints/.test(text) && /WHERE session_id/.test(text)) {
+        assert.ok(/principal_id/.test(text), 'A2A session load must filter principal_id');
+        assert.strictEqual(params[1], 'p1');
+        return {
+          rows: [
+            {
+              state: {
+                agent: 'remote',
+                a2a: { task_id: 'task-s', context_id: 'ctx-s', state: 'TASK_STATE_INPUT_REQUIRED' },
+              },
+            },
+          ],
+        };
       }
       if (/FROM agent_checkpoints/.test(text)) {
         return {
@@ -76,6 +90,47 @@ async function main() {
   );
   assert.strictEqual(latest.kind, 'turn');
   assert.ok(log.some((e) => /set_config/.test(e.text)));
+
+  const a2a = await store.loadLatestA2aBySession(
+    '11111111-1111-1111-1111-111111111111',
+    's1',
+    'remote',
+    'p1',
+  );
+  assert.deepStrictEqual(a2a, {
+    task_id: 'task-s',
+    context_id: 'ctx-s',
+    state: 'TASK_STATE_INPUT_REQUIRED',
+  });
+  assert.strictEqual(
+    await store.loadLatestA2aBySession(
+      '11111111-1111-1111-1111-111111111111',
+      's1',
+      'remote',
+    ),
+    null,
+  );
+
+  // One connection per transaction: returned after use, closed when its ROLLBACK failed.
+  for (const [rollbackFails, reused] of [[false, true], [true, false]]) {
+    const log = [];
+    let released = 'never';
+    const conn = {
+      on() {},
+      removeListener() {},
+      async query(text) {
+        log.push(text);
+        if (text === 'ROLLBACK' && rollbackFails) throw new Error('connection lost');
+        return { rows: [] };
+      },
+      release: (err) => (released = err),
+    };
+    const q = createPoolerQuery({ connectionString: 'x' }, class { async connect() { return conn; } });
+    await q.withTransaction((query) => query('SELECT 1'));
+    assert.deepStrictEqual([log, released], [['BEGIN', 'SELECT 1', 'COMMIT'], undefined]);
+    await assert.rejects(q.withTransaction(async () => { throw new Error('boom'); }), /boom/);
+    assert.strictEqual(released === undefined, reused);
+  }
 
   console.log('OK: checkpoints.selftest');
 }

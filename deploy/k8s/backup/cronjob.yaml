@@ -1,0 +1,101 @@
+# Daily encrypted backup (services/ops/backup). Suspended until there is a place to keep backups:
+# deploy/docs/backup-restore.md «자동 백업 켜기».
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: aura-backup
+  namespace: aura
+  labels:
+    aura.runtime/class: batch-cron
+    app.kubernetes.io/part-of: aura
+    app.kubernetes.io/name: aura-backup
+spec:
+  suspend: true
+  schedule: "0 18 * * *" # 03:00 KST
+  timeZone: "UTC"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 7200
+      backoffLimit: 1
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: aura-backup
+        spec:
+          restartPolicy: Never
+          serviceAccountName: aura-backup
+          imagePullSecrets:
+            - name: ghcr-pull
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            fsGroup: 10001
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: backup
+              # Replace with a published sha-<short> tag before enabling.
+              image: ghcr.io/didim-app-team/aura-backup:sha-REPLACE_ME
+              args: ["backup"]
+              envFrom:
+                - secretRef:
+                    name: aura-backup # settings.example.yaml
+              env:
+                - name: HOME
+                  value: /tmp
+                # Not the Pooler: pg_dump needs one session.
+                - name: PGHOST
+                  value: aura-pg-rw.aura.svc.cluster.local
+                - name: PGSSLMODE
+                  value: require
+                - name: PGUSER
+                  valueFrom:
+                    secretKeyRef:
+                      name: aura-backup-pg
+                      key: username
+                - name: PGPASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: aura-backup-pg
+                      key: password
+                - name: AURA_S3_ENDPOINT
+                  valueFrom:
+                    configMapKeyRef:
+                      name: aura-s3
+                      key: AURA_S3_ENDPOINT
+                - name: AURA_S3_REGION
+                  valueFrom:
+                    configMapKeyRef:
+                      name: aura-s3
+                      key: AURA_S3_REGION
+                - name: ACCESS_KEY_ID
+                  valueFrom:
+                    secretKeyRef:
+                      name: aura-object-store-creds
+                      key: ACCESS_KEY_ID
+                - name: ACCESS_SECRET_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: aura-object-store-creds
+                      key: ACCESS_SECRET_KEY
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 128Mi
+                limits:
+                  memory: 512Mi
+              volumeMounts:
+                - name: tmp # holds the encrypted file until it is uploaded
+                  mountPath: /tmp
+          volumes:
+            - name: tmp
+              emptyDir: {}

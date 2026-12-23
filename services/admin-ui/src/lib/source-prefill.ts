@@ -11,6 +11,7 @@ export type SourceDetail = {
   config?: Record<string, unknown> | null;
   inputs?: import('./bundle-inputs').InputItem[] | null;
   secret_refs?: Record<string, string> | null;
+  egress_hosts?: string[] | null;
   status?: string;
 };
 

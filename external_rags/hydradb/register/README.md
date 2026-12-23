@@ -27,13 +27,11 @@ Bearer: `AURA_ADMIN_BEARER` (랩 기본 `ops-dev-token`).
 
 ## 4. Egress
 
-테넌트 `mcpHosts`와 문서용 ConfigMap `aura-mcp-egress-hosts`에:
+`deploy/k8s/sandbox-egress/networkpolicy-mcp-targets.yaml`에 아래 대상의 규칙(네임스페이스 + 파드 라벨 + 파드 포트)을 더하고 `apply-sandbox-egress.sh`를 실행한다:
 
 ```text
 hydradb-mcp.hydradb.svc.cluster.local
 ```
-
-(이미 sandbox-egress 문서 CM 키로 포함됨.)
 
 ## 5. 검증 (Aura)
 

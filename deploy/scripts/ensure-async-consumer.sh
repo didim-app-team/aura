@@ -3,6 +3,8 @@
 # MQT may create the consumer first; we edit MaxDeliver afterward (idempotent).
 # AURA_DLQ ① Term is smoke-dlq-term.sh — this script only sets MaxDeliver for errorTopic V0.3.
 set -euo pipefail
+# shellcheck source=nats-box-lib.sh
+source "$(dirname "${BASH_SOURCE[0]}")/nats-box-lib.sh"
 
 NATS_NS="${NATS_NS:-aura}"
 NATS_URL="${NATS_URL:-nats://nats.${NATS_NS}.svc.cluster.local:4222}"
@@ -25,8 +27,7 @@ kubectl get messagequeuetrigger.fission.io aura-tasks-smoke -n default >/dev/nul
 cleanup() { kubectl -n "$NATS_NS" delete pod "$POD" --ignore-not-found --wait=false >/dev/null 2>&1 || true; }
 trap cleanup EXIT
 
-kubectl -n "$NATS_NS" run "$POD" --restart=Never --image="$NATS_BOX_IMAGE" \
-  --command -- sleep 120
+run_nats_box "$NATS_NS" "$POD" "$NATS_BOX_IMAGE" 120
 kubectl -n "$NATS_NS" wait --for=condition=Ready "pod/$POD" --timeout=90s
 
 nexec() { kubectl -n "$NATS_NS" exec "$POD" -- "$@"; }
@@ -43,14 +44,14 @@ done
 [[ "$ready" -eq 1 ]] || fail "consumer ${STREAM}/${CONSUMER} not found after wait"
 
 info=$(nexec nats consumer info "$STREAM" "$CONSUMER" -s "$NATS_URL")
-if echo "$info" | grep -q "Maximum Deliveries: *${MAX_DELIVER}"; then
+if grep -q "Maximum Deliveries: *${MAX_DELIVER}" <<<"$info"; then
   echo "OK: ${STREAM}/${CONSUMER} MaxDeliver=${MAX_DELIVER}"
 else
   echo "==> set MaxDeliver=${MAX_DELIVER} on ${STREAM}/${CONSUMER}"
   nexec nats consumer edit "$STREAM" "$CONSUMER" -s "$NATS_URL" \
     --max-deliver="$MAX_DELIVER" --force
   info=$(nexec nats consumer info "$STREAM" "$CONSUMER" -s "$NATS_URL")
-  echo "$info" | grep -q "Maximum Deliveries: *${MAX_DELIVER}" \
+  grep -q "Maximum Deliveries: *${MAX_DELIVER}" <<<"$info" \
     || fail "MaxDeliver not ${MAX_DELIVER} after edit"
   echo "OK: MaxDeliver=${MAX_DELIVER}"
 fi

@@ -1,0 +1,37 @@
+# MCP servers and engines inside the cluster. They need no registration in Admin: one rule each, here.
+# Name the pod, not just the namespace: didimrag also holds its database.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: aura-sandbox-egress-mcp-targets
+  namespace: default
+  labels:
+    app.kubernetes.io/part-of: aura
+    aura.sandbox/role: egress-allowlist
+spec:
+  podSelector: {}
+  policyTypes:
+    - Egress
+  egress:
+    # mcp_connectors/didimrag
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: didimrag
+          podSelector:
+            matchLabels:
+              app: didimrag-engine
+      ports:
+        - protocol: TCP
+          port: 48082
+    # external_rags/sql-mcp
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: sql-mcp
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: sql-mcp
+      ports:
+        - protocol: TCP
+          port: 8080

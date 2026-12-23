@@ -42,6 +42,7 @@ export const createSourceSchema = z.object({
   sig_uri: z.string().optional(),
   config: configObjectSchema.default({}),
   inputs: z.array(z.unknown()).optional(),
+  egress_hosts: z.array(z.string()).optional(),
   secret_refs: z.record(z.string()).optional(),
 });
 
@@ -55,6 +56,38 @@ export const createPlatformCreateAgentSchema = z.object({
   sig_uri: z.string().optional(),
   config: configObjectSchema.default({}),
   inputs: z.array(z.unknown()).optional(),
+  egress_hosts: z.array(z.string()).optional(),
+});
+
+/** Platform external A2A agent — no Garage zip; server fills markers. */
+export const createPlatformA2aSchema = z.object({
+  kind: z.literal('agent'),
+  name: z.string().min(1),
+  version: z.string().min(1),
+  entrypoint: z.literal('aura:a2a'),
+  runtime: z.enum(['nodejs', 'python']).default('nodejs'),
+  sig_uri: z.string().optional(),
+  inputs: z.array(z.unknown()).optional(),
+  egress_hosts: z.array(z.string()).optional(),
+  secret_refs: z.record(z.string()).optional(),
+  config: configObjectSchema.default({}).superRefine((val, ctx) => {
+    if (typeof val.a2a_endpoint !== 'string' || !val.a2a_endpoint.trim()) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'a2a_endpoint_required',
+        path: ['a2a_endpoint'],
+      });
+    }
+    for (const k of ['token', 'authorization', 'api_key', 'apiKey', 'bearer', 'password']) {
+      if (k in val) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: 'a2a_secrets_plaintext_forbidden',
+          path: [k],
+        });
+      }
+    }
+  }),
 });
 
 /** Platform external MCP Streamable HTTP — no Garage zip; server fills markers. */
@@ -66,6 +99,7 @@ export const createPlatformStreamableHttpSchema = z.object({
   runtime: z.enum(['nodejs', 'python']).default('nodejs'),
   sig_uri: z.string().optional(),
   inputs: z.array(z.unknown()).optional(),
+  egress_hosts: z.array(z.string()).optional(),
   secret_refs: z.record(z.string()).optional(),
   config: configObjectSchema.default({}).superRefine((val, ctx) => {
     if (typeof val.mcp_endpoint !== 'string' || !val.mcp_endpoint.trim()) {
@@ -89,6 +123,7 @@ export const createCustomSourceSchema = z
     sig_uri: z.string().optional(),
     config: configObjectSchema.default({}),
     inputs: z.array(z.unknown()).optional(),
+    egress_hosts: z.array(z.string()).optional(),
   })
   .superRefine((val, ctx) => {
     const fn = val.function;
@@ -138,6 +173,7 @@ export const auditItemSchema = z.object({
   resource_type: z.string(),
   resource_id: z.string(),
   reason: z.string().nullable().optional(),
+  detail: z.record(z.unknown()).nullable().optional(),
   at: z.string(),
 });
 
@@ -153,5 +189,6 @@ export type CreatePlatformCreateAgentInput = z.infer<
 export type CreatePlatformStreamableHttpInput = z.infer<
   typeof createPlatformStreamableHttpSchema
 >;
+export type CreatePlatformA2aInput = z.infer<typeof createPlatformA2aSchema>;
 export type CreateCustomSourceInput = z.infer<typeof createCustomSourceSchema>;
 export type OverlayInput = z.infer<typeof overlaySchema>;

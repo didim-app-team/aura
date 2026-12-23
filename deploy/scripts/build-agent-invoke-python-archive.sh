@@ -23,10 +23,15 @@ cp "$SRC/a2ui.py" "$STAGE/" 2>/dev/null || true
 cp "$SRC/ag_ui_emit.py" "$STAGE/" 2>/dev/null || true
 cp "$SRC/transcript_parts.py" "$STAGE/"
 cp "$SRC/attachments.py" "$STAGE/"
+cp "$SRC/tool_gate.py" "$STAGE/"
+cp "$ROOT/services/hitl/hitl_approval.py" "$STAGE/"
 cp "$SRC/a2a_client.py" "$STAGE/"
+cp "$SRC/checkpoints.py" "$STAGE/"
+cp "$ROOT/services/secrets-resolver/resolve_secrets.py" "$STAGE/"
 # LLM egress client (archive layout: llm_gateway_client.py next to llm_gateway_model.py)
 cp "$ROOT/services/llm-gateway/clients/client.py" "$STAGE/llm_gateway_client.py"
 cp "$ROOT/services/object-store/get_object.py" "$STAGE/"
+cp "$ROOT/services/nats-tls/nats_tls.py" "$STAGE/"
 cp "$ROOT/services/object-store/bundle_cache.py" "$STAGE/"
 cp "$ROOT/services/object-store/bundle_zip.py" "$STAGE/"
 cp "$SRC/requirements.txt" "$STAGE/" 2>/dev/null || true
@@ -42,7 +47,7 @@ cp "$SRC/requirements.txt" "$STAGE/" 2>/dev/null || true
       || { echo "FAIL: docker required (BUILD_INSTALL_DEPS=$DEPS) to vendor musl wheels via $ENV_IMG" >&2; exit 1; }
     if [[ "$DEPS" == "full" ]]; then
       [[ -f requirements.txt ]] || { echo "FAIL: BUILD_INSTALL_DEPS=full needs requirements.txt" >&2; exit 1; }
-      docker run --rm --platform "$TARGET_PLATFORM" \
+      docker run --rm --platform "$TARGET_PLATFORM" --user "$(id -u):$(id -g)" -e HOME=/tmp \
         -v "$STAGE:/stage" \
         --entrypoint sh \
         "$ENV_IMG" \
@@ -50,7 +55,7 @@ cp "$SRC/requirements.txt" "$STAGE/" 2>/dev/null || true
       [[ -d langchain_core || -d langchain ]] \
         || { echo "FAIL: full pip install missing langchain_core" >&2; exit 1; }
     elif [[ "$DEPS" == "nats" ]]; then
-      docker run --rm --platform "$TARGET_PLATFORM" \
+      docker run --rm --platform "$TARGET_PLATFORM" --user "$(id -u):$(id -g)" -e HOME=/tmp \
         -v "$STAGE:/stage" \
         --entrypoint sh \
         "$ENV_IMG" \
@@ -66,7 +71,7 @@ cp "$SRC/requirements.txt" "$STAGE/" 2>/dev/null || true
     linux/arm64) WANT_ARCH=aarch64 ;;
     *) echo "FAIL: unsupported AURA_TARGET_PLATFORM=$TARGET_PLATFORM" >&2; exit 1 ;;
   esac
-  BAD="$(find . -name '*-linux-musl*.so' ! -name "*-${WANT_ARCH}-linux-musl*.so" | head -5)"
+  BAD="$(find . -name '*-linux-musl*.so' ! -name "*-${WANT_ARCH}-linux-musl*.so" | sed -n 1,5p)"
   [[ -z "$BAD" ]] || { echo "FAIL: native wheels not $WANT_ARCH:" >&2; echo "$BAD" >&2; exit 1; }
   rm -f "$OUT"
   zip -qr "$OUT" .

@@ -1,0 +1,99 @@
+# aura-egress-proxy — external HTTPS of Function pods, registered addresses only (deploy/docs/egress-registration.md).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: aura-egress-proxy
+  namespace: aura
+  labels:
+    app.kubernetes.io/part-of: aura
+    app.kubernetes.io/name: aura-egress-proxy
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: aura-egress-proxy
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/part-of: aura
+        app.kubernetes.io/name: aura-egress-proxy
+    spec:
+      automountServiceAccountToken: false
+      imagePullSecrets:
+        - name: ghcr-pull
+      containers:
+        - name: proxy
+          image: ghcr.io/didim-app-team/aura-egress-proxy:sha-0c08a52
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: proxy
+              containerPort: 3128
+          env:
+            # observe = let unregistered addresses through and log would_deny. Anything else = enforce.
+            - name: AURA_EGRESS_MODE
+              value: enforce
+            - name: AURA_DATABASE_HOST
+              valueFrom:
+                configMapKeyRef:
+                  name: aura-pg-dsn
+                  key: AURA_DATABASE_HOST
+            - name: AURA_DATABASE_PORT
+              valueFrom:
+                configMapKeyRef:
+                  name: aura-pg-dsn
+                  key: AURA_DATABASE_PORT
+            - name: AURA_DATABASE_NAME
+              valueFrom:
+                configMapKeyRef:
+                  name: aura-pg-dsn
+                  key: AURA_DATABASE_NAME
+            - name: AURA_DATABASE_USER
+              valueFrom:
+                configMapKeyRef:
+                  name: aura-pg-dsn
+                  key: AURA_DATABASE_USER
+            - name: AURA_DATABASE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: aura-pg-app
+                  key: password
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532 # the image names its user, which kubelet cannot check
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+            seccompProfile:
+              type: RuntimeDefault
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: proxy
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: proxy
+            initialDelaySeconds: 5
+          resources:
+            requests:
+              cpu: 25m
+              memory: 32Mi
+            limits:
+              memory: 256Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: aura-egress-proxy
+  namespace: aura
+  labels:
+    app.kubernetes.io/name: aura-egress-proxy
+spec:
+  selector:
+    app.kubernetes.io/name: aura-egress-proxy
+  ports:
+    - name: proxy
+      port: 3128
+      targetPort: proxy

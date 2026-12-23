@@ -54,21 +54,24 @@ kubectl -n "$NS" run "$POD" --restart=Never --image="$CURL_IMAGE" \
   --command -- sleep 3600 >/dev/null
 kubectl -n "$NS" wait --for=condition=Ready "pod/$POD" --timeout=60s >/dev/null
 kubectl -n "$NS" cp "$INNER" "$POD:/tmp/smoke-gateway-after-seq-inner.sh"
+kubectl -n "$NS" cp "$ROOT/deploy/scripts/smoke-tool-result.sh" "$POD:/tmp/smoke-tool-result.sh"
 
 echo "== 2/2 in-cluster after_seq =="
+TOKEN="$(bash "$ROOT/deploy/scripts/mint-user-token.sh" "${AURA_TENANT_ID:-11111111-1111-4111-8111-111111111111}" "${AURA_PRINCIPAL_ID:-smoke-principal-a}")"
 OUT=$(kubectl -n "$NS" exec "$POD" -- \
   env GATEWAY_BASE="$GATEWAY_BASE" \
       AURA_TENANT_ID="${AURA_TENANT_ID:-11111111-1111-4111-8111-111111111111}" \
-      AURA_PRINCIPAL_ID="${AURA_PRINCIPAL_ID:-smoke-principal-a}" \
+      AURA_USER_TOKEN="$TOKEN" \
       AURA_SMOKE_AGENT="${AURA_SMOKE_AGENT:-research-agent}" \
-      AURA_SMOKE_AGENT_VERSION="${AURA_SMOKE_AGENT_VERSION:-1-nodejs}" \
+      AURA_SMOKE_AGENT_VERSION="${AURA_SMOKE_AGENT_VERSION:-${SCAFFOLD_VERSION:-1}-nodejs}" \
+      AURA_SMOKE_TOOL_VERSION="${AURA_SMOKE_TOOL_VERSION:-${SCAFFOLD_VERSION:-1}}" \
   sh /tmp/smoke-gateway-after-seq-inner.sh)
 printf '%s\n' "$OUT"
 
-echo "$OUT" | grep -q OK_INVOKE_202 || fail "missing OK_INVOKE_202"
-echo "$OUT" | grep -q OK_SSE_PASS1 || fail "missing OK_SSE_PASS1"
-echo "$OUT" | grep -q OK_AFTER_SEQ_REPLAY || fail "missing OK_AFTER_SEQ_REPLAY"
-echo "$OUT" | grep -q INNER_PASS || fail "missing INNER_PASS"
+grep -q OK_INVOKE_202 <<<"$OUT" || fail "missing OK_INVOKE_202"
+grep -q OK_SSE_PASS1 <<<"$OUT" || fail "missing OK_SSE_PASS1"
+grep -q OK_AFTER_SEQ_REPLAY <<<"$OUT" || fail "missing OK_AFTER_SEQ_REPLAY"
+grep -q INNER_PASS <<<"$OUT" || fail "missing INNER_PASS"
 
 ok "after_seq replay verified"
 echo

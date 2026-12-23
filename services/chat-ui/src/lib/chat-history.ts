@@ -1,4 +1,5 @@
 /** Client for memory chat_history catalog (chat-history-memory.md). */
+import { hitlStatus } from './tool-approval';
 import { apiErrorFromHttp, apiErrorFromNetwork } from './api-error';
 import type { AgUiContentPart } from './ag-ui-client';
 import {
@@ -258,6 +259,14 @@ export function restoredContent(
         status: p.status === 'error' ? 'error' : 'complete',
         ...(typeof p.argsText === 'string' && p.argsText ? { argsText: p.argsText } : {}),
         ...(p.result !== undefined ? { result: p.result } : {}),
+      });
+    } else if (p.type === 'hitl' && hitlStatus(p.decision) !== 'pending') {
+      out.push({
+        type: 'hitl',
+        interruptId: String(p.interruptId ?? ''),
+        status: hitlStatus(p.decision),
+        tool: `${p.server}.${p.toolName}`,
+        argsHash: String(p.argsHash ?? ''),
       });
     } else if (p.type === 'a2ui' && Array.isArray(p.messages)) {
       const surfaces = applyA2uiMessages(extractA2uiMessages(p.messages), catalog);

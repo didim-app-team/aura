@@ -3,3 +3,5 @@ kind: Kustomization
 namespace: aura
 resources:
   - deployment.yaml
+components:
+  - ../nats-client-tls/deployment

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   auditListSchema,
   createCustomSourceSchema,
+  createPlatformA2aSchema,
   createPlatformCreateAgentSchema,
   createPlatformStreamableHttpSchema,
   createSourceSchema,
@@ -115,6 +116,58 @@ describe('schemas', () => {
         entrypoint: 'aura:streamableHttp',
         runtime: 'nodejs',
         config: { mcp_endpoint: 'https://x/mcp' },
+      }).success
+    ).toBe(false);
+  });
+
+  it('accepts aura:a2a without bundle_uri/checksum when a2a_endpoint is set', () => {
+    const parsed = createPlatformA2aSchema.parse({
+      kind: 'agent',
+      name: 'remote-a2a',
+      version: '1',
+      entrypoint: 'aura:a2a',
+      runtime: 'nodejs',
+      config: { a2a_endpoint: 'https://remote.example.com/a2a' },
+    });
+    expect(parsed.entrypoint).toBe('aura:a2a');
+    expect(parsed).not.toHaveProperty('bundle_uri');
+  });
+
+  it('rejects aura:a2a without a2a_endpoint', () => {
+    expect(
+      createPlatformA2aSchema.safeParse({
+        kind: 'agent',
+        name: 'x',
+        version: '1',
+        entrypoint: 'aura:a2a',
+        runtime: 'nodejs',
+        config: {},
+      }).success
+    ).toBe(false);
+  });
+
+  it('rejects aura:a2a plaintext token in config', () => {
+    expect(
+      createPlatformA2aSchema.safeParse({
+        kind: 'agent',
+        name: 'x',
+        version: '1',
+        entrypoint: 'aura:a2a',
+        runtime: 'nodejs',
+        config: { a2a_endpoint: 'https://x/a2a', token: 'plain' },
+      }).success
+    ).toBe(false);
+  });
+
+  it('rejects mcp for platform a2a schema', () => {
+    expect(
+      createPlatformA2aSchema.safeParse({
+        kind: 'mcp',
+        name: 'x',
+        version: '1',
+        entrypoint: 'aura:a2a',
+        runtime: 'nodejs',
+        config: { a2a_endpoint: 'https://x/a2a' },
       }).success
     ).toBe(false);
   });

@@ -10,6 +10,7 @@ const { createGatewayChatModel, assertFunctionLlmEgress } = require('./llm-gatew
 const { toolCallFrames } = require('./tool-frames');
 const { userContentWithAttachments } = require('./attachments');
 const { isA2aEntrypoint, a2aRunTurn } = require('./a2a-client');
+const { tightened } = require('./tool-gate');
 
 /** Default attachment reader: object store, caller's tenant refs/ only (lazy — tests inject). */
 function defaultReadRef(tenantId) {
@@ -116,6 +117,7 @@ function bindMcpToolPlain(mcpTool, principal, publish, runId, stream, spec) {
               tool: callTool,
               arguments: args,
               principal,
+              _gate: { tool_call_id: started.tool_call_id },
             })
           : { ok: false, error: 'mcp_tool_required' };
       if (stream && publish) {
@@ -180,6 +182,7 @@ function bindMcpToolLc(toolFn, mcpTool, principal, publish, runId, stream, spec)
               tool: toolName,
               arguments: args,
               principal,
+              _gate: { tool_call_id: started.tool_call_id, schema: jsonObjectSchema(spec.schema) },
             })
           : { ok: false, error: 'mcp_tool_required' };
       if (stream && publish) {
@@ -450,8 +453,12 @@ function subAgentTools(ctx, stack, depth, publish, opts) {
             run_id: ctx.run_id,
             agent: spec.name,
             version: spec.version,
+            session_id: ctx.session_id,
             input: { text: String(text) },
             cfg: resolved.cfg || {},
+            secrets_ref: (resolved && resolved.secrets_ref) || null,
+            secret_refs: (resolved && resolved.secret_refs) || null,
+            resolveSecrets: ctx.resolveSecrets,
             stream: ctx.stream,
             publishStream: ctx.publishStream,
             runControl: ctx.runControl,
@@ -557,8 +564,17 @@ async function createAgentRunTurn(ctx, opts) {
     if (!rawPublish) return undefined;
     return rawPublish(id, withAgent(frame, agentName));
   };
+  // For the approval gate in the handler: which agent asks, and what its own cfg adds (hitl-approval.md §3.5).
+  const mcpTool =
+    typeof ctx.mcpTool === 'function'
+      ? (req) =>
+          ctx.mcpTool({
+            ...req,
+            _gate: { ...req._gate, agent: agentName, approval_required: tightened(ctx.cfg && ctx.cfg.tools, req) },
+          })
+      : ctx.mcpTool;
   const allowlist = await expandServerTools(
-    ctx.mcpTool,
+    mcpTool,
     ctx.principal,
     ctx.cfg && Array.isArray(ctx.cfg.tools) ? ctx.cfg.tools : undefined,
   );
@@ -600,7 +616,7 @@ async function createAgentRunTurn(ctx, opts) {
 
   const tools = (
     await wrapMcpTools(
-      ctx.mcpTool,
+      mcpTool,
       ctx.principal,
       publish,
       ctx.run_id,

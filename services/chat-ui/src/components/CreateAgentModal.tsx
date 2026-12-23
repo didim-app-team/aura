@@ -6,6 +6,7 @@ import { Composer } from '@/components/Composer';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { MessageThread, type ChatMessage } from '@/components/MessageThread';
 import { McpInputsPanel } from '@/components/McpInputsPanel';
+import { ToolApprovalPanel } from '@/components/ToolApprovalPanel';
 import { Button } from '@/components/ui/button';
 import { createAgUiClient } from '@/lib/ag-ui-client';
 import { buildInvokeMessages } from '@/lib/conversation-history';
@@ -16,6 +17,7 @@ import {
   buildToolRefs,
   formFromAgentConfig,
   isMcpToolSelected,
+  mcpToolKey,
   toggleMcpToolKey,
 } from '@/lib/create-agent-form';
 import { agentDisplayName, agentSlug } from '@/lib/agent-name';
@@ -40,6 +42,8 @@ export type CreateAgentModalProps = {
   tenantId: string;
   principalId: string;
   adminBearer?: string;
+  /** Login token for test-chat runs; absent in lab mode. */
+  gatewayToken?: string;
   onClose: () => void;
   onPublished?: (agent: { name: string; version: string; id: string }) => void;
   /**
@@ -150,6 +154,7 @@ export function CreateAgentModal({
   tenantId,
   principalId,
   adminBearer,
+  gatewayToken,
   onClose,
   onPublished,
   agent: editAgent,
@@ -172,6 +177,7 @@ export function CreateAgentModal({
   const [confirm, setConfirm] = useState<'deploy' | 'delete' | null>(null);
   const [tools, setTools] = useState<string[]>([]);
   const [mcpOptions, setMcpOptions] = useState<AgentSource[]>([]);
+  const [approvals, setApprovals] = useState<Record<string, string[]>>({});
   const [overlayIds, setOverlayIds] = useState<Record<string, string>>({});
   const [sourceId, setSourceId] = useState<string | null>(null);
   const [agentName, setAgentName] = useState('');
@@ -190,9 +196,9 @@ export function CreateAgentModal({
     () =>
       createAgUiClient({
         gatewayBase: '/agent',
-        headers: { tenantId, principalId },
+        headers: { tenantId, principalId, token: gatewayToken },
       }),
-    [tenantId, principalId],
+    [tenantId, principalId, gatewayToken],
   );
 
   const formFp = createAgentFormFingerprint({
@@ -202,6 +208,7 @@ export function CreateAgentModal({
     tools,
     visibility,
     overlays: overlayIds,
+    approvals,
   });
   const dirty = appliedFp == null || formFp !== appliedFp;
 
@@ -231,6 +238,7 @@ export function CreateAgentModal({
       setInstructions('');
       setTemperature(1);
       setTools([]);
+      setApprovals({});
       setVisibility('private');
       setSavedVisibility('private');
       return;
@@ -240,11 +248,12 @@ export function CreateAgentModal({
         ...cfg,
         visibility: editAgent.visibility ?? cfg?.visibility,
       });
-      setName(agentDisplayName({ name: editAgent.name, config: cfg ?? editAgent.config }));
+      setName(agentDisplayName({ ...editAgent, config: cfg ?? editAgent.config }));
       setGoal(f.goal || editAgent.goal || '');
       setInstructions(f.instructions);
       setTemperature(f.temperature);
       setTools(f.tools);
+      setApprovals(f.approvals ?? {});
       setVisibility(f.visibility);
       setSavedVisibility(f.visibility);
     };
@@ -333,7 +342,7 @@ export function CreateAgentModal({
         goal: goal.trim() || undefined,
         systemPrompt: instructions.trim() || undefined,
         temperature,
-        tools: buildToolRefs(mcpOptions, tools, overlayIds),
+        tools: buildToolRefs(mcpOptions, tools, overlayIds, approvals),
         visibility,
         ephemeral: true,
       },
@@ -748,6 +757,20 @@ export function CreateAgentModal({
                                 onOverlayId={onOverlayId}
                               />
                             ) : null}
+                            {isMcpToolSelected(tools, t) ? (
+                              <ToolApprovalPanel
+                                tenantId={tenantId}
+                                principalId={principalId}
+                                adminBearer={adminBearer}
+                                server={t.name}
+                                version={t.version}
+                                value={approvals[mcpToolKey(t)] ?? []}
+                                disabled={definitionLocked}
+                                onChange={(names) =>
+                                  setApprovals((prev) => ({ ...prev, [mcpToolKey(t)]: names }))
+                                }
+                              />
+                            ) : null}
                           </div>
                         ))}
                       </div>
@@ -783,6 +806,20 @@ export function CreateAgentModal({
                                 server={t.name}
                                 sourceId={t.id}
                                 onOverlayId={onOverlayId}
+                              />
+                            ) : null}
+                            {isMcpToolSelected(tools, t) ? (
+                              <ToolApprovalPanel
+                                tenantId={tenantId}
+                                principalId={principalId}
+                                adminBearer={adminBearer}
+                                server={t.name}
+                                version={t.version}
+                                value={approvals[mcpToolKey(t)] ?? []}
+                                disabled={definitionLocked}
+                                onChange={(names) =>
+                                  setApprovals((prev) => ({ ...prev, [mcpToolKey(t)]: names }))
+                                }
                               />
                             ) : null}
                           </div>
@@ -839,9 +876,9 @@ export function CreateAgentModal({
                   messages={messages}
                   busy={busy}
                   emptyHint="에이전트에게 메시지를 보내 어떻게 응답하는지 테스트 해보세요"
-                  onHitlResume={(id, _d, payload) => {
-                    if (!activeRunId) return;
-                    void client.hitlResume(activeRunId, id, payload);
+                  onHitlResume={async (id, payload) => {
+                    if (!activeRunId) throw new Error('run_id_missing');
+                    await client.hitlResume(activeRunId, id, payload);
                   }}
                 />
               )}

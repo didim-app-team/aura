@@ -7,6 +7,9 @@ const { createMemorySecretsStore } = require('./secrets-store');
 
 const TENANT_A = '11111111-1111-4111-8111-111111111111';
 const TENANT_B = '22222222-2222-4222-8222-222222222222';
+/** A path as POST /v1/bundles/presign gives it out. */
+const uriOf = (kind, name, version, tenant = TENANT_A) =>
+  `s3://aura-content/tenants/${tenant}/bundles/${kind}/${name}/${version}/99999999-9999-4999-8999-999999999999`;
 
 function createMemoryStore() {
   const sources = [];
@@ -15,7 +18,9 @@ function createMemoryStore() {
   const audits = [];
   const tenants = [];
   const favorites = [];
+  const attachments = [];
   const chatFeedback = [];
+  const scans = new Map();
   let guc = null;
 
   const client = {
@@ -25,6 +30,7 @@ function createMemoryStore() {
     audits,
     tenants,
     favorites,
+    attachments,
     chatFeedback,
     async query(text, params = []) {
       if (text === 'BEGIN' || text === 'COMMIT' || text === 'ROLLBACK') {
@@ -106,6 +112,7 @@ function createMemoryStore() {
           ephemeral: params[12] === true,
           inputs: params[13] == null ? null : JSON.parse(params[13]),
           secret_refs: params[14] == null ? null : JSON.parse(params[14]),
+          egress_hosts: params[15] == null ? null : JSON.parse(params[15]),
           created_at: new Date().toISOString(),
         };
         if (
@@ -132,8 +139,37 @@ function createMemoryStore() {
           resource_type: params[3],
           resource_id: params[4],
           reason: params[5],
+          detail: params[6] == null ? null : JSON.parse(params[6]),
         });
         return { rows: [] };
+      }
+      if (/SELECT id, kind, runtime, entrypoint, bundle_uri, checksum, status, egress_hosts/.test(text)) {
+        assert.strictEqual(guc, params[0]);
+        return { rows: sources.filter((s) => s.tenant_id === params[0] && s.id === params[1]) };
+      }
+      if (/INSERT INTO control_bundle_scans/.test(text)) {
+        assert.strictEqual(guc, params[1]);
+        if (client.scansBroken) throw Object.assign(new Error('relation does not exist'), { code: '42P01' });
+        const [source_id, tenant_id, status, error, files, findings, skipped, rules_version] = params;
+        scans.set(source_id, { source_id, tenant_id, status, error, files, findings, skipped, rules_version, scanned_at: 'now' });
+        return { rows: [{ scanned_at: 'now' }] };
+      }
+      if (/FROM control_bundle_scans b/.test(text)) {
+        return {
+          rows: [...scans.values()]
+            .filter((r) => r.tenant_id === params[0])
+            .map((r) => ({ ...r, egress_hosts: sources.find((s) => s.id === r.source_id).egress_hosts })),
+        };
+      }
+      if (/FROM control_bundle_scans WHERE/.test(text)) {
+        const row = scans.get(params[1]);
+        return { rows: row && row.tenant_id === params[0] ? [row] : [] };
+      }
+      if (/SELECT egress_hosts FROM source_meta/.test(text) || /UPDATE source_meta SET egress_hosts/.test(text)) {
+        assert.strictEqual(guc, params[0]);
+        const row = sources.find((s) => s.tenant_id === params[0] && s.id === params[1]);
+        if (row && /^UPDATE/.test(text)) row.egress_hosts = params[2] == null ? null : JSON.parse(params[2]);
+        return { rows: row ? [{ egress_hosts: row.egress_hosts }] : [] };
       }
       if (/FROM source_meta WHERE tenant_id = \$1::uuid AND ephemeral = false/.test(text)) {
         assert.strictEqual(guc, params[0]);
@@ -148,13 +184,19 @@ function createMemoryStore() {
       if (/FROM source_meta\s+WHERE tenant_id = \$1::uuid AND kind = \$2 AND name = \$3/.test(text)) {
         return {
           rows: sources.filter(
-            (s) => s.tenant_id === params[0] && s.kind === params[1] && s.name === params[2]
+            (s) => s.tenant_id === params[0] && s.kind === params[1] && s.name === params[2] &&
+              (!/version = \$4/.test(text) || s.version === params[3])
           ),
         };
       }
       if (/SELECT id::text AS id, kind FROM source_meta/.test(text)) {
         const row = sources.find((s) => s.tenant_id === params[0] && s.id === params[1]);
         return { rows: row ? [{ id: row.id, kind: row.kind }] : [] };
+      }
+      if (/INSERT INTO control_attachments/.test(text)) {
+        assert.strictEqual(guc, params[0]);
+        attachments.push({ object_key: params[1], principal_id: params[2] });
+        return { rows: [] };
       }
       if (/INSERT INTO control_favorites/.test(text)) {
         const [tenantId, principalId, sourceMetaId] = params;
@@ -1161,6 +1203,22 @@ async function main() {
   assert.strictEqual(a2aNoEp.status, 400);
   assert.strictEqual(a2aNoEp.body.error, 'a2a_endpoint_required');
 
+  const a2aPlain = await dispatch({
+    ...auth,
+    method: 'POST',
+    path: '/v1/sources',
+    body: {
+      kind: 'agent',
+      name: 'a2a-plain',
+      version: '1',
+      entrypoint: PLATFORM_A2A,
+      runtime: 'nodejs',
+      config: { a2a_endpoint: 'https://remote.example.com/a2a', token: 'plain-secret' },
+    },
+  });
+  assert.strictEqual(a2aPlain.status, 400);
+  assert.strictEqual(a2aPlain.body.error, 'a2a_secrets_plaintext_forbidden');
+
   const a2aCreated = await dispatch({
     ...auth,
     method: 'POST',
@@ -1373,8 +1431,9 @@ async function main() {
       },
     },
   });
+  const attachAuth = { ...auth, headers: { ...auth.headers, 'x-aura-principal-id': 'attach-user' } };
   const attachPre = await dispatchAttach({
-    ...auth,
+    ...attachAuth,
     method: 'POST',
     path: '/v1/attachments/presign',
     body: {
@@ -1386,8 +1445,11 @@ async function main() {
   assert.strictEqual(attachPre.status, 200);
   assert.ok(attachPre.body.content_ref.key.includes('/refs/'));
   assert.strictEqual(attachPre.body.upload_url, 'https://example.invalid/ref-put');
+  assert.deepStrictEqual(store.attachments, [
+    { object_key: attachPre.body.content_ref.key, principal_id: 'attach-user' },
+  ]);
   const attachBad = await dispatchAttach({
-    ...auth,
+    ...attachAuth,
     method: 'POST',
     path: '/v1/attachments/presign',
     body: { name: 'x.bin', content_type: 'application/octet-stream', size_bytes: 1 },
@@ -1457,7 +1519,7 @@ async function bundleInputsCases() {
     kind: 'mcp',
     runtime: 'nodejs',
     entrypoint: 'index.js:createMcp',
-    bundle_uri: `s3://aura-content/bundles/${TENANT_A}/mcp/notion/1.zip`,
+    bundle_uri: uriOf('mcp', 'notion', '1'),
     checksum,
   };
 
@@ -1477,19 +1539,19 @@ async function bundleInputsCases() {
   // Schema violation / secret value in config / foreign ref.
   const badSchema = await dispatch({
     ...auth, method: 'POST', path: '/v1/sources',
-    body: { ...base, name: 'notion', version: '0', inputs: [{ name: 'Bad Name' }] },
+    body: { ...base, name: 'notion', version: '0', bundle_uri: uriOf('mcp', 'notion', '0'), inputs: [{ name: 'Bad Name' }] },
   });
   assert.strictEqual(badSchema.status, 400);
   assert.strictEqual(badSchema.body.error, 'inputs_schema_invalid');
   const secretInCfg = await dispatch({
     ...auth, method: 'POST', path: '/v1/sources',
-    body: { ...base, name: 'notion', version: '0', inputs, config: { admin_token: 'plain' } },
+    body: { ...base, name: 'notion', version: '0', bundle_uri: uriOf('mcp', 'notion', '0'), inputs, config: { admin_token: 'plain' } },
   });
   assert.strictEqual(secretInCfg.status, 400);
   await inputStore.upsert({ name: 'other-tenant', data: { token: 'x' }, labels: { 'aura.secret/scope': 'shared', 'aura.secret/tenant': 'someone-else' } });
   const foreign = await dispatch({
     ...auth, method: 'POST', path: '/v1/sources',
-    body: { ...base, name: 'notion', version: '0', inputs, secret_refs: { admin_token: 'k8s:secret/aura-mcp-secrets/other-tenant#token' } },
+    body: { ...base, name: 'notion', version: '0', bundle_uri: uriOf('mcp', 'notion', '0'), inputs, secret_refs: { admin_token: 'k8s:secret/aura-mcp-secrets/other-tenant#token' } },
   });
   assert.strictEqual(foreign.status, 403);
   assert.strictEqual(foreign.body.error, 'secret_forbidden');
@@ -1497,7 +1559,7 @@ async function bundleInputsCases() {
   // Item definitions work for every kind/runtime; secret / user_editable only for mcp nodejs|python.
   const agentSecret = await dispatch({
     ...auth, method: 'POST', path: '/v1/sources',
-    body: { ...base, kind: 'agent', name: 'helper', version: '0', inputs },
+    body: { ...base, kind: 'agent', name: 'helper', version: '0', bundle_uri: uriOf('agent', 'helper', '0'), inputs },
   });
   assert.strictEqual(agentSecret.status, 400);
   assert.strictEqual(agentSecret.body.error, 'inputs_capability_unsupported');
@@ -1508,7 +1570,7 @@ async function bundleInputsCases() {
   ];
   const agentPlain = await dispatch({
     ...auth, method: 'POST', path: '/v1/sources',
-    body: { ...base, kind: 'agent', name: 'helper', version: '1', inputs: agentPlainInputs },
+    body: { ...base, kind: 'agent', name: 'helper', version: '1', bundle_uri: uriOf('agent', 'helper', '1'), inputs: agentPlainInputs },
   });
   assert.strictEqual(agentPlain.status, 201);
   assert.deepStrictEqual(agentPlain.body.source.inputs, agentPlainInputs);
@@ -1519,7 +1581,7 @@ async function bundleInputsCases() {
   // Registered without admin values → activate blocked for locked required items only.
   const created = await dispatch({
     ...auth, method: 'POST', path: '/v1/sources',
-    body: { ...base, name: 'notion', version: '1', inputs },
+    body: { ...base, name: 'notion', version: '1', bundle_uri: uriOf('mcp', 'notion', '1'), inputs },
   });
   assert.strictEqual(created.status, 201);
   assert.deepStrictEqual(created.body.source.inputs, inputs);
@@ -1531,7 +1593,7 @@ async function bundleInputsCases() {
   const good = await dispatch({
     ...auth, method: 'POST', path: '/v1/sources',
     body: {
-      ...base, name: 'notion', version: '2', inputs,
+      ...base, name: 'notion', version: '2', bundle_uri: uriOf('mcp', 'notion', '2'), inputs,
       config: { api_base: 'https://api.notion.com' },
       secret_refs: { admin_token: 'k8s:secret/aura-mcp-secrets/notion-admin#token' },
     },
@@ -1724,7 +1786,151 @@ async function retireDependencyCases() {
   assert.strictEqual((await retire(PLATFORM, shared.id, { reason: 'x' })).status, 200);
 }
 
-main().catch((err) => {
+async function egressRegistration() {
+  const store = createMemoryStore();
+  const roles = { ops: { ok: true, actor: 'ops', role: 'ops' }, chat: { ok: true, actor: 'alice', role: 'user', tenant_id: TENANT_A, principal_id: 'alice' } };
+  const h = createAdminHandlers({ client: store.client || store, authenticate: (t) => roles[String(t).replace('Bearer ', '')] || { ok: false } });
+  const call = (who, method, path, body) =>
+    h.dispatch({ method, path, authorization: `Bearer ${who}`, headers: { 'x-aura-tenant-id': TENANT_A }, body });
+  const bundle = (name, extra) => ({
+    kind: 'mcp', name, version: '1', entrypoint: 'main:factory',
+    bundle_uri: uriOf('mcp', name, '1'), checksum: `sha256:${'a'.repeat(64)}`, ...extra,
+  });
+  const audits = (store.client || store).audits;
+
+  const made = await call('ops', 'POST', '/v1/sources', bundle('gmail', { egress_hosts: ['GMAIL.googleapis.com', 'oauth2.googleapis.com:443'] }));
+  assert.strictEqual(made.status, 201);
+  const hosts = ['gmail.googleapis.com:443', 'oauth2.googleapis.com:443'];
+  assert.deepStrictEqual(made.body.source.egress_hosts, hosts);
+  assert.deepStrictEqual(audits.at(-1).detail, { egress_hosts: hosts });
+  const plain = await call('ops', 'POST', '/v1/sources', bundle('plain'));
+  assert.strictEqual(plain.body.source.egress_hosts, null);
+  const inside = await call('ops', 'POST', '/v1/sources', bundle('bad', { egress_hosts: ['aura-pg-rw.aura.svc:5432'] }));
+  assert.deepStrictEqual([inside.status, inside.body.error], [400, 'egress_host_internal']);
+
+  // Remote endpoints register their own address; in-cluster ones do not need it.
+  const remote = (name, mcp_endpoint) => ({ kind: 'mcp', name, version: '1', entrypoint: 'aura:streamableHttp', config: { mcp_endpoint } });
+  const ext = await call('ops', 'POST', '/v1/sources', remote('ext', 'https://mcp.example.com/rpc'));
+  assert.deepStrictEqual(ext.body.source.egress_hosts, ['mcp.example.com:443']);
+  const incluster = await call('ops', 'POST', '/v1/sources', remote('in', 'http://sql-mcp.sql-mcp.svc.cluster.local:8080/mcp'));
+  assert.strictEqual(incluster.body.source.egress_hosts, null);
+
+  // Chat users can create sources, but never open an address — not even through an endpoint.
+  const chat = await call('chat', 'POST', '/v1/sources', bundle('mine', { egress_hosts: ['evil.com'] }));
+  assert.deepStrictEqual([chat.status, chat.body.error], [403, 'egress_admin_only']);
+  const chatA2a = await call('chat', 'POST', '/v1/sources', {
+    kind: 'agent', name: 'a2a', version: '1', entrypoint: 'aura:a2a', config: { a2a_endpoint: 'https://evil.com/a2a' },
+  });
+  assert.deepStrictEqual([chatA2a.status, chatA2a.body.source.egress_hosts], [201, null]);
+  const id = made.body.source.id;
+  assert.strictEqual((await call('chat', 'PUT', `/v1/sources/${id}/egress`, { egress_hosts: ['evil.com'] })).status, 403);
+
+  // Edit, with before/after in the audit trail.
+  const put = await call('ops', 'PUT', `/v1/sources/${id}/egress`, { egress_hosts: ['slack.com'] });
+  assert.deepStrictEqual([put.status, put.body.egress_hosts], [200, ['slack.com:443']]);
+  assert.deepStrictEqual([audits.at(-1).action, audits.at(-1).detail], ['source.egress', { before: hosts, after: ['slack.com:443'] }]);
+  assert.strictEqual((await call('ops', 'PUT', `/v1/sources/${id}/egress`, {})).status, 400);
+  assert.strictEqual((await call('ops', 'PUT', `/v1/sources/${crypto.randomUUID()}/egress`, { egress_hosts: [] })).status, 404);
+  assert.deepStrictEqual((await call('ops', 'PUT', `/v1/sources/${id}/egress`, { egress_hosts: [] })).body.egress_hosts, []);
+}
+
+async function bundleScan() {
+  const store = createMemoryStore();
+  const objects = new Map();
+  const roles = { ops: { ok: true, actor: 'ops', role: 'ops' }, chat: { ok: true, actor: 'alice', role: 'user', tenant_id: TENANT_A, principal_id: 'alice' } };
+  const make = (extra = {}) => createAdminHandlers({
+    client: store,
+    objectStore: { getObject: async (uri) => objects.get(uri) || null },
+    authenticate: (t) => roles[String(t).replace('Bearer ', '')] || { ok: false },
+    ...extra,
+  });
+  const caller = (h) => (who, method, path, body, tenant = TENANT_A) =>
+    h.dispatch({ method, path, authorization: `Bearer ${who}`, headers: { 'x-aura-tenant-id': tenant }, body });
+  const call = caller(make());
+  const bundle = (name, code, extra) => {
+    const buf = Buffer.from(code);
+    objects.set(uriOf('mcp', name, '1'), buf);
+    return {
+      kind: 'mcp', name, version: '1', entrypoint: 'main:factory', bundle_uri: uriOf('mcp', name, '1'),
+      checksum: `sha256:${crypto.createHash('sha256').update(buf).digest('hex')}`, ...extra,
+    };
+  };
+  const key = `AKIA${'Q7ZP2LX9VB4NC8RT'}`;
+
+  // Registration already shows what the scan found.
+  const code = `const k = '${key}';\nrequire('child_process');\nfetch('https://slack.com/api');`;
+  const made = await call('ops', 'POST', '/v1/sources', bundle('risky', code));
+  assert.strictEqual(made.status, 201);
+  assert.deepStrictEqual(made.body.scan.counts, { hardcoded_secret: 1, command_exec: 1, unregistered_host: 1 });
+  const id = made.body.source.id;
+
+  // Warnings do not stop activation; the audit trail keeps counts only.
+  const on = await call('ops', 'POST', `/v1/sources/${id}/activate`);
+  assert.deepStrictEqual([on.status, on.body.source.status, on.body.scan.total], [200, 'active', 3]);
+  assert.deepStrictEqual(store.audits.at(-1).detail, {
+    scan: { status: 'done', error: null, counts: { hardcoded_secret: 1, command_exec: 1, unregistered_host: 1 } },
+  });
+  const seen = await call('ops', 'GET', `/v1/sources/${id}/scan`);
+  assert.deepStrictEqual(seen.body.scan.findings.map((f) => [f.rule, f.file, f.line, f.action]), [
+    ['hardcoded_secret', 'main.js', 1, 'warn'],
+    ['command_exec', 'main.js', 2, 'warn'],
+    ['unregistered_host', 'main.js', 3, 'warn'],
+  ]);
+
+  // Registering the address clears its warning without a new scan.
+  await call('ops', 'PUT', `/v1/sources/${id}/egress`, { egress_hosts: ['slack.com'] });
+  assert.strictEqual((await call('ops', 'GET', `/v1/sources/${id}/scan`)).body.scan.total, 2);
+  const list = await call('ops', 'GET', '/v1/bundle-scans');
+  assert.deepStrictEqual(list.body.scans.map((s) => [s.source_id, s.total, s.findings]), [[id, 2, undefined]]);
+
+  // An active version can be scanned again, and stays active.
+  const again = await call('ops', 'POST', `/v1/sources/${id}/scan`);
+  assert.deepStrictEqual([again.status, again.body.scan.total], [200, 2]);
+  assert.strictEqual(store.audits.at(-1).action, 'source.scan');
+  assert.strictEqual(store.sources[0].status, 'active');
+  objects.delete(uriOf('mcp', 'risky', '1'));
+  const gone = await call('ops', 'POST', `/v1/sources/${id}/scan`);
+  assert.deepStrictEqual([gone.body.scan.status, gone.body.scan.error], ['failed', 'bundle_missing'], 'not a pass');
+
+  assert.strictEqual((await call('ops', 'POST', `/v1/sources/${crypto.randomUUID()}/scan`)).status, 404);
+  assert.strictEqual((await call('ops', 'POST', '/v1/sources/nope/scan')).status, 404);
+  assert.strictEqual((await call('ops', 'GET', `/v1/sources/${id}/scan`, undefined, TENANT_B)).status, 404);
+  assert.deepStrictEqual((await call('ops', 'GET', '/v1/bundle-scans', undefined, TENANT_B)).body.scans, []);
+  for (const [m, p] of [['GET', '/v1/bundle-scans'], ['GET', `/v1/sources/${id}/scan`], ['POST', `/v1/sources/${id}/scan`]]) {
+    assert.strictEqual((await call('chat', m, p)).status, 403, `${m} ${p} is for ops`);
+  }
+  const platform = await call('ops', 'POST', '/v1/sources', { kind: 'agent', name: 'a', version: '1', entrypoint: 'aura:createAgent' });
+  assert.strictEqual(platform.body.scan, undefined);
+  assert.strictEqual((await call('ops', 'GET', `/v1/sources/${platform.body.source.id}/scan`)).body.scannable, false);
+  assert.strictEqual((await call('ops', 'POST', `/v1/sources/${platform.body.source.id}/scan`)).body.error, 'bundle_not_scannable');
+  assert.strictEqual((await call('ops', 'POST', `/v1/sources/${platform.body.source.id}/activate`)).status, 200);
+
+  // A scan that crashes, or a result that cannot be stored, does not stop activation either.
+  const crash = caller(make({ scanBundle: async () => { throw new Error('boom'); } }));
+  store.scansBroken = true;
+  const log = console.error;
+  console.error = () => {};
+  const b2 = (await crash('ops', 'POST', '/v1/sources', bundle('two', '1'))).body.source;
+  const on2 = await crash('ops', 'POST', `/v1/sources/${b2.id}/activate`);
+  console.error = log;
+  store.scansBroken = false;
+  assert.deepStrictEqual([on2.status, on2.body.scan.status, on2.body.scan.error], [200, 'failed', 'scan_error']);
+
+  // Later: a rule switched to 'deny' refuses, and so does a bundle that could not be scanned.
+  const { RULES } = require('./bundle-scan-rules');
+  const bundleScanRules = { ...RULES, command_exec: { action: 'deny' } };
+  const strict = caller(make({ bundleScanRules }));
+  const b3 = (await strict('ops', 'POST', '/v1/sources', bundle('three', "require('child_process')"))).body.source;
+  const no = await strict('ops', 'POST', `/v1/sources/${b3.id}/activate`);
+  assert.deepStrictEqual([no.status, no.body], [422, { error: 'bundle_scan_denied', rules: ['command_exec'] }]);
+  assert.strictEqual(store.sources.find((s) => s.id === b3.id).status, 'pending');
+  const b4 = (await strict('ops', 'POST', '/v1/sources', bundle('four', "x = 'open"))).body.source;
+  assert.strictEqual((await strict('ops', 'POST', `/v1/sources/${b4.id}/activate`)).body.error, 'bundle_scan_incomplete');
+  const b5 = (await strict('ops', 'POST', '/v1/sources', bundle('five', "eval('1')"))).body.source;
+  assert.strictEqual((await strict('ops', 'POST', `/v1/sources/${b5.id}/activate`)).status, 200);
+}
+
+main().then(egressRegistration).then(bundleScan).catch((err) => {
   console.error(err);
   process.exit(1);
 });

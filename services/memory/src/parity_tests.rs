@@ -42,15 +42,9 @@ fn short_term_embed_skip_and_guc() {
 
 #[test]
 fn object_gc_and_idempotency() {
-    assert!(should_skip_object_gc(true));
-    assert!(!should_skip_object_gc(false));
     assert_eq!(
         idempotency_key(OBJECT_GC_TASK, "t", "2026-11-28"),
         "aura.tasks.memory.object_gc:t:2026-11-28"
-    );
-    assert_eq!(
-        object_gc_batch_key("all", "2026-11-28"),
-        "object-gc:all:2026-11-28"
     );
 }
 
@@ -69,42 +63,10 @@ fn wire_handlers_stub_ok() {
     assert!(body.contains("\"status\":\"accepted\""));
     assert!(!body.contains("accepted_stub"));
 
-    // short_term embed: no PG, skipped
-    let (st, body) = handle_embed_request(
-        br#"{"id":"e1","tenant_id":"22222222-2222-2222-2222-222222222222","payload":{"items":[{"id":"1","kind":"short_term"}]}}"#,
-    )
-    .unwrap();
-    assert_eq!(st, 200);
-    assert!(body.contains("skipped_short_term"));
-    assert!(!body.contains("accepted_stub"));
-
-    // dims mismatch vs active pin (1024) → 400
-    let (st, body) = handle_embed_request(
-        br#"{"id":"e2","tenant_id":"22222222-2222-2222-2222-222222222222","payload":{"items":[{"id":"2","kind":"episodic","embedding":[0.1,0.2,0.3]}]}}"#,
-    )
-    .unwrap();
-    assert_eq!(st, 400);
-    assert!(body.contains("embedding_dims_mismatch"));
-
-    // Gateway vector (1024) → UPSERT accepted
-    let emb: Vec<f64> = (0..1024).map(|i| (i as f64) * 0.001).collect();
-    let req = json!({
-        "id": "e3",
-        "tenant_id": "22222222-2222-2222-2222-222222222222",
-        "payload": {
-            "items": [{
-                "id": "33333333-3333-3333-3333-333333333333",
-                "kind": "episodic",
-                "embedding": emb
-            }]
-        }
-    });
-    let (st, body) = handle_embed_request(&serde_json::to_vec(&req).unwrap()).unwrap();
-    assert_eq!(st, 200);
-    assert!(body.contains("memory.embedded"));
-    assert!(body.contains("\"status\":\"accepted\""));
-    assert!(body.contains("BAAI/bge-m3:1"));
-    assert!(!body.contains("accepted_stub"));
+    // The embed job must not look successful without a Gateway or a database.
+    let (st, body) = handle_embed_request(br#"{"id":"e1"}"#).unwrap();
+    assert_eq!(st, 503);
+    assert!(body.contains("memory.embed.error"), "{body}");
 
     let (st, body) = handle_recall_request(br#"{"tenant_id":"t","query":"hi"}"#).unwrap();
     assert_eq!(st, 200);
@@ -139,13 +101,6 @@ fn wire_handlers_stub_ok() {
     assert!(body.contains("\"status\":\"accepted\""));
     assert!(body.contains("aura.tasks.memory.graph_write"));
     assert!(!body.contains("accepted_stub"));
-
-    let (st, body) = handle_object_gc_request(
-        br#"{"tenant_id":"t","payload":{"scope":"all","yyyy_mm_dd":"2026-11-28","ref_still_linked":true}}"#,
-    )
-    .unwrap();
-    assert_eq!(st, 200);
-    assert!(body.contains("skipped_ref_linked"));
 }
 
 #[test]
@@ -223,3 +178,52 @@ fn capture_topic_ltm_sequence() {
     );
 }
 
+#[test]
+fn ttl_without_database_is_an_error_not_success() {
+    let _g = crate::test_env_lock::lock();
+    crate::test_env_lock::clear_database_env();
+    let (st, body) = crate::handlers::handle_ttl_request(br#"{"id":"ttl:x","payload":{}}"#).unwrap();
+    assert_eq!(st, 503);
+    assert!(body.contains("memory.ttl.error") && body.contains("database_not_configured"));
+    let (st, _) = crate::handlers::handle_ttl_request(br#"{"id":"ttl:x","payload":{"now":"nope"}}"#).unwrap();
+    assert_eq!(st, 400);
+}
+
+#[test]
+fn batch_jobs_reject_a_dry_run_that_is_not_a_boolean() {
+    use crate::handlers::{handle_object_gc_request, handle_ttl_request};
+    for payload in [
+        r#"{"dry_run":"true"}"#,
+        r#"{"dry_run":1}"#,
+        r#"{"dry_run":null}"#,
+        r#""dry_run""#,
+    ] {
+        let raw = format!(r#"{{"payload":{payload}}}"#);
+        for handle in [handle_ttl_request, handle_object_gc_request] {
+            let (st, body) = handle(raw.as_bytes()).unwrap();
+            assert_eq!(st, 400, "{payload}");
+            assert!(body.contains("dry_run_invalid"));
+        }
+    }
+}
+
+#[test]
+fn object_gc_without_store_or_database_is_an_error() {
+    use crate::handlers::handle_object_gc_request;
+    let _g = crate::test_env_lock::lock();
+    crate::test_env_lock::clear_database_env();
+    let s3 = [
+        ("AURA_S3_ENDPOINT", "http://127.0.0.1:1"),
+        ("ACCESS_KEY_ID", "a"),
+        ("ACCESS_SECRET_KEY", "s"),
+    ];
+    s3.iter().for_each(|(k, _)| std::env::remove_var(k));
+    let (st, body) = handle_object_gc_request(b"{}").unwrap();
+    assert_eq!(st, 503);
+    assert!(body.contains("object_store_not_configured"));
+    s3.iter().for_each(|(k, v)| std::env::set_var(k, v));
+    let (st, body) = handle_object_gc_request(b"{}").unwrap();
+    s3.iter().for_each(|(k, _)| std::env::remove_var(k));
+    assert_eq!(st, 503);
+    assert!(body.contains("database_not_configured"));
+}

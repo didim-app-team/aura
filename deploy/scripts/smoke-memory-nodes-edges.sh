@@ -109,23 +109,23 @@ OUT="$(printf '%s\n' "$FULL_SQL" | kubectl -n "$NS" exec -i "$POD" -- \
   psql -v ON_ERROR_STOP=1 -At 2>&1)" || fail "psql apply failed:
 $OUT"
 
-printf '%s\n' "$OUT" | grep -qx 'b_sees_a_nodes=0' || fail "RLS: B must not see A nodes:
+grep -qx 'b_sees_a_nodes=0' <<<"$OUT" || fail "RLS: B must not see A nodes:
 $OUT"
-printf '%s\n' "$OUT" | grep -qx 'b_sees_a_edges=0' || fail "RLS: B must not see A edges:
+grep -qx 'b_sees_a_edges=0' <<<"$OUT" || fail "RLS: B must not see A edges:
 $OUT"
-printf '%s\n' "$OUT" | grep -qx 'b_sees_own_nodes=1' || fail "RLS: B must see own node:
+grep -qx 'b_sees_own_nodes=1' <<<"$OUT" || fail "RLS: B must see own node:
 $OUT"
-printf '%s\n' "$OUT" | grep -qx 'a_nodes=2' || fail "A must see 2 nodes:
+grep -qx 'a_nodes=2' <<<"$OUT" || fail "A must see 2 nodes:
 $OUT"
-printf '%s\n' "$OUT" | grep -qx 'a_edges=1' || fail "A must see 1 edge:
+grep -qx 'a_edges=1' <<<"$OUT" || fail "A must see 1 edge:
 $OUT"
-printf '%s\n' "$OUT" | grep -qx 'idx_out=1' || fail "idx_memory_edges_out missing:
+grep -qx 'idx_out=1' <<<"$OUT" || fail "idx_memory_edges_out missing:
 $OUT"
-printf '%s\n' "$OUT" | grep -qx 'idx_in=1' || fail "idx_memory_edges_in missing:
+grep -qx 'idx_in=1' <<<"$OUT" || fail "idx_memory_edges_in missing:
 $OUT"
-printf '%s\n' "$OUT" | grep -qx 'idx_out_pred=partial' || fail "idx_memory_edges_out not partial:
+grep -qx 'idx_out_pred=partial' <<<"$OUT" || fail "idx_memory_edges_out not partial:
 $OUT"
-printf '%s\n' "$OUT" | grep -qx 'idx_in_pred=partial' || fail "idx_memory_edges_in not partial:
+grep -qx 'idx_in_pred=partial' <<<"$OUT" || fail "idx_memory_edges_in not partial:
 $OUT"
 
 ok "nodes/edges + RLS + out/in partial indexes via pooler"

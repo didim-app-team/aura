@@ -26,6 +26,10 @@ name = "aura-memory-archive"
 path = "src/bin/aura-memory-archive.rs"
 
 [[bin]]
+name = "aura-memory-embed"
+path = "src/bin/aura-memory-embed.rs"
+
+[[bin]]
 name = "aura-memory-object-gc"
 path = "src/bin/aura-memory-object-gc.rs"
 
@@ -37,13 +41,17 @@ path = "src/bin/aura-memory-batch-cron.rs"
 aura-envelope = { workspace = true }
 aura-js-worker = { workspace = true }
 aura-nats = { workspace = true }
+aura-s3 = { workspace = true }
 aura-tenant-tx = { workspace = true }
 async-nats = { workspace = true }
 axum = { workspace = true }
 bytes = { workspace = true }
 chrono = { workspace = true }
+# Archive files only (plain column API, no arrow)
+parquet = { version = "60.2", default-features = false, features = ["snap"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
+sha2 = "0.10"
 sqlx = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true }

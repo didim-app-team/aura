@@ -36,8 +36,11 @@ struct AppState {
 
 #[tokio::main]
 async fn main() {
-    let hmac_secret =
-        env::var("AURA_HMAC_SECRET").unwrap_or_else(|_| "aura-dev-hmac-change-me".into());
+    // No fallback: with a known key anybody can sign a login.
+    let hmac_secret = env::var("AURA_HMAC_SECRET")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .expect("AURA_HMAC_SECRET not set");
     let admin_bearer = env::var("AURA_ADMIN_BEARER").unwrap_or_else(|_| "ops-dev-token".into());
     let ttl_secs: i64 = env::var("AURA_AUTH_TTL_SECS")
         .ok()

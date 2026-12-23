@@ -2,11 +2,12 @@
 
 /**
  * Chat attachment presign (chat-attachments.md).
- * Validates MIME/size then SigV4 PUT under tenants/.../refs/.
+ * Validates MIME/size then SigV4 PUT under tenants/.../refs/, recording the uploader first.
  */
 
 const crypto = require('crypto');
 const { presignPutRef } = require('../object-store/get-object');
+const { withTenantTx } = require('./tenant-tx');
 
 const MAX_ATTACHMENTS = 10;
 const MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024;
@@ -22,10 +23,14 @@ const ALLOWED_MIME = new Set([
 
 /**
  * @param {{ presignPutRef?: Function }} [objectStore]
+ * @param {{ query: Function }} client
  * @param {string} tenantId
+ * @param {string} principalId
  * @param {object} body
  */
-function presignAttachment(objectStore, tenantId, body) {
+async function presignAttachment(objectStore, client, tenantId, principalId, body) {
+  const principal = principalId != null ? String(principalId).trim() : '';
+  if (!principal) return { status: 400, body: { error: 'principal_id_required' } };
   const name = body && body.name != null ? String(body.name).trim() : '';
   const contentType =
     body && body.content_type != null
@@ -76,6 +81,15 @@ function presignAttachment(objectStore, tenantId, body) {
     }
     throw err;
   }
+
+  // Before the URL is handed out: an object without an owner could never be erased on request.
+  await withTenantTx(client, tenantId, (c) =>
+    c.query(
+      `INSERT INTO control_attachments (tenant_id, object_key, principal_id)
+       VALUES ($1::uuid, $2, $3)`,
+      [tenantId, key, principal]
+    )
+  );
 
   const content_ref = {
     name,

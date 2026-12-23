@@ -8,6 +8,7 @@ import { AuditPage } from '@/features/audit/audit-page';
 import { QuotasPage } from '@/features/quotas/quotas-page';
 import { SecretsPage } from '@/features/secrets/secrets-page';
 import { AclPage } from '@/features/acl/acl-page';
+import { ToolPoliciesPage } from '@/features/tool-policies/tool-policies-page';
 
 export function AppRoutes() {
   return (
@@ -19,6 +20,7 @@ export function AppRoutes() {
         <Route path="overlays" element={<OverlaysPage />} />
         <Route path="secrets" element={<SecretsPage />} />
         <Route path="acl" element={<AclPage />} />
+        <Route path="tool-policies" element={<ToolPoliciesPage />} />
         <Route path="quotas" element={<QuotasPage />} />
         <Route path="audit" element={<AuditPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />

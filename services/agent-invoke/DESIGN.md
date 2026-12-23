@@ -32,7 +32,7 @@ MCP: [`../mcp-invoke/DESIGN.md`](../mcp-invoke/DESIGN.md).
 | Archive deps | Node/Python 기본 `BUILD_INSTALL_DEPS=full` · Node는 `npm` 없으면 **FAIL** · Python은 docker(musl) 없으면 **FAIL** · apply는 **storagesvc URL** (`apply-product.sh`) |
 | Chat History 조각 | 핸들러가 자신이 발행하는 AG-UI 이벤트를 탭해 text·tool-call·a2ui 조각으로 축약(`transcript-parts.js` / `transcript_parts.py`) → capture `recent_turns[assistant].parts`. 번들은 관여 안 함 — 계약 [`chat-history-memory.md`](../../deploy/docs/chat-history-memory.md) |
 | 스트림 dedupe | turn이 이미 `token`/`tool.started`를 내면 handler가 동일 프레임을 재발행하지 않음 (chat-ui concat 방지) |
-| PG | `memory_*` **금지**. 예외=`agent_checkpoints`만 Pooler + `set_config(..., true)` |
+| PG | `memory_*` **금지**. 예외=`agent_checkpoints`만 Pooler + `set_config(..., true)` · 계정 `aura_agent`([`agent-checkpoints.md`](../../deploy/docs/agent-checkpoints.md#db-계정)) |
 | LLM | `assertFunctionLlmEgress` + LLM Gateway client only (§9.4) |
 
 ---
@@ -67,7 +67,7 @@ resolve `cfg` 최상위. `runtime` 키는 금지. user overlay는 기존 1-depth
 
 서브에이전트는 부모 턴의 툴이다. 같은 `run_id`·admission·Function. 깊이 상한 2(루트 1 + 자식 1). 깊이 2에서는 자식 `sub_agents`를 붙이지 않고, 깊이 3 진입은 `agent_depth_exceeded`. 스택에 같은 `name@version`이 있으면 `agent_cycle`.
 
-**A2A (`aura:a2a`)** — `source.entrypoint`가 `aura:a2a`면 createAgent·LLM Gateway 대신 `a2a-client`(`a2a_client`)가 `cfg.a2a_endpoint`로 A2A v1.0 JSON-RPC를 호출한다. 루트 턴과 서브에이전트 모두 같은 분기다(서브에이전트는 resolve 결과의 `source.entrypoint`로 판단). 전송은 `ctx.a2aFetch`(Node) / `a2a_transport`(Python) 주입 가능. 와이어·매핑: [`deploy/docs/agent-a2a.md`](../../deploy/docs/agent-a2a.md).
+**A2A (`aura:a2a`)** — `source.entrypoint`가 `aura:a2a`면 createAgent·LLM Gateway 대신 `a2a-client`(`a2a_client`)가 `cfg.a2a_endpoint`로 A2A v1.0 JSON-RPC를 호출한다. 루트 턴과 서브에이전트 모두 같은 분기다(서브에이전트는 resolve 결과의 `source.entrypoint`로 판단). 전송은 `ctx.a2aFetch`(Node) / `a2a_transport`(Python) 주입 가능. Agent Card로 endpoint를 채우거나 검증하고, 같은 `session_id`+`principal_id`의 체크포인트에서만 서버 `contextId`를 이어 보내며 `INPUT_REQUIRED`는 `taskId`로 재개한다. Chat `input.a2a`는 무시한다. 인증 헤더는 `secrets_ref` 로더만. 와이어·매핑: [`deploy/docs/agent-a2a.md`](../../deploy/docs/agent-a2a.md).
 
 스트림 `token` / `tool.started` / `tool.finished`에 `agent`(그 프레임을 낸 에이전트 이름)를 싣는다. 체크포인트 `state.agent`는 루트 태스크 이름이다.
 
@@ -75,7 +75,7 @@ payload의 `cfg` / `config` / `system_prompt` / `tools` / `sub_agents` / `bundle
 
 ---
 
-## 도구 승인 게이트 (HITL · 계획 1단계)
+## 도구 승인 게이트 (HITL 1단계 · `nodejs/tool-gate.js` · `python/tool_gate.py`)
 
 설계 정본: [`deploy/docs/hitl-approval.md`](../../deploy/docs/hitl-approval.md) · 계약 §1 #22 · §9.8.
 
@@ -88,6 +88,8 @@ payload의 `cfg` / `config` / `system_prompt` / `tools` / `sub_agents` / `bundle
 | 실효 대기 | `min(timeout_s, 남은 functionTimeout − 15s)` · 기본 60s |
 | 비대화형 | `stream=false`면 `approval_required_noninteractive` |
 | 인자 | JCS 해시 계산은 이벤트·체크포인트 기록용 — 결속 검증의 권위는 Gateway(서명)와 `mcp_invoke`(대조) |
+| 번들 쪽 정보 | `run-turn`이 `_gate{tool_call_id, agent, approval_required, schema}`를 붙이고 게이트가 떼어 낸다 — 번들이 넣어도 승인을 **추가**할 수만 있다 |
+| 결과 표시 | 결정 뒤 `CUSTOM hitl.resolved` → Chat 카드 접기 · History `hitl` 조각 |
 | 키 | 서명·검증 키를 갖지 않는다 |
 | 롤아웃 | `AURA_HITL_ENFORCE` `off`(기본) · `shadow`(판정·이벤트만) · `on` |
 
@@ -102,10 +104,13 @@ bash deploy/scripts/build-agent-invoke-archive.sh
 bash deploy/scripts/build-agent-invoke-python-archive.sh
 node services/agent-invoke/nodejs/handler.selftest.js
 node services/agent-invoke/nodejs/run-control.selftest.js
+node services/agent-invoke/nodejs/tool-gate.selftest.js   # 도구 승인 게이트
+bash deploy/scripts/check-hitl-approval.sh
 node services/agent-invoke/nodejs/run-turn-create-agent.selftest.js
 node services/agent-invoke/nodejs/checkpoints.selftest.js
 node services/agent-invoke/nodejs/a2a-client.selftest.js
-(cd services/agent-invoke/python && ../../../.venv/bin/pytest test_a2a_client.py -q)
+(cd services/agent-invoke/python && ../../../.venv/bin/pytest test_a2a_client.py test_checkpoints.py -q)
+bash deploy/scripts/smoke-a2a-live.sh
 node services/agent-invoke/nodejs/transcript-parts.selftest.js
 node services/agent-invoke/nodejs/attachments.selftest.js
 (cd services/agent-invoke/python && ../../.venv/bin/pytest test_run_control.py -q)

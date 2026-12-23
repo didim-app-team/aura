@@ -13,6 +13,26 @@ spec:
   version: 3
   runtime:
     image: ghcr.io/fission/python-fastapi-env:1.35.0
+    container:
+      name: aura-python-async
+      env:
+        - name: HOME
+          value: /tmp
+        # External HTTPS goes through the proxy (deploy/docs/egress-registration.md); in-cluster names do not.
+        - name: HTTPS_PROXY
+          value: http://aura-egress-proxy.aura.svc.cluster.local:3128
+        - name: NO_PROXY
+          value: localhost,127.0.0.1,.svc,.svc.cluster.local,$(KUBERNETES_SERVICE_HOST)
+      # Bundles run in this container: no root, no extra privileges. 65532 = the fetcher's user, who owns the files.
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: ["ALL"]
+        seccompProfile:
+          type: RuntimeDefault
   builder:
     image: ghcr.io/fission/python-fastapi-builder:1.35.0
   # poolsize 1: cold-leaning async; specialize storm mitigated via concurrency=2 + requestsPerPod=4

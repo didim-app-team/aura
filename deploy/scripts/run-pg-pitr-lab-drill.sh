@@ -174,9 +174,9 @@ REPLAY_END=$(utc_now)
 
 VERIFY=$(docker exec -u postgres "${NAME}-restore" psql -U aura -d aura -Atc \
   "SELECT label FROM drill_markers ORDER BY id")
-echo "$VERIFY" | grep -qx 'seed' || fail "missing seed (got: $VERIFY)"
-echo "$VERIFY" | grep -qx 'pre_incident' || fail "missing pre_incident (got: $VERIFY)"
-echo "$VERIFY" | grep -q 'lost_after_incident' && fail "should not recover post-incident row"
+grep -qx 'seed' <<<"$VERIFY" || fail "missing seed (got: $VERIFY)"
+grep -qx 'pre_incident' <<<"$VERIFY" || fail "missing pre_incident (got: $VERIFY)"
+grep -q 'lost_after_incident' <<<"$VERIFY" && fail "should not recover post-incident row"
 NEWEST=$(docker exec -u postgres "${NAME}-restore" psql -U aura -d aura -Atc \
   "SELECT max(created_at) FROM drill_markers")
 VERIFY_END=$(utc_now)

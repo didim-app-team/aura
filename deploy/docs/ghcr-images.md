@@ -40,12 +40,14 @@ CD 계약: [`.factory/cd.yaml`](../../.factory/cd.yaml) · `deploy/scripts/apply
 | `ghcr.io/<owner>/aura-nats-task-bridge` | 저장소 루트 | `services/nats-task-bridge/Dockerfile` | `aura/nats-task-bridge:local` |
 | `ghcr.io/<owner>/aura-control-admin` | 저장소 루트 | `services/control/Dockerfile` | `aura/control-admin:local` |
 | `ghcr.io/<owner>/aura-control-resolve` | 저장소 루트 | `services/control/Dockerfile.resolve` | `aura/control-resolve:local` |
+| `ghcr.io/<owner>/aura-egress-proxy` | 저장소 루트 | `services/control/Dockerfile.egress-proxy` | `aura/egress-proxy:local` |
 | `ghcr.io/<owner>/aura-admin-ui` | 저장소 루트 | `services/admin-ui/Dockerfile` | `aura/admin-ui:local` |
 | `ghcr.io/<owner>/aura-memory-capture` | 저장소 루트 | `services/memory/Dockerfile.capture` | `aura/memory-capture:local` |
 | `ghcr.io/<owner>/aura-memory-recall` | 저장소 루트 | `services/memory/Dockerfile.recall` | `aura/memory-recall:local` |
 | `ghcr.io/<owner>/aura-memory-batch` | 저장소 루트 | `services/memory/Dockerfile.batch` | `aura/memory-batch:local` |
 | `ghcr.io/<owner>/aura-compliance-erase` | 저장소 루트 | `services/compliance/Dockerfile` | `aura/compliance-erase:local` |
 | `ghcr.io/<owner>/aura-auth` | 저장소 루트 | `services/auth/Dockerfile` | `aura/auth:local` |
+| `ghcr.io/<owner>/aura-backup` | `services/ops/backup` | `services/ops/backup/Dockerfile` | — (꺼진 CronJob용 · `apply-ghcr-pin.sh` 대상 아님 · [`backup-restore.md`](backup-restore.md)) |
 
 `<owner>` = `github.repository_owner` (랩 핀 기본 `didim-app-team`).
 
@@ -65,7 +67,7 @@ GHCR 자동 보존 없음 → 워크플로 cleanup:
 1. 매니페스트(`deploy/k8s/**`)는 `ghcr.io/<owner>/aura-*:sha-<short>` + `imagePullSecrets: [ghcr-pull]` + `IfNotPresent`.
 2. Secret `ghcr-pull` (ns `aura`) = docker-registry → `ghcr.io`. 없으면 ImagePullBackOff(노드에 해당 태그 캐시가 없을 때).
 3. factory TA `tenant_cd`: `.factory/cd.yaml`은 `driver: host` · `script: deploy/scripts/apply-ghcr-pin.sh` · `image_input: image_tag`. `workflow:` 키는 없다(Actions dispatch 아님).
-4. 서버에서 호스트 kubectl로 `bash deploy/scripts/apply-ghcr-pin.sh <git-sha|sha-short>` 를 실행한다. 태그는 GHCR에 있는 `sha-<short>`만. 롤아웃과 `/healthz`는 같은 호스트에서 확인한다. 노드 DNS가 `*.svc.cluster.local`을 못 풀면 Service ClusterIP로 스모크한다.
+4. 서버에서 호스트 kubectl로 `bash deploy/scripts/apply-ghcr-pin.sh <git-sha|sha-short>` 를 실행한다. 이미지보다 **먼저** control·memory DDL(추가만)과 memory 배치 매니페스트를 적용한다 — 새 이미지가 아직 없는 표에 쓰지 않게. 태그는 GHCR에 있는 `sha-<short>`만. 롤아웃과 `/healthz`는 같은 호스트에서 확인한다. 노드 DNS가 `*.svc.cluster.local`을 못 풀면 Service ClusterIP로 스모크한다.
 5. `ghcr-pull`이 이미 있으면 `GHCR_READ_TOKEN`은 필요 없다. 없으면 스크립트가 그 토큰으로 secret을 만들고, 토큰도 없으면 ImagePullBackOff 경고만 낸다.
 
 ---

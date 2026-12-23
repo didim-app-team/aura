@@ -1,6 +1,6 @@
 # services/ops — 운영 드릴·측정 헬퍼
 
-**범위:** 플랫폼 운영 검증용 소형 유틸(PG PITR 드릴 측정·캘린더 · DLQ Replay 플래너).  
+**범위:** 플랫폼 운영 검증용 소형 유틸(PG PITR 드릴 측정·캘린더 · DLQ Replay 플래너 · 백업/복구 도구).  
 **Non-goals:** 라이브 CNPG apply · Barman 자격증명 · 훈련 캘린더 UI · Advisory DLQ 이관 · 자동 replay 루프.
 
 ## PITR drill
@@ -26,9 +26,19 @@
 
 런북·CLI: [`deploy/docs/dlq-replay.md`](../../deploy/docs/dlq-replay.md) · `deploy/scripts/dlq-replay.sh`.
 
+## 백업·복구
+
+| 파일 | 역할 |
+|------|------|
+| `backup/aura_backup.py` | PG·RustFS·K8s Secret → `age` 암호화 파일 하나 · 검증 · 빈 환경 복구 (Python 표준 라이브러리만) |
+| `backup/Dockerfile` | CronJob용 이미지 `aura-backup` (`pg_dump` 18 · `age` · `kubectl`) |
+
+사용법·형식·한계 정본: [`deploy/docs/backup-restore.md`](../../deploy/docs/backup-restore.md). `PGHOST`가 있으면 그 서버에 직접, 없으면 CNPG primary 파드 안에서 PG 도구를 실행한다.
+
 ## Commands
 
 ```bash
+bash deploy/scripts/smoke-backup-restore.sh    # 임시 환경에서 백업 → 복구 → 비교
 node services/ops/pitr-drill/measure.selftest.js
 bash deploy/scripts/run-pg-pitr-lab-drill.sh   # Docker Postgres WAL PITR → record
 bash deploy/scripts/check-pg-pitr-drill.sh

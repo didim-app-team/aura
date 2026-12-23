@@ -37,8 +37,41 @@ impl OpenAiCompatProvider {
         }
     }
 
-    fn endpoint(&self) -> String {
-        format!("{}/chat/completions", self.base_url)
+    fn endpoint(&self, path: &str) -> String {
+        format!("{}/{path}", self.base_url)
+    }
+
+    /// `None` for a kind without an address (`stub`, unknown).
+    pub(crate) fn from_config(item: &Value, kind: &str) -> Option<Self> {
+        let text = |k: &str| item.get(k).and_then(Value::as_str).filter(|s| !s.is_empty());
+        let base = text("baseUrl").or_else(|| text("base_url")).unwrap_or_else(|| default_base_url(kind));
+        if default_base_url(kind).is_empty() || base.is_empty() {
+            return None;
+        }
+        Some(Self::new(
+            text("name").unwrap_or(kind),
+            base,
+            text("model").map(str::to_string),
+            env_api_key(text("apiKeyEnv")),
+        ))
+    }
+
+    /// Err = (HTTP status when the provider answered, message).
+    pub(crate) fn post(&self, path: &str, body: Value) -> Result<ureq::Response, (Option<u16>, String)> {
+        let mut req = ureq::post(&self.endpoint(path))
+            .timeout(Duration::from_millis(self.timeout_ms.max(1_000)))
+            .set("content-type", "application/json");
+        if let Some(key) = self.api_key.as_deref().filter(|k| !k.is_empty()) {
+            req = req.set("authorization", &format!("Bearer {key}"));
+        }
+        match req.send_json(body) {
+            Ok(r) => Ok(r),
+            Err(ureq::Error::Status(code, r)) => {
+                let detail: String = r.into_string().unwrap_or_default().chars().take(240).collect();
+                Err((Some(code), format!("{code}:{detail}")))
+            }
+            Err(e) => Err((None, e.to_string())),
+        }
     }
 }
 
@@ -80,25 +113,9 @@ impl OpenAiCompatProvider {
 
     /// Err = (code, message) for `ProviderOutcome::Err`.
     fn send(&self, body: Value) -> Result<ureq::Response, (String, String)> {
-        let mut req = ureq::post(&self.endpoint())
-            .timeout(Duration::from_millis(self.timeout_ms.max(1_000)))
-            .set("content-type", "application/json");
-        if let Some(key) = self.api_key.as_deref().filter(|k| !k.is_empty()) {
-            req = req.set("authorization", &format!("Bearer {key}"));
-        }
-        match req.send_json(body) {
-            Ok(r) => Ok(r),
-            Err(ureq::Error::Status(code, r)) => {
-                let detail = r
-                    .into_string()
-                    .unwrap_or_default()
-                    .chars()
-                    .take(240)
-                    .collect::<String>();
-                Err(("provider_http_error".into(), format!("{code}:{detail}")))
-            }
-            Err(e) => Err(("provider_transport".into(), e.to_string())),
-        }
+        self.post("chat/completions", body).map_err(|(status, message)| {
+            (error_code(status).into(), message)
+        })
     }
 
     fn parse_completion(&self, parsed: &Value, use_model: &str) -> ProviderResponse {
@@ -148,6 +165,17 @@ impl OpenAiCompatProvider {
             tool_calls,
             finish_reason,
         }
+    }
+}
+
+/// A 4xx is about this one request, so it must not open the circuit every tenant shares.
+/// 408 and 429 are about the provider's own state.
+fn error_code(status: Option<u16>) -> &'static str {
+    match status {
+        None => "provider_transport",
+        Some(408 | 429) => "provider_http_error",
+        Some(400..=499) => crate::PROVIDER_REJECTED,
+        Some(_) => "provider_http_error",
     }
 }
 
@@ -290,24 +318,9 @@ pub fn load_providers_json(raw: &str) -> ProviderCatalog {
                 providers.push(Box::new(StubProvider::ok(&name, content)));
             }
             "ollama" | "openai" | "vllm" | "sglang" => {
-                let base = item
-                    .get("baseUrl")
-                    .or_else(|| item.get("base_url"))
-                    .and_then(|v| v.as_str())
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or_else(|| default_base_url(kind));
-                if base.is_empty() {
-                    continue;
+                if let Some(p) = OpenAiCompatProvider::from_config(&item, kind) {
+                    providers.push(Box::new(p));
                 }
-                let fixed = item
-                    .get("model")
-                    .and_then(|v| v.as_str())
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_string);
-                let key = env_api_key(item.get("apiKeyEnv").and_then(|v| v.as_str()));
-                providers.push(Box::new(OpenAiCompatProvider::new(
-                    name, base, fixed, key,
-                )));
             }
             _ => {}
         }
@@ -390,7 +403,7 @@ mod tests {
             None,
         );
         assert_eq!(
-            p.endpoint(),
+            p.endpoint("chat/completions"),
             "http://host.orb.internal:11434/v1/chat/completions"
         );
         assert_eq!(p.fixed_model.as_deref(), Some("gemma4:e2b-mlx"));

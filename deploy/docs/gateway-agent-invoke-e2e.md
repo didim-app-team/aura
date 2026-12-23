@@ -20,7 +20,7 @@
 | Gateway | `deploy/aura-gateway` Ready · Service `aura-gateway` · NATS publish+SSE pump |
 | Base URL | **`http://aura-gateway.aura.svc.cluster.local:8080`** (in-cluster DNS only · **port-forward 금지**) |
 | Probe | curl 가능 ephemeral Pod → Gateway Service |
-| Headers | `X-Aura-Tenant-Id` · `X-Aura-Principal-Id` |
+| Headers | `Authorization: Bearer <JWT>` — 스모크는 `mint-user-token.sh`로 10분짜리 발급 |
 | Agent | `research-agent` @ `1-nodejs` (scaffold) · input.tool=`weather`로 MCP 강제 |
 
 ---
@@ -30,7 +30,7 @@
 | # | 단계 | 기대 |
 |---|------|------|
 | 1 | `POST /v1/agent/invoke` | **202** · body `run_id` = **UUIDv7** · `stream_subject`=`aura.stream.<run_id>` |
-| 2 | `GET /v1/runs/:run_id/events` (동일 principal) | **SSE AG-UI** · `TOOL_CALL_START`\|`tool.started` · `TOOL_CALL_END`\|`TOOL_CALL_RESULT`\|`tool.finished`(weather) · `seq` · response token/ack · `RUN_FINISHED`\|`run.completed` |
+| 2 | `GET /v1/runs/:run_id/events` (동일 principal) | **SSE AG-UI** · `TOOL_CALL_START`\|`tool.started` · `TOOL_CALL_END`\|`TOOL_CALL_RESULT`\|`tool.finished`(weather) · **도구 결과가 오류가 아님**(`smoke-tool-result.sh`) · `seq` · response token/ack · `RUN_FINISHED`\|`run.completed` |
 | 3 | 동일 경로 · **다른** principal | **403** · `principal_forbidden` |
 | 4 | 미등록 `run_id` | **404** · `run_not_found` |
 

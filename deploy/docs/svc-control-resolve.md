@@ -22,7 +22,7 @@ Lab wipe: [`../sql/control_meta_reset.sql`](../sql/control_meta_reset.sql) · `b
 |------|------|------|
 | `source_meta` / `user_meta` **쓰기** | **`svc-control`만** (관리 HTTP) | Function·Gateway·recall이 INSERT/UPDATE/DELETE 금지 (§1 #6) |
 | resolve **읽기** | 런타임 Function → **`aura.rpc.control.resolve`** | Core RR · minReplicas ≥ 2 ([`control-resolve-bridge.md`](control-resolve-bridge.md)). PG는 **Pooler** + `set_config('app.tenant_id', $1, true)` (라이브 배선 후속) |
-| 시크릿 | `user_meta.secrets_ref` **참조만** | plaintext 시크릿을 PG·NATS·로그에 두지 않음 (§9.2) |
+| 시크릿 | `source_meta.secret_refs` · `user_meta_items`의 **키별 참조만** | plaintext 시크릿을 PG·NATS·로그에 두지 않음 (§9.2) |
 
 ---
 

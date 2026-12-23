@@ -1,79 +1,96 @@
-# 외부/커스텀 MCP·번들 격리 수준 (M3 / V3.3 정책)
+# 테넌트 코드(agent·MCP 번들) 격리
 
-계약: [ARCHITECTURE.md](../../ARCHITECTURE.md) §1 #11 · #12 · #17 · **§9.1** · §9.4.  
-일정: [ROADMAP.md](../../ROADMAP.md) M3 — **문서+정책 고정**.  
-관련: [`mcp-streamable-http.md`](mcp-streamable-http.md) · [`mcp-invoke-dual.md`](mcp-invoke-dual.md) · [`external-rag-mcp.md`](external-rag-mcp.md) · [`../services/mcp-invoke/DESIGN.md`](../../services/mcp-invoke/DESIGN.md).
+계약: [ARCHITECTURE.md](../../ARCHITECTURE.md) §1 #11 · #12 · #17 · **§9.1**.
+관련: [`egress-block-verify.md`](egress-block-verify.md)(검증) · [`external-rag-mcp.md`](external-rag-mcp.md) · [`mcp-streamable-http.md`](mcp-streamable-http.md) · [`high-risk-tenant-nodepool.md`](high-risk-tenant-nodepool.md) · [`../../services/mcp-invoke/DESIGN.md`](../../services/mcp-invoke/DESIGN.md).
 
-**이 문서 범위:** RuntimeClass 선택 · Egress **deny-default allowlist** · 플랫폼 서명 vs 커스텀 차등을 **수치·이름과 함께 고정**.  
-**Non-goals:** F1 테넌트 샤딩 · Streamable HTTP initialize 세션 서버 · gVisor `runsc` **노드 설치**. (NATS mTLS → [`nats-mtls-secrets.md`](nats-mtls-secrets.md).)  
-LLM Gateway 최소: [`llm-gateway.md`](llm-gateway.md). Egress **매니페스트·오프라인 검증**: [`egress-block-verify.md`](egress-block-verify.md) · `check-egress-block-verify.sh` (live 클러스터는 Non-goal for CI PASS).  
-외부 RAG 카탈로그: [`../../external_rags/`](../../external_rags/) (엔진 설치 ≠ 이 정책 문서).
+**전제 (2026-12-23):** 번들은 **내부 직원만** 올린다. 외부 고객이 직접 올리게 되면 [다시 정할 것](#외부-고객이-번들을-올리게-되면)부터 끝낸다.
+**Non-goals:** 테넌트별 파드 분리 · NATS mTLS([`nats-mtls-secrets.md`](nats-mtls-secrets.md)) · 외부 RAG 엔진 설치.
 
 ---
 
-## 신뢰 경계
+## 구성
 
-| 등급 | 정의 | 실행 |
-|------|------|------|
-| **플랫폼 서명** | Aura가 빌드·서명·checksum 한 agent/mcp 번들 | factory 로드 허용. **Egress NP는 동일 적용**. RuntimeClass=`gvisor`(기본) 또는 내부 trusted 노드풀(DESIGN 예외만) |
-| **커스텀 / 외부** | 테넌트가 올린 번들 · 미서명 · 외부 Streamable HTTP MCP를 호출하는 어댑터 파드 | **비신뢰**. RuntimeClass **필수** (`gvisor` 기본; 고위험=`kata`). 샌드박스 없이 로드 **금지** |
-| **플랫폼 컨트롤 플레인** | Gateway · Pooler · NATS · `svc-control` HTTP · LLM Gateway | 샌드박스 대상 아님. 테넌트 코드와 동일 파드에 섞지 않음 |
+| # | 층 | 막는 것 | 상태 |
+|---|----|---------|------|
+| 1 | 컨테이너 권한 축소 | 번들이 root·시스템 권한을 쓰는 것 | 랩 적용 |
+| 2 | Egress NetworkPolicy | 번들이 DB·관리 API·내부망에 접속하는 것 | 랩 적용 |
+| 3 | 정적 분석 | 실수와 단순한 악성 코드(지금은 알리기만 한다) | 코드 완료 · 랩 배포 전 · 경고만 |
+| 4 | 외부 주소 등록 + 프록시 | 등록하지 않은 외부로 데이터가 나가는 것 | 구현 · 랩 적용(`enforce`) |
 
-미서명 커스텀을 `runc` 기본 RuntimeClass로 돌리는 경로는 **계약 위반**.
+플랫폼이 서명한 번들도 똑같이 적용한다. 서명·checksum은 «누가 만들었나»만 말하고 권한을 넓히지 않는다.
 
----
-
-## RuntimeClass (M3 고정)
-
-| 티어 | RuntimeClass 이름 | handler | 적용 |
-|------|-------------------|---------|------|
-| **기본 (M3)** | `gvisor` | `runsc` | 커스텀/미서명 번들 · 외부 MCP를 호출하는 `mcp_invoke` Function · short-lived agent tool 샌드박스 |
-| **고위험** | `kata` | Kata (`kata-qemu` 또는 동등; 클러스터 설치 시 DESIGN에 handler 고정) | 장기·적대적·고위험 테넌트/번들 · **전용 노드풀** — [`high-risk-tenant-nodepool.md`](high-risk-tenant-nodepool.md) (M5) |
-| **금지** | (default `runc`) | `runc` | 커스텀/미서명 테넌트 코드 |
-
-**선택 근거 (결정 로그):** Fission/KEDA scale-to-zero·콜드 민감 → **gVisor(`runsc`)** 를 M3 기본. Kata는 하드웨어 격리 티어로 유지(고위험·M5). 동등 런타임 교체 시 이 문서·§9.1·결정 로그를 **같이** 고친다.
-
-RuntimeClass 매니페스트: [`../k8s/sandbox-egress/`](../k8s/sandbox-egress/). 파드에 `runtimeClassName` 부착·노드 handler 설치는 클러스터 적용 시.
+Gateway · LLM Gateway · NATS · Pooler · `svc-control`은 테넌트 코드를 싣지 않으므로 대상이 아니다.
 
 ---
 
-## Egress NetworkPolicy — deny-default allowlist
+## 1. 컨테이너 권한
 
-모든 테넌트 코드 파드(플랫폼 서명 포함)에 **Egress deny-default**를 건다. 허용은 아래만.
+[`../k8s/runtime-envs/`](../k8s/runtime-envs/) 네 Environment의 런타임 컨테이너: 비root(65532) · 권한 상승 금지 · capability 전부 제거 · seccomp `RuntimeDefault`.
 
-| # | 대상 | 목적 | 비고 |
-|---|------|------|------|
-| 1 | **NATS** (클러스터 내 Service) | `aura.tasks.*` / `aura.rpc.*` / `aura.stream.*` / KV | §1 #1 단일 백본 |
-| 2 | **CloudNativePG Pooler** VIP | 체크포인트 등 허용된 PG만 (§1 #10 예외) | 앱→PG 직접 금지 |
-| 3 | **LLM Gateway** (클러스터 내) | 모델 호출 유일 출구 (§9.4) | Function→공급자 API **직접 금지** |
-| 4 | **Object Store** (`aura-content` Garage/S3 endpoint) | `content_ref` / 번들 아티팩트 | Barman `aura-pg`는 메모리 워커 전용 — 테넌트 샌드박스 allowlist에 **넣지 않음** |
-| 5 | **허용 MCP 호스트** | resolve `cfg.mcp_endpoint` / 테넌트 allowlist(`mcpHosts[]`)에 **등록된** HTTPS 호스트만 | **다수 허용**(외부 RAG N개 = 호스트 N개 교집합). Streamable HTTP([`mcp-streamable-http.md`](mcp-streamable-http.md)) · [`external-rag-mcp.md`](external-rag-mcp.md). 미등록 호스트 = 차단 |
-| 6 | DNS (클러스터 DNS) | 이름 해석 | kube-dns/CoreDNS만 |
+- 65532는 Fission fetcher의 사용자다. 번들과 시크릿 파일의 소유자라 같은 번호여야 읽을 수 있다.
+- user namespace(`hostUsers`)는 Fission 1.27이 Environment에서 파드로 전달하지 않아 쓰지 않는다.
+- 서버 커널은 공유한다. 커널 취약점을 이용한 탈출은 막지 못한다(gVisor의 일).
 
-**금지 예:** 임의 인터넷 · 메타데이터 엔드포인트 · 타 테넌트 Service · PG primary 직접 · 공급자 LLM URL · 미등록 MCP.
-
-Ingress는 본 정책 범위 밖(내부 NATS/Gateway만 호출). NetworkPolicy YAML: [`deploy/k8s/sandbox-egress/`](../k8s/sandbox-egress/) · 검증: [`egress-block-verify.md`](egress-block-verify.md).
+**gVisor(`runsc`) · Kata는 지금 쓰지 않는다.** 노드에 설치되어 있지 않다. [`runtimeclass-gvisor.yaml`](../k8s/sandbox-egress/runtimeclass-gvisor.yaml)은 남겨 두되 적용 목록에서 뺐다 — RuntimeClass만 있으면 설치된 것처럼 보이고, 지정한 파드는 뜨지 않는다.
 
 ---
 
-## 플랫폼 서명 vs 커스텀 차등
+## 2. Egress — `default` 전체 deny-default
 
-| 항목 | 플랫폼 서명 | 커스텀 / 미서명 |
-|------|-------------|-----------------|
-| 게시 | `svc-control` + 서명·checksum 검증 필수 | 테넌트 업로드; checksum만으로는 신뢰 승격 **불가** |
-| RuntimeClass | `gvisor` 기본(내부 trusted 예외는 DESIGN+결정 로그) | **`gvisor` 필수**; 고위험=`kata` |
-| Egress NP | **동일 deny-default allowlist** | 동일 (+ MCP 호스트는 테넌트 allowlist **교집합**; 등록 호스트 **다수** OK) |
-| secrets | `secrets_ref` only · plaintext 금지 | 동일 |
-| 로드 실패 | 서명/checksum 불일치 → resolve/invoke 거부 | 샌드박스 RuntimeClass 미지정 → **거부** |
+번들은 Fission이 `default`에 띄우는 파드에서 돈다. 정책은 라벨이 아니라 **네임스페이스 전체**(`podSelector: {}`)에 걸어, 새 파드도 처음부터 막힌다. Fission 빌더와 스모크 파드도 함께 막힌다(zip은 미리 빌드하므로 빌더에 외부 접속이 필요 없다).
 
-플랫폼 서명은 Egress를 완화하지 않는다 — «서명됐으니 인터넷 OK» 금지.
+| 대상 | 정책 파일 (`deploy/k8s/sandbox-egress/`) |
+|------|------------------------------------------|
+| NATS 4222 · LLM Gateway · `control-resolve` · RustFS(object store `aura-content`) · Fission `storagesvc` · 클러스터 DNS | `networkpolicy-sandbox-egress.yaml` |
+| `aura-egress-proxy` 3128 (등록된 외부 주소) | `networkpolicy-sandbox-egress.yaml` |
+| K8s API (fetcher · 입력 시크릿 읽기) | `apply-sandbox-egress.sh`가 클러스터 주소로 생성 |
+| 클러스터 **안의** MCP·엔진 (`didimrag-engine` · `sql-mcp`) | `networkpolicy-mcp-targets.yaml` — 대상마다 규칙 하나 |
+| Pooler 5432 (체크포인트) | `networkpolicy-checkpoint-pooler.yaml` |
+
+막히는 것: PG primary · `control-admin` · Gateway · NATS 모니터링 · 메타데이터 주소 · 사설 IP · 프록시를 거치지 않는 외부 접속. Pooler 5432는 체크포인트용으로 연다.
+
+- 대상은 **네임스페이스와 파드를 함께** 적는다. `aura`나 `didimrag`를 통째로 열면 그 안의 DB까지 열린다. YAML에서 `podSelector` 앞에 `-`를 붙이면 «그리고»가 «또는»이 된다.
+- 포트는 Service가 아니라 파드의 포트다.
+- Pooler 5432는 `networkpolicy-checkpoint-pooler.yaml`이 연다. PG primary(`aura-pg-rw`)는 닫아 둔다. DSN은 agent-invoke Function Secret `aura-agent-pg`에만 두고, `agent_checkpoints`만 쓰는 전용 계정이다([`agent-checkpoints.md`](agent-checkpoints.md#db-계정)).
+- 클러스터 안에 MCP를 새로 설치하면 `networkpolicy-mcp-targets.yaml`에 규칙을 더한다.
+
+```bash
+bash deploy/scripts/apply-sandbox-egress.sh --print   # 보기만
+bash deploy/scripts/apply-sandbox-egress.sh           # 적용
+kubectl -n default delete networkpolicy -l aura.sandbox/role=egress-allowlist   # 되돌리기
+```
 
 ---
 
-## V3.3 매핑
+## 3. 정적 분석 (코드 완료 · 랩 배포 전 · 경고만)
 
-ROADMAP M3 V3.3: *커스텀/외부 MCP Egress·샌드박스* → **이 문서(정책)** + [`egress-block-verify.md`](egress-block-verify.md) 스모크 증거.  
-본 슬라이스 합격 = 정책 문서 + `check-mcp-bundle-isolation.sh` PASS + 결정 로그(gVisor 기본).
+번들을 등록·활성화할 때 서버에서 검사하고 결과를 Admin에 보여 준다. 지금은 모두 경고다. 기존 번들의 오탐을 정리한 뒤 아래처럼 바꾼다. 규칙·한계·배포: [`bundle-static-scan.md`](bundle-static-scan.md).
+
+| 바꿀 처리 | 대상 |
+|------|------|
+| 거부 | 명령 실행 · `eval` · `/secrets` 접근 · 코드에 적힌 키 |
+| 경고 | 허용 목록 밖 패키지 · 등록하지 않은 외부 주소 · 난독화 의심 |
+
+실행 중에 만들어지는 코드는 잡지 못한다. 1·2·4를 대신하지 않는다.
+
+---
+
+## 4. 외부 주소 등록
+
+정본: [`egress-registration.md`](egress-registration.md). **K8s 밖으로 나가는 주소만** Admin에서 버전마다 등록하고, 등록하면 바로 허용된다. NetworkPolicy는 도메인을 모르므로 `aura-egress-proxy`가 등록된 주소만 통과시킨다. 등록하지 않은 주소는 거부한다(`enforce`).
+
+`services/mcp-invoke/nodejs/egress-allowlist.js`는 판정 함수뿐이고 실행 경로에서 부르지 않는다.
+
+---
+
+## 남는 위험
+
+- **같은 파드의 번들끼리는 격리되지 않는다.** 여러 테넌트의 번들이 한 프로세스에 올라간다.
+- mcp-invoke 파드에는 입력 시크릿을 읽는 토큰(`aura-mcp-input-reader`)이 있어, 번들이 이 파일을 읽고 시크릿 이름을 알면 다른 테넌트의 값을 읽을 수 있다. 정적 분석이 단순한 접근은 잡지만 우회할 수 있다.
+
+## 외부 고객이 번들을 올리게 되면
+
+아래가 끝나기 전에는 열지 않는다: 시크릿 토큰을 번들 밖으로 분리 · 테넌트별 파드(또는 프로세스) · gVisor(고위험은 Kata) · 외부 주소 승인.
 
 ---
 
@@ -82,4 +99,5 @@ ROADMAP M3 V3.3: *커스텀/외부 MCP Egress·샌드박스* → **이 문서(�
 ```bash
 bash deploy/scripts/check-mcp-bundle-isolation.sh
 bash deploy/scripts/check-egress-block-verify.sh
+bash deploy/scripts/smoke-sandbox-egress.sh   # lab: 임시 네임스페이스에서 실제 허용·차단 확인
 ```

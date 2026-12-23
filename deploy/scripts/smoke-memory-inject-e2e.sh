@@ -127,7 +127,7 @@ fi
 OUT="$(printf '%s\n' "$SEED_SQL" | kubectl -n "$NS" exec -i "$PG_POD" -- \
   psql -v ON_ERROR_STOP=1 -At 2>&1)" || fail "psql seed failed:
 $OUT"
-printf '%s\n' "$OUT" | grep -qx 'seeded=1' || fail "seed count:
+grep -qx 'seeded=1' <<<"$OUT" || fail "seed count:
 $OUT"
 ok "seeded marker via Pooler"
 
@@ -139,17 +139,18 @@ kubectl -n "$NS" run "$CURL_POD" --restart=Never --image="$CURL_IMAGE" \
 kubectl -n "$NS" wait --for=condition=Ready "pod/$CURL_POD" --timeout=60s >/dev/null
 kubectl -n "$NS" cp "$INNER" "$CURL_POD:/tmp/smoke-memory-inject-e2e-inner.sh"
 
+TOKEN="$(bash "$ROOT/deploy/scripts/mint-user-token.sh" "${AURA_TENANT_ID:-11111111-1111-4111-8111-111111111111}" "${AURA_PRINCIPAL_ID:-smoke-principal-a}")"
 RUN_OUT=$(kubectl -n "$NS" exec "$CURL_POD" -- \
   env GATEWAY_BASE="$GATEWAY_BASE" RECALL_BASE="$RECALL_BASE" \
-      AURA_TENANT_ID="$TENANT" AURA_PRINCIPAL_ID="${AURA_PRINCIPAL_ID:-smoke-principal-a}" \
+      AURA_TENANT_ID="$TENANT" AURA_USER_TOKEN="$TOKEN" \
       AURA_INJECT_MARKER="$MARKER" AURA_INJECT_SESSION="$SESSION" \
       AURA_SMOKE_AGENT="${AURA_SMOKE_AGENT:-research-agent}" \
-      AURA_SMOKE_AGENT_VERSION="${AURA_SMOKE_AGENT_VERSION:-1-nodejs}" \
+      AURA_SMOKE_AGENT_VERSION="${AURA_SMOKE_AGENT_VERSION:-${SCAFFOLD_VERSION:-1}-nodejs}" \
   sh /tmp/smoke-memory-inject-e2e-inner.sh)
 printf '%s\n' "$RUN_OUT"
-echo "$RUN_OUT" | grep -q OK_RECALL_MARKER || fail "missing OK_RECALL_MARKER"
-echo "$RUN_OUT" | grep -q OK_INJECT_MEM || fail "missing OK_INJECT_MEM"
-echo "$RUN_OUT" | grep -q INNER_PASS || fail "missing INNER_PASS"
+grep -q OK_RECALL_MARKER <<<"$RUN_OUT" || fail "missing OK_RECALL_MARKER"
+grep -q OK_INJECT_MEM <<<"$RUN_OUT" || fail "missing OK_INJECT_MEM"
+grep -q INNER_PASS <<<"$RUN_OUT" || fail "missing INNER_PASS"
 
 ok "inject E2E"
 echo "smoke-memory-inject-e2e: PASS"

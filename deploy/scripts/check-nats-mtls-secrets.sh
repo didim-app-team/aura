@@ -6,12 +6,13 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 DOC="$ROOT/deploy/docs/nats-mtls-secrets.md"
 DESIGN="$ROOT/services/control/DESIGN.md"
-MASK="$ROOT/services/control/secrets-mask.js"
-CACHE="$ROOT/services/control/secrets-cache.js"
-TLS="$ROOT/services/control/nats-tls.js"
+MASK="$ROOT/crates/aura-otel/src/lib.rs"
+CACHE="$ROOT/services/secrets-resolver/select-inputs.js"
+TLS_JS="$ROOT/services/nats-tls/nats-tls.js"
+TLS_PY="$ROOT/services/nats-tls/nats_tls.py"
+TLS_RS="$ROOT/crates/aura-nats/src/lib.rs"
 CONF="$ROOT/deploy/k8s/nats-mtls/nats.conf"
-CM="$ROOT/deploy/k8s/nats-mtls/configmap-nats-conf.yaml"
-SEC="$ROOT/deploy/k8s/nats-mtls/secret-nats-mtls.yaml"
+CERTS="$ROOT/deploy/scripts/nats-certs.sh"
 PATCH="$ROOT/deploy/k8s/nats-mtls/statefulset-patch.yaml"
 KUST="$ROOT/deploy/k8s/nats-mtls/kustomization.yaml"
 ARCH="$ROOT/ARCHITECTURE.md"
@@ -26,48 +27,73 @@ ok() { echo "OK: $*"; }
 [[ -f "$DESIGN" ]] || fail "missing $DESIGN"
 [[ -f "$MASK" ]] || fail "missing $MASK"
 [[ -f "$CACHE" ]] || fail "missing $CACHE"
-[[ -f "$TLS" ]] || fail "missing $TLS"
+for f in "$TLS_JS" "$TLS_PY" "$TLS_RS"; do [[ -f "$f" ]] || fail "missing $f"; done
 [[ -f "$CONF" ]] || fail "missing $CONF"
-[[ -f "$CM" ]] || fail "missing $CM"
-[[ -f "$SEC" ]] || fail "missing $SEC"
+[[ -f "$CERTS" ]] || fail "missing $CERTS"
 [[ -f "$PATCH" ]] || fail "missing $PATCH"
 [[ -f "$KUST" ]] || fail "missing $KUST"
 
-# Server mTLS: verify true in conf + ConfigMap
+# Server mTLS: verify true in conf
 grep -Eq 'verify:[[:space:]]*true' "$CONF" || fail "nats.conf must set verify: true"
-grep -Eq 'verify:[[:space:]]*true' "$CM" || fail "ConfigMap must set verify: true"
+if grep -q '^allow_non_tls' "$CONF"; then fail "nats.conf must not accept plaintext (mixed.conf does)"; fi
+grep -q '^allow_non_tls: true' "$ROOT/deploy/k8s/nats-mtls/mixed.conf" || fail "mixed.conf must accept plaintext"
 grep -q 'ca_file' "$CONF" || fail "nats.conf must set ca_file"
 grep -q 'cert_file' "$CONF" || fail "nats.conf must set cert_file"
 grep -q 'key_file' "$CONF" || fail "nats.conf must set key_file"
 
-# Secret keys present (values must not look like committed live PEMs of long base64)
-grep -q 'ca.pem' "$SEC" || fail "Secret must declare ca.pem"
-grep -q 'server-cert.pem' "$SEC" || fail "Secret must declare server-cert.pem"
-grep -q 'server-key.pem' "$SEC" || fail "Secret must declare server-key.pem"
-grep -q 'client-cert.pem' "$SEC" || fail "Secret must declare client-cert.pem"
-if grep -Eq 'BEGIN (RSA |EC )?PRIVATE KEY' "$SEC"; then
-  fail "Secret must not commit real private key PEM"
+# Certificates come from nats-certs.sh only: an applied Secret would replace the real ones.
+if grep -rnE 'BEGIN .*PRIVATE KEY|^kind: Secret' "$ROOT/deploy/k8s/nats-mtls" "$ROOT/deploy/k8s/nats-mtls-mixed" "$ROOT/deploy/k8s/nats-client-tls"; then
+  fail "NATS TLS manifests must not carry a Secret or key"
 fi
+for k in ca.pem server-cert.pem server-key.pem; do grep -q -- "$k" "$CERTS" || fail "nats-certs.sh must write $k"; done
 
 # Patch mounts conf + certs; kustomize includes base
 grep -q 'aura-nats-mtls-conf' "$PATCH" || fail "patch must mount aura-nats-mtls-conf"
-grep -q 'aura-nats-mtls' "$PATCH" || fail "patch must mount aura-nats-mtls secret"
-grep -q '../base/nats.yaml' "$KUST" || fail "kustomization must include base nats.yaml"
+grep -q 'secretName: aura-nats-mtls' "$PATCH" || fail "patch must mount aura-nats-mtls secret"
+grep -q '  - ../base$' "$KUST" || fail "kustomization must include ../base"
 
-# Client helpers
-grep -q 'buildNatsTlsOptions\|assertNatsMtlsConnect' "$TLS" \
-  || fail "nats-tls.js must export build/assert helpers"
-grep -q 'mtls_required' "$TLS" || fail "nats-tls.js must error mtls_required"
+# Every workload that connects to NATS gets its own optional certificate, under a name nats-certs.sh knows
+for d in "$ROOT"/deploy/k8s/*/; do
+  n="$(basename "$d")"
+  grep -qs 'name: NATS_URL' "$d"*.yaml || continue
+  grep -qs '../nats-client-tls/' "$d/kustomization.yaml" || fail "$n connects to NATS without the nats-client-tls component"
+done
+grep -q '../nats-client-tls/environment' "$ROOT/deploy/k8s/runtime-envs/kustomization.yaml" || fail "runtime-envs must use nats-client-tls/environment"
+if command -v kubectl >/dev/null; then
+  names=" $(bash "$CERTS" names | tr '\n' ' ') "
+  kubectl kustomize "$ROOT/deploy/k8s/nats-mtls" >/dev/null || fail "nats-mtls does not render"
+  grep -q '/etc/nats/conf/mixed.conf' <<<"$(kubectl kustomize "$ROOT/deploy/k8s/nats-mtls-mixed")" || fail "nats-mtls-mixed must use mixed.conf"
+  for k in "$ROOT"/deploy/k8s/*/kustomization.yaml; do
+    grep -q '../nats-client-tls/' "$k" || continue
+    out="$(kubectl kustomize "$(dirname "$k")")" || fail "$k does not render"
+    used="$(grep -oE 'nats-tls\.[A-Za-z-]+' <<<"$out" | sort -u)"
+    [[ "$(wc -l <<<"$used")" == 1 && "$names" == *" ${used#nats-tls.} "* ]] || fail "$k: unknown certificate name: $used"
+  done
+fi
+
+# Client helpers: same env names everywhere, and no service connects around them
+for v in NATS_TLS_CA_FILE NATS_TLS_CERT_FILE NATS_TLS_KEY_FILE; do
+  for f in "$TLS_JS" "$TLS_PY" "$TLS_RS" "$DOC"; do grep -q "$v" "$f" || fail "$f must name $v"; done
+done
+node "$ROOT/services/nats-tls/nats-tls.selftest.js" || fail "nats-tls selftest"
+if grep -rnE 'async_nats::connect\(|ConnectOptions::' --include='*.rs' "$ROOT/services" "$ROOT/crates" \
+  | grep -vE 'crates/aura-nats/|/tests/'; then  # tests start their own local server
+  fail "Rust services must use aura_nats::connect_from_env"
+fi
+for f in agent-invoke/nodejs/nats-deps.js mcp-invoke/nodejs/handler.js control/admin-entrypoint.js; do
+  grep -q 'natsTlsOptions()' "$ROOT/services/$f" || fail "$f must pass natsTlsOptions()"
+done
+for f in agent-invoke mcp-invoke; do
+  grep -q '\*\*_tls_options()' "$ROOT/services/$f/python/nats_deps.py" || fail "$f python must pass _tls_options()"
+  grep -q 'nats-tls.js' "$ROOT/deploy/scripts/build-$f-archive.sh" || fail "$f archive must ship nats-tls.js"
+  grep -q 'nats_tls.py' "$ROOT/deploy/scripts/build-$f-python-archive.sh" || fail "$f python archive must ship nats_tls.py"
+done
+grep -q 'nats-tls.js' "$ROOT/services/control/Dockerfile" || fail "control-admin image must ship nats-tls.js"
 
 # Mask + cache
-grep -q 'maskSecrets' "$MASK" || fail "secrets-mask.js must export maskSecrets"
+grep -q 'pub fn mask_secrets' "$MASK" || fail "aura-otel must export mask_secrets"
 grep -Eq 'authorization|api_key|token' "$MASK" || fail "mask must cover auth/token keys"
-grep -q 'createSecretsCache' "$CACHE" || fail "secrets-cache.js must export createSecretsCache"
-grep -q 'aura.events.control.secrets.rotated' "$CACHE" \
-  || fail "cache must name rotate subject"
-grep -Eq '60_000|60000' "$CACHE" || fail "cache TTL max must be 60s"
-grep -q 'ttl_exceeds_max' "$CACHE" || fail "cache must reject TTL > 60s"
-grep -q 'handleRotatedEvent' "$CACHE" || fail "cache must handleRotatedEvent"
+grep -q 'Math.min(.*60000)' "$CACHE" || fail "secret cache TTL max must be 60s"
 
 # Docs
 grep -Eqi 'Non-goals' "$DOC" || fail "doc must state Non-goals"
@@ -85,5 +111,5 @@ grep -q 'check-nats-mtls-secrets' "$SETUP" || fail "SETUP must name check-nats-m
 grep -Eqi 'NATS mTLS|nats-mtls' "$AGENTS" || fail "AGENTS must mention NATS mTLS"
 
 
-ok "NATS mTLS overlay + secret mask + TTL≤60s rotate invalidate"
+ok "NATS mTLS overlay + client TLS + secret mask + TTL≤60s"
 echo "check-nats-mtls-secrets: PASS"

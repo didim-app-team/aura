@@ -49,13 +49,13 @@ echo만으로는 tool schema·외부 HTTPS·에러 경로를 배우기 어렵다
 |--|------------|------------|
 | tool | `naver_search` | `weather` |
 | API | `openapi.naver.com` Search | `api.open-meteo.com` forecast |
-| 시크릿 | `{ client_id, client_secret }` / `NAVER_*` env · 입력 항목(secret)=공통 Secret 키 또는 사용자 시크릿 · 레거시=`secrets_ref` | 없음 (`secrets` 자리만) |
+| 시크릿 | `{ client_id, client_secret }` / `NAVER_*` env · 입력 항목(secret)=공통 Secret 키 또는 사용자 시크릿 | 없음 (`secrets` 자리만) |
 | `config.schema.json` | `client_id`·`client_secret`(secret) · `service` · `display` | `forecast_days` · `timezone` (일반 항목) |
 | HTTP 클라이언트 | `fetch` | **stdlib `urllib`** (`httpx` **미도입** — 공유 Function 핀 확대 보류) |
 | Egress 등록 | `openapi.naver.com` | `api.open-meteo.com` |
 | 오프라인 테스트 | mock `fetchImpl` | mock `fetch_impl` |
 
-공통 제약: Egress deny-default · gVisor · zip에 deps 금지 · **`mcp_invoke` PG 금지** · [`mcp-bundle-isolation.md`](mcp-bundle-isolation.md) · [`egress-block-verify.md`](egress-block-verify.md).  
+공통 제약: Egress deny-default · 비root · zip에 deps 금지 · **`mcp_invoke` PG 금지** · [`mcp-bundle-isolation.md`](mcp-bundle-isolation.md) · [`egress-block-verify.md`](egress-block-verify.md).  
 온디맨드 메모리 드릴은 scaffold 범위 밖(ARCHITECTURE §6.3 · ROADMAP 미결정).
 
 ---
@@ -72,7 +72,7 @@ echo만으로는 tool schema·외부 HTTPS·에러 경로를 배우기 어렵다
 | agent-nodejs | [`scaffolds/agent-nodejs/README.md`](../../scaffolds/agent-nodejs/README.md) |
 | agent-python | [`scaffolds/agent-python/README.md`](../../scaffolds/agent-python/README.md) |
 
-권장 등록 순서(라이브 tool 경로): `naver-search`(+Overlay) → `weather` → `research-agent`(nodejs) · `research-agent-py`(python).  
+권장 등록 순서(라이브 tool 경로): `naver-search`(+시크릿 입력 항목) → `weather` → `research-agent`(nodejs) · `research-agent-py`(python).  
 랩·Admin 기본 research-agent는 **`aura:createAgent`**(플랫폼 cfg · A2UI · 무업로드).  
 `main:factory`는 커스텀 `runTurn` + zip **`config.defaults.json`** → Bundles Config 시드(플랫폼 createAgent cfg와 **별 SoT**).
 
@@ -111,6 +111,9 @@ lab 일괄 등록 (control-admin API · in-cluster DNS):
 bash deploy/scripts/build-admin-images.sh
 kubectl -n aura rollout restart deploy/aura-control-admin
 bash deploy/scripts/register-scaffold-bundles.sh
+# 이미 등록된 버전은 다시 올리지 않는다. scaffold 내용이 바뀌었으면 실패하므로 새 버전으로 등록한다:
+#   SCAFFOLD_VERSION=<새 버전> bash deploy/scripts/register-scaffold-bundles.sh
+# 스모크도 같은 SCAFFOLD_VERSION을 주면 그 버전을 쓴다.
 # tenant default=11111111-1111-4111-8111-111111111111
 # mcp: naver-search@1 · weather@1 · agent: research-agent@1-nodejs · research-agent-py@1 → active
 ```

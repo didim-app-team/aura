@@ -2,7 +2,30 @@
 
 Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITECTURE.md](ARCHITECTURE.md).
 
-체크리스트(factory `pm-roadmap-sync`): `- [ ]` 할 일 · `- [x]` 완료 · `- [-]` 취소/불필요/won't-do · `- [~]` 연기(임시; 가능하면 대상 `##`로 이동).
+체크리스트(factory `pm-roadmap-sync`): `- [ ]` 할 일 · `- [x]` 완료 · `- [-]` 취소/불필요/won't-do · `- [~]` 연기(임시; 가능하면 대상 `##`로 이동) 또는 **factory 밖에서 담당자가 맡은 일**(줄 끝 `담당: 이름 · 상태` — 티켓을 만들지 않는다. 끝나면 `[x]`, 손을 떼면 `[ ]`로 되돌린다).
+
+---
+
+## 공개 계획 (2026-12-23)
+
+1. **먼저 고친다** — 아래 «내부 공개 전» 항목. 목록은 더 늘어날 수 있다.
+2. **내부 사용자에게 연다** — 지금 개발 서버에서. 나머지는 쓰면서 고친다.
+3. **외부에 연다(추후)** — 개발 서버와 별개로 NPU 67번 서버에 Aura를 새로 설치해 외부에서도 쓸 수 있게 한다.
+
+**내부 공개 전에 고칠 것**
+
+- [~] **Gateway 상태 공유** — 요청 제한·inflight를 파드 메모리에서 JetStream KV로 이관(재시작해도 유지 · 유실된 실행은 900초 뒤 자동 해제) — **랩 적용(2026-12-23)**. Gateway는 **1대 유지**: 2대로 늘리려면 실행 정보(`RunRegistry`)·`after_seq` 버퍼(`RunHub`)·승인 대기 상태도 먼저 공유해야 함(미착수 · 필요해지면) — [`gateway-fair-queue.md`](deploy/docs/gateway-fair-queue.md#gateway를-2대로-늘리기-전에) · **담당: 민경 · 배포 대기**
+- [~] **`AURA_DLQ` 적재** — **랩 적용(2026-12-23)** · task-bridge가 답을 받지 못한 agent·mcp task를 `aura.dlq.tasks.*`에 저장한 뒤 Term — [`dlq-replay.md`](deploy/docs/dlq-replay.md) · **담당: 민경**
+- [x] **CI 확대** — 모든 PR에서 Node·Python·UI 테스트와 `check-*.sh` 실행(`tests.yml` · `run-tests.sh`) · `rust.yml` 경로 제한 제거(2026-12-23)
+- [~] **Node 런타임 버전 고정** — **랩 적용(2026-12-23)** · `node-env`·`node-builder` `1.35` + digest(Node 22.22.3) · `latest`는 CI가 거부(`check-image-pins.sh`) — [`infra-version-pins.md`](deploy/docs/infra-version-pins.md) · **담당: 민경**
+- [~] **긴 실행의 중복 방지** — **랩 적용(2026-12-23)** · 시작되지 않은 것이 확실한 task만 다시 시도하고, 결과를 모르면 실행하지 않고 실패로 알림. 보장 범위 — [`nats-task-bridge.md`](deploy/docs/nats-task-bridge.md) «실패 분류» · **담당: 민경**
+- [~] **에이전트 DB 계정 분리** — agent-invoke가 `agent_checkpoints`만 읽고 쓰는 전용 계정으로 접속 · **담당: 민경 · 진행 중(2026-12-23)**
+- [~] **백업 기반** — 암호화 백업·빈 환경 복구 스크립트와 안내서는 구현, 임시 환경에서 복구 확인 · **저장 장소 미정 · 자동 백업은 꺼 둠 · 실제 백업은 아직 없음** — [`backup-restore.md`](deploy/docs/backup-restore.md) · **담당: 민경**
+
+**외부 공개(추후)**
+
+- [~] **입력 시크릿 토큰 분리 (외부 공개 전 필수)** — 번들이 없는 별도 서비스만 입력 시크릿을 읽고, 호출에 필요한 값만 전달 · 설계 완료 · 구현 보류. **직원 누구나 번들을 올리게 하거나 외부에서 만든 번들을 쓰면 그 전에 끝낸다** · 그때까지 번들은 정해진 사람만 올린다 · **담당: 민경**
+- [~] **NPU 67번 서버에 새로 설치** — 개발 서버와 분리된 외부용 환경 · 시점과 외부 공개 전 요건은 미정
 
 ---
 
@@ -158,6 +181,9 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 | 2026-12-02 | **sync RPC 상한 스케일** — Core queue-group 브리지 **in-flight** → KEDA **`metrics-api`** · `min≥2` · Prometheus 불필요 · mcp sync Function은 poolmgr(축 분리) | §3.3·§4.2 · [`services/nats-rpc-bridge/DESIGN.md`](services/nats-rpc-bridge/DESIGN.md) · `check-nats-rpc-bridge-scale.sh` |
 | 2026-12-02 | **LLM Gateway 후속(LiteLLM 대비 흡수)** — (1) **response exact-match cache**(Redis 등 · 동일 요청 재호출 절감) · (2) **테넌트 하드 $ budget**+duration reset(관측→차단). semantic cache·LiteLLM 교체·MCP/A2A 게이트웨이 흡수=비채택 | §9.4 · M5 잔여 · [`services/llm-gateway/DESIGN.md`](services/llm-gateway/DESIGN.md) |
 | 2026-12-02 | **LLM 추론 런타임 스케일(방향)** — vLLM · SGLang · ollama 등 **대기 요청수**(waiting/queued)를 KEDA가 보고 스케일. CPU-only·JetStream lag 비채택. 가중치 서빙 제품화는 범위 밖 유지 · 랩/인접 추론 Deployment 시 이 패턴 | §9.4 · 아래 미결정 · 「범위 밖」주석 |
+| 2026-12-22 | **compliance.erase 범위 확정·구현** — 개인정보 파기 ≠ 사용자 탈퇴 ≠ 테넌트 해지 · erase는 계정·에이전트·MCP를 지우거나 이전하지 않고 잔여로 보고 · 남으면 `partial` · 근거는 DB 승인 행(NATS는 깨우기) · 저장 암호화 전까지 직접 삭제(2026-11-19 초안의 OpenBao 선행 단계 대체) | §9.3 · [`deploy/docs/compliance-erase.md`](deploy/docs/compliance-erase.md) · [`deploy/docs/offboarding.md`](deploy/docs/offboarding.md) |
+| 2026-12-22 | **compliance.erase 리뷰 반영** — 승인은 등록만, 삭제는 전부 작업자(시크릿 포함 · `delete` 전용 RBAC) · 계획 유효 24시간 ≠ 삭제 유예 24시간 + 취소 · 기준 시각은 저장 시각이 아닌 **요청 시각**(UUIDv7) · 행 단위 보호 · 메시지 소유는 subject별 필드만 · 작업 결과와 잔여 검증 분리 | §9.3 · [`deploy/docs/compliance-erase.md`](deploy/docs/compliance-erase.md) |
+| 2026-12-23 | **샌드박스 기준 변경** — 번들은 내부 직원만 올린다는 전제로 gVisor 필수를 빼고 K8s 권한 축소 + `default` 전체 Egress deny-default + 정적 분석 + 외부 주소 등록제(승인은 후속) · 외부 고객이 올리기 전에 재검토 | [`mcp-bundle-isolation.md`](deploy/docs/mcp-bundle-isolation.md) |
 | (M0) | async 콜드 p95 기입 | M0 잔여 |
 
 ---
@@ -228,7 +254,7 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 - [x] **통합 테스트**: Pooler + `SELECT set_config('app.tenant_id', $1, true)` + RLS — 커넥션 재사용 후 타 테넌트 행 미노출 (`rls-smoke-fixture.sql` · `smoke-pg-pooler.sh`)
 - [x] PG **Multi-AZ / PITR** 토폴로지 + RPO/RTO 초안 (recall Read Replica 계획) — [`deploy/docs/pg-ha-pitr-topology.md`](deploy/docs/pg-ha-pitr-topology.md)
 - [x] `memory_items` **LIST(memory_type)** + short_term/episodic **월 RANGE** 파티션 + RLS (`deploy/sql/memory_items.sql` · `check-memory-items.sh` · `smoke-memory-items.sh`)
-- [x] `memory_audit` **월 RANGE** 파티션 + RLS (`deploy/sql/memory_audit.sql` · `check-memory-audit.sh` · `smoke-memory-audit.sh`)
+- [x] `memory_audit` **월 RANGE** 파티션 + RLS (`deploy/sql/memory_audit.sql` · `check-memory-audit.sh` · `smoke-memory-audit.sh`) — **정정 2026-12-22:** DDL까지 완료 · 기록 코드 없음 = [실구현·배선 잔여](#실구현배선-잔여-2026-12-22-코드-대조)
 - [x] **short_term 만료 정리 정책** 문서화: 핫 일수·월 파티션 DROP 주기·담당 태스크(`aura.tasks.memory.ttl`) — [`deploy/docs/memory-ttl-policy.md`](deploy/docs/memory-ttl-policy.md) · `check-memory-ttl.sh`
 - [x] `memory_nodes` / `memory_edges` 마이그레이션 + RLS (`deploy/sql/memory_nodes_edges.sql` · `check-memory-nodes-edges.sh` · `smoke-memory-nodes-edges.sh`)
 - [x] edges **`idx_memory_edges_out` / `idx_memory_edges_in`** (partial `valid_until IS NULL`); 순회 한도 DESIGN(§6.2.4) — [`deploy/docs/memory-graph-traversal.md`](deploy/docs/memory-graph-traversal.md) · `check-memory-graph-traversal.sh`
@@ -265,9 +291,9 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 - [x] `memory_capture` Deployment (JetStream · inline pipeline) → `aura.events.memory.capture.done` (`services/memory/DESIGN.md` · `deploy/k8s/memory-capture/` · `check-memory-capture.sh`)
 - [x] embed Deployment (JetStream) **스켈레톤** — **short_term 스킵**; Gateway `POST /v1/embeddings` + dims 가드 (`services/memory/embed/` · `deploy/k8s/memory-embed/` · `check-memory-embed.sh`) · **`memory_embeddings` UPSERT 아님**
 - [x] **capture inline pipeline** — in-process extract→embed→store · store/embed Deployment 퇴역 · 이미지=`aura/memory-capture`·`aura/memory-recall`·`aura/memory-batch` · agent publish · CronJob — [`deploy/docs/memory-capture-inline-pipeline.md`](deploy/docs/memory-capture-inline-pipeline.md) · [`memory-batch-cronjobs.md`](deploy/docs/memory-batch-cronjobs.md)
-- [x] **임베딩 PG 적재** — Gateway 벡터(`embedding[]`) → `memory_embeddings` `halfvec(N)` + `model_key` 실 UPSERT/멱등 (`services/memory/src/embed.rs` · RecordingClient; live Gateway HTTP/sqlx=후속)
+- [x] **임베딩 PG 적재** — Gateway 벡터(`embedding[]`) → `memory_embeddings` `halfvec(N)` + `model_key` 실 UPSERT/멱등 (`services/memory/src/embed.rs` · RecordingClient; live Gateway HTTP/sqlx=후속) — **2026-12-22 호출 경로 완료**([`memory-embedding.md`](deploy/docs/memory-embedding.md))
 - [x] **recall RPC Function** 별도 배포: `minReplicas >= 2`, Core queue-group, MQT 없음 (`services/memory/recall/` · `deploy/k8s/memory-recall/` · `check-memory-recall.sh`)
-- [x] recall: short_term=최근순; 나머지 hybrid RRF (+ graph walk M4); iterative_scan + tenant WHERE (`services/memory/recall/` · `check-memory-recall.sh`) — **읽기 경로** (시드 데이터는 픽스처/수동)
+- [x] recall: short_term=최근순; 나머지 hybrid RRF (+ graph walk M4); iterative_scan + tenant WHERE (`services/memory/recall/` · `check-memory-recall.sh`) — **읽기 경로** (시드 데이터는 픽스처/수동) — **정정 2026-12-22:** Rust recall은 short_term+BM25+vector · graph 분기 = [실구현·배선 잔여](#실구현배선-잔여-2026-12-22-코드-대조)
 - [x] Agent 주입 계약(프롬프트 슬롯·토큰 예산) — [`deploy/docs/agent-inject-contract.md`](deploy/docs/agent-inject-contract.md) · `check-agent-inject-contract.sh` (패킹 구현=M3)
 - [x] **Object Store 제품 확정** → **RustFS 단독**(Garage 제거) · [`deploy/docs/object-store-content-ref.md`](deploy/docs/object-store-content-ref.md) · [`object-store-rustfs-migration.md`](deploy/docs/object-store-rustfs-migration.md) · `check-object-store-content-ref.sh`
 - [x] **고아 객체 GC 설계**: 이벤트/메모리 TTL(예: 90일) 후 미참조 `content_ref` 삭제 배치·멱등 키 — [`deploy/docs/object-store-orphan-gc.md`](deploy/docs/object-store-orphan-gc.md) · `check-object-store-orphan-gc.sh` (구현=M4)
@@ -306,9 +332,9 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 - [x] 체크포인트 예외 테이블 DDL (§6) — [`deploy/docs/agent-checkpoints.md`](deploy/docs/agent-checkpoints.md) · `agent_checkpoints.sql` · `check-agent-checkpoints.sh` (writer/resume=후속)
 - [x] 외부 MCP Streamable HTTP 어댑터 — [`deploy/docs/mcp-streamable-http.md`](deploy/docs/mcp-streamable-http.md) · [`services/mcp-invoke/streamable-http.js`](services/mcp-invoke/streamable-http.js) · `check-mcp-streamable-http.sh`
 - [x] **외부/커스텀 MCP·번들 격리 수준 정의(문서+정책)**: Egress deny-default allowlist; gVisor(`runsc`) 기본 · Kata 고위험 RuntimeClass; 플랫폼 서명 vs 커스텀 차등 — [`deploy/docs/mcp-bundle-isolation.md`](deploy/docs/mcp-bundle-isolation.md) · `check-mcp-bundle-isolation.sh`
-- [x] **Egress 차단 검증**: 샌드박스에서 LLM Gateway·NATS·Pooler·허용 MCP 호스트 외 연결 실패 — [`deploy/docs/egress-block-verify.md`](deploy/docs/egress-block-verify.md) · `deploy/k8s/sandbox-egress/` · `check-egress-block-verify.sh` · `evaluate-egress.selftest.js` · `egress-allowlist.selftest.js`
+- [x] **Egress 차단 검증**: 샌드박스에서 LLM Gateway·NATS·Pooler·허용 MCP 호스트 외 연결 실패 — [`deploy/docs/egress-block-verify.md`](deploy/docs/egress-block-verify.md) · `deploy/k8s/sandbox-egress/` · `check-egress-block-verify.sh` · `evaluate-egress.selftest.js` · `egress-allowlist.selftest.js` — **정정 2026-12-22:** 오프라인 시뮬레이션까지 완료 · 적용 파드 0개 = [실구현·배선 잔여](#실구현배선-잔여-2026-12-22-코드-대조)
 - [x] **LLM Gateway** 최소 + Function Egress는 Gateway만 — [`deploy/docs/llm-gateway.md`](deploy/docs/llm-gateway.md) · [`services/llm-gateway/`](services/llm-gateway/) · `deploy/k8s/llm-gateway/` · `check-llm-gateway.sh` (Fallback/과금 → [`llm-gateway-fallback-billing.md`](deploy/docs/llm-gateway-fallback-billing.md))
-- [x] **NATS mTLS** + 시크릿 마스킹/TTL 캐시 무효화 — [`deploy/docs/nats-mtls-secrets.md`](deploy/docs/nats-mtls-secrets.md) · [`services/control/`](services/control/) (`secrets-mask.js` · `secrets-cache.js` · `nats-tls.js`) · `deploy/k8s/nats-mtls/` · `check-nats-mtls-secrets.sh` (live cert apply=운영)
+- [x] **NATS mTLS** + 시크릿 마스킹/TTL 캐시 무효화 — [`deploy/docs/nats-mtls-secrets.md`](deploy/docs/nats-mtls-secrets.md) · [`services/control/`](services/control/) (`secrets-mask.js` · `secrets-cache.js` · `nats-tls.js`) · `deploy/k8s/nats-mtls/` · `check-nats-mtls-secrets.sh` (live cert apply=운영) — **정정 2026-12-22:** overlay·Rust 헬퍼까지 완료 · 서비스는 평문 연결 · `secrets-cache.js`/`nats-tls.js` 현재 없음 = [실구현·배선 잔여](#실구현배선-잔여-2026-12-22-코드-대조)
 - [-] (선택 F1) 테넌트 subject 샤딩 — SLO 미달 시만 (미실시·SLO 게이트 미발화)
 
 **검증 체크리스트 (권고 반영)**
@@ -336,7 +362,7 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 - [x] 결정·문서 — archive 패키징 · `createAgent`+LLM egress · `tools/list` · PG 게이트(`memory_*` 금지·`agent_checkpoints`만) — [`deploy/docs/fission-node-archive.md`](deploy/docs/fission-node-archive.md) · [`deploy/docs/agent-invoke-create-agent.md`](deploy/docs/agent-invoke-create-agent.md) · [`deploy/docs/mcp-tools-list.md`](deploy/docs/mcp-tools-list.md)
 - [x] Phase A — `createAgent` runTurn + Gateway egress 강제 TDD · MCP `tools/list` 스켈레톤 · archive Package + `check-*.sh` 개정
 - [x] Phase B — live NATS helpers(`nats-deps.js`) · `aura-mcp-invoke-rr` nats-box→Node queue-group 워커(`rpc-worker.js`)
-- [x] Phase C — `agent_checkpoints` writer/resume · MCP factory 실경로 + list/call + Streamable HTTP
+- [x] Phase C — `agent_checkpoints` writer/resume · MCP factory 실경로 + list/call + Streamable HTTP — **정정 2026-12-22:** Node 코드까지 완료 · 배포에 DSN 없음·Python 없음 = [실구현·배선 잔여](#실구현배선-잔여-2026-12-22-코드-대조)
 - [x] M3.6 — python-env **병행** (Node 유지·동일 subject·resolve `runtime`·task/rpc 브리지) — 아래 §M3.6
 - [x] 공유 Function + cfg별 에이전트 — `system_prompt`·툴 allowlist·서브에이전트 깊이 2 · 스트림 `agent` (§1 #18)
 - [x] MCP 코드·cfg 선별 — HTTP / 서명 factory / `mcp_backend_missing` (§1 #12)
@@ -344,8 +370,8 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 - [x] createAgent → **LLM Gateway(ollama lab)** + MCP tool 스트림(Node/Python 패리티 · archive 재빌드)
 - [~] (후속) — `rust-env` 핫패스 PoC · `custom-env`
 - [x] **BYO Agent 표준 프로토콜 어댑터 = A2A v1.0 (P1 outbound + P2 sub_agents)** — `entrypoint=aura:a2a` + `cfg.a2a_endpoint` · 공유 `agent_invoke`(nodejs/python) JSON-RPC 클라이언트 · A2A 이벤트→`aura.stream` AG-UI · cancel→`CancelTask` · `cfg.sub_agents`로 원격 A2A 에이전트 조합 · `svc-control` 등록 마커 (§1 #21 · [`agent-a2a.md`](deploy/docs/agent-a2a.md)). **비범위:** 브리지 handler · BYO sidecar 기본 · LLM Gateway에 A2A/MCP 흡수 · AG-UI를 BYO 백엔드 표준으로 오인(AG-UI=Gateway↔Chat)
-- [ ] A2A 후속 — Admin UI `aura:a2a` 프리셋 · Agent Card 디스커버리 · 턴 간 `contextId` 연속성(INPUT_REQUIRED 재개) · 인증 헤더(`secrets_ref`) · lab 라이브 스모크
-- [ ] A2A P3 (미결정) — Gateway inbound A2A 서버(Agent Card 발행 · `SendStreamingMessage`→Fair Queue→`aura.tasks.agent.invoke`) · `verify_principal`·가시성 ACL 선행
+- [x] A2A 후속 — Admin UI `aura:a2a` 프리셋 · Agent Card 디스커버리 · 턴 간 `contextId` 연속성(INPUT_REQUIRED 재개) · 인증 헤더(`secrets_ref`) · lab 라이브 스모크
+- [~] A2A P3 (미결정) — Gateway inbound A2A 서버(Agent Card 발행 · `SendStreamingMessage`→Fair Queue→`aura.tasks.agent.invoke`) · `verify_principal`·가시성 ACL 선행 · **2026-12-23 Eric 보류**
 
 **성공 기준**
 
@@ -386,16 +412,16 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 
 - [x] `aura.tasks.memory.consolidate` — 유형 승격 **규칙·CronJob 스켈레톤** ([`deploy/docs/memory-consolidate-promotion.md`](deploy/docs/memory-consolidate-promotion.md) · `check-memory-consolidate.sh` · `services/memory/src/promote.rs`)
 - [x] consolidate **실 PG 승격 쓰기** — soft_close + `insert_promoted` (`promote_once` · RecordingClient; live sqlx=후속)
-- [x] recall graph **방어적** 1–2홉 **읽기(walk)**: visited, per_hop_limit, supernode_degree_cap, 유효 predicate, out+in ([`deploy/docs/memory-graph-traversal.md`](deploy/docs/memory-graph-traversal.md) · `check-memory-graph-traversal.sh` · `services/memory/recall/graph-walk.js`)
+- [ ] recall graph **방어적** 1–2홉 **읽기(walk)**: visited, per_hop_limit, supernode_degree_cap, 유효 predicate, out+in ([`deploy/docs/memory-graph-traversal.md`](deploy/docs/memory-graph-traversal.md) · `check-memory-graph-traversal.sh` · `services/memory/recall/graph-walk.js`) — **정정 2026-12-22:** `graph-walk.js` 삭제 후 Rust recall에 미이식(한도 상수만 있음)
 - [x] **그래프 구축(쓰기)** — `memory_nodes` / `memory_edges` INSERT·유효기간·엔티티 추출 경로 ([`deploy/docs/memory-graph-write.md`](deploy/docs/memory-graph-write.md) · `check-memory-graph-write.sh` · `services/memory/src/graph.rs`; RecordingClient; live sqlx=후속)
-- [x] 슈퍼노드 픽스처: 허브 1노드에 엣지 ≫ cap → 쿼리 시간/반환 상한 준수(폭발 없음) ([`deploy/docs/memory-graph-supernode-fixture.md`](deploy/docs/memory-graph-supernode-fixture.md) · `check-memory-graph-supernode.sh` · `services/memory/recall/supernode-fixture.js`)
-- [x] `aura.tasks.memory.ttl` — 만료 short_term/episodic/audit **월 파티션 DROP** — [`deploy/docs/memory-ttl-drop.md`](deploy/docs/memory-ttl-drop.md) · `services/memory/src/handlers.rs` · `deploy/k8s/memory-ttl/` · `check-memory-ttl.sh` (episodic cold=`needs_archive` until archive)
-- [x] `aura.tasks.memory.archive` — 콜드 episodic → Object Storage Parquet → DETACH/DROP + `aura.events.memory.archived` ([`deploy/docs/memory-archive.md`](deploy/docs/memory-archive.md) · `check-memory-archive.sh` · `services/memory/src/handlers.rs`)
-- [x] `aura.tasks.memory.object_gc` — 유예 90일 미참조 `content_ref` 삭제 ([`object-store-orphan-gc.md`](deploy/docs/object-store-orphan-gc.md) · [`memory-object-gc.md`](deploy/docs/memory-object-gc.md) · `check-object-store-orphan-gc.sh` · `services/memory/src/handlers.rs`)
+- [x] 슈퍼노드 픽스처: 허브 1노드에 엣지 ≫ cap → 쿼리 시간/반환 상한 준수(폭발 없음) ([`deploy/docs/memory-graph-supernode-fixture.md`](deploy/docs/memory-graph-supernode-fixture.md) · `check-memory-graph-supernode.sh` · `services/memory/recall/supernode-fixture.js`) — **정정 2026-12-22:** `supernode-fixture.js`는 현재 없음 · walk 이식 때 재작성
+- [x] `aura.tasks.memory.ttl` — 만료 short_term/episodic/audit **월 파티션 DROP** — [`deploy/docs/memory-ttl-drop.md`](deploy/docs/memory-ttl-drop.md) · `services/memory/src/ttl.rs` · `deploy/k8s/memory-ttl/` · `check-memory-ttl.sh` (episodic cold=`needs_archive` until archive) · **실구현 2026-12-22**(카탈로그 기반 판정 · `lock_timeout` · 이벤트 발행 · `AURA_TTL_DRY_RUN`) · **보강 2026-12-22**(실제 부모·스키마·OID 확인 · 잠금 뒤 재검증 · 잘못된 dry-run 값 거부 · recall 14일 필터) · **랩 검증**: 임시 DB+실제 Pooler에서 DROP·재실행·이벤트 발행 확인(`smoke-memory-lifecycle.sh`). **제품 DB 미실행** — 랩 CronJob은 아직 구현 전 이미지(`sha-bfda542`)
+- [x] `aura.tasks.memory.archive` — 콜드 episodic → Object Storage Parquet → DROP + `aura.events.memory.archived` ([`deploy/docs/memory-archive.md`](deploy/docs/memory-archive.md) · `services/memory/src/archive.rs` · `check-memory-archive.sh`) — **실구현 2026-12-22**(테넌트별 파일 · 다시 읽어 대조 · 행 해시와 S3 객체가 그대로일 때만 DROP · 복원 비교 `smoke-memory-archive-restore.sh` · `refs/` 참조 이전 · erase가 파일에서 본인 행 제거 · recall 24개월 필터 · `AURA_ARCHIVE_DRY_RUN`) · 잔여: 아카이브 파일 보존 기한 결정 · PG 복원 도구
+- [x] `aura.tasks.memory.object_gc` — 유예 90일 미참조 `content_ref` 삭제 ([`object-store-orphan-gc.md`](deploy/docs/object-store-orphan-gc.md) · [`memory-object-gc.md`](deploy/docs/memory-object-gc.md) · `check-object-store-orphan-gc.sh` · `services/memory/src/object_gc.rs`) · **실구현 2026-12-22**(`crates/aura-s3` · PG 참조 확인 + 테넌트 GUC 검증 · 삭제 100/테넌트/일 · `AURA_OBJECT_GC_DRY_RUN`) · 첨부 소유자 기록 `control_attachments` · **보강 2026-12-22**(삭제 대기 상태 + 참조 가드 트리거 · `If-Match` 삭제 · 하루 한도 실행 합산 · RLS 정책 확인 — [`content-object-lifecycle.md`](deploy/docs/content-object-lifecycle.md)) · **랩 검증**: 임시 DB+실제 Pooler+랩 RustFS 별도 버킷에서 고아 삭제·참조 보존·재실행·소유자 기록, GC 바이너리 이벤트 발행(버킷은 임시 RustFS). **`aura-content` 실삭제 미실행**
 - [x] **memory 배치 CronJob only** — consolidate/TTL/archive/object_gc · UTC 일 1회 **one-shot** · 상시 Deployment 없음 · 이미지 **`aura/memory-batch`** — [`deploy/docs/memory-batch-cronjobs.md`](deploy/docs/memory-batch-cronjobs.md)
 - [x] object store 버킷/경로 계약(번들 스토어와 공유 가능) → 결정 로그 ([`object-store-content-ref.md`](deploy/docs/object-store-content-ref.md) · `check-object-store-content-ref.sh`)
-- [x] OTel (Function·NATS·PG) + 시크릿 마스킹 검증 — [`deploy/docs/otel-function-nats-pg.md`](deploy/docs/otel-function-nats-pg.md) · `check-otel-function-nats-pg.sh` · [`services/otel/`](services/otel/)
-- [x] `aura.tasks.compliance.erase` 초안 — content_ref + crypto-shredding 키 파기 흐름 ([`compliance-erase.md`](deploy/docs/compliance-erase.md) · `check-compliance-erase.sh` · [`services/compliance/`](services/compliance/) · `deploy/k8s/compliance-erase/`)
+- [x] OTel (Function·NATS·PG) + 시크릿 마스킹 검증 — [`deploy/docs/otel-function-nats-pg.md`](deploy/docs/otel-function-nats-pg.md) · `check-otel-function-nats-pg.sh` · [`services/otel/`](services/otel/) — **정정 2026-12-22:** allowlist·스팬 빌더까지 완료 · 서비스 호출 없음 = [실구현·배선 잔여](#실구현배선-잔여-2026-12-22-코드-대조)
+- [x] `aura.tasks.compliance.erase` — 개인정보 파기 ([`compliance-erase.md`](deploy/docs/compliance-erase.md) · `check-compliance-erase.sh` · [`services/compliance/`](services/compliance/) · `services/control/erasures.js`) — **실구현 2026-12-22**: 관리자 계획→승인→24시간 유예(취소) · PG/`refs/`/JetStream/개인 시크릿 삭제 · 2회 실행 뒤 잔여 검증(보존/미삭제/확인 불가 구분) · 남으면 `.partial` · 작업 이력·이벤트 재발행(`job_runs` · TTL/GC 공용) · **랩 검증**: 임시 DB+실제 Pooler, 일회용 네임스페이스에 실제 이미지·K8s 시크릿·JetStream(10만 메시지) 배포. **제품 DB 미실행** · 키 파기=저장 암호화 도입 뒤 · 계정·자산 정리=[탈퇴·해지](#탈퇴해지)
 - [x] PG 복구 드릴 1회(PITR) — RPO/RTO 실측 ([`deploy/docs/pg-pitr-drill.md`](deploy/docs/pg-pitr-drill.md) · `check-pg-pitr-drill.sh` · `services/ops/pitr-drill/` · lab-1 RPO≈3.2s · RTO≈3.1s → 예산 ≤5m/≤1h 확정; CNPG/Barman 스케일 재드릴=M5)
 
 **성공 기준**
@@ -404,7 +430,7 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 - TTL 후 해당 월 파티션 부재; Soft-delete-only로 핫 HNSW 행이 누적되지 않음.
 - 아카이브 후 PG에 콜드 episodic 없고 object store에 Parquet 존재(스모크).
 - 그래프 확장 depth≤2, 노드/엣지 상한·visited 준수; 슈퍼노드 픽스처에서 타임아웃/폭증 없음.
-- erase 후 해당 유저/테넌트 핫 데이터·복호 가능 ciphertext 부재(스모크).
+- erase 후 해당 유저/테넌트 핫 데이터·복호 가능 ciphertext 부재(스모크). 남은 개인정보가 있으면 완료로 표시되지 않음.
 - 트레이스에 tenant/session/run id; 시크릿 평문 없음.
 
 ---
@@ -424,6 +450,46 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 - [x] 정기 PG 복구 훈련 캘린더 — [`deploy/docs/pg-pitr-drill-calendar.md`](deploy/docs/pg-pitr-drill-calendar.md) · `check-pg-pitr-drill-calendar.sh` · [`services/ops/pitr-drill/calendar.js`](services/ops/pitr-drill/calendar.js) (분기≥1 · 스택변경≤14일 · lab-1이 2026-Q4 시드)
 - [~] (출시 후 후보) NATS Account 격리 설계 착수 — eric 연기 (2026-11-19)
 - [-] **Opik (LLM Agent 관측)** — **Phoenix로 대체**(2026-12-23) → 아래 «Agent 관측 (Phoenix + DeepEval)»
+
+---
+
+## 실구현·배선 잔여 (2026-12-22 코드 대조)
+
+문서·스키마·헬퍼는 있으나 실행 경로에 없는 항목. graph walk는 M4의 `[ ]` 행이 정본이다.
+
+- [x] **임베딩 경로** — LLM Gateway `POST /v1/embeddings` · capture 커밋 뒤 embed · CronJob `aura-memory-embed-cron`이 누락분·기존 행 채움 — [`deploy/docs/memory-embedding.md`](deploy/docs/memory-embedding.md)
+- [x] **recall vector 분기** — 질문 임베딩 + `iterative_scan` · 유사도 하한 0.45 · BM25와 RRF 합류 · 실패 시 BM25만
+- [ ] **체크포인트 live** — agent 배포에 Pooler DSN 주입 · Python writer/resume
+- [x] **LLM Gateway Circuit Breaker 배선** — 비스트림·스트림 공용 · 연속 장애 5회 → 30초 차단 · 4xx 거절은 제외 — [`services/llm-gateway/DESIGN.md`](services/llm-gateway/DESIGN.md)
+- [ ] **OTel 계측** — 서비스에서 스팬 생성·전파·OTLP 송신 → 아래 «Agent 관측 (Phoenix + DeepEval)» 3~5단계(속성 정책 라이브러리=2단계는 완료)
+- [x] **NATS mTLS 클라이언트 지원** — Rust·Node·Python 연결이 `NATS_TLS_{CA,CERT,KEY}_FILE`로 mTLS · 없으면 평문 — [`deploy/docs/nats-mtls-secrets.md`](deploy/docs/nats-mtls-secrets.md)
+- [~] **NATS mTLS 적용** — 인증서 스크립트·배포 설정은 구현(`nats-certs.sh` · `nats-client-tls`) · 잔여: 랩에서 평문/TLS 동시 허용 → 서비스별 전환 → 평문 차단 · **담당: 민경 · 진행 중(2026-12-23)**
+- [x] **샌드박스: 권한 축소 + Egress 차단** — `default` 전체 deny-default · 비root/seccomp · 랩 적용(2026-12-23) — [`mcp-bundle-isolation.md`](deploy/docs/mcp-bundle-isolation.md)
+- [~] **샌드박스: 번들 정적 분석** — **코드 완료 · 랩 배포 전 · 경고만** — 등록·활성화 때 검사 · 버전별 결과를 Admin에 표시 · 활성 번들 재검사 — [`bundle-static-scan.md`](deploy/docs/bundle-static-scan.md) · 잔여: 랩 배포 → 활성 번들 검사·오탐 정리 → 명령 실행·`eval`·`/secrets`·코드에 적힌 키를 거부로 전환 · **담당: 민경**
+- [x] **샌드박스: 외부 주소 등록 + `aura-egress-proxy`** — Admin에서 버전별 등록 · 등록하면 허용 · 감사 · `smoke-egress-proxy.sh` — [`egress-registration.md`](deploy/docs/egress-registration.md)
+- [x] **외부 주소 강제** — 커넥터 주소 등록 · `enforce` · 직접 443 차단 · 랩 적용(2026-12-23) — [`egress-registration.md`](deploy/docs/egress-registration.md)
+- [ ] **외부 주소 승인 절차** — 지금은 ops가 등록하면 바로 허용
+- [~] **입력 시크릿 토큰 분리** — 외부 공개 전 필수 · 시점과 조건은 「공개 계획」 · **담당: 민경 · 보류**
+- [ ] **`aura.events.control.secrets.rotated`** — 발행·구독(현재 TTL ≤60s로만 갱신)
+- [ ] **`memory_audit` 기록** — svc-memory 쓰기 경로
+- [ ] **저장 암호화 + 키 파기** — `content_ref.enc` 쓰기 · OpenBao · erase의 키 파기 단계
+- [ ] **백업 복구 뒤 재파기** — 복구 시점 이후 완료된 요청을 다시 실행(완료 시 사용자 ID를 지우므로 재실행용 식별자 보관 방식부터 결정) · 그 전까지 수동 절차 — [`backup-restore.md`](deploy/docs/backup-restore.md) «개인정보»
+- [ ] **행 없는 개인 시크릿 정리** — 생성 도중 중단되면 K8s에만 값이 남고 erase가 찾지 못함
+- [ ] **파기 범위 밖 사본** — 로그·OTel 보존 기간 · LLM 제공자/외부 MCP 삭제 요청 · 번들 내부 검사(지금은 결과에 `not_checked`로만 표시)
+- [x] **`agent.invoke.error`에 tenant/session** — task-bridge가 agent·mcp 실패 이벤트에 원본 task의 소유자를 적고 erase가 판정 · 200으로 답한 Python 실패도 error 토픽으로 · `will_retry` — [`deploy/docs/nats-task-bridge.md`](deploy/docs/nats-task-bridge.md)
+- [x] **Python `agent.invoke.done`에 tenant/session** — task-bridge가 agent·mcp done 이벤트에도 원본 task의 tenant/session/run을 적음(Function 코드 변경 없음)
+- [ ] **`agent_checkpoints` 보존 기간** — 만료 규칙이 없어 참조 파일도 무기한 남음
+
+---
+
+## 탈퇴·해지
+
+설계: [`deploy/docs/offboarding.md`](deploy/docs/offboarding.md). `compliance.erase`와 **별도 기능**이고, 마지막 단계에서 erase를 부른다(`origin` · `origin_ref`). 마일스톤 미배정.
+
+- [ ] **사용자 탈퇴(User Offboarding)** — 접속 차단 · 권한 회수 · 개인/공유 에이전트·MCP 소유권 처리(이전 대상 미지정이면 승인 불가) · 감사 기록 비식별화 · 계정 삭제 → erase(`scope=user`)
+- [ ] **테넌트 해지(Tenant Offboarding)** — 테넌트 정지 · 유예 · 전체 자산/번들/시크릿/계정 정리 → erase(`scope=tenant` · `archive/` 포함)
+- [ ] **선행 결정** — 시작 권한 · 이전 대상 기본값 · 감사 보존 기간 · 해지 유예·반출 · 재가입 차단([목록](deploy/docs/offboarding.md#구현-전에-정할-것))
+- [ ] **파기 화면** — Admin UI에서 계획·승인·결과(지금은 HTTP API만)
 
 ---
 
@@ -478,8 +544,8 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 - [x] `source_meta.function` 컬럼 분리 — custom Router 이름 · zip `entrypoint`와 CHECK로 상호 배타 · Bundles UI 분기
 - [x] Tenant scaffold + Sources Download — [`scaffolds/`](scaffolds/) · `GET /v1/sources/{id}/bundle` (custom 제외)
 - [~] **Quota 한도 수정** (`rate`/`burst`/`maxInflight` · 플랜 tier) — PG `tenant_plan`(후보) SoR + Gateway 로드 · **이번(M6.1/M6.2 조회·리셋) 범위 밖** · M5/후속 티켓으로 승격 시 착수
-- [x] live `aura.rpc.gateway.quota` Core RR 배선 — control-admin `quotaRpc` → bridge → Gateway `POST /rpc` peek/reset · MemoryKv(lab) · JetStream KV=`[~]`
-- [~] Gateway payload `function` 스탬프 live 배선 (`resolve.function` → task)
+- [x] live `aura.rpc.gateway.quota` Core RR 배선 — control-admin `quotaRpc` → bridge → Gateway `POST /rpc` peek/reset · 카운터 저장소는 이후 JetStream KV로 이관(「공개 계획」)
+- [x] Gateway payload `function` 스탬프 live 배선 (`resolve.function` → task) — **정정 2026-12-22:** 구현됨 — `services/gateway/src/lib.rs` `task["function"]` · task-bridge 소비
 - [x] **Overlay `secrets_ref` Secret 이름 combobox** — `GET /v1/secrets` 이름·키 메타 · UI combobox(자유 입력 병행) · 값 노출 금지 · [`secrets-k8s-ref.md`](deploy/docs/secrets-k8s-ref.md)
 - [x] **Admin Secret 쓰기(write-only)** — Create/Rotate drawer → `PUT /v1/secrets/{name}` · merge 시 blank=keep · `secrets_ref` 자동 기입 · 값 재조회 없음 · at-rest=etcd · control-admin SA+RBAC(`deploy/k8s/mcp-secrets` · `control-admin`)
 - [-] **Overlay `secrets_ref` multi-scheme / OpenBao 값 스토어** — won't-do · `compliance.erase` Transit은 별 트랙
@@ -493,23 +559,27 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 
 설계 기준은 [도구 실행 승인](deploy/docs/hitl-approval.md)이다(§1 #22 · §9.8). 각 단계는 테스트 실패 → 구현 → 통과 순서이며, `AURA_HITL_ENFORCE=off` 기본이라 병합해도 기존 동작은 바뀌지 않는다.
 
+**담당: 민경 · 1단계 «랩 적용» 진행 중(2026-12-23)** — factory 티켓을 만들지 않는다. 2·3단계는 1단계를 써 본 뒤 시작 여부와 담당을 정한다.
+
 ### 1단계 — 강제 게이트 (in-process 대기)
 
 1. [x] **설계 문서** — 계약 #22 · §3.4/§3.5/§6.1/§9.8 · `hitl-approval.md` · 컴포넌트 DESIGN · Chat/Gateway wire.
-2. [ ] **정책 DDL·resolve** — `deploy/sql/control_tool_policies.sql`(ensure · FORCE RLS) · `control_audit.detail` · `kind=mcp` resolve `tool_policies` 합성(가장 엄격 · 버전 NULL 상속 · `*` · `unavailable`) — Rust `pooler_select`·Node `pooler-lookup` 패리티 테스트 먼저.
-3. [ ] **Admin 정책 CRUD** — `/v1/tool-policies` + audit · Admin UI «Tool policies»(annotations 힌트 · 유효 모드 미리보기).
-4. [ ] **`agent_invoke` 게이트(Node·Python)** — `bindMcp` 판정 · `deny` 목록 제외 · interrupt emit · `waitHitl` 실효 타임아웃 · 결정별 도구 결과 · 비대화형 거부 · 서브에이전트 동일 · `shadow` 모드.
-5. [ ] **Gateway 증인** — 대기 interrupt 기록 · 409 · JCS 해시 재계산 · Ed25519 증명 · `hitl.decided` · 키 Secret/ConfigMap 매니페스트.
-6. [ ] **`mcp_invoke` 2차 검증(Node·Python)** — 증명 검증 · 인자 해시 대조 · `jti` 파드 캐시 · `approval_denied` 이벤트 · 번들 직접 `aura.rpc.mcp.tool` 발행 차단 사례.
-7. [ ] **감사 consumer** — `aura_control_hitl_audit` durable · 멱등 INSERT · Admin Audit `hitl.*` 필터.
-8. [ ] **Chat 승인 카드·빌더 배지/토글** — `HitlForm` 확장 · 재연결 409 처리 · History `hitl` 조각.
-9. [ ] **게이트·랩** — `check-hitl-approval.sh` · `smoke-hitl-approval-e2e.sh`(승인·편집·거부·타임아웃·우회) · 랩 테넌트 `shadow` → `on`.
+2. [x] **정책 DDL·resolve** — `deploy/sql/control_tool_policies.sql`(ensure · FORCE RLS) · `control_audit.detail` · `kind=mcp` resolve `tool_policies` 합성(가장 엄격 · 버전 NULL 상속 · `*` · `unavailable`) — Rust `aura-control-resolve`와 Node `tool-policies.js`(Admin 미리보기)가 같은 사례 파일로 테스트. 라이브가 아닌 Node `pooler-lookup`에는 넣지 않음.
+3. [x] **Admin 정책 CRUD** — `/v1/tool-policies` + audit · Admin UI «Tool policies»(annotations 힌트 · 유효 모드 미리보기).
+4. [x] **`agent_invoke` 게이트(Node·Python)** — `bindMcp` 판정 · `deny` 목록 제외 · interrupt emit · `waitHitl` 실효 타임아웃 · 결정별 도구 결과 · 비대화형 거부 · 서브에이전트 동일 · `shadow` 모드.
+5. [x] **Gateway 증인** — 대기 interrupt 기록 · 409 · JCS 해시 재계산 · Ed25519 증명 · `hitl.decided` · 키 Secret/ConfigMap 매니페스트.
+6. [x] **`mcp_invoke` 2차 검증(Node·Python)** — 증명 검증 · 인자 해시 대조 · `jti` 파드 캐시 · `approval_denied` 이벤트 · 번들 직접 `aura.rpc.mcp.tool` 발행 차단 사례.
+7. [x] **감사 consumer** — `aura_control_hitl_audit` durable · 멱등 INSERT · Admin Audit `hitl.*` 필터.
+8. [x] **Chat 승인 카드·빌더 배지/토글** — `HitlForm` 확장 · 재연결 409 처리 · History `hitl` 조각.
+9. [x] **게이트** — `check-hitl-approval.sh` · `smoke-hitl-approval-e2e.sh`(로컬 전 구간: 승인·편집·거부·타임아웃·차단·우회 · Node/Python).
+10. [x] **Gateway 토큰 인증** — `AURA_AUTHN_BYPASS` 기본 off · Chat이 로그인 토큰 전송 · 비밀값 이름 `AURA_HMAC_SECRET`로 통일([`chat-authn-edge.md`](deploy/docs/chat-authn-edge.md)).
+11. [ ] **랩 적용** — 배포 → `AURA_HMAC_SECRET`을 저장소 기본값에서 교체(2026-12-23 완료 · Secret `aura-hmac`) → 정책 등록 → `shadow` 관측 → `on`.
 
 ### 2단계 — 장시간 승인 · 승인자 분리
 
 - [ ] AG-UI 1.1 `RUN_FINISHED outcome=interrupt` + `resume[]` 새 run · `agent_checkpoints` 재개(LangGraph 상태 복원 · Node/Python).
 - [ ] `approver=group:<id>|tenant_admin` · 승인 대기함(Chat) · `critical` 본인 승인 금지.
-- [ ] 클러스터 단위 `jti`(NATS KV) · Gateway 대기 interrupt·`RunRegistry` 공유(Fair Queue JetStream KV와 함께).
+- [ ] 클러스터 단위 `jti`(NATS KV) · Gateway 대기 interrupt·`RunRegistry`·`after_seq` 버퍼 공유(쿼터 카운터는 이관됨).
 - [ ] A2A `TASK_STATE_INPUT_REQUIRED` → `hitl.request` 연결.
 
 ### 3단계 — 추론 투명성
@@ -604,7 +674,7 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 **코어 (계약·DDL·평가·UI·체크) — 완료**
 
 - [x] **계약 문서** — AuthN 엣지 · ACL B2 · memory History · chat-ui Non-goals 재작성
-- [x] **AuthN 코어** — `crates/aura-principal` · GW `resolve_http_principal` · lab bypass
+- [x] **AuthN 코어** — `crates/aura-principal` · GW `authn.rs` · lab bypass
 - [x] **ACL 코어** — `control_acl.sql` · `acl.rs` 평가(agent/MCP)
 - [x] **Gallery/Builder** — visibility 필터 · 즐겨찾기 UI · MCP 체크+Admin 안내 · 창의성 슬라이더
 - [x] **History UI** — DDL+`chat_history` 모듈 · 사이드바 list/rename/hide · hydrate 클라이언트

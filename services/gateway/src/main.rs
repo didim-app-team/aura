@@ -1,12 +1,12 @@
 //! aura-gateway — HTTP surface with JetStream publish + Core SSE pump.
 
 use aura_gateway::{
-    authorize_ws, build_resolve_request, connect_with_retry, handle_quota_rpc,
+    authorize_ws, build_resolve_request, connect_with_retry, event_release_target, handle_quota_rpc,
     handle_submit_http_with_runtime, handle_control_http, is_terminal_ag_ui,
-    is_terminal_invoke_event, normalize_stream_to_ag_ui, prepare_control_uplink,
+    is_terminal_invoke_event, normalize_stream_to_ag_ui,
     release_inflight_from_event, runtime_stamp_from_resolve, stamp_missing_seqs,
-    stream_payload_is_terminal, InflightReleaseOnce, Limits, MemoryKv, NatsConnectPolicy,
-    Principal, RunRegistry, SseCancelRelease, TenantRateLimiter, RPC_CONTROL_RESOLVE,
+    stream_payload_is_terminal, InflightReleaseOnce, JetStreamKv, Limits, NatsConnectPolicy,
+    ApprovalSigner, Authn, Principal, RunRegistry, SseCancelRelease, TenantRateLimiter, RPC_CONTROL_RESOLVE,
     TASK_AGENT_INVOKE,
 };
 use async_nats::jetstream;
@@ -38,6 +38,9 @@ struct RunHub {
 }
 
 struct AppState {
+    authn: Authn,
+    /// `None` = no key: tool approvals cannot be granted, only rejected.
+    signer: Option<ApprovalSigner>,
     registry: RunRegistry,
     limiter: TenantRateLimiter,
     nats: Option<async_nats::Client>,
@@ -48,7 +51,7 @@ struct AppState {
 
 #[tokio::main]
 async fn main() {
-    let kv = Arc::new(MemoryKv::new());
+    let authn = authn_from_env();
     let now = Arc::new(|| {
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -57,9 +60,14 @@ async fn main() {
     });
 
     let nats_url = std::env::var("NATS_URL").unwrap_or_else(|_| "nats://127.0.0.1:4222".into());
+    // Without NATS the gateway still answers health checks, so a wrong TLS setup must stop the rollout.
+    if let Err(e) = aura_nats::connect_options_from_env() {
+        eprintln!("aura-gateway: NATS TLS setup: {e}");
+        std::process::exit(1);
+    }
     let (nats, js) = match connect_with_retry(NatsConnectPolicy::default(), || {
         let url = nats_url.clone();
-        async move { async_nats::connect(url).await }
+        async move { aura_nats::connect_from_env(&url).await }
     })
     .await
     {
@@ -77,8 +85,10 @@ async fn main() {
     };
 
     let state = Arc::new(AppState {
+        authn,
+        signer: signer_from_env(),
         registry: RunRegistry::new(),
-        limiter: TenantRateLimiter::new(kv, Limits::default(), now),
+        limiter: TenantRateLimiter::new(JetStreamKv::new(js.clone()), Limits::default(), now),
         nats: nats.clone(),
         js,
         streams: Mutex::new(HashMap::new()),
@@ -108,6 +118,26 @@ async fn main() {
     axum::serve(listener, app).await.unwrap();
 }
 
+/// Secret `aura-hitl-signing` (hitl-approval.md §5). A key that is set but unreadable stops the
+/// start: running on would turn every approval into a 503 with no visible cause.
+fn signer_from_env() -> Option<ApprovalSigner> {
+    let pem = std::env::var("AURA_HITL_SIGNING_KEY").ok().filter(|s| !s.trim().is_empty());
+    let Some(pem) = pem else {
+        eprintln!("aura-gateway: AURA_HITL_SIGNING_KEY not set — tool approvals cannot be granted");
+        return None;
+    };
+    let signer = ApprovalSigner::from_pem(&pem).unwrap_or_else(|e| {
+        eprintln!("aura-gateway: {e}");
+        std::process::exit(1);
+    });
+    eprintln!(
+        "aura-gateway: tool approvals signed with kid={} public_key={}",
+        signer.kid(),
+        signer.public_key_base64()
+    );
+    Some(signer)
+}
+
 /// rpc-bridge → Service HTTP for `aura.rpc.gateway.quota` (peek/reset only).
 async fn quota_rpc(
     State(state): State<Arc<AppState>>,
@@ -121,33 +151,22 @@ async fn quota_rpc(
     )
 }
 
-fn principal_from(headers: &axum::http::HeaderMap) -> Principal {
-    // AuthN edge issues tokens; Gateway consumes Principal only (no OIDC client).
-    // Lab: AURA_AUTHN_BYPASS!=0 (default) allows X-Aura-* headers.
-    let bypass = std::env::var("AURA_AUTHN_BYPASS")
-        .map(|v| v != "0")
-        .unwrap_or(true);
-    let secret = std::env::var("AURA_AUTHN_HMAC_SECRET")
-        .unwrap_or_else(|_| "aura-dev-hmac-change-me".into());
-    let auth = headers
-        .get(axum::http::header::AUTHORIZATION)
-        .and_then(|v| v.to_str().ok());
-    let tenant = headers
-        .get("x-aura-tenant-id")
-        .and_then(|v| v.to_str().ok());
-    let principal = headers
-        .get("x-aura-principal-id")
-        .and_then(|v| v.to_str().ok());
-    match aura_principal::resolve_http_principal(auth, tenant, principal, &secret, bypass) {
-        Ok(p) => Principal {
-            id: p.principal_id,
-            tenant_id: p.tenant_id,
-        },
-        Err(_) => Principal {
-            id: String::new(),
-            tenant_id: String::new(),
-        },
+fn authn_from_env() -> Authn {
+    let bypass = std::env::var("AURA_AUTHN_BYPASS").ok();
+    let secret = std::env::var("AURA_HMAC_SECRET").ok();
+    let authn = Authn::from_vars(bypass.as_deref(), secret.as_deref()).unwrap_or_else(|e| {
+        eprintln!("aura-gateway: {e}");
+        std::process::exit(1);
+    });
+    if let Some(w) = authn.warning() {
+        eprintln!("aura-gateway: WARNING {w}");
     }
+    authn
+}
+
+fn principal_from(authn: &Authn, headers: &axum::http::HeaderMap) -> Principal {
+    let get = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
+    authn.principal(get("authorization"), get("x-aura-tenant-id"), get("x-aura-principal-id"))
 }
 
 /// Backup path: JetStream/Core done|error events → idempotent release.
@@ -171,14 +190,7 @@ fn spawn_done_error_release(nats: async_nats::Client, limiter: TenantRateLimiter
                 let Ok(body) = serde_json::from_slice::<Value>(&msg.payload) else {
                     continue;
                 };
-                let Some(tenant_id) = body.get("tenant_id").and_then(|v| v.as_str()) else {
-                    continue;
-                };
-                let run_id = body
-                    .get("run_id")
-                    .or_else(|| body.pointer("/payload/run_id"))
-                    .and_then(|v| v.as_str());
-                let Some(run_id) = run_id else {
+                let Some((tenant_id, run_id)) = event_release_target(&body) else {
                     continue;
                 };
                 let _ = release_inflight_from_event(msg.subject.as_str(), tenant_id, run_id, &lim)
@@ -203,7 +215,7 @@ async fn hub_release_once(hub: &RunHub) {
 }
 
 async fn ensure_run_pump(
-    state: &AppState,
+    state: &Arc<AppState>,
     run_id: &str,
     subject: &str,
     release: Option<Arc<InflightReleaseOnce>>,
@@ -238,6 +250,8 @@ async fn ensure_run_pump(
     if let Some(nc) = state.nats.clone() {
         let hub_bg = hub.clone();
         let subject = subject.to_string();
+        let state_bg = state.clone();
+        let run_id_bg = run_id.to_string();
         tokio::spawn(async move {
             let Ok(mut sub) = nc.subscribe(subject).await else {
                 hub_bg.done.store(true, Ordering::SeqCst);
@@ -254,6 +268,7 @@ async fn ensure_run_pump(
                         let mut next = hub_bg.next_seq.lock().await;
                         stamp_missing_seqs(events, &mut next)
                             .into_iter()
+                            .inspect(|e| state_bg.registry.observe(&run_id_bg, e))
                             .filter_map(|e| serde_json::to_string(&e).ok())
                             .collect()
                     }
@@ -300,7 +315,7 @@ async fn resolve_runtime_stamp(
         .map_err(|e| {
             (
                 502,
-                json!({ "error": format!("resolve_transport:{e}") }),
+                json!({ "error": format!("resolve_transport:{e}"), "retry_after_ms": 1000 }),
             )
         })?;
     let done: Value = serde_json::from_slice(&msg.payload).map_err(|e| {
@@ -317,7 +332,7 @@ async fn invoke(
     headers: axum::http::HeaderMap,
     Json(body): Json<Value>,
 ) -> (axum::http::StatusCode, Json<Value>) {
-    let principal = principal_from(&headers);
+    let principal = principal_from(&state.authn, &headers);
     let agent = body.get("agent").and_then(|v| v.as_str()).unwrap_or("");
     let version = body.get("version").and_then(|v| v.as_str()).unwrap_or("");
 
@@ -410,7 +425,7 @@ async fn sse_events(
     Query(q): Query<SseQuery>,
     headers: axum::http::HeaderMap,
 ) -> axum::response::Response {
-    let principal = principal_from(&headers);
+    let principal = principal_from(&state.authn, &headers);
     let subject = match authorize_ws(&run_id, &principal, &state.registry) {
         Ok(s) => s,
         Err(e) => {
@@ -526,7 +541,7 @@ async fn ws_authorize(
     headers: axum::http::HeaderMap,
     ws: WebSocketUpgrade,
 ) -> axum::response::Response {
-    let principal = principal_from(&headers);
+    let principal = principal_from(&state.authn, &headers);
     let subject = match authorize_ws(&run_id, &principal, &state.registry) {
         Ok(s) => s,
         Err(e) => {
@@ -585,47 +600,14 @@ async fn ws_session(
                                 .await;
                             continue;
                         };
-                        match prepare_control_uplink(&run_id, &principal, &state.registry, &body) {
-                            Ok((subject, payload)) => {
-                                let is_cancel =
-                                    payload.get("type").and_then(|v| v.as_str()) == Some("cancel");
-                                if let Some(nc) = state.nats.as_ref() {
-                                    let bytes =
-                                        Bytes::from(serde_json::to_vec(&payload).unwrap_or_default());
-                                    if let Err(e) = nc.publish(subject.clone(), bytes).await {
-                                        let _ = socket
-                                            .send(Message::Text(
-                                                json!({"error": format!("control_publish_failed:{e}")})
-                                                    .to_string()
-                                                    .into(),
-                                            ))
-                                            .await;
-                                        continue;
-                                    }
-                                }
-                                if is_cancel {
-                                    if let Some(mut g) = cancel_guard.take() {
-                                        g.disarm();
-                                    }
-                                    hub_release_once(&hub).await;
-                                    if let Some(tid) = state.registry.tenant_of(&run_id) {
-                                        state.limiter.release(&tid, &run_id).await;
-                                    }
-                                }
-                                let _ = socket
-                                    .send(Message::Text(
-                                        json!({"ok": true, "control": payload}).to_string().into(),
-                                    ))
-                                    .await;
+                        let (status, out) = send_control(&state, &run_id, &principal, &body).await;
+                        if status < 300 && out["control"]["type"] == "cancel" {
+                            if let Some(mut g) = cancel_guard.take() {
+                                g.disarm();
                             }
-                            Err(e) => {
-                                let _ = socket
-                                    .send(Message::Text(
-                                        json!({"error": e.message}).to_string().into(),
-                                    ))
-                                    .await;
-                            }
+                            hub_release_once(&hub).await;
                         }
+                        let _ = socket.send(Message::Text(out.to_string().into())).await;
                     }
                     Some(Ok(Message::Close(_))) | None => break,
                     Some(Ok(_)) => {}
@@ -682,36 +664,53 @@ async fn ws_session(
     let _ = cancel_guard;
 }
 
-async fn control_uplink(
-    State(state): State<Arc<AppState>>,
-    Path(run_id): Path<String>,
-    headers: axum::http::HeaderMap,
-    Json(body): Json<Value>,
-) -> (axum::http::StatusCode, Json<Value>) {
-    let principal = principal_from(&headers);
-    let nats = state.nats.clone();
-    let limiter = state.limiter.clone();
-    let (status, out) = handle_control_http(
-        &run_id,
-        &principal,
+/// One uplink message (HTTP or WS). Events go to JetStream and wait for its ack; control is Core.
+async fn send_control(
+    state: &AppState,
+    run_id: &str,
+    principal: &Principal,
+    body: &Value,
+) -> (u16, Value) {
+    handle_control_http(
+        run_id,
+        principal,
         &state.registry,
-        &body,
-        move |subject, payload| {
-            let Some(nc) = nats else {
+        body,
+        |subject, message| {
+            let (Some(nc), Some(js)) = (state.nats.as_ref(), state.js.as_ref()) else {
                 return Err("nats_unavailable".into());
             };
-            let bytes = Bytes::from(serde_json::to_vec(&payload).unwrap_or_default());
+            let bytes = Bytes::from(serde_json::to_vec(&message).unwrap_or_default());
             tokio::task::block_in_place(|| {
                 tokio::runtime::Handle::current().block_on(async {
+                    if subject.starts_with("aura.events.") {
+                        js.publish(subject, bytes)
+                            .await
+                            .map_err(|e| format!("event_publish_failed:{e}"))?
+                            .await
+                            .map_err(|e| format!("event_publish_ack_failed:{e}"))?;
+                        return Ok(());
+                    }
                     nc.publish(subject, bytes)
                         .await
                         .map_err(|e| format!("control_publish_failed:{e}"))
                 })
             })
         },
-        Some(&limiter),
+        Some(&state.limiter),
+        state.signer.as_ref(),
     )
-    .await;
+    .await
+}
+
+async fn control_uplink(
+    State(state): State<Arc<AppState>>,
+    Path(run_id): Path<String>,
+    headers: axum::http::HeaderMap,
+    Json(body): Json<Value>,
+) -> (axum::http::StatusCode, Json<Value>) {
+    let principal = principal_from(&state.authn, &headers);
+    let (status, out) = send_control(&state, &run_id, &principal, &body).await;
     (
         axum::http::StatusCode::from_u16(status)
             .unwrap_or(axum::http::StatusCode::INTERNAL_SERVER_ERROR),

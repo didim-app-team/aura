@@ -5,9 +5,13 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import sys
+import time
 from typing import Any
 
 from fastapi import Request, Response
+
+from tool_gate import RunCancelled, ToolGate
 
 DEFAULT_LLM_GATEWAY_URL = "http://aura-llm-gateway.aura.svc.cluster.local:8080"
 
@@ -263,19 +267,25 @@ async def _publish_capture(
         pass
 
 
-def _bind_mcp_runtime(mcp_tool, resolve, task: dict[str, Any]):
+def _bind_mcp_runtime(mcp_tool, resolve, task: dict[str, Any], gate: ToolGate):
     """Inject principal + MCP server runtime (parity with Node handler).
 
     aura-nats-rpc-bridge routes aura.rpc.mcp.tool by req.runtime (default nodejs),
     so a python MCP bundle without it lands on the Node function → bundle_entry_missing.
+    The same resolve response carries the approval policy (hitl-approval.md §4.1).
     """
     principal = task["principal"]
 
     async def bound(req: dict[str, Any] | None = None) -> Any:
         r = dict(req or {})
-        if not r.get("principal"):
+        info = r.pop("_gate", None) or {}
+        if not r.get("principal") or gate.enforce == "on":
             r["principal"] = principal
-        if not r.get("runtime") and r.get("server") and callable(resolve):
+        # Judge the version that will really run: mcp_invoke's own default.
+        if not r.get("version") and gate.enforce != "off":
+            r["version"] = "1.0.0"
+        rs = None
+        if r.get("server") and callable(resolve) and (not r.get("runtime") or gate.enforce != "off"):
             try:
                 rs = await resolve(
                     {
@@ -289,16 +299,20 @@ def _bind_mcp_runtime(mcp_tool, resolve, task: dict[str, Any]):
                 if isinstance(rs, dict) and isinstance(rs.get("runtime"), str) and rs["runtime"]:
                     r["runtime"] = rs["runtime"]
             except Exception:
-                pass  # keep bridge default runtime
+                pass  # keep bridge default runtime · the gate refuses when it is on
         from run_turn import mcp_reply
 
         # Unwrap the mcp-invoke envelope once for list expansion, tool results and frames.
-        return mcp_reply(await mcp_tool(r))
+        async def send(x: dict[str, Any]) -> Any:
+            return mcp_reply(await mcp_tool(x))
+
+        return await gate.run(r, info, rs, send)
 
     return bound
 
 
 async def invoke_once(task: dict[str, Any], deps: dict[str, Any] | None = None) -> dict[str, Any]:
+    started_at = time.monotonic()
     d = deps or {}
     v = validate_invoke_task(task)
     if not v.get("ok"):
@@ -340,7 +354,17 @@ async def invoke_once(task: dict[str, Any], deps: dict[str, Any] | None = None) 
 
     raw_mcp = d.get("mcp_tool") or d.get("mcpTool")
     if callable(raw_mcp):
-        bound = _bind_mcp_runtime(raw_mcp, resolve, task)
+        gate = ToolGate(
+            enforce=d.get("hitl_enforce"),
+            task=task,
+            cfg_tools=cfg.get("tools"),
+            stream=stream,
+            run_control=lambda: control,
+            publish_stream=publish,
+            publish_event=d.get("publish_event"),
+            started_at=started_at,
+        )
+        bound = _bind_mcp_runtime(raw_mcp, resolve, task, gate)
         d = {**d, "mcp_tool": bound, "mcpTool": bound}
 
     control = d.get("run_control")
@@ -425,19 +449,64 @@ async def invoke_once(task: dict[str, Any], deps: dict[str, Any] | None = None) 
         from a2a_client import a2a_run_turn, is_a2a_entrypoint
 
         if is_a2a_entrypoint((source or {}).get("entrypoint")):
+            a2a_prior = None
+            checkpoints = d.get("checkpoints")
+            loader = None
+            if checkpoints is not None:
+                loader = getattr(checkpoints, "load_latest_a2a_by_session", None) or getattr(
+                    checkpoints, "loadLatestA2aBySession", None
+                )
+            if callable(loader) and task.get("session_id"):
+                try:
+                    a2a_prior = await loader(
+                        task["principal"]["tenant_id"],
+                        task.get("session_id"),
+                        task["agent"],
+                        task["principal"]["id"],
+                    )
+                except Exception:
+                    a2a_prior = None
             turn = await a2a_run_turn(
                 {
                     "run_id": task["run_id"],
                     "agent": task["agent"],
                     "version": task["version"],
+                    "session_id": task.get("session_id"),
                     "input": task.get("input") or {},
                     "cfg": cfg,
+                    "secrets_ref": resolved.get("secrets_ref") if isinstance(resolved, dict) else None,
+                    "secret_refs": resolved.get("secret_refs") if isinstance(resolved, dict) else None,
+                    "resolve_secrets": d.get("resolve_secrets") or d.get("resolveSecrets"),
+                    "a2a_prior": a2a_prior,
                     "stream": stream,
                     "publish_stream": publish,
                     "run_control": control,
                     "a2a_transport": d.get("a2a_transport"),
                 }
             )
+            writer = getattr(checkpoints, "write", None) if checkpoints is not None else None
+            if callable(writer):
+                try:
+                    await writer(
+                        {
+                            "tenant_id": task["principal"]["tenant_id"],
+                            "run_id": task["run_id"],
+                            "session_id": task.get("session_id") or "",
+                            "principal_id": task["principal"]["id"],
+                            "seq": 1,
+                            "parent_id": None,
+                            "kind": "final",
+                            "state": {
+                                "output_text": turn.get("text") or "",
+                                "agent": task["agent"],
+                                "version": task["version"],
+                                "a2a": turn.get("a2a"),
+                            },
+                            "content_ref": None,
+                        }
+                    )
+                except Exception:
+                    pass
             await _finish_stream(
                 stream=stream, publish=publish, seen=seen, run_id=task["run_id"], task=task, turn=turn
             )
@@ -560,6 +629,9 @@ async def invoke_once(task: dict[str, Any], deps: dict[str, Any] | None = None) 
         )
         await _publish_capture(d, task, text or "", seen["transcript"].snapshot())
         return _done_body(task, text or "")
+    except RunCancelled:
+        await publish(task["run_id"], {"type": "error", "message": "cancelled"})
+        return {"type": "agent.invoke.error", "ok": False, "error": "cancelled"}
     finally:
         await _stop_control()
 
@@ -594,8 +666,10 @@ async def main(request: Request, deps: dict[str, Any] | None = None) -> Response
                 d["subscribe_control"] = nats_ready.get("subscribe_control")
             if not callable(d.get("publish_capture")):
                 d["publish_capture"] = nats_ready.get("publish_capture")
-        except Exception:
-            pass
+            if not callable(d.get("publish_event")):
+                d["publish_event"] = nats_ready.get("publish_event")
+        except Exception as exc:
+            print(f"agent-invoke: NATS unavailable: {exc}", file=sys.stderr, flush=True)
     if not callable(d.get("publish_stream")) and callable(d.get("publishStream")):
         d["publish_stream"] = d["publishStream"]
     if not callable(d.get("mcp_tool")) and callable(d.get("mcpTool")):
@@ -604,6 +678,16 @@ async def main(request: Request, deps: dict[str, Any] | None = None) -> Response
         d["llm_gateway_base_url"] = (
             os.environ.get("AURA_LLM_GATEWAY_URL") or DEFAULT_LLM_GATEWAY_URL
         )
+    if "checkpoints" not in d:
+        try:
+            from checkpoints import create_checkpoint_store, create_pooler_query, resolve_checkpoint_dsn
+
+            dsn = resolve_checkpoint_dsn()
+            if dsn:
+                q = await create_pooler_query(dsn)
+                d["checkpoints"] = create_checkpoint_store(q, getattr(q, "with_transaction", None))
+        except Exception as exc:
+            print(f"agent-invoke: checkpoints unavailable: {exc}", file=sys.stderr, flush=True)
     out = await invoke_once(task, d)
     return Response(
         content=json.dumps(out),

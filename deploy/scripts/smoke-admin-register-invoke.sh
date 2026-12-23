@@ -69,19 +69,20 @@ kubectl -n "$NS" run "$POD" --restart=Never --image="$CURL_IMAGE" \
 kubectl -n "$NS" wait --for=condition=Ready "pod/$POD" --timeout=60s >/dev/null
 kubectl -n "$NS" cp "$INNER" "$POD:/tmp/smoke-admin-register-invoke-inner.sh"
 
+TOKEN="$(bash "$ROOT/deploy/scripts/mint-user-token.sh" "${AURA_TENANT_ID:-11111111-1111-4111-8111-111111111111}" "${AURA_PRINCIPAL_ID:-smoke-principal-a}")"
 OUT=$(kubectl -n "$NS" exec "$POD" -- \
   env ADMIN_BASE="$ADMIN_BASE" UI_BASE="$UI_BASE" GATEWAY_BASE="$GATEWAY_BASE" \
       AURA_ADMIN_BEARER="${AURA_ADMIN_BEARER:-ops-dev-token}" \
       AURA_TENANT_ID="${AURA_TENANT_ID:-11111111-1111-4111-8111-111111111111}" \
-      AURA_PRINCIPAL_ID="${AURA_PRINCIPAL_ID:-smoke-principal-a}" \
+      AURA_USER_TOKEN="$TOKEN" \
       AURA_SMOKE_AGENT="${AURA_SMOKE_AGENT:-research-agent}" \
-      AURA_SMOKE_AGENT_VERSION="${AURA_SMOKE_AGENT_VERSION:-1-nodejs}" \
+      AURA_SMOKE_AGENT_VERSION="${AURA_SMOKE_AGENT_VERSION:-${SCAFFOLD_VERSION:-1}-nodejs}" \
   sh /tmp/smoke-admin-register-invoke-inner.sh)
 printf '%s\n' "$OUT"
-echo "$OUT" | grep -q OK_SOURCES_ADMIN || fail "missing OK_SOURCES_ADMIN"
-echo "$OUT" | grep -q OK_SOURCES_UI || fail "missing OK_SOURCES_UI"
-echo "$OUT" | grep -q OK_INVOKE_NGINX_202 || fail "missing OK_INVOKE_NGINX_202"
-echo "$OUT" | grep -q INNER_PASS || fail "missing INNER_PASS"
+grep -q OK_SOURCES_ADMIN <<<"$OUT" || fail "missing OK_SOURCES_ADMIN"
+grep -q OK_SOURCES_UI <<<"$OUT" || fail "missing OK_SOURCES_UI"
+grep -q OK_INVOKE_NGINX_202 <<<"$OUT" || fail "missing OK_INVOKE_NGINX_202"
+grep -q INNER_PASS <<<"$OUT" || fail "missing INNER_PASS"
 
 ok "register → sources → invoke"
 echo "smoke-admin-register-invoke: PASS"

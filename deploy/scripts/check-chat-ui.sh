@@ -41,7 +41,7 @@ grep -Eq '"lucide-react"' "$UI/package.json" || fail "chat-ui must depend on luc
 grep -Eq '"pretendard"' "$UI/package.json" || fail "chat-ui must depend on pretendard (local font bundle)"
 grep -Eq "pretendard/dist/web/static/pretendard-dynamic-subset" "$UI/src/main.tsx" \
   || fail "main.tsx must import pretendard dynamic-subset CSS"
-if grep -RInE 'cdn\.jsdelivr\.net|fonts\.googleapis|unpkg\.com/.+pretendard' "$UI/index.html" "$UI/src" 2>/dev/null | head -1 | grep -q .; then
+if grep -RInE 'cdn\.jsdelivr\.net|fonts\.googleapis|unpkg\.com/.+pretendard' "$UI/index.html" "$UI/src" 2>/dev/null; then
   fail "chat-ui must not load fonts from CDN (use local pretendard package)"
 fi
 [[ -f "$UI/src/lib/api-error.ts" ]] || fail "missing api-error.ts"
@@ -57,7 +57,7 @@ grep -Eq 'toastMessageForApiError' "$UI/src/App.tsx" \
   || fail "App must surface list API errors via toastMessageForApiError"
 if grep -nE 'if \(!res\.ok\) return (\[\]|new Set\(\))' \
   "$UI/src/lib/sources.ts" "$UI/src/lib/chat-history.ts" "$UI/src/lib/favorites.ts" \
-  "$UI/src/lib/self-service.ts" 2>/dev/null | head -1 | grep -q .; then
+  "$UI/src/lib/self-service.ts" 2>/dev/null; then
   fail "list clients must not swallow HTTP errors as empty []/Set"
 fi
 grep -Eq 'ApiError|401|토스트|빈 목록' "$DOC" \
@@ -97,7 +97,7 @@ grep -Eq 'chat-history-memory|memory_chat_sessions|History' "$DOC" || fail "chat
 [[ -f "$UI/src/lib/acl-filters.ts" ]] || fail "missing acl-filters"
 [[ -f "$UI/src/lib/chat-history.ts" ]] || fail "missing chat-history client"
 [[ -f "$UI/src/lib/attachments.ts" ]] || fail "missing attachments"
-if grep -RInE 'Didim|didim|DidimAgentBuilder' "$UI/src" 2>/dev/null | head -1 | grep -q .; then
+if grep -RInE 'Didim|didim|DidimAgentBuilder' "$UI/src" 2>/dev/null; then
   fail "chat-ui src must not contain Didim*"
 fi
 [[ -f "$UI/src/components/Gallery.tsx" ]] || fail "missing Gallery"

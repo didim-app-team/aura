@@ -16,6 +16,7 @@ const { createTranscriptCollector } = require('./transcript-parts');
 const { resolveAgentRunTurn } = require('./bundle-turn');
 const { isA2aEntrypoint, a2aRunTurn } = require('./a2a-client');
 const { RunControl, pumpControl } = require('./run-control');
+const { createToolGate } = require('./tool-gate');
 
 const SHORT_TERM_ITEM_CAP = 4;
 /** Cluster default when Function CRD has no env (parity with NATS_URL default). */
@@ -250,6 +251,7 @@ async function defaultRunTurn(ctx) {
  * @param {object} deps
  */
 async function invokeOnce(task, deps) {
+  const startedAt = Date.now();
   const d = deps || {};
   const v = validateInvokeTask(task);
   if (!v.ok) {
@@ -434,16 +436,51 @@ async function invokeOnce(task, deps) {
       resumeState = await checkpoints.loadLatest(tenantId, task.run_id);
     }
 
+    let checkpointSeq = resumeState && resumeState.seq != null ? Number(resumeState.seq) : 0;
+    let checkpointParent = (resumeState && resumeState.id) || null;
+    const writeCheckpoint = async (kind, state) => {
+      if (!checkpoints || typeof checkpoints.write !== 'function') return;
+      checkpointSeq += 1;
+      const row = await checkpoints.write({
+        tenant_id: tenantId,
+        run_id: task.run_id,
+        session_id: task.session_id || '',
+        principal_id: task.principal.id,
+        seq: checkpointSeq,
+        parent_id: checkpointParent,
+        kind,
+        state,
+        content_ref: null,
+      });
+      if (row && row.id) checkpointParent = row.id;
+    };
+
+    const gate = createToolGate({
+      enforce: d.hitlEnforce,
+      task,
+      cfgTools: resolved && resolved.cfg && resolved.cfg.tools,
+      stream,
+      runControl,
+      publishStream,
+      publishEvent: d.publishEvent,
+      saveInterrupt: (state) => writeCheckpoint('interrupt', state),
+      startedAt,
+    });
+
     // Inject principal + resolve MCP runtime so task-bridge routes nodejs/python correctly.
+    // The same resolve response carries the approval policy (hitl-approval.md §4.1).
     const mcpToolBound =
       typeof mcpTool === 'function'
         ? async (req) => {
             if (runControl) runControl.raiseIfCancelled();
-            const r = { ...(req || {}) };
-            if (!r.principal) r.principal = task.principal;
-            if (!r.runtime && r.server) {
+            const { _gate: info, ...r } = req || {};
+            if (!r.principal || gate.enforce === 'on') r.principal = task.principal;
+            // Judge the version that will really run: mcp_invoke's own default.
+            if (!r.version && gate.enforce !== 'off') r.version = '1.0.0';
+            let rs = null;
+            if (r.server && (!r.runtime || gate.enforce !== 'off')) {
               try {
-                const rs = await resolve({
+                rs = await resolve({
                   tenant_id: tenantId,
                   kind: 'mcp',
                   name: r.server,
@@ -454,13 +491,32 @@ async function invokeOnce(task, deps) {
                   r.runtime = rs.runtime;
                 }
               } catch (_) {
-                /* keep default runtime */
+                /* keep default runtime · the gate refuses when it is on */
               }
             }
             // Unwrap the mcp-invoke envelope once for list expansion, tool results and frames.
-            return mcpReply(await mcpTool(r));
+            return gate.run(r, info || {}, rs, async (x) => mcpReply(await mcpTool(x)));
           }
         : mcpTool;
+
+    let a2aPrior = null;
+    if (
+      isA2aEntrypoint(source.entrypoint) &&
+      checkpoints &&
+      typeof checkpoints.loadLatestA2aBySession === 'function' &&
+      task.session_id
+    ) {
+      try {
+        a2aPrior = await checkpoints.loadLatestA2aBySession(
+          tenantId,
+          task.session_id,
+          task.agent,
+          task.principal && task.principal.id,
+        );
+      } catch (_) {
+        a2aPrior = null;
+      }
+    }
 
     let turnOut;
     try {
@@ -474,6 +530,9 @@ async function invokeOnce(task, deps) {
         principal: task.principal,
         cfg: (resolved && resolved.cfg) || {},
         secrets_ref: (resolved && resolved.secrets_ref) || null,
+        secret_refs: (resolved && resolved.secret_refs) || null,
+        resolveSecrets: d.resolveSecrets,
+        a2aPrior,
         source,
         resolve,
         depth: 1,
@@ -510,25 +569,12 @@ async function invokeOnce(task, deps) {
       throw turnErr;
     }
 
-    if (checkpoints && typeof checkpoints.write === 'function') {
-      const seq =
-        resumeState && resumeState.seq != null ? Number(resumeState.seq) + 1 : 1;
-      await checkpoints.write({
-        tenant_id: tenantId,
-        run_id: task.run_id,
-        session_id: task.session_id || '',
-        principal_id: task.principal.id,
-        seq,
-        parent_id: resumeState && resumeState.id ? resumeState.id : null,
-        kind: 'final',
-        state: {
-          output_text: (turnOut && turnOut.text) || '',
-          agent: task.agent,
-          version: task.version,
-        },
-        content_ref: null,
-      });
-    }
+    await writeCheckpoint('final', {
+      output_text: (turnOut && turnOut.text) || '',
+      agent: task.agent,
+      version: task.version,
+      ...(turnOut && turnOut.a2a ? { a2a: turnOut.a2a } : {}),
+    });
 
     // Bundle scaffolds that return toolResult/text without streaming still need SSE frames.
     // Skip republish when the turn already emitted the same frame types (avoid chat-ui concat).
@@ -669,6 +715,7 @@ module.exports = async function (context) {
     createAgent: context && context.createAgent,
     chatModel: context && context.chatModel,
     publishCapture: context && context.publishCapture,
+    publishEvent: context && context.publishEvent,
   };
 
   // Live NATS (Function CRD has no env field; default lab URL).
@@ -698,6 +745,7 @@ module.exports = async function (context) {
         if (!deps.publishCapture) {
           deps.publishCapture = (...args) => n.publishCapture(...args);
         }
+        if (!deps.publishEvent) deps.publishEvent = (...args) => n.publishEvent(...args);
       } else if (!deps.publishCapture) {
         // Live Function: lazy JetStream capture. Offline tests inject publishCapture.
         deps.publishCapture = createCapturePublisher({ servers: natsUrl });
@@ -711,13 +759,17 @@ module.exports = async function (context) {
     deps.publishCapture = async () => {};
   }
 
-  if (!deps.checkpoints && process.env.AURA_DATABASE_URL) {
+  if (!deps.checkpoints) {
     try {
-      const { createPoolerQuery, createCheckpointStore } = require('./checkpoints');
-      const q = createPoolerQuery({
-        connectionString: process.env.AURA_DATABASE_URL,
-      });
-      deps.checkpoints = createCheckpointStore({ query: q.query.bind(q) });
+      const { createPoolerQuery, createCheckpointStore, resolveCheckpointDsn } = require('./checkpoints');
+      const dsn = resolveCheckpointDsn();
+      if (dsn) {
+        const q = createPoolerQuery({ connectionString: dsn });
+        deps.checkpoints = createCheckpointStore({
+          query: q.query.bind(q),
+          withTransaction: q.withTransaction.bind(q),
+        });
+      }
     } catch (_) {
       /* optional until Pooler wired */
     }

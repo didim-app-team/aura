@@ -13,6 +13,10 @@ path = "src/main.rs"
 name = "aura-control-resolve"
 path = "src/bin/aura-control-resolve.rs"
 
+[[bin]]
+name = "aura-egress-proxy"
+path = "src/bin/aura-egress-proxy.rs"
+
 [dependencies]
 aura-tenant-tx = { workspace = true }
 aura-otel = { workspace = true }
@@ -20,7 +24,7 @@ aura-principal = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
-tokio = { workspace = true }
+tokio = { workspace = true, features = ["net", "io-util"] }
 axum = { workspace = true }
 tracing = { workspace = true }
 sqlx = { workspace = true }
@@ -28,4 +32,4 @@ uuid = { workspace = true }
 chrono = { workspace = true }
 
 [dev-dependencies]
-tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "net", "io-util"] }

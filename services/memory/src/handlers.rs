@@ -2,16 +2,21 @@
 //! (sqlx Pooler when `AURA_DATABASE_PASSWORD` set; else RecordingClient lab).
 
 use crate::{
-    embed::{embed_items, ActivePin},
+    archive::run_archive,
+    embed::{run_embed, ActivePin, GatewayEmbedder},
     graph::apply_entity_extraction,
-    object_gc_batch_key,
+    object_gc,
     promote::{promote_once, PromoteWriteError},
-    should_skip_object_gc,
-    sqlx_client::open_pg_client,
-    store::{store_items, StoreItem},
-    ARCHIVE_TASK, CONSOLIDATE_TASK, GRAPH_WRITE_TASK, OBJECT_GC_TASK, TTL_TASK,
+    s3_env::s3_env_from_env,
+    sqlx_client::{open_pg_client, OpenClient, SqlxClient},
+    store::{store_items, StoreError, StoreItem},
+    ttl::run_ttl,
+    ARCHIVE_TASK, CONSOLIDATE_TASK, EMBED_TASK, GRAPH_WRITE_TASK, OBJECT_GC_TASK, TTL_TASK,
 };
+use aura_s3::S3Client;
+use chrono::{DateTime, Utc};
 use serde_json::{json, Value};
+use std::time::Duration;
 
 fn tenant_id(v: &Value) -> &str {
     v.get("tenant_id").and_then(|x| x.as_str()).unwrap_or("")
@@ -130,113 +135,6 @@ pub fn handle_store_request(raw: &[u8]) -> Result<(u16, String), String> {
     }
 }
 
-/// embed module boundary — Gateway vector (`embedding[]`) → memory_embeddings UPSERT.
-/// Live Gateway HTTP = follow-up; Pooler via open_pg_client.
-pub fn handle_embed_request(raw: &[u8]) -> Result<(u16, String), String> {
-    let v = parse(raw)?;
-    let tenant = tenant_id(&v);
-    if tenant.is_empty() {
-        return Ok((
-            400,
-            json!({"type":"memory.embedded.error","error":"tenant_id_required"}).to_string(),
-        ));
-    }
-    let event_id = req_id(&v);
-    let has_items_key = v.pointer("/payload/items").and_then(|x| x.as_array()).is_some();
-    let mut raw_items = v
-        .pointer("/payload/items")
-        .and_then(|x| x.as_array())
-        .cloned()
-        .unwrap_or_default();
-    if raw_items.is_empty() && !has_items_key {
-        // single-item envelope (legacy MQT shape)
-        let mut one = v.get("payload").cloned().unwrap_or(json!({}));
-        if let Some(obj) = one.as_object_mut() {
-            if !obj.contains_key("id") && !event_id.is_empty() {
-                obj.insert("id".into(), json!(event_id));
-            }
-            if !obj.contains_key("item_id") {
-                if let Some(iid) = v.pointer("/payload/item_id").and_then(|x| x.as_str()) {
-                    obj.insert("item_id".into(), json!(iid));
-                } else if !event_id.is_empty() {
-                    obj.insert("item_id".into(), json!(event_id));
-                }
-            }
-        }
-        // empty payload with no memory_type → treat as empty batch
-        let has_type = one
-            .get("memory_type")
-            .or_else(|| one.get("kind"))
-            .and_then(|x| x.as_str())
-            .map(|s| !s.is_empty())
-            .unwrap_or(false);
-        if has_type {
-            raw_items.push(one);
-        }
-    }
-    let pin = ActivePin::from_env();
-    let mut client = match open_pg_client() {
-        Ok(c) => c,
-        Err(e) => {
-            return Ok((
-                e.status(),
-                json!({
-                    "type": "memory.embedded.error",
-                    "error": e.code(),
-                    "id": event_id,
-                    "tenant_id": tenant
-                })
-                .to_string(),
-            ));
-        }
-    };
-    match embed_items(
-        &mut client,
-        tenant,
-        &raw_items,
-        &pin,
-        Some(event_id).filter(|s| !s.is_empty()),
-    ) {
-        Ok(results) => {
-            let all_skip = !results.is_empty()
-                && results.iter().all(|r| {
-                    r.get("status").and_then(|s| s.as_str()) == Some("skipped_short_term")
-                });
-            let status = if all_skip {
-                "skipped_short_term"
-            } else {
-                "accepted"
-            };
-            Ok((
-                200,
-                json!({
-                    "type": "memory.embedded",
-                    "id": event_id,
-                    "tenant_id": tenant,
-                    "payload": {
-                        "status": status,
-                        "model_key": pin.model_key,
-                        "dims": pin.dims,
-                        "count": results.len(),
-                        "items": results
-                    }
-                })
-                .to_string(),
-            ))
-        }
-        Err(e) => Ok((
-            e.status(),
-            json!({
-                "type": "memory.embedded.error",
-                "error": e.code(),
-                "id": event_id,
-                "tenant_id": tenant
-            })
-            .to_string(),
-        )),
-    }
-}
-
 pub fn handle_recall_request(raw: &[u8]) -> Result<(u16, String), String> {
     let v = parse(raw)?;
     let id = req_id(&v);
@@ -257,7 +155,7 @@ pub fn handle_recall_request(raw: &[u8]) -> Result<(u16, String), String> {
     };
     let tenant = params.tenant_id.as_str();
     match crate::recall::recall_items_or_stub(&params.as_request()) {
-        Ok((items, status)) => Ok((
+        Ok((items, status, vector)) => Ok((
             200,
             json!({
                 "type": "memory.recall.done",
@@ -266,6 +164,7 @@ pub fn handle_recall_request(raw: &[u8]) -> Result<(u16, String), String> {
                 "payload": {
                     "mode": "hybrid_rrf",
                     "items": items,
+                    "vector": vector,
                     "status": status
                 }
             })
@@ -415,68 +314,181 @@ pub fn handle_consolidate_request(raw: &[u8]) -> Result<(u16, String), String> {
     }
 }
 
+/// Shared shape of the batch jobs: `payload.{now,dry_run}` in, one reply envelope out.
+struct BatchCall {
+    task: &'static str,
+    kind: &'static str,
+    id: String,
+    tenant_id: String,
+    now: DateTime<Utc>,
+    dry_run: bool,
+    /// `job_runs` row of this run.
+    run_id: Option<String>,
+}
+
+type HandlerReply = Result<(u16, String), String>;
+
+impl BatchCall {
+    fn new(task: &'static str, kind: &'static str, v: &Value) -> Result<Self, HandlerReply> {
+        let mut call = Self {
+            task,
+            kind,
+            id: req_id(v).to_string(),
+            tenant_id: tenant_id(v).to_string(),
+            now: Utc::now(),
+            dry_run: false,
+            run_id: v.pointer("/payload/run_id").and_then(Value::as_str).map(str::to_string),
+        };
+        // Absent means a real run; anything present must be a real boolean.
+        match v.pointer("/payload/dry_run") {
+            None if v.get("payload").is_none_or(Value::is_object) => {}
+            Some(Value::Bool(b)) => call.dry_run = *b,
+            _ => return Err(call.error(400, "dry_run_invalid", json!({}))),
+        }
+        if let Some(s) = v.pointer("/payload/now").and_then(Value::as_str) {
+            match DateTime::parse_from_rfc3339(s) {
+                Ok(t) => call.now = t.with_timezone(&Utc),
+                Err(_) => return Err(call.error(400, "now_invalid", json!({}))),
+            }
+        }
+        Ok(call)
+    }
+
+    fn reply(&self, status: u16, outcome: &str, mut payload: Value) -> HandlerReply {
+        payload["task"] = json!(self.task);
+        Ok((
+            status,
+            json!({
+                "type": format!("{}.{outcome}", self.kind),
+                "id": self.id,
+                "tenant_id": self.tenant_id,
+                "payload": payload
+            })
+            .to_string(),
+        ))
+    }
+
+    fn error(&self, status: u16, code: &str, mut payload: Value) -> HandlerReply {
+        payload["error"] = json!(code);
+        self.reply(status, "error", payload)
+    }
+
+    fn store_error(&self, e: StoreError) -> HandlerReply {
+        self.error(e.status(), e.code(), json!({"detail": e.to_string()}))
+    }
+
+    /// A batch job that cannot reach PG must not look successful.
+    fn open_live_pg(&self) -> Result<SqlxClient, HandlerReply> {
+        match open_pg_client() {
+            Ok(OpenClient::Live(c)) => Ok(c),
+            Ok(OpenClient::Lab(_)) => Err(self.error(503, "database_not_configured", json!({}))),
+            Err(e) => Err(self.store_error(e)),
+        }
+    }
+}
+
+/// Drop expired monthly partitions. Any partition that failed to drop → 500 with the full report.
 pub fn handle_ttl_request(raw: &[u8]) -> Result<(u16, String), String> {
     let v = parse(raw)?;
-    let tenant = tenant_id(&v);
-    Ok((
-        200,
-        json!({
-            "type": "memory.ttl.done",
-            "id": req_id(&v),
-            "tenant_id": tenant,
-            "payload": { "task": TTL_TASK, "status": "accepted_stub", "action": "DROP_TABLE_plan" }
-        })
-        .to_string(),
+    let call = match BatchCall::new(TTL_TASK, "memory.ttl", &v) {
+        Ok(c) => c,
+        Err(r) => return r,
+    };
+    let mut pg = match call.open_live_pg() {
+        Ok(c) => c,
+        Err(r) => return r,
+    };
+    match run_ttl(&mut pg, call.now, call.dry_run, call.run_id.as_deref()) {
+        Ok(r) if r.failed.is_empty() => call.reply(200, "done", r.to_json()),
+        Ok(r) => call.error(500, "partition_drop_failed", r.to_json()),
+        Err(e) => call.store_error(e),
+    }
+}
+
+/// Vectors for every durable row that has none, or an outdated one. Any tenant that failed → 500 with
+/// the full report. Refused texts are reported, not failures: repeating them cannot help.
+pub fn handle_embed_request(raw: &[u8]) -> Result<(u16, String), String> {
+    let v = parse(raw)?;
+    let call = match BatchCall::new(EMBED_TASK, "memory.embed", &v) {
+        Ok(c) => c,
+        Err(r) => return r,
+    };
+    let Some(embedder) = GatewayEmbedder::from_env(Duration::from_secs(15)) else {
+        return call.error(503, "llm_gateway_not_configured", json!({}));
+    };
+    let mut pg = match call.open_live_pg() {
+        Ok(c) => c,
+        Err(r) => return r,
+    };
+    match run_embed(&mut pg, &embedder, &ActivePin::from_env(), call.dry_run) {
+        Ok(r) if r.failed.is_empty() => BatchCall { kind: "memory", ..call }.reply(200, "embedded", r.to_json()),
+        Ok(r) => call.error(500, "embed_failed", r.to_json()),
+        Err(e) => call.store_error(e),
+    }
+}
+
+fn s3_client() -> Option<S3Client> {
+    let env = s3_env_from_env()?;
+    Some(S3Client::new(
+        &env.endpoint,
+        &env.region,
+        &env.access_key_id,
+        &env.secret_access_key,
+        object_gc::BUCKET,
     ))
 }
 
+/// Move cold `episodic` months to Parquet files. Any month that could not be moved → 500 with the
+/// full report; its rows are still in PG.
 pub fn handle_archive_request(raw: &[u8]) -> Result<(u16, String), String> {
     let v = parse(raw)?;
-    let tenant = tenant_id(&v);
-    Ok((
-        200,
-        json!({
-            "type": "memory.archived",
-            "id": req_id(&v),
-            "tenant_id": tenant,
-            "payload": {
-                "task": ARCHIVE_TASK,
-                "status": "accepted_stub",
-                "order": ["putObject", "DETACH PARTITION", "DROP TABLE"]
-            }
-        })
-        .to_string(),
-    ))
+    let call = match BatchCall::new(ARCHIVE_TASK, "memory.archive", &v) {
+        Ok(c) => c,
+        Err(r) => return r,
+    };
+    let Some(s3) = s3_client() else {
+        return call.error(503, "object_store_not_configured", json!({}));
+    };
+    let mut pg = match call.open_live_pg() {
+        Ok(c) => c,
+        Err(r) => return r,
+    };
+    match run_archive(&mut pg, &s3, call.now, call.dry_run, call.run_id.as_deref()) {
+        Ok(r) if r.failed.is_empty() => {
+            BatchCall { kind: "memory", ..call }.reply(200, "archived", r.to_json())
+        }
+        Ok(r) => call.error(500, "partition_archive_failed", r.to_json()),
+        Err(e) => call.store_error(e),
+    }
 }
 
+/// Delete expired, unreferenced `refs/` objects of every tenant. Any failure → 500 with counts.
 pub fn handle_object_gc_request(raw: &[u8]) -> Result<(u16, String), String> {
     let v = parse(raw)?;
-    let tenant = tenant_id(&v);
-    let scope = v
-        .pointer("/payload/scope")
-        .and_then(|x| x.as_str())
-        .unwrap_or("all");
-    let day = v
-        .pointer("/payload/yyyy_mm_dd")
-        .and_then(|x| x.as_str())
-        .unwrap_or("1970-01-01");
-    let ref_linked = v
-        .pointer("/payload/ref_still_linked")
-        .and_then(|x| x.as_bool())
-        .unwrap_or(false);
-    let skipped = should_skip_object_gc(ref_linked);
-    Ok((
-        200,
-        json!({
-            "type": "memory.object_gc.done",
-            "id": req_id(&v),
-            "tenant_id": tenant,
-            "payload": {
-                "task": OBJECT_GC_TASK,
-                "status": if skipped { "skipped_ref_linked" } else { "accepted_stub" },
-                "batch_key": object_gc_batch_key(scope, day)
+    let call = match BatchCall::new(OBJECT_GC_TASK, "memory.object_gc", &v) {
+        Ok(c) => c,
+        Err(r) => return r,
+    };
+    let Some(s3) = s3_client() else {
+        return call.error(503, "object_store_not_configured", json!({}));
+    };
+    let mut pg = match call.open_live_pg() {
+        Ok(c) => c,
+        Err(r) => return r,
+    };
+    match object_gc::run_object_gc(&mut pg, &s3, call.now, call.dry_run) {
+        Ok(r) => {
+            // The event carries counts only; the job log is where individual keys are recorded.
+            let verb = if call.dry_run { "would delete" } else { "deleted" };
+            for key in r.tenants.iter().flat_map(|t| &t.deleted) {
+                eprintln!("object_gc {verb} {key}");
             }
-        })
-        .to_string(),
-    ))
+            if r.failed() {
+                call.error(500, "object_gc_failed", r.to_json())
+            } else {
+                call.reply(200, "done", r.to_json())
+            }
+        }
+        Err(e) => call.error(502, "object_store_failed", json!({"detail": e.to_string()})),
+    }
 }

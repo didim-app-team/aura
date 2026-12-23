@@ -1,9 +1,22 @@
 'use strict';
 
+const fs = require('fs');
+const path = require('path');
+
 /**
  * Live NATS Core helpers for agent_invoke (Phase B).
  * Injectable `connect` for tests; production uses `nats` package.
  */
+
+function requireNatsTls() {
+  const candidates = [
+    path.join(__dirname, 'nats-tls.js'),
+    path.join(__dirname, '..', '..', 'nats-tls', 'nats-tls.js'),
+  ];
+  const found = candidates.find((p) => fs.existsSync(p));
+  if (!found) throw new Error('nats_tls_module_missing');
+  return require(found);
+}
 
 function buildStreamSubject(runId) {
   return `aura.stream.${runId}`;
@@ -29,6 +42,7 @@ async function createNatsDeps(opts) {
       });
     nc = await connect({
       servers: o.servers || process.env.NATS_URL || 'nats://127.0.0.1:4222',
+      ...requireNatsTls().natsTlsOptions(),
     });
   }
   const sc =
@@ -106,6 +120,10 @@ async function createNatsDeps(opts) {
         return;
       }
       nc.publish('aura.tasks.memory.capture', payload);
+    },
+    /** Envelope → JetStream, subject = its type. Resolves once stored. */
+    async publishEvent(event) {
+      await nc.jetstream().publish(event.type, sc.encode(JSON.stringify(event)));
     },
     async close() {
       if (nc && typeof nc.close === 'function') await nc.close();

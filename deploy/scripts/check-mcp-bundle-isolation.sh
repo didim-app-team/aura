@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# M3 static gate: MCP/bundle isolation policy (doc-only; no live RuntimeClass/Egress).
+# M3 static gate: MCP/bundle isolation policy + bundle scan rules (no live RuntimeClass/Egress).
 # Validates deploy/docs/mcp-bundle-isolation.md + ARCHITECTURE §9.1 + ROADMAP.
 set -euo pipefail
 
@@ -19,7 +19,7 @@ ok() { echo "OK: $*"; }
 grep -Eqi 'Non-goals' "$DOC" || fail "doc must state Non-goals"
 grep -Eqi 'deny-default|deny default' "$DOC" || fail "doc must fix Egress deny-default"
 grep -Eqi 'NetworkPolicy' "$DOC" || fail "doc must name NetworkPolicy"
-grep -Eqi 'gVisor|runsc' "$DOC" || fail "doc must pin gVisor/runsc as M3 default RuntimeClass"
+grep -Eqi 'gVisor|runsc' "$DOC" || fail "doc must say when gVisor is required"
 grep -Eqi 'Kata' "$DOC" || fail "doc must name Kata as high-risk tier"
 grep -Eqi 'RuntimeClass' "$DOC" || fail "doc must name RuntimeClass"
 grep -Eqi 'allowlist|허용' "$DOC" || fail "doc must define Egress allowlist"
@@ -27,12 +27,12 @@ grep -Eqi 'LLM Gateway|llm-gateway' "$DOC" || fail "doc allowlist must include L
 grep -Eqi 'Pooler|NATS' "$DOC" || fail "doc allowlist must include Pooler and NATS"
 grep -Eqi 'object store|Garage|aura-content' "$DOC" || fail "doc allowlist must include object store"
 grep -Eqi 'mcp.*(host|endpoint)|허용 MCP|Streamable' "$DOC" || fail "doc allowlist must cover allowed MCP hosts"
-grep -Eqi '다수|mcpHosts' "$DOC" || fail "doc must allow multiple registered MCP hosts (external RAG)"
 grep -q 'external-rag-mcp' "$DOC" || fail "doc must link external-rag-mcp.md"
 grep -Eqi '서명|signature|checksum' "$DOC" || fail "doc must define platform signature vs custom"
-grep -Eqi '미서명|unsigned|커스텀' "$DOC" || fail "doc must forbid unsigned custom without sandbox"
 grep -q 'egress-block-verify' "$DOC" || fail "doc must link egress-block-verify.md"
-grep -Eqi 'Non-goals' "$DOC" || fail "doc must state Non-goals for LLM Gateway 본구현"
+
+grep -q 'bundle-static-scan.md' "$DOC" || fail "doc must link bundle-static-scan.md"
+node "$ROOT/services/control/bundle-scan.selftest.js" || fail "bundle scan selftest failed"
 
 [[ -f "$ARCH" ]] || fail "missing $ARCH"
 grep -q 'mcp-bundle-isolation.md' "$ARCH" || fail "ARCHITECTURE must link mcp-bundle-isolation.md"
