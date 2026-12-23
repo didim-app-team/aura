@@ -16,9 +16,11 @@ if grep -rn 'aura-hitl-signing' deploy/k8s --include=*.yaml | grep -v '^deploy/k
   fail "only the Gateway may read the signing key"
 fi
 # A Function that mounts a missing ConfigMap does not start.
-[[ "$(grep -n ensure-hitl-signing.sh deploy/scripts/apply-product.sh | cut -d: -f1)" -lt \
-   "$(grep -n 'agent-invoke/function.yaml' deploy/scripts/apply-product.sh | cut -d: -f1)" ]] \
-  || fail "ensure-hitl-signing.sh must run before the Functions"
+for f in $(grep -lE '^[^#]*kubectl apply .*invoke[a-z-]*/function\.yaml' deploy/scripts/apply-*.sh); do
+  awk '/^[^#]*ensure-hitl-signing\.sh/ { ready = 1 }
+       /^[^#]*kubectl apply .*invoke[a-z-]*\/function\.yaml/ && !ready { exit 1 }' "$f" \
+    || fail "$f must run ensure-hitl-signing.sh before the Functions"
+done
 grep -q hitl-approval.js deploy/scripts/build-agent-invoke-archive.sh || fail "agent node archive"
 grep -q hitl-approval.js deploy/scripts/build-mcp-invoke-archive.sh || fail "mcp node archive"
 grep -q hitl_approval.py deploy/scripts/build-agent-invoke-python-archive.sh || fail "agent python archive"
