@@ -1,5 +1,6 @@
-//! OTel attribute allowlist + secret masking (ARCHITECTURE §9.2).
-//! Parity with `services/control/secrets-mask.js` and `services/otel/attributes.js`.
+//! OTel attribute allowlist + secret masking (ARCHITECTURE §9.2 · §9.9).
+//! Parity with `services/otel/{mask,attributes}.js` · `services/otel/python` ·
+//! `services/otel/testdata/attr-policy.json`.
 
 use regex::Regex;
 use serde_json::{Map, Value};
@@ -8,6 +9,21 @@ use std::sync::OnceLock;
 use thiserror::Error;
 
 pub const MASK: &str = "***";
+pub const MAX_CONTENT_CHARS: usize = 8192;
+
+/// Prompt/response content — exported only for tenant opt-in (§9.9).
+pub const CONTENT_ATTR_KEYS: [&str; 4] =
+    ["input.value", "output.value", "input.mime_type", "output.mime_type"];
+pub const CONTENT_ATTR_PREFIXES: [&str; 2] = ["llm.input_messages.", "llm.output_messages."];
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SanitizeOptions {
+    pub capture_content: bool,
+}
+
+pub fn is_content_key(key: &str) -> bool {
+    CONTENT_ATTR_KEYS.contains(&key) || CONTENT_ATTR_PREFIXES.iter().any(|p| key.starts_with(p))
+}
 
 pub const REQUIRED_CONTEXT_KEYS: [&str; 3] =
     ["aura.tenant_id", "aura.session_id", "aura.run_id"];
@@ -39,6 +55,12 @@ fn allowed_keys() -> &'static HashSet<&'static str> {
             "aura.tenant_id",
             "aura.session_id",
             "aura.run_id",
+            "session.id",
+            "openinference.span.kind",
+            "aura.agent.name",
+            "aura.agent.version",
+            "aura.policy.result",
+            "aura.error.code",
             "faas.name",
             "aura.function.name",
             "aura.rpc.subject",
@@ -49,9 +71,26 @@ fn allowed_keys() -> &'static HashSet<&'static str> {
             "db.operation.name",
             "db.query.summary",
             "db.query.text",
+            "db.response.returned_rows",
             "server.address",
             "server.port",
             "error.type",
+            "aura.mcp.server",
+            "aura.mcp.version",
+            "aura.mcp.tool",
+            "llm.model_name",
+            "llm.provider",
+            "llm.token_count.prompt",
+            "llm.token_count.completion",
+            "llm.token_count.total",
+            "llm.ttft_ms",
+            "llm.tpot_ms",
+            "aura.llm.route",
+            "aura.llm.fallback_used",
+            "aura.llm.cache_hit",
+            "llm.engine.kind",
+            "llm.engine.kv_cache_usage_ratio",
+            "llm.engine.queue_waiting",
         ])
     })
 }
@@ -89,35 +128,53 @@ pub fn mask_secrets_for_log(value: &Value) -> String {
     mask_secrets(value).to_string()
 }
 
+fn redact_content(raw: Value) -> Value {
+    match raw {
+        Value::String(s) => {
+            let redacted = sensitive_value().replace_all(&s, MASK);
+            Value::String(redacted.chars().take(MAX_CONTENT_CHARS).collect())
+        }
+        other => other,
+    }
+}
+
 /// Keep allowlisted scalar keys only; run mask_secrets first.
-pub fn sanitize_attributes(attrs: &Map<String, Value>) -> Map<String, Value> {
+/// Content keys survive only with `capture_content`, redacted and truncated.
+pub fn sanitize_attributes(attrs: &Map<String, Value>, opts: &SanitizeOptions) -> Map<String, Value> {
     let masked = match mask_secrets(&Value::Object(attrs.clone())) {
         Value::Object(m) => m,
         _ => Map::new(),
     };
     let mut out = Map::new();
     for (k, v) in masked {
-        if !allowed_keys().contains(k.as_str()) {
+        if matches!(v, Value::Null | Value::Object(_) | Value::Array(_)) {
             continue;
         }
-        match v {
-            Value::Null => continue,
-            Value::Object(_) | Value::Array(_) => continue,
-            scalar => {
-                out.insert(k, scalar);
+        if is_content_key(&k) {
+            if opts.capture_content {
+                out.insert(k, redact_content(v));
             }
+            continue;
+        }
+        if allowed_keys().contains(k.as_str()) {
+            out.insert(k, v);
         }
     }
     out
 }
 
-pub fn assert_safe_attributes(attrs: &Map<String, Value>) -> Result<Map<String, Value>, OtelError> {
+/// Strict check, in order: disallowed key → missing correlation id → residual
+/// plaintext secret in non-content values.
+pub fn assert_safe_attributes(
+    attrs: &Map<String, Value>,
+    opts: &SanitizeOptions,
+) -> Result<Map<String, Value>, OtelError> {
     for key in attrs.keys() {
-        if !allowed_keys().contains(key.as_str()) {
+        if !allowed_keys().contains(key.as_str()) && !is_content_key(key) {
             return Err(OtelError::DisallowedAttr(key.clone()));
         }
     }
-    let clean = sanitize_attributes(attrs);
+    let clean = sanitize_attributes(attrs, opts);
     for &key in &REQUIRED_CONTEXT_KEYS {
         match clean.get(key) {
             None | Some(Value::Null) => return Err(OtelError::MissingContext(key)),
@@ -127,9 +184,10 @@ pub fn assert_safe_attributes(attrs: &Map<String, Value>) -> Result<Map<String, 
             Some(_) => {}
         }
     }
-    let blob = Value::Object(clean.clone()).to_string();
-    if sensitive_value().is_match(&blob) {
-        return Err(OtelError::PlaintextSecret);
+    for (key, value) in &clean {
+        if !is_content_key(key) && sensitive_value().is_match(&value.to_string()) {
+            return Err(OtelError::PlaintextSecret);
+        }
     }
     Ok(clean)
 }
@@ -180,18 +238,67 @@ mod tests {
         attrs.insert("api_key".into(), json!("secret"));
         attrs.insert("db.query.parameter".into(), json!("nope"));
 
-        let clean = sanitize_attributes(&attrs);
+        let clean = sanitize_attributes(&attrs, &SanitizeOptions::default());
         assert_eq!(clean.get("aura.tenant_id").unwrap(), "t1");
         assert!(clean.get("api_key").is_none());
         assert!(clean.get("db.query.parameter").is_none());
 
-        assert!(assert_safe_attributes(&attrs).is_err()); // disallowed keys on input
+        assert!(assert_safe_attributes(&attrs, &SanitizeOptions::default()).is_err()); // disallowed keys on input
 
         let mut ok = Map::new();
         ok.insert("aura.tenant_id".into(), json!("t1"));
         ok.insert("aura.session_id".into(), json!("s1"));
         ok.insert("aura.run_id".into(), json!("r1"));
         ok.insert("faas.name".into(), json!("aura-memory-recall"));
-        assert!(assert_safe_attributes(&ok).is_ok());
+        assert!(assert_safe_attributes(&ok, &SanitizeOptions::default()).is_ok());
+    }
+
+    fn expand(value: &Value) -> Value {
+        match value {
+            Value::Object(map) => {
+                if let Some(Value::Array(rep)) = map.get("$repeat") {
+                    let unit = rep[0].as_str().unwrap();
+                    let count = rep[1].as_u64().unwrap() as usize;
+                    return Value::String(unit.repeat(count));
+                }
+                Value::Object(map.iter().map(|(k, v)| (k.clone(), expand(v))).collect())
+            }
+            other => other.clone(),
+        }
+    }
+
+    /// Shared Node·Rust·Python parity cases.
+    #[test]
+    fn attr_policy_fixture_parity() {
+        let fixture: Value = serde_json::from_str(include_str!(
+            "../../../services/otel/testdata/attr-policy.json"
+        ))
+        .unwrap();
+        assert_eq!(fixture["mask"], MASK);
+        assert_eq!(fixture["max_content_chars"], MAX_CONTENT_CHARS);
+        for case in fixture["cases"].as_array().unwrap() {
+            let name = case["name"].as_str().unwrap();
+            let input = expand(&case["input"]).as_object().unwrap().clone();
+            let opts = SanitizeOptions {
+                capture_content: case["capture_content"].as_bool().unwrap(),
+            };
+            match (case["mode"].as_str().unwrap(), case.get("error")) {
+                ("sanitize", _) => assert_eq!(
+                    Value::Object(sanitize_attributes(&input, &opts)),
+                    expand(&case["expect"]),
+                    "{name}"
+                ),
+                (_, Some(err)) => assert_eq!(
+                    assert_safe_attributes(&input, &opts).unwrap_err().to_string(),
+                    err.as_str().unwrap(),
+                    "{name}"
+                ),
+                _ => assert_eq!(
+                    Value::Object(assert_safe_attributes(&input, &opts).unwrap()),
+                    expand(&case["expect"]),
+                    "{name}"
+                ),
+            }
+        }
     }
 }

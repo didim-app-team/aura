@@ -126,7 +126,8 @@ This file provides guidance to AI coding assistants (Claude Code, Codex, Gemini,
 | `deploy/scripts/ensure-hitl-signing.sh` | 승인 서명 키 Secret `aura/aura-hitl-signing` + ConfigMap `default/aura-hitl`(플래그·공개키) — Function 적용 **전에** 실행 | `deploy/scripts/` |
 | `deploy/dev/hitl-approval/` | 도구 승인 로컬 전 구간 하네스 (`smoke-hitl-approval-e2e.sh`) | `deploy/dev/` |
 | `services/llm-gateway/` | LLM Gateway 내부 DESIGN + client egress 가드 + Fallback/과금 집계 + **`aura-auto` 휴리스틱 라우터** + **exact-match `ResponseCache`**([`llm-gateway-cache.md`](deploy/docs/llm-gateway-cache.md)) + **하드 $ budget**([`llm-gateway-budget.md`](deploy/docs/llm-gateway-budget.md)) (`aura-llm-gateway`만) | `services/llm-gateway/` |
-| `services/otel/` | OTel attribute 허용 목록 + Function·NATS·PG span 빌더 (**서비스 미배선**) | `services/otel/` |
+| `services/otel/` | OTel attribute 허용 목록 + Function·NATS·PG span 빌더 (**서비스 미배선**) + 자체 `maskSecrets`(`mask.js`) · 원문 opt-in redact · Python 대응(`python/`) · 3언어 공용 fixture(`testdata/attr-policy.json` · Rust=`crates/aura-otel`) | `services/otel/` |
+| `deploy/docs/agent-observability-phoenix.md` | 에이전트 관측·평가 — Phoenix(OTLP 직접 · ops 전용 · 스키마 `phoenix` · 5일) + DeepEval(개발자 PC) · 골든셋 opt-in · 단계 계획 | `deploy/docs/` |
 | `services/compliance/` | `compliance.erase` 작업자 (Rust · 승인된 요청의 개인정보 파기 + 잔여 집계 · `.done`/`.partial`/`.error`) | `services/compliance/` |
 | `services/control/erasures.js` · `deploy/docs/compliance-erase.md` | 파기 계획·승인·취소 API `/v1/erasures`(ops · 승인 뒤 24시간 유예) · 동작/결과 해석 정본 | `services/control/` · `deploy/docs/` |
 | `deploy/docs/offboarding.md` | 사용자 탈퇴·테넌트 해지 **설계**(미구현 · 마지막에 erase 호출) | `deploy/docs/` |
@@ -192,6 +193,7 @@ M6.2: **live `aura.rpc.gateway.quota`** (control-admin→rpc-bridge→Gateway `/
 **GHCR 이미지:** [`deploy/docs/ghcr-images.md`](deploy/docs/ghcr-images.md) · `check-ghcr-images.sh` · `images.yml` (gateway/llm/bridges/admin/control-resolve/memory-{capture,recall,batch}/compliance-erase · `latest`+`sha-<short>` · **linux/amd64+arm64** · keep 3 · 랩 `:local` 비상).  
 **도구 승인(HITL) 1단계:** [`hitl-approval.md`](deploy/docs/hitl-approval.md) · 구현됨 · 기본 `off` · 랩 미적용 · `check-hitl-approval.sh`.  
 **Lab E2E:** [`lab-e2e-suite.md`](deploy/docs/lab-e2e-suite.md) · `smoke-lab-e2e.sh` (register→inject→AG-UI invoke→`after_seq`).  
-다음: **미배선 해소**([ROADMAP 「실구현·배선 잔여」](ROADMAP.md#실구현배선-잔여-2026-12-22-코드-대조) · M4 `[ ]`) · async 콜드 p95 · M5 잔여(NATS Account·Opik) · Gateway 실행 상태 공유(2대 전제) · k8s GHCR 컷오버 · agent/MCP Function live canary([`ROADMAP.md`](ROADMAP.md)).
+**Agent 관측:** [`agent-observability-phoenix.md`](deploy/docs/agent-observability-phoenix.md) · Phoenix+DeepEval(Opik 대체) · 속성 정책 3언어 패리티 완료 → 다음 `traceparent` 전파. 
+다음: **미배선 해소**([ROADMAP 「실구현·배선 잔여」](ROADMAP.md#실구현배선-잔여-2026-12-22-코드-대조) · M4 `[ ]`) · async 콜드 p95 · M5 잔여(NATS Account) · Gateway 실행 상태 공유(2대 전제) · k8s GHCR 컷오버 · agent/MCP Function live canary([`ROADMAP.md`](ROADMAP.md)).
 
 요약 계약(목표 · 구현 여부는 위 현황): NATS 삼원화+DLQ+control 업링크; Fair Queue; **AG-UI 풀스택 SoR(`aura.stream`+seq)**; LLM Gateway; 샌드박스/mTLS; PG Pooler+HA; GDPR erase; Warm sync SLA; `svc-memory`; 수명 파티션; iterative_scan; edges 가드. NATS Account는 출시 후.

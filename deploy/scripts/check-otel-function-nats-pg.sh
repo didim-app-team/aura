@@ -10,7 +10,10 @@ ATTR="$ROOT/services/otel/attributes.js"
 SPANS="$ROOT/services/otel/spans.js"
 ATTR_T="$ROOT/services/otel/attributes.selftest.js"
 SPANS_T="$ROOT/services/otel/spans.selftest.js"
-MASK="$ROOT/services/control/secrets-mask.js"
+MASK="$ROOT/services/otel/mask.js"
+POLICY_T="$ROOT/services/otel/attr-policy.selftest.js"
+FIXTURE="$ROOT/services/otel/testdata/attr-policy.json"
+PY_DIR="$ROOT/services/otel/python"
 ARCH="$ROOT/ARCHITECTURE.md"
 ROADMAP="$ROOT/ROADMAP.md"
 SETUP="$ROOT/deploy/SETUP.md"
@@ -26,7 +29,10 @@ ok() { echo "OK: $*"; }
 [[ -f "$SPANS" ]] || fail "missing $SPANS"
 [[ -f "$ATTR_T" ]] || fail "missing $ATTR_T"
 [[ -f "$SPANS_T" ]] || fail "missing $SPANS_T"
-[[ -f "$MASK" ]] || fail "missing $MASK (reuse maskSecrets)"
+[[ -f "$MASK" ]] || fail "missing $MASK (maskSecrets)"
+[[ -f "$FIXTURE" ]] || fail "missing $FIXTURE (3-language parity fixture)"
+[[ -f "$PY_DIR/aura_otel.py" ]] || fail "missing $PY_DIR/aura_otel.py"
+grep -q "attr-policy.json" "$ROOT/crates/aura-otel/src/lib.rs" || fail "aura-otel must test shared fixture"
 
 grep -q 'aura.tenant_id' "$ATTR" || fail "attributes must require aura.tenant_id"
 grep -q 'aura.session_id' "$ATTR" || fail "attributes must require aura.session_id"
@@ -34,7 +40,7 @@ grep -q 'aura.run_id' "$ATTR" || fail "attributes must require aura.run_id"
 grep -q 'REQUIRED_CONTEXT_KEYS' "$ATTR" || fail "attributes must export REQUIRED_CONTEXT_KEYS"
 grep -q 'ALLOWED_ATTR_KEYS\|sanitizeAttributes\|assertSafeAttributes' "$ATTR" \
   || fail "attributes must expose allowlist + sanitize/assert"
-grep -q "secrets-mask" "$ATTR" || fail "attributes must require control/secrets-mask"
+grep -q "./mask" "$ATTR" || fail "attributes must require ./mask"
 grep -q 'maskSecrets' "$ATTR" || fail "attributes must call maskSecrets"
 grep -q "db.query.parameter" "$ATTR_T" || fail "selftest must ban db.query.parameter"
 grep -Eq "authorization|api_key|password" "$ATTR_T" \
@@ -55,7 +61,7 @@ grep -q 'aura.run_id' "$DOC" || fail "doc must require aura.run_id"
 grep -Eqi 'allowlist|허용 목록' "$DOC" || fail "doc must name attribute allowlist"
 grep -Eqi 'Function|NATS|PG|PostgreSQL' "$DOC" || fail "doc must cover Function·NATS·PG"
 grep -q 'otel-function-nats-pg.md' "$DESIGN" || fail "DESIGN must link otel-function-nats-pg.md"
-grep -q 'maskSecrets\|secrets-mask' "$DOC" || fail "doc must reuse maskSecrets"
+grep -q 'maskSecrets' "$DOC" || fail "doc must reuse maskSecrets"
 
 grep -Eq 'otel-function-nats-pg\.md|services/otel' "$ARCH" \
   || fail "ARCHITECTURE must link otel-function-nats-pg / services/otel"
@@ -68,6 +74,9 @@ grep -Eqi 'otel-function-nats-pg|M4 OTel' "$NATS_DOC" \
 
 node "$ATTR_T" || fail "attributes.selftest.js failed"
 node "$SPANS_T" || fail "spans.selftest.js failed"
+node "$POLICY_T" || fail "attr-policy.selftest.js failed"
+PY="$ROOT/.venv/bin/python"; [[ -x "$PY" ]] || PY=python3
+(cd "$PY_DIR" && "$PY" -m pytest -q -p no:cacheprovider) || fail "services/otel/python pytest failed"
 
 ok "OTel Function·NATS·PG attrs + allowlist + maskSecrets"
 echo "check-otel-function-nats-pg: PASS"

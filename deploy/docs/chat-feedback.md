@@ -5,7 +5,7 @@ DDL: [`../sql/control_chat_feedback.sql`](../sql/control_chat_feedback.sql).
 구현: [`../../services/control/feedback.js`](../../services/control/feedback.js) · admin HTTP · UI [`../../services/chat-ui/src/lib/feedback.ts`](../../services/chat-ui/src/lib/feedback.ts).
 
 **이 문서 범위:** assistant 메시지 **up/down** SoR = `control_chat_feedback` · `control_audit` 기록 · Chat 토글 HTTP.  
-**Non-goals:** 자유문 코멘트 UI · Opik/MLflow 연동 · Admin 피드백 대시보드 · 메시지 본문 저장.
+**Non-goals:** 자유문 코멘트 UI · MLflow 연동 · Phoenix 골든셋 연결(후속 · [`agent-observability-phoenix.md`](agent-observability-phoenix.md) §6) · Admin 피드백 대시보드 · 메시지 본문 저장.
 
 ---
 

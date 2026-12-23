@@ -28,7 +28,7 @@ Aura의 **컴포넌트 간 계약**과 그 계약을 구현하는 **인터페이
 14. **멀티테넌트 HNSW는 post-filter 함정을 계약으로 막는다.** 공유 `model_key` HNSW에서 `tenant_id` 필터만 걸고 전역 Top-K를 자르면 소형 테넌트 Recall이 0에 수렴할 수 있다. recall 트랜잭션은 **pgvector 0.8+ `hnsw.iterative_scan`을 켠 상태**에서 테넌트 조건과 ANN을 함께 평가한다(§6.2.3). M1에서 왜곡 테넌트 픽스처로 검증하고, 실패 시 테넌트 해시/대형 테넌트 분리 파티션으로 승격한다.
 15. **그래프 순회는 방어적으로만.** `memory_edges` 1–2홉은 **유효 엣지만**, **출·입 방향 인덱스**, **홉/팬아웃 LIMIT**, **visited 사이클 방지**, **슈퍼노드 차수 캡**을 지킨다(§6.2.4). 무제한 재귀·무제한 JOIN 금지.
 16. **테넌트 Fair Queue / Rate Limit은 출시 전 필수.** NATS Account 격리와 무관하게, 공유 `AURA_TASKS`에 대한 **Gateway 진입 제어**(테넌트별 Token Bucket + 동시 실행 상한)를 둔다(§2.2). 한 테넌트의 대량 `agent.invoke`가 다른 테넌트를 기아(starvation)에 빠뜨리면 안 된다.
-17. **보안·비용·컴플라이언스 최소선(§9).** 테넌트 코드 샌드박스·Egress 격리, NATS mTLS·시크릿 마스킹·단기 캐시, GDPR 잊힐 권리(비식별화+crypto-shredding), **중앙 LLM Gateway**, 동기 경로 Warm Pool SLA, PG HA/DR 수치, JetStream **MaxDeliver+DLQ** — 출시 전 로드맵에 포함한다.
+17. **보안·비용·컴플라이언스 최소선(§9).** 테넌트 코드 샌드박스·Egress 격리, NATS mTLS·시크릿 마스킹·단기 캐시, GDPR 잊힐 권리(비식별화+crypto-shredding), **중앙 LLM Gateway**, 동기 경로 Warm Pool SLA, PG HA/DR 수치, JetStream **MaxDeliver+DLQ** — 출시 전 로드맵에 포함한다. **에이전트 관측**은 각 컴포넌트가 OTLP/HTTP로 Phoenix에 직접 보내고(Collector·NATS 경유 없음 · NATS에는 `traceparent`만), Phoenix는 플랫폼 ops 전용이며, 프롬프트·응답 원문은 테넌트 opt-in일 때만 기록한다(§9.9).
 18. **공유 agent Function, 에이전트별 cfg.** `aura-agent-invoke` / `aura-agent-invoke-py`는 하나다. 차이는 resolve된 `cfg`(`system_prompt`, `model`, MCP `tools` allowlist, `sub_agents` 참조)다. 서브에이전트는 같은 `run_id`·같은 Function에서 깊이 2까지이고, `token` / `tool.*` 프레임에 `agent` 이름을 싣는다. payload에 스펙을 넣지 않는다. 코드 선별은 #11이다.
 19. **에이전트의 MCP 버전은 생성 시 고정(pinned).** `cfg.tools[]`는 `{server, version}`을 **정확한 버전**으로 담고, `source_meta.config` 불변(§6.1.1)에 따라 그 에이전트 version이 사는 동안 바뀌지 않는다. `latest`·범위 지정 같은 floating 참조는 두지 않는다 — 같은 agent `(name, version)`은 언제 실행해도 같은 도구 코드를 부른다(재현성·감사). **대가:** 사용자는 버전을 모른 채 MCP를 이름으로 고르므로, 같은 구성으로 보이는 두 에이전트가 서로 다른 MCP 버전에 묶여 다르게 동작할 수 있다. 새 MCP 버전은 기존 에이전트에 반영되지 않는다(새 agent version 필요). **고정된 버전은 retire를 막는다** — active·non-ephemeral 에이전트가 `cfg.tools`(MCP)나 `cfg.sub_agents`(agent)로 그 `(name, version)`을 고정하고 있으면 retire는 `409 source_in_use { dependents }`다(platform 행은 전 테넌트를 본다). 관리자만 `force`로 넘길 수 있고, 그때 MCP는 그 서버의 툴이 0개가 된 채 턴이 진행되며(`agent_invoke` list 실패 규칙) 서브에이전트는 `sub_agent_not_active`다 — [`deploy/docs/bundle-identity.md`](deploy/docs/bundle-identity.md) §6. 이 차이를 사용자에게 드러내는 것은 Chat 쪽 책임이다 — [`deploy/docs/chat-ui.md`](deploy/docs/chat-ui.md) §MCP 버전 고정.
 20. **번들 정체성 = 이름.** `(tenant_id, kind, name)`은 번들 하나의 버전 묶음이다(별도 계보 id 없음). 같은 이름의 새 행은 그 번들의 새 버전뿐이며 **소유자만** 올린다 — agent=`config.owner_principal_id`(다르면 `409 name_taken`) · mcp=테넌트. 오버레이(`user_meta` + `user_meta_items`)는 **버전(`source_meta.id`) 기준**이다 — 입력 정의와 오버레이 항목이 같은 버전에 묶여 버전 간 항목 계약을 비교하지 않으며, 에이전트는 `cfg.tools[]`에 `{server, version, overlay_id?}`로 참조한다. 빌더는 표시 이름(`config.display_name`)과 식별자(slug `name`)를 분리한다 — [`deploy/docs/bundle-identity.md`](deploy/docs/bundle-identity.md).
@@ -54,6 +54,7 @@ Aura의 **컴포넌트 간 계약**과 그 계약을 구현하는 **인터페이
 - **쿼터 없이 `AURA_TASKS`에 테넌트 폭주를 publish하지 말 것** — 공유 WorkQueue FIFO는 noisy neighbor에 무방비다. NATS Account를 기다리지 않는다.
 - **Function에서 LLM 제공자 API를 직접 호출하지 말 것** — 중앙 LLM Gateway만(§9.4).
 - **시크릿 plaintext를 로그·OTel·NATS 페이로드 감사에 남기지 말 것.**
+- **관측 스팬을 NATS로 보내거나, 테넌트 opt-in 없이 프롬프트·응답 원문을 스팬에 싣지 말 것** — 스팬은 OTLP 직접, NATS에는 `traceparent`만(§9.9).
 - **MaxDeliver 없는 무한 재시도로 poison 메시지를 돌리지 말 것** — DLQ로 격리(§3.2·§9.7).
 - agent/mcp/capture에서 `memory_*` 테이블에 직접 쓰지 말 것.
 - Agent가 PG에 직접 SELECT해 recall하지 말 것 — `aura.rpc.memory.recall`만.
@@ -850,7 +851,7 @@ Egress 차단 검증(오프라인 계산 · 랩 실접속): [`deploy/docs/egress
 | 규칙 | 내용 |
 |------|------|
 | 전송 | NATS 클러스터·클라이언트 **mTLS** 필수(출시 전). resolve 응답의 시크릿은 암호화 채널만 |
-| 로그/트레이스 | API 키·토큰·`secrets` 필드 **마스킹**; OTel attribute 허용 목록; 스팬에 `aura.tenant_id`/`aura.session_id`/`aura.run_id` 필수 |
+| 로그/트레이스 | API 키·토큰·`secrets` 필드 **마스킹**; OTel attribute 허용 목록(Node·Rust·Python 공용 fixture 패리티); 스팬에 `aura.tenant_id`/`aura.session_id`/`aura.run_id` 필수; 원문 키는 테넌트 opt-in만(§9.9) |
 | 프로세스 캐시 | Function 메모리 캐시 **TTL 짧음**(초안 ≤ 60s) + **키 로테이션/revoke 이벤트** 시 무효화(`aura.events.control.secrets.rotated`) |
 | 금지 | 시크릿을 `AURA_EVENTS`·DLQ·스트림 프레임·OTel attribute에 기록 |
 
@@ -924,6 +925,22 @@ M5 테넌트 하드 $ budget: [`deploy/docs/llm-gateway-budget.md`](deploy/docs/
 | 투명성 | AG-UI `REASONING_*` 이벤트(3단계 · 공급자 요약 제공 시 · 테넌트 표시 옵션) |
 
 설계 정본: [`deploy/docs/hitl-approval.md`](deploy/docs/hitl-approval.md).
+
+### 9.9 에이전트 관측 · 평가 (Phoenix + DeepEval)
+
+| 규칙 | 내용 |
+|------|------|
+| 백엔드 | Arize Phoenix self-hosted · 버전 핀 · 포크 금지 · 단일 Pod `Recreate` |
+| 전송 | 컴포넌트 → Phoenix **OTLP/HTTP 직접** · Collector 없음 · 비동기 배치 · 큐 초과·점검 시 **드롭**(요청 경로 비차단) |
+| 전파 | W3C `traceparent` — NATS 메시지 헤더 · 내부 HTTP 헤더. 스팬 본문은 NATS 금지 |
+| 테넌트 | Phoenix project = `tenant_id` (`x-project-name` 헤더) · UI·API는 **플랫폼 ops 전용** |
+| 저장 · 보존 | `aura-pg` 스키마 `phoenix` · 5일 · 백업 대상 아님(물리 WAL 혼입은 감수) |
+| 속성 | §9.2 허용 목록 확장(LLM·엔진 스냅샷·MCP 요약) · 필수 `aura.tenant_id`/`aura.session_id`/`aura.run_id` |
+| 원문 | `input.value`·`output.value`·`llm.*_messages.*`는 **테넌트 opt-in만** · 시크릿 패턴 가림 + 길이 절삭 · 골든셋 추출도 opt-in 테넌트만 |
+| LLM | LLM Gateway가 LLM 스팬 단일 계측점(TTFT·TPOT·토큰·라우트·엔진 스냅샷) · 엔진 vLLM/SGLang/ollama |
+| 평가 | DeepEval(1차 개발자 PC) · Judge 호출도 LLM Gateway 경유 |
+
+설계 정본: [`deploy/docs/agent-observability-phoenix.md`](deploy/docs/agent-observability-phoenix.md).
 
 ---
 

@@ -7,7 +7,7 @@ const {
   sanitizeAttributes,
   assertSafeAttributes,
 } = require('./attributes');
-const { MASK } = require('../control/secrets-mask');
+const { MASK } = require('./mask');
 
 function main() {
   assert.ok(ALLOWED_ATTR_KEYS.has('aura.tenant_id'));

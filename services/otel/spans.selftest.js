@@ -6,7 +6,7 @@ const {
   buildNatsSpanAttributes,
   buildPgSpanAttributes,
 } = require('./spans');
-const { MASK } = require('../control/secrets-mask');
+const { MASK } = require('./mask');
 
 function ctx() {
   return {

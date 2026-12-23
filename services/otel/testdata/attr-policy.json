@@ -1,0 +1,221 @@
+{
+  "mask": "***",
+  "max_content_chars": 8192,
+  "cases": [
+    {
+      "name": "sanitize_drops_secrets_unknown_and_non_scalar",
+      "mode": "sanitize",
+      "capture_content": false,
+      "input": {
+        "aura.tenant_id": "t1",
+        "aura.session_id": "s1",
+        "aura.run_id": "r1",
+        "messaging.system.name": "nats",
+        "api_key": "sk-live-xyz12345",
+        "secrets": { "db": "postgres://u:p@h" },
+        "authorization": "Bearer tok",
+        "db.query.parameter.1": "secret-param",
+        "extra_leak": "should-drop",
+        "server.port": null,
+        "db.query.summary": { "nested": true }
+      },
+      "expect": {
+        "aura.tenant_id": "t1",
+        "aura.session_id": "s1",
+        "aura.run_id": "r1",
+        "messaging.system.name": "nats"
+      }
+    },
+    {
+      "name": "sanitize_keeps_llm_engine_mcp_keys",
+      "mode": "sanitize",
+      "capture_content": false,
+      "input": {
+        "aura.tenant_id": "t1",
+        "aura.session_id": "s1",
+        "aura.run_id": "r1",
+        "session.id": "s1",
+        "openinference.span.kind": "LLM",
+        "llm.model_name": "gemma-4-12b-it",
+        "llm.provider": "vllm",
+        "llm.token_count.prompt": 120,
+        "llm.token_count.completion": 40,
+        "llm.token_count.total": 160,
+        "llm.ttft_ms": 210.5,
+        "llm.tpot_ms": 18.2,
+        "aura.llm.route": "medium",
+        "aura.llm.fallback_used": false,
+        "aura.llm.cache_hit": false,
+        "llm.engine.kind": "vllm",
+        "llm.engine.kv_cache_usage_ratio": 0.42,
+        "llm.engine.queue_waiting": 3,
+        "aura.mcp.server": "naver_search",
+        "aura.mcp.version": "1.0.0",
+        "aura.mcp.tool": "search",
+        "db.response.returned_rows": 7,
+        "aura.agent.name": "helper",
+        "aura.agent.version": "3",
+        "aura.policy.result": "allow",
+        "aura.error.code": "none"
+      },
+      "expect": {
+        "aura.tenant_id": "t1",
+        "aura.session_id": "s1",
+        "aura.run_id": "r1",
+        "session.id": "s1",
+        "openinference.span.kind": "LLM",
+        "llm.model_name": "gemma-4-12b-it",
+        "llm.provider": "vllm",
+        "llm.token_count.prompt": 120,
+        "llm.token_count.completion": 40,
+        "llm.token_count.total": 160,
+        "llm.ttft_ms": 210.5,
+        "llm.tpot_ms": 18.2,
+        "aura.llm.route": "medium",
+        "aura.llm.fallback_used": false,
+        "aura.llm.cache_hit": false,
+        "llm.engine.kind": "vllm",
+        "llm.engine.kv_cache_usage_ratio": 0.42,
+        "llm.engine.queue_waiting": 3,
+        "aura.mcp.server": "naver_search",
+        "aura.mcp.version": "1.0.0",
+        "aura.mcp.tool": "search",
+        "db.response.returned_rows": 7,
+        "aura.agent.name": "helper",
+        "aura.agent.version": "3",
+        "aura.policy.result": "allow",
+        "aura.error.code": "none"
+      }
+    },
+    {
+      "name": "content_dropped_without_optin",
+      "mode": "sanitize",
+      "capture_content": false,
+      "input": {
+        "aura.tenant_id": "t1",
+        "aura.session_id": "s1",
+        "aura.run_id": "r1",
+        "input.value": "hello",
+        "output.value": "world",
+        "input.mime_type": "text/plain",
+        "llm.input_messages.0.message.role": "user",
+        "llm.input_messages.0.message.content": "hello",
+        "llm.output_messages.0.message.content": "world"
+      },
+      "expect": {
+        "aura.tenant_id": "t1",
+        "aura.session_id": "s1",
+        "aura.run_id": "r1"
+      }
+    },
+    {
+      "name": "content_redacted_with_optin",
+      "mode": "sanitize",
+      "capture_content": true,
+      "input": {
+        "aura.tenant_id": "t1",
+        "aura.session_id": "s1",
+        "aura.run_id": "r1",
+        "input.value": "use Bearer abc.def and sk-12345678abcd with postgres://u:p@h now",
+        "output.mime_type": "text/plain",
+        "llm.input_messages.0.message.role": "user",
+        "llm.input_messages.0.message.content": "key sk-ABCDEFGH1234 here",
+        "llm.output_messages.0.message.content": "ok"
+      },
+      "expect": {
+        "aura.tenant_id": "t1",
+        "aura.session_id": "s1",
+        "aura.run_id": "r1",
+        "input.value": "use *** and *** with *** now",
+        "output.mime_type": "text/plain",
+        "llm.input_messages.0.message.role": "user",
+        "llm.input_messages.0.message.content": "key *** here",
+        "llm.output_messages.0.message.content": "ok"
+      }
+    },
+    {
+      "name": "content_truncated_with_optin",
+      "mode": "sanitize",
+      "capture_content": true,
+      "input": {
+        "aura.tenant_id": "t1",
+        "aura.session_id": "s1",
+        "aura.run_id": "r1",
+        "output.value": { "$repeat": ["가", 9000] }
+      },
+      "expect": {
+        "aura.tenant_id": "t1",
+        "aura.session_id": "s1",
+        "aura.run_id": "r1",
+        "output.value": { "$repeat": ["가", 8192] }
+      }
+    },
+    {
+      "name": "assert_disallowed_checked_before_missing_context",
+      "mode": "assert",
+      "capture_content": false,
+      "input": {
+        "aura.tenant_id": "t1",
+        "api_key": "sk"
+      },
+      "error": "disallowed_attr:api_key"
+    },
+    {
+      "name": "assert_missing_context_in_order",
+      "mode": "assert",
+      "capture_content": false,
+      "input": {
+        "aura.tenant_id": "t1",
+        "aura.run_id": ""
+      },
+      "error": "missing_context:aura.session_id"
+    },
+    {
+      "name": "assert_plaintext_in_non_content_rejected",
+      "mode": "assert",
+      "capture_content": false,
+      "input": {
+        "aura.tenant_id": "t1",
+        "aura.session_id": "s1",
+        "aura.run_id": "r1",
+        "db.query.text": "select 1 -- postgres://u:p@h"
+      },
+      "error": "plaintext_secret_in_attributes"
+    },
+    {
+      "name": "assert_content_without_optin_is_dropped_not_rejected",
+      "mode": "assert",
+      "capture_content": false,
+      "input": {
+        "aura.tenant_id": "t1",
+        "aura.session_id": "s1",
+        "aura.run_id": "r1",
+        "faas.name": "aura-agent-invoke",
+        "input.value": "Bearer leak"
+      },
+      "expect": {
+        "aura.tenant_id": "t1",
+        "aura.session_id": "s1",
+        "aura.run_id": "r1",
+        "faas.name": "aura-agent-invoke"
+      }
+    },
+    {
+      "name": "assert_content_with_optin_is_redacted",
+      "mode": "assert",
+      "capture_content": true,
+      "input": {
+        "aura.tenant_id": "t1",
+        "aura.session_id": "s1",
+        "aura.run_id": "r1",
+        "input.value": "token Bearer leak.x"
+      },
+      "expect": {
+        "aura.tenant_id": "t1",
+        "aura.session_id": "s1",
+        "aura.run_id": "r1",
+        "input.value": "token ***"
+      }
+    }
+  ]
+}
