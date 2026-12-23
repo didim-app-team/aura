@@ -20,7 +20,15 @@ const ROOT = path.join(__dirname, '..', '..', '..');
 const RUNTIME = process.env.HITL_RUNTIME || 'nodejs';
 const TENANT = crypto.randomUUID();
 const OWNER = 'user-1';
+const HMAC_SECRET = crypto.randomBytes(16).toString('hex');
 const children = [];
+
+/** What aura-auth hands out at login (crates/aura-principal). */
+function userToken(principal) {
+  const claims = { tenant_id: TENANT, principal_id: principal, exp: Math.floor(Date.now() / 1000) + 600 };
+  const body = Buffer.from(JSON.stringify(claims)).toString('base64url');
+  return `${body}.${crypto.createHmac('sha256', HMAC_SECRET).update(body).digest('hex')}`;
+}
 
 const { privateKey, publicKey } = crypto.generateKeyPairSync('ed25519');
 process.env.AURA_HITL_ENFORCE = 'on';
@@ -129,12 +137,20 @@ async function main() {
   const port = await freePort();
   start(process.env.AURA_GATEWAY_BIN, [], {
     PORT: String(port),
+    AURA_AUTHN_BYPASS: '',
+    AURA_HMAC_SECRET: HMAC_SECRET,
     AURA_HITL_SIGNING_KEY: privateKey.export({ type: 'pkcs8', format: 'pem' }),
   });
   const base = `http://127.0.0.1:${port}`;
   await until('gateway', async () => (await fetch(`${base}/healthz`)).ok);
 
-  const as = (principal) => ({ 'content-type': 'application/json', 'x-aura-tenant-id': TENANT, 'x-aura-principal-id': principal });
+  // The headers always claim to be the owner: only the token may count.
+  const as = (principal) => ({
+    'content-type': 'application/json',
+    'x-aura-tenant-id': TENANT,
+    'x-aura-principal-id': OWNER,
+    ...(principal && { authorization: `Bearer ${userToken(principal)}` }),
+  });
   const control = async (runId, body, principal = OWNER) => {
     const r = await fetch(`${base}/v1/runs/${runId}/control`, { method: 'POST', headers: as(principal), body: JSON.stringify(body) });
     return { status: r.status, body: await r.json() };
@@ -191,13 +207,14 @@ async function main() {
 
   r = await run('send', async (runId, v) => {
     assert.strictEqual((await control(runId, answer(v, { decision: 'approve' }), 'intruder')).status, 403);
+    assert.strictEqual((await control(runId, answer(v, { decision: 'approve' }), null)).status, 401);
     assert.strictEqual((await control(runId, answer(v, { decision: 'approve' }))).status, 202);
     assert.strictEqual((await control(runId, answer(v, { decision: 'reject' }))).status, 409);
   });
   assert.deepStrictEqual(ran.at(-1), { to: 'a@x' });
   assert.strictEqual(r.settled.value.decision, 'approved');
   await audited(r.runId, 'hitl.requested', 'hitl.approved');
-  step('approve runs it once · another user 403 · second answer 409 · audited');
+  step('approve runs it once · another user 403 · headers without a token 401 · second answer 409 · audited');
 
   r = await run('send', async (runId, v) => {
     assert.strictEqual(v.metadata.editable, true);

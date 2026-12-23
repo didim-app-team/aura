@@ -32,7 +32,7 @@ grep -Eq 'mint_hmac_token' "$ROOT/services/auth/src/lib.rs" || fail "aura-auth m
 if grep -RInE 'openidconnect|oauth2::|openid::' "$ROOT/services/gateway/src" 2>/dev/null | head -1 | grep -q .; then
   fail "gateway must not contain OIDC/oauth2 client crates usage"
 fi
-grep -Eq 'aura_principal|resolve_http_principal' "$ROOT/services/gateway/src/main.rs" \
+grep -Eq 'verify_principal' "$ROOT/services/gateway/src/authn.rs" \
   || fail "gateway must call aura-principal"
 
 # aura-auth must not embed OIDC client crates (oauth2-proxy is the IdP client)
@@ -56,6 +56,11 @@ grep -Eq 'resolve_tenant_ref|looks_like_uuid' "$ROOT/services/auth/src/lib.rs" \
 # control-admin accepts ops bearer OR HMAC user JWT (chat paths)
 grep -Eq 'AURA_HMAC_SECRET' "$ROOT/deploy/k8s/control-admin/deployment.yaml" \
   || fail "control-admin must set AURA_HMAC_SECRET"
+# Login, control-admin and the Gateway must share one secret, or a login works in only some of them.
+secret_of() { grep -A1 'name: AURA_HMAC_SECRET' "$ROOT/deploy/k8s/$1/deployment.yaml" | tail -1 | xargs; }
+[[ -n "$(secret_of auth)" && "$(secret_of auth)" == "$(secret_of gateway)" && "$(secret_of auth)" == "$(secret_of control-admin)" ]] \
+  || fail "auth, control-admin and gateway must set the same AURA_HMAC_SECRET"
+grep -q AURA_AUTHN_BYPASS "$ROOT/deploy/k8s/gateway/deployment.yaml" && fail "the product manifest must not turn on the bypass"
 grep -Eq 'verifyHmacPrincipal|principal-hmac' "$ROOT/services/control/admin-entrypoint.js" \
   || fail "control-admin entry must verify HMAC JWT"
 grep -Eq 'principal-hmac' "$ROOT/services/control/Dockerfile" \
@@ -64,6 +69,7 @@ grep -Eq 'dual auth|HMAC user JWT|AURA_HMAC_SECRET' "$DOC" \
   || fail "doc must describe control-admin dual auth"
 
 (cd "$ROOT" && cargo test -p aura-principal --quiet) || fail "aura-principal tests"
+(cd "$ROOT" && cargo test -p aura-gateway --quiet authn) || fail "gateway authn tests"
 (cd "$ROOT" && cargo test -p aura-auth --quiet) || fail "aura-auth tests"
 node "$ROOT/services/control/principal-hmac.selftest.js" || fail "principal-hmac selftest"
 ok "chat-authn-edge"
