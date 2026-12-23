@@ -30,6 +30,7 @@ PRODUCT_IMAGES=(
   aura-nats-task-bridge
   aura-control-admin
   aura-control-resolve
+  aura-egress-proxy
   aura-admin-ui
   aura-memory-capture
   aura-memory-recall
@@ -38,7 +39,7 @@ PRODUCT_IMAGES=(
   aura-auth
 )
 
-for img in gateway llm-gateway control-admin control-resolve admin-ui \
+for img in gateway llm-gateway control-admin control-resolve egress-proxy admin-ui \
   nats-rpc-bridge nats-task-bridge memory-capture memory-recall memory-batch \
   compliance-erase auth; do
   grep -q "$img" "$DOC" || fail "doc must list $img"
@@ -89,6 +90,7 @@ for dep in \
   "$ROOT/deploy/k8s/llm-gateway/deployment.yaml" \
   "$ROOT/deploy/k8s/control-admin/deployment.yaml" \
   "$ROOT/deploy/k8s/control-resolve/deployment.yaml" \
+  "$ROOT/deploy/k8s/egress-proxy/deployment.yaml" \
   "$ROOT/deploy/k8s/admin-ui/deployment.yaml" \
   "$ROOT/deploy/k8s/nats-rpc-bridge/deployment.yaml" \
   "$ROOT/deploy/k8s/nats-task-bridge/deployment.yaml" \

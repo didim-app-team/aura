@@ -1,5 +1,5 @@
 # TEMPORARY: any public address on 443, so the SaaS connectors keep working.
-# Delete this file once registered addresses go through aura-mcp-proxy (deploy/docs/mcp-bundle-isolation.md).
+# Delete this file when aura-egress-proxy goes to enforce (deploy/docs/egress-registration.md).
 # Private, link-local (metadata) and carrier-grade NAT ranges stay closed.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

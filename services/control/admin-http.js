@@ -53,6 +53,7 @@ const {
   adminValueMissing,
 } = require('./inputs-schema');
 const inputsAdmin = require('./inputs-admin');
+const { normalizeEgressHosts, egressHostOfUrl } = require('./egress-hosts');
 const toolPolicies = require('./tool-policies');
 const { checkBundleIdentity } = require('./bundle-identity');
 const { findRetireDependents, retireBlocked } = require('./retire-dependents');
@@ -369,10 +370,18 @@ function createAdminHandlers(opts = {}) {
       );
     }
     if (method === 'POST' && path === '/v1/sources') {
-      return createSource(client, tenantId, actor, req.body || {}, selfPrincipal, inputSecretsStore);
+      // Egress is open to every tenant's bundles once registered, so Chat users may not add to it.
+      return createSource(client, tenantId, actor, req.body || {}, selfPrincipal, inputSecretsStore, {
+        allowEgress: role !== 'user',
+      });
     }
     if (method === 'GET' && path === '/v1/sources') {
       return listSources(client, tenantId, req.query || {}, selfPrincipal);
+    }
+
+    const egressPut = path.match(/^\/v1\/sources\/([^/]+)\/egress$/);
+    if (method === 'PUT' && egressPut) {
+      return putSourceEgress(client, tenantId, actor, decodeURIComponent(egressPut[1]), req.body || {});
     }
 
     const visPut = path.match(/^\/v1\/sources\/([^/]+)\/visibility$/);
@@ -808,7 +817,15 @@ function assertCustomFunction(kind, functionName) {
   return 'kind_invalid';
 }
 
-async function createSource(client, tenantId, actor, body, principalId = null, inputSecretsStore = null) {
+async function createSource(
+  client,
+  tenantId,
+  actor,
+  body,
+  principalId = null,
+  inputSecretsStore = null,
+  { allowEgress = false } = {}
+) {
   if (!['agent', 'mcp'].includes(body.kind)) {
     return { status: 400, body: { error: 'kind_invalid' } };
   }
@@ -889,6 +906,22 @@ async function createSource(client, tenantId, actor, body, principalId = null, i
       return { status: 400, body: { error: 'a2a_secrets_plaintext_forbidden' } };
     }
   }
+  let egressHosts = null;
+  if (body.egress_hosts != null && !allowEgress) {
+    return { status: 403, body: { error: 'egress_admin_only' } };
+  }
+  if (allowEgress) {
+    const endpoint = streamableHttp ? config.mcp_endpoint : a2a ? config.a2a_endpoint : null;
+    const endpointHost = endpoint ? egressHostOfUrl(endpoint) : null;
+    try {
+      const hosts = normalizeEgressHosts(body.egress_hosts == null ? [] : body.egress_hosts);
+      const all = endpointHost ? normalizeEgressHosts([...hosts, endpointHost]) : hosts;
+      if (all.length) egressHosts = all;
+    } catch (err) {
+      if (!err.code) throw err;
+      return { status: 400, body: { error: err.code, detail: err.detail } };
+    }
+  }
   if (body.kind === 'agent' && principalId && !config.owner_principal_id) {
     config.owner_principal_id = String(principalId);
   }
@@ -947,9 +980,9 @@ async function createSource(client, tenantId, actor, body, principalId = null, i
       const ephemeral = body.ephemeral === true;
       const ins = await c.query(
         `INSERT INTO source_meta
-           (id, tenant_id, kind, name, version, entrypoint, function, bundle_uri, checksum, sig_uri, config, runtime, status, ephemeral, inputs, secret_refs)
-         VALUES ($1,$2::uuid,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb,$12,'pending',$13,$14::jsonb,$15::jsonb)
-         RETURNING id, tenant_id, kind, name, version, entrypoint, function, bundle_uri, checksum, sig_uri, config, runtime, status, ephemeral, inputs, secret_refs, created_at`,
+           (id, tenant_id, kind, name, version, entrypoint, function, bundle_uri, checksum, sig_uri, config, runtime, status, ephemeral, inputs, secret_refs, egress_hosts)
+         VALUES ($1,$2::uuid,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb,$12,'pending',$13,$14::jsonb,$15::jsonb,$16::jsonb)
+         RETURNING id, tenant_id, kind, name, version, entrypoint, function, bundle_uri, checksum, sig_uri, config, runtime, status, ephemeral, inputs, secret_refs, egress_hosts, created_at`,
         [
           id,
           tenantId,
@@ -966,6 +999,7 @@ async function createSource(client, tenantId, actor, body, principalId = null, i
           ephemeral,
           inputs == null ? null : JSON.stringify(inputs),
           secretRefs == null ? null : JSON.stringify(secretRefs),
+          egressHosts == null ? null : JSON.stringify(egressHosts),
         ]
       );
       await insertAudit(c, {
@@ -975,6 +1009,7 @@ async function createSource(client, tenantId, actor, body, principalId = null, i
         resource_type: 'source_meta',
         resource_id: id,
         reason: body.reason || null,
+        detail: egressHosts && { egress_hosts: egressHosts },
       });
       return ins.rows[0];
     });
@@ -1081,7 +1116,7 @@ async function getSource(client, tenantId, sourceId) {
   const row = await withTenantTx(client, tenantId, async (c) => {
     const res = await c.query(
       `SELECT id, tenant_id, kind, name, version, entrypoint, function, bundle_uri,
-              checksum, config, runtime, status, ephemeral, inputs, secret_refs, created_at
+              checksum, config, runtime, status, ephemeral, inputs, secret_refs, egress_hosts, created_at
          FROM source_meta
         WHERE tenant_id = $1::uuid AND id = $2::uuid LIMIT 1`,
       [tenantId, sourceId]
@@ -1089,7 +1124,7 @@ async function getSource(client, tenantId, sourceId) {
     return res.rows && res.rows[0];
   });
   if (!row) return { status: 404, body: { error: 'source_not_found' } };
-  for (const k of ['config', 'inputs', 'secret_refs']) {
+  for (const k of ['config', 'inputs', 'secret_refs', 'egress_hosts']) {
     if (row[k] && typeof row[k] === 'string') {
       try {
         row[k] = JSON.parse(row[k]);
@@ -1100,7 +1135,41 @@ async function getSource(client, tenantId, sourceId) {
   }
   if (row.inputs === undefined) row.inputs = null;
   if (row.secret_refs === undefined) row.secret_refs = null;
+  if (row.egress_hosts === undefined) row.egress_hosts = null;
   return { status: 200, body: { source: row } };
+}
+
+/** Replaces the external addresses of one version. An operator permission, not bundle content (egress-registration.md). */
+async function putSourceEgress(client, tenantId, actor, sourceId, body) {
+  if (!UUID_RE.test(sourceId)) return { status: 404, body: { error: 'source_not_found' } };
+  let hosts;
+  try {
+    hosts = normalizeEgressHosts(body.egress_hosts);
+  } catch (err) {
+    if (!err.code) throw err;
+    return { status: 400, body: { error: err.code, detail: err.detail } };
+  }
+  return withTenantTx(client, tenantId, async (c) => {
+    const cur = await c.query(
+      `SELECT egress_hosts FROM source_meta WHERE tenant_id = $1::uuid AND id = $2::uuid FOR UPDATE`,
+      [tenantId, sourceId]
+    );
+    if (!cur.rows || !cur.rows[0]) return { status: 404, body: { error: 'source_not_found' } };
+    await c.query(
+      `UPDATE source_meta SET egress_hosts = $3::jsonb WHERE tenant_id = $1::uuid AND id = $2::uuid`,
+      [tenantId, sourceId, hosts.length ? JSON.stringify(hosts) : null]
+    );
+    await insertAudit(c, {
+      tenantId,
+      actor,
+      action: 'source.egress',
+      resource_type: 'source_meta',
+      resource_id: sourceId,
+      reason: body.reason || null,
+      detail: { before: cur.rows[0].egress_hosts || [], after: hosts },
+    });
+    return { status: 200, body: { source_id: sourceId, egress_hosts: hosts } };
+  });
 }
 
 async function listSourceVersions(client, tenantId, kind, name) {
@@ -1849,11 +1918,11 @@ async function listAudit(client, tenantId, query) {
   return { status: 200, body: { items: rows, next_cursor } };
 }
 
-async function insertAudit(c, { tenantId, actor, action, resource_type, resource_id, reason }) {
+async function insertAudit(c, { tenantId, actor, action, resource_type, resource_id, reason, detail = null }) {
   await c.query(
-    `INSERT INTO control_audit (tenant_id, actor, action, resource_type, resource_id, reason)
-     VALUES ($1::uuid, $2, $3, $4, $5, $6)`,
-    [tenantId, actor, action, resource_type, resource_id, reason]
+    `INSERT INTO control_audit (tenant_id, actor, action, resource_type, resource_id, reason, detail)
+     VALUES ($1::uuid, $2, $3, $4, $5, $6, $7::jsonb)`,
+    [tenantId, actor, action, resource_type, resource_id, reason, detail && JSON.stringify(detail)]
   );
 }
 

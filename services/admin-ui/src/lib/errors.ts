@@ -18,7 +18,10 @@ export function formatApiError(err: unknown): string {
   const api = err as ApiLike | null;
   if (api && typeof api === 'object') {
     const code = bodyError(api.body);
-    if (code && typeof api.status === 'number') return `${code} (${api.status})`;
+    // e.g. which address was refused
+    const detail = (api.body as { detail?: unknown } | null)?.detail;
+    const about = typeof detail === 'string' && detail ? `: ${detail}` : '';
+    if (code && typeof api.status === 'number') return `${code}${about} (${api.status})`;
     if (code) return code;
     if (typeof api.status === 'number') return `request_failed (${api.status})`;
   }

@@ -44,7 +44,7 @@ Admin UI Bundles **agent** 프리셋에 `aura:a2a`가 있다. zip/Garage 없음 
 | `a2a_protocol_version` | 기본 `1.0` → `A2A-Version` 헤더 |
 | `a2a_secrets_ref` | (선택) `k8s:secret/<name>` 참조만. 평문 토큰 금지 |
 
-Egress는 MCP와 같이 NetworkPolicy/CNI에서 허용 호스트를 연다([`mcp-bundle-isolation.md`](mcp-bundle-isolation.md)). 어댑터는 `http(s)` 스킴만 받는다.
+외부 `a2a_endpoint`의 주소는 Admin에서 등록할 때 자동으로 허용된다. Agent Card가 다른 호스트를 가리키면 직접 추가한다([`egress-registration.md`](egress-registration.md)). 어댑터는 `http(s)` 스킴만 받는다.
 
 인증 헤더는 **시크릿 로더만** 붙인다: `cfg.a2a_secrets_ref` → resolve `secret_refs.token|authorization|a2a` → resolve `secrets_ref`. `secrets-resolver`가 `k8s:secret/<name>`을 materialize하고 `Authorization: Bearer …`를 요청에 넣는다. cfg에 `token`/`authorization`/`api_key` 등 평문이 있으면 `a2a_secrets_plaintext_forbidden`. Authorization 값은 로그하지 않는다.
 

@@ -9,6 +9,7 @@ use std::collections::HashSet;
 
 pub mod acl;
 pub mod acl_gate;
+pub mod egress_proxy;
 pub mod pg_dsn;
 pub mod pooler_select;
 pub mod sqlx_pooler;

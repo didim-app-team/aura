@@ -108,6 +108,7 @@ function createMemoryStore() {
           ephemeral: params[12] === true,
           inputs: params[13] == null ? null : JSON.parse(params[13]),
           secret_refs: params[14] == null ? null : JSON.parse(params[14]),
+          egress_hosts: params[15] == null ? null : JSON.parse(params[15]),
           created_at: new Date().toISOString(),
         };
         if (
@@ -134,8 +135,15 @@ function createMemoryStore() {
           resource_type: params[3],
           resource_id: params[4],
           reason: params[5],
+          detail: params[6] == null ? null : JSON.parse(params[6]),
         });
         return { rows: [] };
+      }
+      if (/SELECT egress_hosts FROM source_meta/.test(text) || /UPDATE source_meta SET egress_hosts/.test(text)) {
+        assert.strictEqual(guc, params[0]);
+        const row = sources.find((s) => s.tenant_id === params[0] && s.id === params[1]);
+        if (row && /^UPDATE/.test(text)) row.egress_hosts = params[2] == null ? null : JSON.parse(params[2]);
+        return { rows: row ? [{ egress_hosts: row.egress_hosts }] : [] };
       }
       if (/FROM source_meta WHERE tenant_id = \$1::uuid AND ephemeral = false/.test(text)) {
         assert.strictEqual(guc, params[0]);
@@ -1751,7 +1759,55 @@ async function retireDependencyCases() {
   assert.strictEqual((await retire(PLATFORM, shared.id, { reason: 'x' })).status, 200);
 }
 
-main().catch((err) => {
+async function egressRegistration() {
+  const store = createMemoryStore();
+  const roles = { ops: { ok: true, actor: 'ops', role: 'ops' }, chat: { ok: true, actor: 'alice', role: 'user', tenant_id: TENANT_A, principal_id: 'alice' } };
+  const h = createAdminHandlers({ client: store.client || store, authenticate: (t) => roles[String(t).replace('Bearer ', '')] || { ok: false } });
+  const call = (who, method, path, body) =>
+    h.dispatch({ method, path, authorization: `Bearer ${who}`, headers: { 'x-aura-tenant-id': TENANT_A }, body });
+  const bundle = (name, extra) => ({
+    kind: 'mcp', name, version: '1', entrypoint: 'main:factory',
+    bundle_uri: `s3://b/${name}`, checksum: `sha256:${'a'.repeat(64)}`, ...extra,
+  });
+  const audits = (store.client || store).audits;
+
+  const made = await call('ops', 'POST', '/v1/sources', bundle('gmail', { egress_hosts: ['GMAIL.googleapis.com', 'oauth2.googleapis.com:443'] }));
+  assert.strictEqual(made.status, 201);
+  const hosts = ['gmail.googleapis.com:443', 'oauth2.googleapis.com:443'];
+  assert.deepStrictEqual(made.body.source.egress_hosts, hosts);
+  assert.deepStrictEqual(audits.at(-1).detail, { egress_hosts: hosts });
+  const plain = await call('ops', 'POST', '/v1/sources', bundle('plain'));
+  assert.strictEqual(plain.body.source.egress_hosts, null);
+  const inside = await call('ops', 'POST', '/v1/sources', bundle('bad', { egress_hosts: ['aura-pg-rw.aura.svc:5432'] }));
+  assert.deepStrictEqual([inside.status, inside.body.error], [400, 'egress_host_internal']);
+
+  // Remote endpoints register their own address; in-cluster ones do not need it.
+  const remote = (name, mcp_endpoint) => ({ kind: 'mcp', name, version: '1', entrypoint: 'aura:streamableHttp', config: { mcp_endpoint } });
+  const ext = await call('ops', 'POST', '/v1/sources', remote('ext', 'https://mcp.example.com/rpc'));
+  assert.deepStrictEqual(ext.body.source.egress_hosts, ['mcp.example.com:443']);
+  const incluster = await call('ops', 'POST', '/v1/sources', remote('in', 'http://sql-mcp.sql-mcp.svc.cluster.local:8080/mcp'));
+  assert.strictEqual(incluster.body.source.egress_hosts, null);
+
+  // Chat users can create sources, but never open an address — not even through an endpoint.
+  const chat = await call('chat', 'POST', '/v1/sources', bundle('mine', { egress_hosts: ['evil.com'] }));
+  assert.deepStrictEqual([chat.status, chat.body.error], [403, 'egress_admin_only']);
+  const chatA2a = await call('chat', 'POST', '/v1/sources', {
+    kind: 'agent', name: 'a2a', version: '1', entrypoint: 'aura:a2a', config: { a2a_endpoint: 'https://evil.com/a2a' },
+  });
+  assert.deepStrictEqual([chatA2a.status, chatA2a.body.source.egress_hosts], [201, null]);
+  const id = made.body.source.id;
+  assert.strictEqual((await call('chat', 'PUT', `/v1/sources/${id}/egress`, { egress_hosts: ['evil.com'] })).status, 403);
+
+  // Edit, with before/after in the audit trail.
+  const put = await call('ops', 'PUT', `/v1/sources/${id}/egress`, { egress_hosts: ['slack.com'] });
+  assert.deepStrictEqual([put.status, put.body.egress_hosts], [200, ['slack.com:443']]);
+  assert.deepStrictEqual([audits.at(-1).action, audits.at(-1).detail], ['source.egress', { before: hosts, after: ['slack.com:443'] }]);
+  assert.strictEqual((await call('ops', 'PUT', `/v1/sources/${id}/egress`, {})).status, 400);
+  assert.strictEqual((await call('ops', 'PUT', `/v1/sources/${crypto.randomUUID()}/egress`, { egress_hosts: [] })).status, 404);
+  assert.deepStrictEqual((await call('ops', 'PUT', `/v1/sources/${id}/egress`, { egress_hosts: [] })).body.egress_hosts, []);
+}
+
+main().then(egressRegistration).catch((err) => {
   console.error(err);
   process.exit(1);
 });

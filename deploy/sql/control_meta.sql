@@ -77,10 +77,13 @@ CREATE INDEX IF NOT EXISTS idx_source_meta_ephemeral_created
 -- secret_refs = admin secret refs per input ({ "<input>": "k8s:secret/<ns>/<name>#<key>" }).
 ALTER TABLE source_meta ADD COLUMN IF NOT EXISTS inputs JSONB;
 ALTER TABLE source_meta ADD COLUMN IF NOT EXISTS secret_refs JSONB;
+-- External addresses this version may reach (deploy/docs/egress-registration.md): ["host:port", ...].
+ALTER TABLE source_meta ADD COLUMN IF NOT EXISTS egress_hosts JSONB;
 ALTER TABLE source_meta DROP CONSTRAINT IF EXISTS chk_source_meta_inputs_shape;
 ALTER TABLE source_meta ADD CONSTRAINT chk_source_meta_inputs_shape CHECK (
   (inputs IS NULL OR jsonb_typeof(inputs) = 'array')
   AND (secret_refs IS NULL OR jsonb_typeof(secret_refs) = 'object')
+  AND (egress_hosts IS NULL OR jsonb_typeof(egress_hosts) = 'array')
 );
 
 ALTER TABLE source_meta ENABLE ROW LEVEL SECURITY;
@@ -91,6 +94,16 @@ CREATE POLICY source_meta_tenant_isolation ON source_meta
   FOR ALL
   USING (tenant_id::text = current_setting('app.tenant_id', true))
   WITH CHECK (tenant_id::text = current_setting('app.tenant_id', true));
+
+-- aura-egress-proxy reads the active addresses of every tenant; only it sets this GUC.
+DROP POLICY IF EXISTS source_meta_egress_read ON source_meta;
+CREATE POLICY source_meta_egress_read ON source_meta
+  FOR SELECT
+  USING (
+    current_setting('app.egress_reader', true) = 'on'
+    AND status = 'active'
+    AND egress_hosts IS NOT NULL
+  );
 
 -- Mutable overlay header + visibility (key/value items live in user_meta_items).
 CREATE TABLE IF NOT EXISTS user_meta (

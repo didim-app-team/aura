@@ -71,12 +71,6 @@ bash "$ROOT/deploy/scripts/build-mcp-invoke-python-archive.sh"
 bash "$ROOT/deploy/scripts/build-hardcoded-memory-images.sh" \
   || echo "WARN: docker build hardcoded images deferred (need docker)"
 
-echo "== shared runtime Environments (nodejs + python) =="
-kubectl apply -k "$ROOT/deploy/k8s/runtime-envs"
-
-echo "== egress allowlist for the Function namespace =="
-bash "$ROOT/deploy/scripts/apply-sandbox-egress.sh"
-
 echo "== task-bridge JetStream consumers (AckWait≥150s) =="
 bash "$ROOT/deploy/scripts/ensure-task-bridge-consumers.sh" \
   || echo "WARN: ensure-task-bridge-consumers deferred — bridge jsm ensure on start"
@@ -108,6 +102,7 @@ PRODUCT=(
   memory-object-gc
   memory-embed-job
   control-resolve
+  egress-proxy
   compliance-erase
 )
 for name in "${PRODUCT[@]}"; do
@@ -141,6 +136,14 @@ bash "$ROOT/deploy/scripts/apply-local-auth.sh"
 # Service must exist even at replicas=0 — admin-ui nginx resolves oauth2 upstream at start.
 echo "== oauth2-proxy (lab replicas=0; IdP Secret optional) =="
 kubectl apply -k "$ROOT/deploy/k8s/oauth2-proxy"
+
+# The Environments send external HTTPS to the proxy: it must be up first.
+kubectl -n aura rollout status deploy/aura-egress-proxy --timeout=180s
+echo "== shared runtime Environments (nodejs + python) =="
+kubectl apply -k "$ROOT/deploy/k8s/runtime-envs"
+
+echo "== egress allowlist for the Function namespace =="
+bash "$ROOT/deploy/scripts/apply-sandbox-egress.sh"
 
 echo "== agent checkpoint Pooler DSN (Function ns secret) =="
 bash "$ROOT/deploy/scripts/ensure-agent-checkpoint-dsn.sh"

@@ -118,6 +118,19 @@ jobs:
             platform: linux/arm64
             arch: arm64
             runner: ubuntu-24.04-arm
+          # aura-egress-proxy
+          - name: aura-egress-proxy
+            context: .
+            file: services/control/Dockerfile.egress-proxy
+            platform: linux/amd64
+            arch: amd64
+            runner: ubuntu-latest
+          - name: aura-egress-proxy
+            context: .
+            file: services/control/Dockerfile.egress-proxy
+            platform: linux/arm64
+            arch: arm64
+            runner: ubuntu-24.04-arm
           # aura-admin-ui
           - name: aura-admin-ui
             context: .
@@ -254,6 +267,7 @@ jobs:
           - aura-nats-task-bridge
           - aura-control-admin
           - aura-control-resolve
+          - aura-egress-proxy
           - aura-admin-ui
           - aura-memory-capture
           - aura-memory-recall
@@ -314,6 +328,7 @@ jobs:
           - aura-nats-task-bridge
           - aura-control-admin
           - aura-control-resolve
+          - aura-egress-proxy
           - aura-admin-ui
           - aura-memory-capture
           - aura-memory-recall

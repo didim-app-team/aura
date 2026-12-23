@@ -48,6 +48,8 @@ fi
 echo "== DDL ensure (control + memory) =="
 AURA_NS="$AURA_NS" bash "$ROOT/deploy/scripts/apply-control-ddl.sh"
 AURA_NS="$AURA_NS" bash "$ROOT/deploy/scripts/apply-memory-ddl.sh"
+# Reads source_meta.egress_hosts. Function pods use it only once the Environments name it.
+kubectl apply -k "$ROOT/deploy/k8s/egress-proxy"
 
 # Pinning patches images only; env changes (NATS_URL for the done/error events) come from the manifest.
 echo "== memory batch CronJob + compliance-erase manifests =="

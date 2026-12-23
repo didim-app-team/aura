@@ -834,7 +834,7 @@ Function은 `aura.rpc.control.resolve` 브리지로 `source_meta`(+`overlay_id` 
 |------|------|
 | 신뢰 경계 | 테넌트가 올린 커스텀 agent/mcp 번들은 **비신뢰 코드** |
 | 런타임 | Function 컨테이너는 비root · capability 없음 · seccomp `RuntimeDefault`. 번들을 **내부 직원만** 올리는 동안의 기준이며, 외부 고객이 올리기 전에 gVisor(`runsc`)와 테넌트별 분리를 먼저 적용한다 |
-| 네트워크 | Function 네임스페이스(`default`) **전체 Egress deny-default**; allowlist = NATS·**LLM Gateway**·`control-resolve`·object store(`aura-content`)·Fission `storagesvc`·K8s API·클러스터 DNS·클러스터 안의 MCP·**Pooler**(체크포인트)·**등록된 외부 주소**. PG primary·관리 API는 닫는다 |
+| 네트워크 | Function 네임스페이스(`default`) **전체 Egress deny-default**; allowlist = NATS·**LLM Gateway**·`control-resolve`·object store(`aura-content`)·Fission `storagesvc`·K8s API·클러스터 DNS·클러스터 안의 MCP·**Pooler**(체크포인트)·**등록된 외부 주소**(`aura-egress-proxy` 경유). PG primary·관리 API는 닫는다 |
 | 격리 강화 | 고위험(`risk_tier=high`)은 **RuntimeClass=`kata` + 전용 노드풀** (`aura.sandbox/pool=kata` label · `NoSchedule` taint · RuntimeClass `scheduling`). Kata 풀 점유는 고위험만 (노드풀 미구축) |
 | 플랫폼 번들 | 서명·checksum 검증 필수. **서명 번들도 권한·Egress는 동일** |
 
@@ -842,7 +842,7 @@ Function은 `aura.rpc.control.resolve` 브리지로 `source_meta`(+`overlay_id` 
 고위험 전용 RuntimeClass/노드풀(M5): [`deploy/docs/high-risk-tenant-nodepool.md`](deploy/docs/high-risk-tenant-nodepool.md) · `check-high-risk-tenant-nodepool.sh`.  
 Egress 차단 검증(오프라인 계산 · 랩 실접속): [`deploy/docs/egress-block-verify.md`](deploy/docs/egress-block-verify.md) · `deploy/k8s/sandbox-egress/`.
 
-> **구현 상태 (2026-12-23):** 권한 축소·Egress 정책 매니페스트와 임시 네임스페이스 실접속 확인까지다. `default`에는 아직 적용하지 않았다. 외부 443은 임시로 열려 있고, 주소 등록·프록시·정적 분석은 미구현이다. 잔여 = [ROADMAP 「실구현·배선 잔여」](ROADMAP.md#실구현배선-잔여-2026-12-22-코드-대조).
+> **구현 상태 (2026-12-23):** 권한 축소와 Egress 정책은 랩 `default`에 적용했다. 외부 주소 등록과 `aura-egress-proxy`는 구현했고([`egress-registration.md`](deploy/docs/egress-registration.md)) 랩 배포 전이다. 외부 443은 `enforce`로 바꿀 때까지 열려 있다. 정적 분석은 미구현이다. 잔여 = [ROADMAP 「실구현·배선 잔여」](ROADMAP.md#실구현배선-잔여-2026-12-22-코드-대조).
 
 ### 9.2 시크릿 전송 · 캐시
 

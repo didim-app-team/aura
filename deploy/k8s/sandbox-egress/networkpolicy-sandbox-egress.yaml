@@ -50,6 +50,17 @@ spec:
       ports:
         - protocol: TCP
           port: 8080
+    # Registered external addresses
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: aura
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: aura-egress-proxy
+      ports:
+        - protocol: TCP
+          port: 3128
     # RustFS: bundles and content_ref
     - to:
         - namespaceSelector:

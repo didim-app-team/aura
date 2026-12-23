@@ -20,6 +20,7 @@ COPY services/control/admin-entrypoint.js \
      services/control/tenant-tx.js \
      services/control/secrets-store.js \
      services/control/inputs-schema.js \
+     services/control/egress-hosts.js \
      services/control/inputs-admin.js \
      services/control/bundle-identity.js \
      services/control/retire-dependents.js \
