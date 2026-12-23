@@ -379,6 +379,7 @@ bash deploy/scripts/check-agent-checkpoints.sh   # DDL + FORCE RLS + ownership d
 | 문서 | [`docs/agent-checkpoints.md`](docs/agent-checkpoints.md) · [`../services/agent-invoke/DESIGN.md`](../services/agent-invoke/DESIGN.md) |
 | DDL | [`sql/agent_checkpoints.sql`](sql/agent_checkpoints.sql) — FORCE RLS · UNIQUE`(tenant_id, run_id, seq)` · kind `turn`/`tool`/`final` |
 | 쓰기 | **`agent_invoke`만** (Zero Direct Write 예외) · Pooler + `set_config(..., true)` |
+| DB 계정 | `aura_agent` · `ensure-agent-checkpoint-dsn.sh`(DDL 다음 · 제품 적용에 포함) · `smoke-agent-db-role.sh` |
 | Non-goals | Pooler writer 본구현 · resume API · TTL/partition GC · 라이브 apply 필수 |
 
 ### `aura.rpc.control.resolve` 브리지 · Warm Core RR (M3)

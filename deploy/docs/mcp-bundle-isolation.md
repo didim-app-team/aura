@@ -51,7 +51,7 @@ Gateway · LLM Gateway · NATS · Pooler · `svc-control`은 테넌트 코드를
 
 - 대상은 **네임스페이스와 파드를 함께** 적는다. `aura`나 `didimrag`를 통째로 열면 그 안의 DB까지 열린다. YAML에서 `podSelector` 앞에 `-`를 붙이면 «그리고»가 «또는»이 된다.
 - 포트는 Service가 아니라 파드의 포트다.
-- Pooler 5432는 `networkpolicy-checkpoint-pooler.yaml`이 연다. PG primary(`aura-pg-rw`)는 닫아 둔다. DSN은 agent-invoke Function Secret `aura-agent-pg`에만 둔다.
+- Pooler 5432는 `networkpolicy-checkpoint-pooler.yaml`이 연다. PG primary(`aura-pg-rw`)는 닫아 둔다. DSN은 agent-invoke Function Secret `aura-agent-pg`에만 두고, `agent_checkpoints`만 쓰는 전용 계정이다([`agent-checkpoints.md`](agent-checkpoints.md#db-계정)).
 - 클러스터 안에 MCP를 새로 설치하면 `networkpolicy-mcp-targets.yaml`에 규칙을 더한다.
 
 ```bash

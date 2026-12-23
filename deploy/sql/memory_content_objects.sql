@@ -62,8 +62,10 @@ CREATE POLICY memory_content_refs_tenant ON memory_content_refs
 CREATE OR REPLACE FUNCTION memory_object_lock_id(object_key text) RETURNS bigint
   LANGUAGE sql IMMUTABLE AS $$ SELECT hashtextextended('aura:object:' || object_key, 0) $$;
 
--- In the database, so that every writer is covered whatever code path it uses.
-CREATE OR REPLACE FUNCTION memory_guard_content_ref() RETURNS trigger LANGUAGE plpgsql AS $$
+-- In the database, so that every writer is covered whatever code path it uses. Runs as the table owner:
+-- agent-invoke's login writes checkpoints but cannot read the deletion table (agent_db_role.sql).
+CREATE OR REPLACE FUNCTION memory_guard_content_ref() RETURNS trigger LANGUAGE plpgsql
+  SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
 DECLARE
   k text;
   old_k text;
@@ -95,6 +97,7 @@ BEGIN
   END IF;
   RETURN NEW;
 END $$;
+REVOKE EXECUTE ON FUNCTION memory_guard_content_ref() FROM PUBLIC;
 
 DO $$
 DECLARE
