@@ -5,7 +5,7 @@ use aura_gateway::{
     handle_submit_http_with_runtime, handle_control_http, is_terminal_ag_ui,
     is_terminal_invoke_event, normalize_stream_to_ag_ui,
     release_inflight_from_event, runtime_stamp_from_resolve, stamp_missing_seqs,
-    stream_payload_is_terminal, InflightReleaseOnce, Limits, MemoryKv, NatsConnectPolicy,
+    stream_payload_is_terminal, InflightReleaseOnce, JetStreamKv, Limits, NatsConnectPolicy,
     ApprovalSigner, Authn, Principal, RunRegistry, SseCancelRelease, TenantRateLimiter, RPC_CONTROL_RESOLVE,
     TASK_AGENT_INVOKE,
 };
@@ -52,7 +52,6 @@ struct AppState {
 #[tokio::main]
 async fn main() {
     let authn = authn_from_env();
-    let kv = Arc::new(MemoryKv::new());
     let now = Arc::new(|| {
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -89,7 +88,7 @@ async fn main() {
         authn,
         signer: signer_from_env(),
         registry: RunRegistry::new(),
-        limiter: TenantRateLimiter::new(kv, Limits::default(), now),
+        limiter: TenantRateLimiter::new(JetStreamKv::new(js.clone()), Limits::default(), now),
         nats: nats.clone(),
         js,
         streams: Mutex::new(HashMap::new()),
@@ -316,7 +315,7 @@ async fn resolve_runtime_stamp(
         .map_err(|e| {
             (
                 502,
-                json!({ "error": format!("resolve_transport:{e}") }),
+                json!({ "error": format!("resolve_transport:{e}"), "retry_after_ms": 1000 }),
             )
         })?;
     let done: Value = serde_json::from_slice(&msg.payload).map_err(|e| {

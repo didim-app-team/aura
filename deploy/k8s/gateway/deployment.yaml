@@ -10,6 +10,8 @@ metadata:
     app.kubernetes.io/part-of: aura
     app.kubernetes.io/name: aura-gateway
 spec:
+  # Keep 1: run ownership, the after_seq buffer and pending approvals live in pod memory.
+  # Only the quota counters are shared (deploy/docs/gateway-fair-queue.md).
   replicas: 1
   selector:
     matchLabels:

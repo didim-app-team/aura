@@ -474,8 +474,10 @@ bash deploy/scripts/check-gateway-fair-queue.sh   # Token Bucket + max_inflight 
 | 알고리즘 | Token Bucket + `max_inflight` · 키=`tenant_id` |
 | 기본 수치 | rate **10**/s · burst **30** · inflight **20** |
 | 거부 | **429** (`rate_limited` / `max_inflight_exceeded`) · JetStream 미적재 |
-| 상태 | CAS KV `quota.{tenant_id}` (memory 테스트 · NATS KV 권장) |
-| Non-goals | live NATS KV 클라이언트 · live done 구독 Deployment · F1 샤딩 |
+| 상태 | JetStream KV `aura_quota` · `quota.{tenant_id}` — Gateway가 첫 요청 때 생성(사전 작업 없음) |
+| 로컬 확인 | `bash deploy/scripts/smoke-gateway-quota-kv.sh` (nats-server 필요 · no cluster) |
+| 주의 | 실행 정보·`after_seq` 버퍼·승인 대기가 파드 메모리라 Gateway는 **1대 유지** |
+| Non-goals | done 구독 별도 Deployment · F1 샤딩 |
 
 ### Gateway · inflight `release` + bypass re-check (M3 · §2.2)
 
