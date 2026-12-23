@@ -14,13 +14,50 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 
 **내부 공개 전에 고칠 것**
 
-- [~] **Gateway 상태 공유** — 요청 제한·inflight를 파드 메모리에서 JetStream KV로 이관(재시작해도 유지 · 유실된 실행은 900초 뒤 자동 해제) — **랩 적용(2026-12-23)**. Gateway는 **1대 유지**: 2대로 늘리려면 실행 정보(`RunRegistry`)·`after_seq` 버퍼(`RunHub`)·승인 대기 상태도 먼저 공유해야 함(미착수 · 필요해지면) — [`gateway-fair-queue.md`](deploy/docs/gateway-fair-queue.md#gateway를-2대로-늘리기-전에) · **담당: 민경 · 배포 대기**
-- [~] **`AURA_DLQ` 적재** — **랩 적용(2026-12-23)** · task-bridge가 답을 받지 못한 agent·mcp task를 `aura.dlq.tasks.*`에 저장한 뒤 Term — [`dlq-replay.md`](deploy/docs/dlq-replay.md) · **담당: 민경**
+- [x] **Gateway 상태 공유** — 요청 제한·inflight를 파드 메모리에서 JetStream KV로 이관(재시작해도 유지 · 유실된 실행은 900초 뒤 자동 해제) — **랩 적용(2026-12-23)**. Gateway는 **1대 유지**: 2대로 늘리려면 실행 정보(`RunRegistry`)·`after_seq` 버퍼(`RunHub`)·승인 대기 상태도 먼저 공유해야 함(미착수 · 필요해지면) — [`gateway-fair-queue.md`](deploy/docs/gateway-fair-queue.md#gateway를-2대로-늘리기-전에)
+- [x] **`AURA_DLQ` 적재** — **랩 적용(2026-12-23)** · task-bridge가 답을 받지 못한 agent·mcp task를 `aura.dlq.tasks.*`에 저장한 뒤 Term — [`dlq-replay.md`](deploy/docs/dlq-replay.md)
 - [x] **CI 확대** — 모든 PR에서 Node·Python·UI 테스트와 `check-*.sh` 실행(`tests.yml` · `run-tests.sh`) · `rust.yml` 경로 제한 제거(2026-12-23)
-- [~] **Node 런타임 버전 고정** — **랩 적용(2026-12-23)** · `node-env`·`node-builder` `1.35` + digest(Node 22.22.3) · `latest`는 CI가 거부(`check-image-pins.sh`) — [`infra-version-pins.md`](deploy/docs/infra-version-pins.md) · **담당: 민경**
-- [~] **긴 실행의 중복 방지** — **랩 적용(2026-12-23)** · 시작되지 않은 것이 확실한 task만 다시 시도하고, 결과를 모르면 실행하지 않고 실패로 알림. 보장 범위 — [`nats-task-bridge.md`](deploy/docs/nats-task-bridge.md) «실패 분류» · **담당: 민경**
-- [~] **에이전트 DB 계정 분리** — agent-invoke가 `agent_checkpoints`만 읽고 쓰는 전용 계정으로 접속 · **담당: 민경 · 진행 중(2026-12-23)**
+- [x] **Node 런타임 버전 고정** — **랩 적용(2026-12-23)** · `node-env`·`node-builder` `1.35` + digest(Node 22.22.3) · `latest`는 CI가 거부(`check-image-pins.sh`) — [`infra-version-pins.md`](deploy/docs/infra-version-pins.md)
+- [x] **긴 실행의 중복 방지** — **랩 적용(2026-12-23)** · 시작되지 않은 것이 확실한 task만 다시 시도하고, 결과를 모르면 실행하지 않고 실패로 알림. 보장 범위 — [`nats-task-bridge.md`](deploy/docs/nats-task-bridge.md) «실패 분류»
+- [x] **에이전트 DB 계정 분리** — **랩 적용(2026-12-23)** · agent-invoke가 `agent_checkpoints`에 추가·읽기만 하는 전용 계정으로 접속 — [`agent-checkpoints.md`](deploy/docs/agent-checkpoints.md#db-계정)
 - [~] **백업 기반** — 암호화 백업·빈 환경 복구 스크립트와 안내서는 구현, 임시 환경에서 복구 확인 · **저장 장소 미정 · 자동 백업은 꺼 둠 · 실제 백업은 아직 없음** — [`backup-restore.md`](deploy/docs/backup-restore.md) · **담당: 민경**
+
+**완료 항목 재확인 (2026-12-23)** — `[x]` 항목을 코드·랩과 대조해 찾은 문제다. 아래 내용이 다른 절의 `[x]`보다 우선한다. **담당: 민경** · 별도 표시가 없으면 착수 전.
+
+내부 공개 전:
+
+- [~] **메모리 저장 실패 때 재시도** — `memory_capture`가 실패한 메시지도 처리 완료로 표시해 기억과 대화 기록이 남지 않음 · 주어와 목적어가 같은 사실 하나가 턴 전체의 저장을 실패시킴
+- [~] **옛 기억 교체** — 이어진 주제의 요약이 갱신되지 않고 쌓임 · 같은 사실이 반복 저장되고, 바뀐 사실이 옛것을 닫지 않음(consolidate 퇴역 뒤 대신하는 코드 없음)
+- [~] **LLM 오류 표시** — agent의 LLM 호출이 HTTP 오류를 빈 답변으로 처리 · Chat이 `RUN_ERROR`를 표시하지 않음 · 스트림 도중 오류도 정상 완료로 처리
+- [~] **도구를 못 불러왔을 때** — 도구 목록 조회가 실패하면 표시 없이 도구 없이 답함 → 사용자와 모델에 알림
+- [~] **실행 중단** — Python은 중단 뒤에도 도구를 실행 · Node·Python 모두 진행 중인 LLM 호출은 멈추지 않음
+- [~] **도구 응답 대기 시간** — agent는 5초, rpc-bridge는 25초라 느린 도구가 실행됐는데도 실패로 보임
+- [~] **큰 첨부** — Chat은 5MB까지 받지만 LLM Gateway 요청 상한이 2MB
+- [~] **Admin UI 번들 등록** — 등록 요청에 `sig_uri`가 없어 활성화한 zip 번들이 실행되지 않음(등록 스크립트는 정상)
+- [~] **관리 API 권한 검사 보강** — 일반 사용자 토큰으로 부를 수 있는 등록·조회 API의 범위와 소유권 검사
+- [~] **HITL 관찰 기록 보완** — `on`에서 막힐 호출이 `shadow`에서 모두 기록되게 함 · 끝난 뒤 다시 관찰하고 `on`
+- [~] **서비스 로그** — Gateway·LLM Gateway·auth·rpc-bridge에 로그 출력 설정이 없어 오류가 남지 않음
+- [~] **Gateway 복구·메모리** — 시작할 때 NATS 연결에 실패하면 다시 연결하지 않으면서 정상으로 표시 · 끝난 실행의 스트림을 지우지 않음
+- [~] **자격 증명 정리 · 장애 알림** — 운영 자격 증명 교체 · `sql-mcp` 전용 계정 · 서비스가 멈췄을 때 알림
+
+쓰면서 고칠 것:
+
+- [~] **서브에이전트** — `cfg.sub_agents`(내부·A2A)가 LangChain 도구로 등록되지 않아 호출되지 않음 · 테스트는 가짜 `createAgent`만 사용
+- [~] **Chat** — 재연결하면 앞부분이 지워짐 · 실행 중 대화 전환 · 빌더의 그룹 공개에 그룹 선택이 없음 · 다시 연 대화의 피드백 · 새 버전에서 사라지는 즐겨찾기
+- [~] **연결되지 않은 Chat 기능** — frontend tool · cfg `reasoning` · `STATE_SNAPSHOT` 발행 · A2UI 입력값 전달과 `Citation` · Python `emit_a2ui`
+- [~] **7일 초안 정리** — CronJob에 테넌트가 비어 있어 아무것도 지우지 않음 · 테넌트 하나만 처리
+- [~] **Admin 설정 반영** — agent Overlay가 실행에 쓰이지 않음 · Secrets 화면의 Secret을 번들 입력에 연결할 수 없음 · agent에서 custom MCP 호출 불가
+- [~] **공정성** — 테넌트당 동시 실행 20개 허용, agent Function의 처리 자리는 전체 약 8개 · 부하 시험 필요
+- [~] **`aura-auto` 라우터** — 공급자에 모델이 지정돼 있으면 고른 모델이 요청에 쓰이지 않음(지금은 모델이 하나라 영향 없음)
+- [~] **DLQ Replay 도구** — 기본 NATS 주소가 존재하지 않는 네임스페이스 · `nats` CLI가 있는 실행 환경 필요
+- [~] **Streamable HTTP(Python) · Gateway WebSocket** — Python은 `fetch`가 연결되지 않음 · WebSocket은 끝난 실행에 연결하면 응답 없음(둘 다 지금 쓰는 곳 없음)
+
+기록 정정:
+
+- control-admin은 Rust로 전환되지 않았다. 랩과 제품 이미지는 Node(`services/control/Dockerfile`)이고 Rust 바이너리는 stub이다.
+- `agent-invoke/rs` · `mcp-invoke/rs`는 저장소에 없다. Function은 Node·Python만 쓴다.
+- 과금은 조회 API(`GET /v1/billing/usage`)만 있고 화면은 없다. Fallback은 구현됐지만 랩의 모델 서버는 하나다.
+- 고위험 테넌트 격리(kata)와 복구 훈련 캘린더는 정책·문서까지다. 아카이브·파기는 실제 제품 데이터로 실행된 적이 없다.
 
 **외부 공개(추후)**
 
@@ -467,10 +504,11 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 - [x] **NATS mTLS 클라이언트 지원** — Rust·Node·Python 연결이 `NATS_TLS_{CA,CERT,KEY}_FILE`로 mTLS · 없으면 평문 — [`deploy/docs/nats-mtls-secrets.md`](deploy/docs/nats-mtls-secrets.md)
 - [~] **NATS mTLS 적용** — 인증서 스크립트·배포 설정은 구현(`nats-certs.sh` · `nats-client-tls`) · 잔여: 랩에서 평문/TLS 동시 허용 → 서비스별 전환 → 평문 차단 · **담당: 민경 · 진행 중(2026-12-23)**
 - [x] **샌드박스: 권한 축소 + Egress 차단** — `default` 전체 deny-default · 비root/seccomp · 랩 적용(2026-12-23) — [`mcp-bundle-isolation.md`](deploy/docs/mcp-bundle-isolation.md)
-- [~] **샌드박스: 번들 정적 분석** — **코드 완료 · 랩 배포 전 · 경고만** — 등록·활성화 때 검사 · 버전별 결과를 Admin에 표시 · 활성 번들 재검사 — [`bundle-static-scan.md`](deploy/docs/bundle-static-scan.md) · 잔여: 랩 배포 → 활성 번들 검사·오탐 정리 → 명령 실행·`eval`·`/secrets`·코드에 적힌 키를 거부로 전환 · **담당: 민경**
+- [~] **샌드박스: 번들 정적 분석** — **랩 적용(2026-12-23) · 경고만** — 등록·활성화 때 검사 · 버전별 결과를 Admin에 표시 · 활성 번들 재검사 — [`bundle-static-scan.md`](deploy/docs/bundle-static-scan.md) · 검사할 수 있는 활성 번들은 경고 없음 · 잔여: 명령 실행·`eval`·`/secrets`·코드에 적힌 키를 거부로 전환 · **담당: 민경**
 - [x] **샌드박스: 외부 주소 등록 + `aura-egress-proxy`** — Admin에서 버전별 등록 · 등록하면 허용 · 감사 · `smoke-egress-proxy.sh` — [`egress-registration.md`](deploy/docs/egress-registration.md)
 - [x] **외부 주소 강제** — 커넥터 주소 등록 · `enforce` · 직접 443 차단 · 랩 적용(2026-12-23) — [`egress-registration.md`](deploy/docs/egress-registration.md)
 - [ ] **외부 주소 승인 절차** — 지금은 ops가 등록하면 바로 허용
+- [~] **LLM 사용량·비용 한도 저장** — LLM Gateway 메모리에만 있어 재시작하면 0부터 다시 집계 · **지금은 필요 없어 보류(2026-12-23)**
 - [~] **입력 시크릿 토큰 분리** — 외부 공개 전 필수 · 시점과 조건은 「공개 계획」 · **담당: 민경 · 보류**
 - [ ] **`aura.events.control.secrets.rotated`** — 발행·구독(현재 TTL ≤60s로만 갱신)
 - [ ] **`memory_audit` 기록** — svc-memory 쓰기 경로
