@@ -42,13 +42,18 @@ Function 파드 → `HTTPS_PROXY`(Environment 환경변수) → `aura-egress-pro
 
 ## 켜는 순서
 
+매니페스트의 기본은 `enforce`다. 랩은 2026-12-23에 `enforce`로 바꿨고 임시 443 정책은 남아 있다(4단계까지 완료). 이미 커넥터를 쓰고 있는 클러스터에 처음 적용할 때는 매니페스트를 `observe`로 바꿔서 시작한다.
+
 1. 배포 (`observe`): `apply-ghcr-pin.sh`로 프록시를 먼저 띄우고, Ready가 된 뒤 `deploy/k8s/runtime-envs`와 `apply-sandbox-egress.sh`를 적용한다. 순서가 바뀌면 외부 접속이 모두 끊긴다.
 2. Admin → Sources → **Addresses**에서 쓰고 있는 버전의 주소를 등록한다. 커넥터별 주소는 `mcp_connectors/*/register.example.json`의 `egress_hosts`.
-3. 프록시 로그에 `would_deny`가 없는지 본다.
-4. `AURA_EGRESS_MODE=enforce` + 임시 443 정책 삭제.
+3. 프록시 로그에 필요한 주소의 `would_deny`가 없는지 본다. `registry.npmjs.org`는 등록하지 않는다 — Node 런타임이 `npm start`로 뜰 때 하는 npm 새 버전 확인이고, 거부돼도 정상으로 뜬다.
+4. `AURA_EGRESS_MODE=enforce`. 되돌릴 때는 `observe`.
+5. 임시 443 정책 삭제. 그 전에는 프록시를 거치지 않는 접속을 막지도 기록하지도 못한다.
+
+`enforce`에서는 새 커넥터의 주소를 먼저 등록해야 외부로 접속된다. 등록하지 않은 주소는 `deny … not_registered`로 남는다.
 
 ```bash
-kubectl -n aura logs deploy/aura-egress-proxy | grep would_deny
+kubectl -n aura logs -l app.kubernetes.io/name=aura-egress-proxy --prefix --tail=-1 | grep deny
 ```
 
 ## Commands
