@@ -109,6 +109,11 @@ This file provides guidance to AI coding assistants (Claude Code, Codex, Gemini,
 | `services/agent-invoke/` | `agent_invoke` DESIGN + `nodejs/` · `python/` · testdata · checkpoints · archive | `services/agent-invoke/` |
 | `services/hitl/` | 도구 승인 공용 코드 (JCS 해시 · 정책 조회 · Ed25519 증명 검증 · 이벤트) — `approval.js`·`hitl_approval.py`, agent/mcp archive에 복사 | `services/hitl/` |
 | `deploy/sql/control_tool_policies.sql` | 도구 실행 정책 DDL + `control_audit.detail` (FORCE RLS) | `deploy/sql/` |
+| `deploy/docs/backup-restore.md` | 백업·복구 안내서 — 키 보관 · Secret 목록 · 새 클러스터 이전 · 복구 뒤 개인정보 · 자동 백업 켜기 | `deploy/docs/` |
+| `services/ops/backup/` | 백업·복구 도구 `aura_backup.py`(PG+RustFS+Secret → `age` 파일) + 이미지 `aura-backup` | `services/ops/` |
+| `deploy/k8s/backup/` | 자동 백업 **CronJob**(`suspend: true` · 적용 스크립트에 없음) · RBAC · 설정 예시 · CNPG 백업 역할 patch | `deploy/k8s/backup/` |
+| `deploy/scripts/smoke-backup-restore.sh` | 임시 PostgreSQL·RustFS·kube-apiserver 두 벌로 백업→복구 비교(클러스터 미사용) | `deploy/scripts/` |
+| `.github/workflows/backup-image.yml` | PR에서 `aura-backup` 이미지 빌드 확인(게시는 `images.yml`) | `.github/workflows/` |
 | `deploy/scripts/ensure-hmac-secret.sh` | 로그인 토큰 서명 키 Secret `aura/aura-hmac`(없을 때만 생성) + 세 Deployment(auth·control-admin·gateway)를 Secret 참조로 전환 — 이들 적용 **전에** 실행 | `deploy/scripts/` |
 | `deploy/scripts/ensure-hitl-signing.sh` | 승인 서명 키 Secret `aura/aura-hitl-signing` + ConfigMap `default/aura-hitl`(플래그·공개키) — Function 적용 **전에** 실행 | `deploy/scripts/` |
 | `deploy/dev/hitl-approval/` | 도구 승인 로컬 전 구간 하네스 (`smoke-hitl-approval-e2e.sh`) | `deploy/dev/` |
@@ -142,7 +147,7 @@ This file provides guidance to AI coding assistants (Claude Code, Codex, Gemini,
 - **`deploy/k8s/` = 제품**, **`deploy/dev/` = smoke·로컬 하네스**. 스모크 매니페스트를 `deploy/k8s/`에 두지 않는다. 프로덕션 apply 경로에 `deploy/dev/`·`apply-split-deploy.sh`·`smoke-*.sh`를 넣지 않는다.
 - **Fission Environment는 `deploy/k8s/runtime-envs/` 런타임×계급 공용** (`aura-nodejs-*` · `aura-python-*`; 후속 custom). 서비스별 Environment·서비스별 `*-rr` Deployment를 추가하지 않는다. **제품 Fission Function = agent 2 + MCP 4만.** memory capture/recall · control-resolve · compliance-erase는 ns `aura` Deployment; memory batch는 CronJob([`memory-control-hardcode.md`](deploy/docs/memory-control-hardcode.md) · [`memory-batch-cronjobs.md`](deploy/docs/memory-batch-cronjobs.md)). sync RPC: `aura-nats-rpc-bridge` → recall/resolve는 **Service HTTP**, mcp는 Fission Router(`poolmgr`). agent/mcp async는 `aura-nats-task-bridge` → Router(언어별 MQT 금지).
 - 파일이 새로 생기거나 용도가 바뀌면 위 표를 즉시 갱신한다.
-- 배포 런북은 `deploy/SETUP.md`, Kustomize는 `deploy/k8s/base/`, CI는 [`.github/workflows/rust.yml`](.github/workflows/rust.yml)(cargo test/clippy)·[`.github/workflows/images.yml`](.github/workflows/images.yml)(GHCR 이미지 13종). **빈 stub을 만들지 않는다** — 실제 절차·매니페스트가 생길 때 작성한다.
+- 배포 런북은 `deploy/SETUP.md`, Kustomize는 `deploy/k8s/base/`, CI는 [`.github/workflows/rust.yml`](.github/workflows/rust.yml)(cargo test/clippy)·[`.github/workflows/images.yml`](.github/workflows/images.yml)(GHCR 이미지 14종). **빈 stub을 만들지 않는다** — 실제 절차·매니페스트가 생길 때 작성한다.
 
 ## 2. 수행 방법 (How we work in this repo)
 
