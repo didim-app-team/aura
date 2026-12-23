@@ -544,8 +544,8 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 7. [x] **감사 consumer** — `aura_control_hitl_audit` durable · 멱등 INSERT · Admin Audit `hitl.*` 필터.
 8. [x] **Chat 승인 카드·빌더 배지/토글** — `HitlForm` 확장 · 재연결 409 처리 · History `hitl` 조각.
 9. [x] **게이트** — `check-hitl-approval.sh` · `smoke-hitl-approval-e2e.sh`(로컬 전 구간: 승인·편집·거부·타임아웃·차단·우회 · Node/Python).
-10. [ ] **`on` 전 선행** — Gateway `AURA_AUTHN_BYPASS` 끄기(켜져 있으면 요청 헤더만으로 승인자가 정해짐) + Chat이 Gateway에 토큰 전송 · Gateway `AURA_AUTHN_HMAC_SECRET`와 나머지 서비스 `AURA_HMAC_SECRET` 이름 통일.
-11. [ ] **랩 적용** — `apply-product.sh` 배포 후 `shadow` 관측 → `on`.
+10. [x] **Gateway 토큰 인증** — `AURA_AUTHN_BYPASS` 기본 off · Chat이 로그인 토큰 전송 · 비밀값 이름 `AURA_HMAC_SECRET`로 통일([`chat-authn-edge.md`](deploy/docs/chat-authn-edge.md)).
+11. [ ] **랩 적용** — 배포 후 `shadow` 관측 → `AURA_HMAC_SECRET`을 저장소 기본값에서 교체 → `on`.
 
 ### 2단계 — 장시간 승인 · 승인자 분리
 
@@ -629,7 +629,7 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 **코어 (계약·DDL·평가·UI·체크) — 완료**
 
 - [x] **계약 문서** — AuthN 엣지 · ACL B2 · memory History · chat-ui Non-goals 재작성
-- [x] **AuthN 코어** — `crates/aura-principal` · GW `resolve_http_principal` · lab bypass
+- [x] **AuthN 코어** — `crates/aura-principal` · GW `authn.rs` · lab bypass
 - [x] **ACL 코어** — `control_acl.sql` · `acl.rs` 평가(agent/MCP)
 - [x] **Gallery/Builder** — visibility 필터 · 즐겨찾기 UI · MCP 체크+Admin 안내 · 창의성 슬라이더
 - [x] **History UI** — DDL+`chat_history` 모듈 · 사이드바 list/rename/hide · hydrate 클라이언트

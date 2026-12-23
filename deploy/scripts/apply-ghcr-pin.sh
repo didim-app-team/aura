@@ -64,6 +64,20 @@ bash "$ROOT/deploy/scripts/ensure-agent-checkpoint-dsn.sh"
 kubectl apply -f "$ROOT/deploy/k8s/agent-invoke/function.yaml"
 kubectl apply -f "$ROOT/deploy/k8s/agent-invoke-py/function.yaml"
 
+# The Gateway does not start without the secret aura-auth signs logins with: copy that entry as it is.
+echo "== gateway env (login secret · approval key) =="
+GW_ENV="$(kubectl -n "$AURA_NS" get deploy aura-auth -o json | python3 -c '
+import json, sys
+env = json.load(sys.stdin)["spec"]["template"]["spec"]["containers"][0].get("env", [])
+hmac = [e for e in env if e["name"] == "AURA_HMAC_SECRET"]
+if not hmac:
+    sys.exit("FAIL: deploy/aura-auth has no AURA_HMAC_SECRET")
+key = {"name": "AURA_HITL_SIGNING_KEY", "valueFrom": {"secretKeyRef": {
+    "name": "aura-hitl-signing", "key": "AURA_HITL_SIGNING_KEY", "optional": True}}}
+print(json.dumps({"spec": {"template": {"spec": {"containers": [{"name": "gateway", "env": hmac + [key]}]}}}}))
+')"
+kubectl -n "$AURA_NS" patch deploy aura-gateway --type strategic -p "$GW_ENV"
+
 echo "== pin workloads to tag ${TAG} =="
 while IFS='|' read -r kind name container leaf; do
   [[ -n "$kind" ]] || continue

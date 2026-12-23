@@ -177,42 +177,6 @@ pub fn mode_from_env(bypass: bool, hmac_secret: Option<String>) -> VerifyMode {
     }
 }
 
-/// HTTP entry: prefer Bearer HMAC token; else lab headers when `allow_header_fallback`.
-pub fn resolve_http_principal(
-    authorization: Option<&str>,
-    tenant_header: Option<&str>,
-    principal_header: Option<&str>,
-    hmac_secret: &str,
-    allow_header_fallback: bool,
-) -> Result<Principal, PrincipalError> {
-    let auth = authorization.map(str::trim).filter(|s| !s.is_empty());
-    if let Some(raw) = auth {
-        let token = raw
-            .strip_prefix("Bearer ")
-            .or_else(|| raw.strip_prefix("bearer "))
-            .unwrap_or(raw);
-        if token.contains('.') {
-            return verify_principal(
-                &VerifyMode::Hmac {
-                    secret: hmac_secret.to_string(),
-                },
-                Some(raw),
-                None,
-                None,
-            );
-        }
-    }
-    if allow_header_fallback {
-        return verify_principal(
-            &VerifyMode::BypassHeaders,
-            None,
-            tenant_header,
-            principal_header,
-        );
-    }
-    Err(PrincipalError::MissingToken)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

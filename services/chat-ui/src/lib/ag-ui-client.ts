@@ -12,6 +12,8 @@ import {
 import { hitlStatus, readToolApproval, type HitlStatus, type ToolApproval } from './tool-approval';
 
 export type AgUiHeaders = {
+  /** Login token. The Gateway reads the caller from it; the ids below count only in a lab bypass. */
+  token?: string;
   tenantId: string;
   principalId: string;
 };
@@ -220,6 +222,7 @@ export function applyAgUiEvent(
 
 function auraHeaders(h: AgUiHeaders): Record<string, string> {
   const out: Record<string, string> = {};
+  if (h.token) out.authorization = `Bearer ${h.token}`;
   if (h.tenantId) out['X-Aura-Tenant-Id'] = h.tenantId;
   if (h.principalId) out['X-Aura-Principal-Id'] = h.principalId;
   return out;

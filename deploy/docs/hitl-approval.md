@@ -345,7 +345,7 @@ Admin Audit 화면은 `hitl.*` 필터를 추가한다.
 
 플래그 변경: ConfigMap `default/aura-hitl` 수정 → agent/mcp Function 재특수화(이미 떠 있는 파드는 옛 값을 유지).
 
-**`on` 전 선행 조건:** ① `aura-control-resolve`가 `tool_policies`를 돌려주는 이미지로 배포됨(아니면 모든 도구가 거부됨) ② Gateway `AURA_AUTHN_BYPASS=0` — 켜져 있으면 `X-Aura-Principal-Id` 헤더만으로 남의 승인을 대신할 수 있다 ③ `shadow` 기간의 `hitl.bypass_denied`(게이트를 거치지 않는 호출자)가 없음.
+**`on` 전 선행 조건:** ① `aura-control-resolve`가 `tool_policies`를 돌려주는 이미지로 배포됨(아니면 모든 도구가 거부됨) ② Gateway가 토큰으로 호출자를 확인함 — `AURA_AUTHN_BYPASS`가 꺼져 있고(기본) `AURA_HMAC_SECRET`이 저장소 기본값이 아님. 아니면 남의 승인을 대신할 수 있다([`chat-authn-edge.md`](chat-authn-edge.md)) ③ `shadow` 기간의 `hitl.bypass_denied`(게이트를 거치지 않는 호출자)가 없음.
 
 ---
 
