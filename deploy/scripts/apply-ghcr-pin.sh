@@ -159,8 +159,18 @@ PY
 }
 apply_pkg_zip_storagesvc aura-agent-invoke aura-nodejs-async \
   "$ROOT/deploy/k8s/agent-invoke/archive.zip" async agent-invoke
+# The committed zip is amd64 (production). Other nodes (e.g. arm64 lab) need native wheels for their own
+# architecture, or the Function fails to import (uuid_utils). Build that copy outside the tree.
+PY_ZIP="$ROOT/deploy/k8s/agent-invoke-py/archive.zip"
+PLATFORM="$(cluster_target_platform)"
+if [[ "$PLATFORM" != linux/amd64 ]]; then
+  PY_ZIP="$(mktemp -d)/agent-invoke-py.zip"
+  echo "== agent-invoke-py archive for $PLATFORM =="
+  AURA_TARGET_PLATFORM="$PLATFORM" AURA_ARCHIVE_OUT="$PY_ZIP" \
+    bash "$ROOT/deploy/scripts/build-agent-invoke-python-archive.sh"
+fi
 apply_pkg_zip_storagesvc aura-agent-invoke-py aura-python-async \
-  "$ROOT/deploy/k8s/agent-invoke-py/archive.zip" async agent-invoke
+  "$PY_ZIP" async agent-invoke
 # Without this the old code keeps answering until its pods have been idle long enough.
 AURA_NS="$AURA_NS" bash "$ROOT/deploy/scripts/refresh-functions.sh" aura-agent-invoke aura-agent-invoke-py
 

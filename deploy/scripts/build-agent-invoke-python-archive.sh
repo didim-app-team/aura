@@ -4,7 +4,8 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 SRC="$ROOT/services/agent-invoke/python"
 OUT_DIR="$ROOT/deploy/k8s/agent-invoke-py"
-OUT="$OUT_DIR/archive.zip"
+# AURA_ARCHIVE_OUT: write elsewhere (apply-ghcr-pin builds a node-arch copy without touching the committed amd64 zip).
+OUT="${AURA_ARCHIVE_OUT:-$OUT_DIR/archive.zip}"
 # Match deploy/k8s/runtime-envs python-fastapi-env (Alpine musl · CPython 3.13).
 ENV_IMG="${AURA_PYTHON_ENV_IMAGE:-ghcr.io/fission/python-fastapi-env:1.35.0}"
 # Wheel arch must match cluster nodes, not the build host (arm64 Mac → aarch64 .so → ImportError on x86_64).

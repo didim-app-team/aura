@@ -112,5 +112,16 @@ do
   grep -q ':local' "$dep" && fail "$(basename "$(dirname "$dep")") must not use :local after cutover"
 done
 
+# Function archives follow the cluster's node architecture (the committed zip is amd64 = production).
+[[ "$(platform_for_arch amd64)" == linux/amd64 && "$(platform_for_arch x86_64)" == linux/amd64 ]] \
+  || fail "platform_for_arch must map amd64/x86_64 → linux/amd64"
+[[ "$(platform_for_arch arm64)" == linux/arm64 && "$(platform_for_arch aarch64)" == linux/arm64 ]] \
+  || fail "platform_for_arch must map arm64/aarch64 → linux/arm64"
+platform_for_arch riscv64 >/dev/null 2>&1 && fail "platform_for_arch must reject unknown architectures"
+grep -q 'AURA_ARCHIVE_OUT' "$ROOT/deploy/scripts/build-agent-invoke-python-archive.sh" \
+  || fail "python archive build must honor AURA_ARCHIVE_OUT (temp output for non-default platforms)"
+grep -q 'cluster_target_platform' "$ROOT/deploy/scripts/apply-ghcr-pin.sh" \
+  || fail "apply-ghcr-pin must pick the agent-invoke-py archive by node architecture"
+
 ok "ghcr-images policy + workflow + GHCR lab pin"
 echo "check-ghcr-images: PASS"
