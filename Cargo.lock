@@ -209,6 +209,7 @@ dependencies = [
  "bytes",
  "chrono",
  "futures-util",
+ "reqwest",
  "ring",
  "serde",
  "serde_json",

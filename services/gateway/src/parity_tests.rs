@@ -530,3 +530,23 @@ async fn nats_connect_exhausts_attempts() {
     assert_eq!(err, "down");
     assert_eq!(calls.load(Ordering::SeqCst), 2);
 }
+
+#[tokio::test]
+async fn unreachable_quota_store_answers_503_and_publishes_nothing() {
+    let lim = TenantRateLimiter::new(JetStreamKv::new(None), Limits::default(), Arc::new(|| 1));
+    let (st, body) = handle_submit_http(
+        &json!({"agent":"demo","version":"1"}),
+        &principal("user-1", "tenant-a"),
+        &RunRegistry::new(),
+        &lim,
+        |_s, _t| panic!("published without a quota decision"),
+    )
+    .await;
+    assert_eq!(st, 503);
+    assert_eq!(body, json!({"error": "quota_unavailable", "retry_after_ms": 1000}));
+
+    for op in ["get", "reset"] {
+        let (st, body) = handle_quota_rpc(&json!({"op": op, "tenant_id": "tenant-a"}), &lim).await;
+        assert_eq!((st, &body["error"]), (503, &json!("quota_unavailable")));
+    }
+}

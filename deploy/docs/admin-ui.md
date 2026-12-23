@@ -34,7 +34,7 @@ aura-control-admin (quotaRpc · NATS_URL)
 aura-nats-rpc-bridge (queue aura-rpc-bridge)
   → POST http://aura-gateway…:8080/rpc
 Gateway TenantRateLimiter.peek|reset
-  → MemoryKv key quota.{tenant_id}  (live JetStream KV = 후속)
+  → JetStream KV `aura_quota` key quota.{tenant_id}  (닿지 못하면 503 quota_unavailable)
 ```
 
 ---

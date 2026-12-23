@@ -30,6 +30,7 @@ grep -Eq 'burst|30' "$DOCS" || fail "docs must fix default burst"
 grep -Eq 'maxInflight|20' "$DOCS" || fail "docs must fix default maxInflight"
 grep -Eqi 'NATS.*KV|JetStream KV' "$DOCS" || fail "docs must name NATS KV shape"
 grep -Eq 'aura\.rpc\.gateway\.quota' "$DOCS" || fail "docs must document aura.rpc.gateway.quota peek/reset"
+grep -q 'JetStreamKv::new' "$ROOT/services/gateway/src/main.rs" || fail "the Gateway must keep quota in JetStream KV"
 grep -Eqi 'peek|reset' "$DOCS" || fail "docs must document peek/reset"
 
 grep -Eqi 'try_acquire|TryAcquire|rate_limit' "$RL" || fail "rate_limit.rs must implement acquire"

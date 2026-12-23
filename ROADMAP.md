@@ -14,7 +14,7 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 
 **내부 공개 전에 고칠 것**
 
-- [~] **Gateway 상태 공유** — 요청 제한·inflight가 파드 메모리(`MemoryKv`)라 2대로 늘리면 한도가 어긋나고 재시작하면 초기화됨 → JetStream KV로 옮긴 뒤 `replicas≥2` · **담당: 민경 · 예정**
+- [~] **Gateway 상태 공유** — 요청 제한·inflight를 파드 메모리에서 JetStream KV로 이관(재시작해도 유지 · 유실된 실행은 900초 뒤 자동 해제) — **코드 완료 · 랩 미배포**. Gateway는 **1대 유지**: 2대로 늘리려면 실행 정보(`RunRegistry`)·`after_seq` 버퍼(`RunHub`)·승인 대기 상태도 먼저 공유해야 함(미착수 · 필요해지면) — [`gateway-fair-queue.md`](deploy/docs/gateway-fair-queue.md#gateway를-2대로-늘리기-전에) · **담당: 민경 · 배포 대기**
 - [~] **`AURA_DLQ` 적재** — **코드 완료 · 랩 배포 전** · task-bridge가 답을 받지 못한 agent·mcp task를 `aura.dlq.tasks.*`에 저장한 뒤 Term — [`dlq-replay.md`](deploy/docs/dlq-replay.md) · **담당: 민경**
 - [~] **CI 확대** — Node·Python·UI 테스트가 CI에서 돌지 않음 · `rust.yml` 경로에 `services/auth/**`가 없어 auth만 바꾼 PR은 Rust CI도 실행되지 않음 · **담당: 민경 · 예정**
 - [~] **Node 런타임 버전 고정** — `runtime-envs`의 `node-env`·`node-builder`가 `latest` → 버전 태그로 고정 · **담당: 민경 · 예정**
@@ -541,7 +541,7 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 - [x] `source_meta.function` 컬럼 분리 — custom Router 이름 · zip `entrypoint`와 CHECK로 상호 배타 · Bundles UI 분기
 - [x] Tenant scaffold + Sources Download — [`scaffolds/`](scaffolds/) · `GET /v1/sources/{id}/bundle` (custom 제외)
 - [~] **Quota 한도 수정** (`rate`/`burst`/`maxInflight` · 플랜 tier) — PG `tenant_plan`(후보) SoR + Gateway 로드 · **이번(M6.1/M6.2 조회·리셋) 범위 밖** · M5/후속 티켓으로 승격 시 착수
-- [x] live `aura.rpc.gateway.quota` Core RR 배선 — control-admin `quotaRpc` → bridge → Gateway `POST /rpc` peek/reset · MemoryKv(lab) · JetStream KV=`[~]`
+- [x] live `aura.rpc.gateway.quota` Core RR 배선 — control-admin `quotaRpc` → bridge → Gateway `POST /rpc` peek/reset · 카운터 저장소는 이후 JetStream KV로 이관(「공개 계획」)
 - [x] Gateway payload `function` 스탬프 live 배선 (`resolve.function` → task) — **정정 2026-12-22:** 구현됨 — `services/gateway/src/lib.rs` `task["function"]` · task-bridge 소비
 - [x] **Overlay `secrets_ref` Secret 이름 combobox** — `GET /v1/secrets` 이름·키 메타 · UI combobox(자유 입력 병행) · 값 노출 금지 · [`secrets-k8s-ref.md`](deploy/docs/secrets-k8s-ref.md)
 - [x] **Admin Secret 쓰기(write-only)** — Create/Rotate drawer → `PUT /v1/secrets/{name}` · merge 시 blank=keep · `secrets_ref` 자동 기입 · 값 재조회 없음 · at-rest=etcd · control-admin SA+RBAC(`deploy/k8s/mcp-secrets` · `control-admin`)
@@ -576,7 +576,7 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 
 - [ ] AG-UI 1.1 `RUN_FINISHED outcome=interrupt` + `resume[]` 새 run · `agent_checkpoints` 재개(LangGraph 상태 복원 · Node/Python).
 - [ ] `approver=group:<id>|tenant_admin` · 승인 대기함(Chat) · `critical` 본인 승인 금지.
-- [ ] 클러스터 단위 `jti`(NATS KV) · Gateway 대기 interrupt·`RunRegistry` 공유(Fair Queue JetStream KV와 함께).
+- [ ] 클러스터 단위 `jti`(NATS KV) · Gateway 대기 interrupt·`RunRegistry`·`after_seq` 버퍼 공유(쿼터 카운터는 이관됨).
 - [ ] A2A `TASK_STATE_INPUT_REQUIRED` → `hitl.request` 연결.
 
 ### 3단계 — 추론 투명성

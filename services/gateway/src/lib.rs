@@ -3,11 +3,13 @@
 mod ag_ui;
 mod approval;
 mod authn;
+mod quota_kv;
 mod rate_limit;
 
 pub use ag_ui::*;
 pub use approval::*;
 pub use authn::Authn;
+pub use quota_kv::*;
 pub use rate_limit::*;
 
 use serde_json::{json, Value};
@@ -282,6 +284,7 @@ pub async fn handle_quota_rpc(
                     }
                 }),
             ),
+            Err(e) if e == "quota_unavailable" => (503, json!({ "ok": false, "error": e })),
             Err(e) => (400, json!({ "error": e })),
         },
         "reset" => match limiter.reset_counters(tenant_id).await {
@@ -294,7 +297,7 @@ pub async fn handle_quota_rpc(
                 }),
             ),
             Ok(false) => (503, json!({ "ok": false, "error": "quota_reset_failed" })),
-            Err(e) if e == "quota_cas_contention" => {
+            Err(e) if e == "quota_cas_contention" || e == "quota_unavailable" => {
                 (503, json!({ "ok": false, "error": e }))
             }
             Err(e) => (400, json!({ "ok": false, "error": e })),
@@ -504,10 +507,8 @@ pub async fn handle_submit_http_with_runtime(
         ),
         Err(e) => {
             let mut body = json!({ "error": e.message });
-            if e.status == 429 {
-                if let Some(ms) = e.retry_after_ms {
-                    body["retry_after_ms"] = json!(ms);
-                }
+            if let (429 | 503, Some(ms)) = (e.status, e.retry_after_ms) {
+                body["retry_after_ms"] = json!(ms);
             }
             (e.status, body)
         }
