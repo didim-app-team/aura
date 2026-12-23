@@ -47,6 +47,7 @@ CD 계약: [`.factory/cd.yaml`](../../.factory/cd.yaml) · `deploy/scripts/apply
 | `ghcr.io/<owner>/aura-memory-batch` | 저장소 루트 | `services/memory/Dockerfile.batch` | `aura/memory-batch:local` |
 | `ghcr.io/<owner>/aura-compliance-erase` | 저장소 루트 | `services/compliance/Dockerfile` | `aura/compliance-erase:local` |
 | `ghcr.io/<owner>/aura-auth` | 저장소 루트 | `services/auth/Dockerfile` | `aura/auth:local` |
+| `ghcr.io/<owner>/aura-otlp-ingester` | 저장소 루트 | `services/otlp-ingester/Dockerfile` | `aura/otlp-ingester:local` |
 | `ghcr.io/<owner>/aura-backup` | `services/ops/backup` | `services/ops/backup/Dockerfile` | — (꺼진 CronJob용 · `apply-ghcr-pin.sh` 대상 아님 · [`backup-restore.md`](backup-restore.md)) |
 
 `<owner>` = `github.repository_owner` (랩 핀 기본 `didim-app-team`).
@@ -78,3 +79,4 @@ GHCR 자동 보존 없음 → 워크플로 cleanup:
 2. 첫 푸시 후 Packages에 `aura-*` 12개가 생긴다. **repo public ≠ package public** — GHCR는 기본 `private`. 익명 pull: (a) org Settings → Packages → Package creation → **Public** 허용, (b) 각 패키지 Package settings → Danger Zone → Change visibility → **Public**(원타임; REST visibility API 없음).
 3. 클러스터 적용은 GitHub Actions가 하지 않는다. 호스트에 `kubectl`이 있고 ns `aura`에 `ghcr-pull`이 있으면 추가 repo secret 없이 핀한다. private 패키지인데 secret이 없을 때만 `GHCR_READ_TOKEN`. public 패키지면 익명 pull 가능.
 4. 랩 핀 태그: 매니페스트·`DEFAULT_GHCR_PIN_TAG`는 게시된 `sha-<short>`만(존재하지 않는 핀 → `manifest unknown`). multi-arch 게시 후 orbstack(arm64)·amd64 노드는 동일 `sha-<short>`/`latest`로 pull된다. 구 amd64-only 태그·레지스트리 장애 시만 `:local` 비상.
+5. Function archive(Fission Package)는 이미지가 아니라 저장소의 `archive.zip`이고, 커밋된 `agent-invoke-py/archive.zip`은 운영용 **amd64** 네이티브 wheel이다. `apply-ghcr-pin.sh`는 노드 아키텍처(`kubectl get nodes`)를 보고 amd64가 아니면(예: orbstack arm64) 그 아키텍처로 archive를 **임시 경로에** 새로 빌드해 올린다(저장소 파일 불변). 노드 아키텍처가 섞여 있으면 `AURA_TARGET_PLATFORM=linux/arm64`처럼 지정해야 한다. `apply-product.sh`는 기존대로 저장소 경로에 amd64로 빌드한다.

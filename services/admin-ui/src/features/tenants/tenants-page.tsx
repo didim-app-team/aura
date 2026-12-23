@@ -76,6 +76,22 @@ export function TenantsPage() {
     onError: (e) => pushToast(formatApiError(e), 'error'),
   });
 
+  const capture = useMutation({
+    mutationFn: async (body: { id: string; capture_content: boolean }) => {
+      const r = await api.patch(`/v1/tenants/${encodeURIComponent(body.id)}`, {
+        capture_content: body.capture_content,
+      });
+      if (r.status >= 400) throw new Error(formatApiError(r));
+      return r.body;
+    },
+    onSuccess: (_b, vars) => {
+      pushToast(`Content capture ${vars.capture_content ? 'on' : 'off'}`, 'success');
+      qc.invalidateQueries({ queryKey: ['tenants'] });
+    },
+    onError: (e) => pushToast(formatApiError(e), 'error'),
+  });
+  const activeRow = (tenantsQuery.data || []).find((t) => t.id === tenantId);
+
   function applyTenant(value: string) {
     const parsed = uuidSchema.safeParse(value.trim());
     if (!parsed.success) {
@@ -212,6 +228,27 @@ export function TenantsPage() {
               Rename
             </Button>
           </div>
+        </div>
+
+        <div className="space-y-2 rounded-md border border-neutral-200 p-3">
+          <Label htmlFor="tenant-capture-content">Trace content capture (active tenant)</Label>
+          <p className="text-xs text-neutral-500">
+            When on, LLM spans keep prompt/response text (secrets masked, 8192 chars) for evaluation
+            and golden sets. Off by default. Needs a named tenant row.
+          </p>
+          <label className="flex cursor-pointer items-center gap-2 text-sm">
+            <input
+              id="tenant-capture-content"
+              type="checkbox"
+              checked={!!activeRow?.capture_content}
+              disabled={!activeRow || activeRow.display_name == null || capture.isPending}
+              onChange={(e) =>
+                activeRow && capture.mutate({ id: activeRow.id, capture_content: e.target.checked })
+              }
+              className="h-4 w-4 rounded border-neutral-300"
+            />
+            {activeRow?.capture_content ? 'On' : 'Off'}
+          </label>
         </div>
 
         <div className="space-y-1">

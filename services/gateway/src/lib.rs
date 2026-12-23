@@ -5,12 +5,14 @@ mod approval;
 mod authn;
 mod quota_kv;
 mod rate_limit;
+mod run_trace;
 
 pub use ag_ui::*;
 pub use approval::*;
 pub use authn::Authn;
 pub use quota_kv::*;
 pub use rate_limit::*;
+pub use run_trace::RunSpans;
 
 use serde_json::{json, Value};
 use std::collections::HashMap;

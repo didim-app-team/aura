@@ -94,6 +94,9 @@ bash "$ROOT/deploy/scripts/ensure-hitl-signing.sh"
 echo "== login token key (before auth, control-admin and the Gateway) =="
 bash "$ROOT/deploy/scripts/ensure-hmac-secret.sh"
 
+echo "== phoenix UI keys (before deploy/k8s/phoenix) =="
+bash "$ROOT/deploy/scripts/ensure-phoenix-secret.sh"
+
 echo "== product kustomize =="
 PRODUCT=(
   gateway
@@ -107,6 +110,8 @@ PRODUCT=(
   control-resolve
   egress-proxy
   compliance-erase
+  phoenix
+  otlp-ingester
 )
 for name in "${PRODUCT[@]}"; do
   echo "-- $name"

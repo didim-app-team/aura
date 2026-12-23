@@ -254,6 +254,68 @@ async def invoke_tool_once(req: dict[str, Any], deps: dict[str, Any] | None = No
     }
 
 
+def _otel_trace():
+    """services/otel/python/aura_otel_trace.py (archive: next to handler.py). Missing → None."""
+    here = Path(__file__).resolve().parent
+    for cand in (here, here.parents[1] / "otel" / "python"):
+        if (cand / "aura_otel_trace.py").exists():
+            if str(cand) not in sys.path:
+                sys.path.insert(0, str(cand))
+            import aura_otel_trace
+
+            return aura_otel_trace
+    return None
+
+
+_tracer: Any = None
+
+
+def _mcp_tracer() -> Any:
+    """One tracer per pod; spans go out over the pod's NATS connection."""
+    global _tracer
+    if _tracer is None:
+        otel = _otel_trace()
+        if otel is not None:
+            from nats_deps import publish_spans
+
+            _tracer = otel.Tracer(publish_spans, service="aura-mcp-invoke")
+    return _tracer
+
+
+async def _traced_tool_once(req: dict[str, Any], d: dict[str, Any]) -> dict[str, Any]:
+    """Span under the caller's traceparent (agent-observability-phoenix.md §2). The TOOL span is
+    the caller's; this one is the server side of it."""
+    tracer = d.get("tracer")
+    if tracer is None:
+        return await invoke_tool_once(req, d)
+    principal = req.get("principal") if isinstance(req.get("principal"), dict) else {}
+    span = tracer.start_span(
+        "mcp.invoke",
+        parent=d.get("traceparent"),
+        kind=2,  # SERVER
+        attributes={
+            "aura.tenant_id": principal.get("tenant_id"),
+            "openinference.span.kind": "CHAIN",
+            "aura.mcp.server": req.get("server"),
+            "aura.mcp.version": req.get("version"),
+            "aura.mcp.tool": req.get("tool"),
+        },
+    )
+    try:
+        out = await invoke_tool_once(req, d)
+        if out.get("ok") is False:
+            span.set_error(out.get("error") or "tool_failed")
+        else:
+            span.set_ok()
+        return out
+    except BaseException as err:
+        span.set_error(err)
+        raise
+    finally:
+        span.end()
+        await tracer.flush()
+
+
 async def main(request: Request, deps: dict[str, Any] | None = None) -> Response:
     """Fission python-fastapi-env entry — JSON body → invoke_tool_once → JSON Response."""
     try:
@@ -263,15 +325,18 @@ async def main(request: Request, deps: dict[str, Any] | None = None) -> Response
     if not isinstance(req, dict):
         req = {}
     d = dict(deps or {})
+    d.setdefault("traceparent", request.headers.get("x-aura-traceparent") or request.headers.get("traceparent"))
     if (deps is None or "resolve" not in deps) and not callable(d.get("resolve")):
         try:
             from nats_deps import get_resolve, publish_event
 
             d["resolve"] = await get_resolve()
             d.setdefault("publish_event", publish_event)
+            if d.get("tracer") is None:
+                d["tracer"] = _mcp_tracer()
         except Exception as exc:
             print(f"mcp-invoke: NATS unavailable: {exc}", file=sys.stderr, flush=True)
-    out = await invoke_tool_once(req, d)
+    out = await _traced_tool_once(req, d)
     return Response(
         content=json.dumps(out),
         media_type="application/json",

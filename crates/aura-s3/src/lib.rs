@@ -327,6 +327,26 @@ mod tests {
         assert_eq!(host("https://s3.example:443"), "s3.example");
     }
 
+    /// Headers plus `content-length` body: answering earlier resets the client mid-upload.
+    fn read_request(c: &mut std::net::TcpStream) -> Vec<u8> {
+        let (mut req, mut buf) = (Vec::new(), [0u8; 4096]);
+        loop {
+            if let Some(end) = req.windows(4).position(|w| w == b"\r\n\r\n") {
+                let head = String::from_utf8_lossy(&req[..end]).to_lowercase();
+                let len = head
+                    .lines()
+                    .find_map(|l| l.strip_prefix("content-length:"))
+                    .map_or(0, |v| v.trim().parse::<usize>().unwrap());
+                if req.len() >= end + 4 + len {
+                    return req;
+                }
+            }
+            let n = c.read(&mut buf).unwrap();
+            assert!(n > 0, "client closed before the request was complete");
+            req.extend_from_slice(&buf[..n]);
+        }
+    }
+
     /// One canned answer; returns the raw request.
     fn serve(answer: &'static str) -> (S3Client, std::thread::JoinHandle<String>) {
         use std::io::Write;
@@ -334,11 +354,7 @@ mod tests {
         let url = format!("http://{}", l.local_addr().unwrap());
         let t = std::thread::spawn(move || {
             let (mut c, _) = l.accept().unwrap();
-            let (mut req, mut buf) = (Vec::new(), [0u8; 4096]);
-            while !req.ends_with(b"\r\n\r\n") && !req.ends_with(b"DATA") {
-                let n = c.read(&mut buf).unwrap();
-                req.extend_from_slice(&buf[..n]);
-            }
+            let req = read_request(&mut c);
             c.write_all(answer.as_bytes()).unwrap();
             String::from_utf8(req).unwrap()
         });

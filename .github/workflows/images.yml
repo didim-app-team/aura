@@ -18,6 +18,7 @@ on:
       - "services/memory/**"
       - "services/compliance/**"
       - "services/auth/**"
+      - "services/otlp-ingester/**"
       - "crates/**"
       - "Cargo.toml"
       - "Cargo.lock"
@@ -210,6 +211,19 @@ jobs:
             platform: linux/arm64
             arch: arm64
             runner: ubuntu-24.04-arm
+          # aura-otlp-ingester
+          - name: aura-otlp-ingester
+            context: .
+            file: services/otlp-ingester/Dockerfile
+            platform: linux/amd64
+            arch: amd64
+            runner: ubuntu-latest
+          - name: aura-otlp-ingester
+            context: .
+            file: services/otlp-ingester/Dockerfile
+            platform: linux/arm64
+            arch: arm64
+            runner: ubuntu-24.04-arm
           # aura-backup
           - name: aura-backup
             context: services/ops/backup
@@ -288,6 +302,7 @@ jobs:
           - aura-memory-batch
           - aura-compliance-erase
           - aura-auth
+          - aura-otlp-ingester
           - aura-backup
     steps:
       - uses: actions/download-artifact@v7
@@ -350,6 +365,7 @@ jobs:
           - aura-memory-batch
           - aura-compliance-erase
           - aura-auth
+          - aura-otlp-ingester
           - aura-backup
     steps:
       - name: Retain last 3 tagged versions

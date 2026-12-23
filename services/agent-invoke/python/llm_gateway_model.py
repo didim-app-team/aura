@@ -192,6 +192,7 @@ class GatewayChatModel(BaseChatModel):
     _route_pin: str | None = PrivateAttr(default=None)
     _client: Any = PrivateAttr(default=None)
     _transport: Any = PrivateAttr(default=None)
+    _trace: dict[str, Any] | None = PrivateAttr(default=None)
 
     def __init__(
         self,
@@ -204,6 +205,7 @@ class GatewayChatModel(BaseChatModel):
         bound_tools: list[Any] | None = None,
         max_tokens: int = 1024,
         temperature: float | None = None,
+        trace: dict[str, Any] | None = None,
         **kwargs: Any,
     ):
         if not base_url or not isinstance(base_url, str):
@@ -222,6 +224,7 @@ class GatewayChatModel(BaseChatModel):
         )
         self._transport = transport
         self._route_pin = str(route_pin) if route_pin else None
+        self._trace = trace if isinstance(trace, dict) else None
         self._client = create_llm_gateway_client(base_url=base_url, transport=transport)
         self._aura_gateway = True
 
@@ -242,6 +245,7 @@ class GatewayChatModel(BaseChatModel):
             bound_tools=list(tools or []),
             max_tokens=self.max_tokens,
             temperature=self.temperature,
+            trace=self._trace,
         )
 
     def _plain_messages(self, rows: list[Mapping[str, Any]]) -> list[BaseMessage]:
@@ -277,6 +281,11 @@ class GatewayChatModel(BaseChatModel):
         }
         if self.temperature is not None:
             req["temperature"] = self.temperature
+        for key in ("traceparent", "session_id", "run_id"):
+            if self._trace and self._trace.get(key):
+                req[key] = self._trace[key]
+        if self._trace and self._trace.get("capture_content") is True:
+            req["capture_content"] = True
         if self.bound_tools:
             try:
                 from langchain_core.utils.function_calling import convert_to_openai_tool
@@ -401,6 +410,7 @@ def create_gateway_chat_model(
     route_pin: str | None = None,
     max_tokens: int = 1024,
     temperature: float | None = None,
+    trace: dict[str, Any] | None = None,
 ) -> GatewayChatModel:
     return GatewayChatModel(
         base_url=base_url,
@@ -410,4 +420,5 @@ def create_gateway_chat_model(
         route_pin=route_pin,
         max_tokens=max_tokens,
         temperature=temperature,
+        trace=trace,
     )

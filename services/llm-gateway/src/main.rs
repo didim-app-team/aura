@@ -7,13 +7,16 @@ use aura_llm_gateway::{
     ResponseCache, TenantBudgetBook, DEFAULT_BURST, DEFAULT_CIRCUIT_COOLDOWN_MS, DEFAULT_CIRCUIT_FAILURES,
     DEFAULT_RATE_PER_SEC,
 };
+use aura_llm_gateway::telemetry::{engine_targets, llm_span, EngineBook, RequestCtx, Timing};
+use aura_otel::trace::Exporter;
 use axum::extract::State;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde_json::{json, Value};
 use std::net::SocketAddr;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
+use std::time::{Duration, Instant};
 
 struct AppState {
     billing: BillingStore,
@@ -26,6 +29,9 @@ struct AppState {
     embeddings: Option<EmbeddingProvider>,
     /// Own bucket: indexing memory must not use up the tenant's chat rate.
     embeddings_rate: LlmRateLimiter,
+    /// Set once NATS is reachable; until then (or without NATS_URL) no spans are sent.
+    spans: OnceLock<Exporter>,
+    engines: EngineBook,
 }
 
 #[tokio::main]
@@ -59,7 +65,28 @@ async fn main() {
         circuit: CircuitBreaker::new(DEFAULT_CIRCUIT_FAILURES, DEFAULT_CIRCUIT_COOLDOWN_MS, now.clone()),
         cache: ResponseCache::with_default_ttl(now),
         budget,
+        spans: OnceLock::new(),
+        engines: EngineBook::default(),
     });
+    let poll_ms: u64 = std::env::var("AURA_LLM_ENGINE_METRICS_MS").ok().and_then(|s| s.parse().ok()).unwrap_or(1000);
+    state.engines.start(engine_targets(&providers_raw), Duration::from_millis(poll_ms));
+    if let Ok(url) = std::env::var("NATS_URL") {
+        let st = state.clone();
+        tokio::spawn(async move {
+            loop {
+                match aura_nats::connect_from_env(&url).await {
+                    Ok(nc) => {
+                        let _ = st.spans.set(Exporter::spawn(nc, "aura-llm-gateway", 1024, Duration::from_secs(1)));
+                        return;
+                    }
+                    Err(e) => {
+                        tracing::warn!("span export: nats connect failed: {e}");
+                        tokio::time::sleep(Duration::from_secs(5)).await;
+                    }
+                }
+            }
+        });
+    }
 
     let app = Router::new()
         .route("/healthz", get(|| async { "ok" }))
@@ -106,9 +133,13 @@ async fn chat(
         .get("x-aura-route-pin")
         .and_then(|v| v.to_str().ok())
         .map(str::to_string);
+    let ctx = RequestCtx::from_headers(&headers);
+    let span_req = st.spans.get().map(|_| body.clone());
     if body.get("stream").and_then(Value::as_bool) == Some(true) {
-        return chat_stream(st, tenant, pin, body).await;
+        return chat_stream(st, tenant, pin, body, ctx, span_req).await;
     }
+    let timing = Timing::new();
+    let st2 = st.clone();
     // ChatProvider::complete is sync (ureq); keep off the async runtime worker.
     let out = tokio::task::spawn_blocking(move || {
         chat_completions(
@@ -126,21 +157,38 @@ async fn chat(
     })
     .await
     .unwrap_or_else(join_error);
+    record_span(&st2, &ctx, span_req.as_ref(), &out, timing);
     json_response(out)
+}
+
+fn record_span(st: &AppState, ctx: &RequestCtx, req: Option<&Value>, out: &ChatResult, mut timing: Timing) {
+    let (Some(ex), Some(req)) = (st.spans.get(), req) else { return };
+    timing.end = Instant::now();
+    let engine = out.body["aura"]["provider"].as_str().and_then(|p| st.engines.get(p));
+    ex.record(llm_span(ctx, req, out.status, &out.body, &timing, engine.as_ref()));
 }
 
 enum StreamMsg {
     Delta(String),
-    Done(ChatResult),
+    Done(ChatResult, Timing),
 }
 
 /// `stream: true` → SSE: `chat.completion.chunk` deltas, then the final `chat.completion` body
 /// (tool_calls · usage · aura), then `[DONE]`. When nothing streamed before the result
 /// (error · cache hit · tool-call-only reply) the reply is the same plain JSON as non-stream.
-async fn chat_stream(st: Arc<AppState>, tenant: String, pin: Option<String>, body: Value) -> Response {
+async fn chat_stream(
+    st: Arc<AppState>,
+    tenant: String,
+    pin: Option<String>,
+    body: Value,
+    ctx: RequestCtx,
+    span_req: Option<Value>,
+) -> Response {
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<StreamMsg>();
+    let st_span = st.clone();
     tokio::task::spawn_blocking(move || {
         let delta_tx = tx.clone();
+        let mut timing = Timing::new();
         let out = chat_completions_stream(
             &tenant,
             &body,
@@ -153,22 +201,31 @@ async fn chat_stream(st: Arc<AppState>, tenant: String, pin: Option<String>, bod
             Some(&st.cache),
             Some(&st.budget),
             &mut |d: &str| {
+                timing.delta();
                 let _ = delta_tx.send(StreamMsg::Delta(d.to_string()));
             },
         );
-        let _ = tx.send(StreamMsg::Done(out));
+        let _ = tx.send(StreamMsg::Done(out, timing));
     });
     let first = match rx.recv().await {
-        Some(StreamMsg::Done(out)) => return json_response(out),
+        Some(StreamMsg::Done(out, timing)) => {
+            record_span(&st_span, &ctx, span_req.as_ref(), &out, timing);
+            return json_response(out);
+        }
         Some(StreamMsg::Delta(d)) => d,
         None => return json_response(join_error("stream_worker_gone")),
     };
     let head = futures_util::stream::once(async move { Ok::<_, std::convert::Infallible>(delta_event(&first)) });
-    let rest = futures_util::stream::unfold(Some(rx), |rx| async move {
+    let span_ctx = Arc::new((st_span, ctx, span_req));
+    let rest = futures_util::stream::unfold(Some(rx), move |rx| {
+        let span_ctx = span_ctx.clone();
+        async move {
         let mut rx = rx?;
         match rx.recv().await {
             Some(StreamMsg::Delta(d)) => Some((Ok(delta_event(&d)), Some(rx))),
-            Some(StreamMsg::Done(out)) => {
+            Some(StreamMsg::Done(out, timing)) => {
+                let (st_span, ctx, span_req) = &*span_ctx;
+                record_span(st_span, ctx, span_req.as_ref(), &out, timing);
                 let mut final_body = out.body;
                 if out.status != 200 {
                     final_body["status"] = json!(out.status);
@@ -176,6 +233,7 @@ async fn chat_stream(st: Arc<AppState>, tenant: String, pin: Option<String>, bod
                 Some((Ok(format!("data: {final_body}\n\ndata: [DONE]\n\n")), None))
             }
             None => None,
+        }
         }
     });
     let stream = futures_util::StreamExt::chain(head, rest);

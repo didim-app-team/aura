@@ -560,10 +560,11 @@ function normalizePath(p) {
 
 async function listTenants(client) {
   const metaRes = await client.query(
-    `SELECT id::text AS id, display_name FROM tenant_meta ORDER BY display_name, id`
+    `SELECT id::text AS id, display_name, capture_content FROM tenant_meta ORDER BY display_name, id`
   );
   const metaRows = metaRes.rows || [];
   const metaById = new Map(metaRows.map((r) => [r.id, r.display_name]));
+  const captureById = new Map(metaRows.map((r) => [r.id, r.capture_content === true]));
 
   const srcRes = await client.query(
     `SELECT DISTINCT tenant_id::text AS tenant_id FROM source_meta ORDER BY 1`
@@ -575,6 +576,7 @@ async function listTenants(client) {
     .map((id) => ({
       id,
       display_name: metaById.has(id) ? metaById.get(id) : null,
+      capture_content: captureById.get(id) === true,
     }));
   return { status: 200, body: { tenants } };
 }
@@ -623,6 +625,9 @@ async function patchTenant(client, actor, id, body) {
   if (!UUID_RE.test(id)) {
     return { status: 400, body: { error: 'tenant_id_required' } };
   }
+  if (body && body.capture_content !== undefined && body.display_name == null) {
+    return setTenantCaptureContent(client, actor, id, body);
+  }
   const display_name =
     body && body.display_name != null ? String(body.display_name).trim() : '';
   if (!display_name) {
@@ -646,6 +651,35 @@ async function patchTenant(client, actor, id, body) {
       resource_type: 'tenant_meta',
       resource_id: id,
       reason: body.reason || null,
+    });
+    return { status: 200, body: { tenant: upd.rows[0] } };
+  });
+}
+
+/** Prompt/response capture opt-in (agent-observability-phoenix.md §4). */
+async function setTenantCaptureContent(client, actor, id, body) {
+  if (typeof body.capture_content !== 'boolean') {
+    return { status: 400, body: { error: 'capture_content_invalid' } };
+  }
+  return withTenantTx(client, id, async (c) => {
+    const upd = await c.query(
+      `UPDATE tenant_meta
+          SET capture_content = $2, updated_at = now()
+        WHERE id = $1::uuid
+        RETURNING id::text AS id, display_name, capture_content, created_at, updated_at`,
+      [id, body.capture_content]
+    );
+    if (!upd.rows || !upd.rows[0]) {
+      return { status: 404, body: { error: 'tenant_not_found' } };
+    }
+    await insertAudit(c, {
+      tenantId: id,
+      actor,
+      action: 'tenant.capture_content',
+      resource_type: 'tenant_meta',
+      resource_id: id,
+      reason: body.reason || null,
+      detail: { capture_content: body.capture_content },
     });
     return { status: 200, body: { tenant: upd.rows[0] } };
   });

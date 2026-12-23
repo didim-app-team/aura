@@ -485,6 +485,8 @@ function subAgentTools(ctx, stack, depth, publish, opts) {
             depth: depth + 1,
             agentStack: stack,
             llmGatewayBaseUrl: ctx.llmGatewayBaseUrl,
+            traceparent: ctx.traceparent,
+            capture_content: ctx.capture_content,
             llmTransport: ctx.llmTransport,
             createAgent: ctx.createAgent,
             chatModel: ctx.chatModel,
@@ -637,6 +639,12 @@ async function createAgentRunTurn(ctx, opts) {
       transport: ctx.llmTransport,
       routePin: ctx.routePin || (ctx.cfg && ctx.cfg.route_pin) || null,
       temperature: cfgTemperature(ctx.cfg),
+      trace: {
+        traceparent: ctx.traceparent || null,
+        sessionId: ctx.session_id || null,
+        runId: ctx.run_id || null,
+        captureContent: ctx.capture_content === true,
+      },
     });
   }
 

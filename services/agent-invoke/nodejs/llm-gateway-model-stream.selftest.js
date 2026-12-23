@@ -68,6 +68,39 @@ async function main() {
   assert.strictEqual(msg.content, 'plain');
   assert.ok(!seen[0].body.stream, 'invoke must not ask for SSE');
 
+  // Trace context survives bindTools and reaches the Gateway as headers.
+  const tp = '00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01';
+  const traced = [];
+  const tm = createGatewayChatModel({
+    baseUrl: BASE,
+    tenantId: 't',
+    trace: { traceparent: tp, sessionId: 's1', runId: 'r1' },
+    transport: async (req) => {
+      traced.push(req);
+      return { status: 200, body: body('ok') };
+    },
+  }).bindTools([]);
+  await tm.invoke([new HumanMessage('x')]);
+  assert.strictEqual(traced[0].headers.traceparent, tp);
+  assert.strictEqual(traced[0].headers['x-aura-session-id'], 's1');
+  assert.strictEqual(traced[0].headers['x-aura-run-id'], 'r1');
+  assert.strictEqual(traced[0].headers['x-aura-capture-content'], undefined);
+
+  // Tenant content-capture opt-in (agent-observability-phoenix.md §4) survives bindTools too.
+  const capped = [];
+  await createGatewayChatModel({
+    baseUrl: BASE,
+    tenantId: 't',
+    trace: { traceparent: tp, captureContent: true },
+    transport: async (req) => {
+      capped.push(req);
+      return { status: 200, body: body('ok') };
+    },
+  })
+    .bindTools([])
+    .invoke([new HumanMessage('x')]);
+  assert.strictEqual(capped[0].headers['x-aura-capture-content'], 'true');
+
   console.log('llm-gateway-model-stream.selftest: PASS');
 }
 

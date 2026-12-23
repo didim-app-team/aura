@@ -11,6 +11,7 @@ COPY services/control ./services/control
 COPY services/memory ./services/memory
 COPY services/compliance ./services/compliance
 COPY services/auth ./services/auth
+COPY services/otlp-ingester ./services/otlp-ingester
 RUN cargo build -p aura-nats-task-bridge --release
 
 FROM gcr.io/distroless/cc-debian12:nonroot

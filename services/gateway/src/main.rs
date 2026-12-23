@@ -6,9 +6,10 @@ use aura_gateway::{
     is_terminal_invoke_event, normalize_stream_to_ag_ui,
     release_inflight_from_event, runtime_stamp_from_resolve, stamp_missing_seqs,
     stream_payload_is_terminal, InflightReleaseOnce, JetStreamKv, Limits, NatsConnectPolicy,
-    ApprovalSigner, Authn, Principal, RunRegistry, SseCancelRelease, TenantRateLimiter, RPC_CONTROL_RESOLVE,
-    TASK_AGENT_INVOKE,
+    ApprovalSigner, Authn, Principal, RunRegistry, RunSpans, SseCancelRelease, TenantRateLimiter,
+    RPC_CONTROL_RESOLVE, TASK_AGENT_INVOKE,
 };
+use aura_otel::trace::{Exporter, TRACEPARENT_HEADER};
 use async_nats::jetstream;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path, Query, State};
@@ -47,6 +48,7 @@ struct AppState {
     js: Option<jetstream::Context>,
     /// Per-run buffered fan-out (Core is lossy; SSE may attach late).
     streams: Mutex<HashMap<String, Arc<RunHub>>>,
+    run_spans: Arc<RunSpans>,
 }
 
 #[tokio::main]
@@ -92,10 +94,12 @@ async fn main() {
         nats: nats.clone(),
         js,
         streams: Mutex::new(HashMap::new()),
+        run_spans: Arc::new(RunSpans::new(4096, Duration::from_secs(3600))),
     });
 
     if let Some(nc) = nats {
-        spawn_done_error_release(nc, state.limiter.clone());
+        let spans = Exporter::spawn(nc.clone(), "aura-gateway", 1024, Duration::from_secs(1));
+        spawn_done_error_release(nc, state.limiter.clone(), state.run_spans.clone(), spans);
     }
 
     let app = Router::new()
@@ -170,13 +174,19 @@ fn principal_from(authn: &Authn, headers: &axum::http::HeaderMap) -> Principal {
 }
 
 /// Backup path: JetStream/Core done|error events → idempotent release.
-fn spawn_done_error_release(nats: async_nats::Client, limiter: TenantRateLimiter) {
+fn spawn_done_error_release(
+    nats: async_nats::Client,
+    limiter: TenantRateLimiter,
+    run_spans: Arc<RunSpans>,
+    spans: Exporter,
+) {
     for subject in [
         "aura.events.agent.invoke.done",
         "aura.events.agent.invoke.error",
     ] {
         let nc = nats.clone();
         let lim = limiter.clone();
+        let (run_spans, spans) = (run_spans.clone(), spans.clone());
         let subj = subject.to_string();
         tokio::spawn(async move {
             let Ok(mut sub) = nc.subscribe(subj.clone()).await else {
@@ -193,6 +203,10 @@ fn spawn_done_error_release(nats: async_nats::Client, limiter: TenantRateLimiter
                 let Some((tenant_id, run_id)) = event_release_target(&body) else {
                     continue;
                 };
+                let error = msg.subject.as_str().ends_with(".error").then(|| body["error"].as_str().unwrap_or("agent_error"));
+                if let Some(span) = run_spans.close(run_id, error) {
+                    spans.record(span);
+                }
                 let _ = release_inflight_from_event(msg.subject.as_str(), tenant_id, run_id, &lim)
                     .await;
             }
@@ -359,6 +373,8 @@ async fn invoke(
     let state_pump = state.clone();
     let tenant_for_release = principal.tenant_id.clone();
     let limiter_for_release = state.limiter.clone();
+    let run_spans = state.run_spans.clone();
+    let incoming_tp = headers.get(TRACEPARENT_HEADER).and_then(|v| v.to_str().ok()).map(str::to_string);
     let (status, out) = handle_submit_http_with_runtime(
         &body,
         &principal,
@@ -389,9 +405,13 @@ async fn invoke(
                 })
             });
             let payload = Bytes::from(serde_json::to_vec(&task).unwrap_or_default());
+            let mut task_headers = async_nats::HeaderMap::new();
+            if let Some(tp) = run_spans.open(&task, incoming_tp.as_deref()) {
+                task_headers.insert(TRACEPARENT_HEADER, tp.as_str());
+            }
             tokio::task::block_in_place(|| {
                 tokio::runtime::Handle::current().block_on(async {
-                    js.publish(subject, payload)
+                    js.publish_with_headers(subject, task_headers, payload)
                         .await
                         .map_err(|e| format!("nats_publish_failed:{e}"))?
                         .await

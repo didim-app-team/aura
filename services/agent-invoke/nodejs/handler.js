@@ -17,6 +17,8 @@ const { resolveAgentRunTurn } = require('./bundle-turn');
 const { isA2aEntrypoint, a2aRunTurn } = require('./a2a-client');
 const { RunControl, pumpControl } = require('./run-control');
 const { createToolGate } = require('./tool-gate');
+const fs = require('fs');
+const path = require('path');
 
 const SHORT_TERM_ITEM_CAP = 4;
 /** Cluster default when Function CRD has no env (parity with NATS_URL default). */
@@ -246,11 +248,90 @@ async function defaultRunTurn(ctx) {
   return { text: reply, toolResult };
 }
 
+/** services/otel/trace.js (archive: next to handler.js). Missing → no spans. */
+function requireOtelTrace() {
+  const found = [path.join(__dirname, 'trace.js'), path.join(__dirname, '..', '..', 'otel', 'trace.js')].find((p) =>
+    fs.existsSync(p),
+  );
+  return found ? require(found) : null;
+}
+
+const SPAN_KIND_SERVER = 2;
+const SPAN_KIND_CLIENT = 3;
+
+function runAttributes(task) {
+  const a = {
+    'aura.tenant_id': task.principal.tenant_id,
+    'aura.run_id': task.run_id,
+    'aura.agent.name': task.agent,
+    'aura.agent.version': task.version,
+  };
+  if (typeof task.session_id === 'string' && task.session_id) {
+    a['aura.session_id'] = task.session_id;
+    a['session.id'] = task.session_id;
+  }
+  return a;
+}
+
+/** One TOOL span per MCP call; its traceparent rides the NATS request to mcp_invoke. */
+async function tracedTool(d, task, req, call) {
+  if (!d.tracer) return d.traceparent ? call({ traceparent: d.traceparent }) : call();
+  const span = d.tracer.startSpan(`tool ${req.tool || req.action || 'mcp'}`, {
+    parent: d.traceparent,
+    kind: SPAN_KIND_CLIENT,
+    attributes: {
+      ...runAttributes(task),
+      'openinference.span.kind': 'TOOL',
+      'aura.mcp.server': req.server,
+      'aura.mcp.version': req.version,
+      'aura.mcp.tool': req.tool,
+    },
+  });
+  try {
+    const out = await call({ traceparent: span.traceparent() });
+    if (out && out.ok === false) span.setError(new Error(String(out.error || 'tool_failed')));
+    else span.setOk();
+    return out;
+  } catch (err) {
+    span.setError(err);
+    throw err;
+  } finally {
+    span.end();
+  }
+}
+
 /**
+ * Agent span around one invocation (agent-observability-phoenix.md §2). LLM spans come from the
+ * LLM Gateway only; the turn gets this span's traceparent for its Gateway calls.
  * @param {object} task
  * @param {object} deps
  */
 async function invokeOnce(task, deps) {
+  const d = deps || {};
+  if (!d.tracer || !validateInvokeTask(task).ok) return runInvoke(task, d);
+  const span = d.tracer.startSpan('agent.invoke', {
+    parent: d.traceparent,
+    kind: SPAN_KIND_SERVER,
+    attributes: { ...runAttributes(task), 'openinference.span.kind': 'AGENT' },
+  });
+  try {
+    const out = await runInvoke(task, { ...d, traceparent: span.traceparent() });
+    span.setOk();
+    return out;
+  } catch (err) {
+    span.setError(err);
+    throw err;
+  } finally {
+    span.end();
+    d.tracer.flush();
+  }
+}
+
+/**
+ * @param {object} task
+ * @param {object} deps
+ */
+async function runInvoke(task, deps) {
   const startedAt = Date.now();
   const d = deps || {};
   const v = validateInvokeTask(task);
@@ -495,7 +576,9 @@ async function invokeOnce(task, deps) {
               }
             }
             // Unwrap the mcp-invoke envelope once for list expansion, tool results and frames.
-            return gate.run(r, info || {}, rs, async (x) => mcpReply(await mcpTool(x)));
+            return gate.run(r, info || {}, rs, async (x) =>
+              mcpReply(await tracedTool(d, task, x, (meta) => (meta ? mcpTool(x, meta) : mcpTool(x)))),
+            );
           }
         : mcpTool;
 
@@ -551,6 +634,8 @@ async function invokeOnce(task, deps) {
         mcpTool: mcpToolBound,
         resumeState,
         llmGatewayBaseUrl: resolveLlmGatewayBaseUrl(d),
+        traceparent: d.traceparent || null,
+        capture_content: !!(resolved && resolved.capture_content === true),
         llmTransport: d.llmTransport,
         createAgent: d.createAgent,
         chatModel: d.chatModel,
@@ -674,6 +759,20 @@ async function invokeOnce(task, deps) {
   }
 }
 
+/** One tracer per pod, publishing over the pod's NATS connection. */
+function agentTracer(n) {
+  if (!global.__auraAgentTracer && typeof n.publishSpans === 'function') {
+    const otel = requireOtelTrace();
+    if (otel) {
+      global.__auraAgentTracer = otel.createTracer({
+        service: 'aura-agent-invoke',
+        publish: (...args) => n.publishSpans(...args),
+      });
+    }
+  }
+  return global.__auraAgentTracer || null;
+}
+
 module.exports = async function (context) {
   let task;
   try {
@@ -716,6 +815,13 @@ module.exports = async function (context) {
     chatModel: context && context.chatModel,
     publishCapture: context && context.publishCapture,
     publishEvent: context && context.publishEvent,
+    tracer: context && context.tracer,
+    traceparent: (() => {
+      const h = context && context.request && context.request.headers;
+      if (!h) return null;
+      const tp = h['x-aura-traceparent'] || h.traceparent;
+      return typeof tp === 'string' ? tp : null;
+    })(),
   };
 
   // Live NATS (Function CRD has no env field; default lab URL).
@@ -746,6 +852,7 @@ module.exports = async function (context) {
           deps.publishCapture = (...args) => n.publishCapture(...args);
         }
         if (!deps.publishEvent) deps.publishEvent = (...args) => n.publishEvent(...args);
+        if (!deps.tracer) deps.tracer = agentTracer(n);
       } else if (!deps.publishCapture) {
         // Live Function: lazy JetStream capture. Offline tests inject publishCapture.
         deps.publishCapture = createCapturePublisher({ servers: natsUrl });

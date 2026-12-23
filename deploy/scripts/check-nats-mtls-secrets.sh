@@ -67,7 +67,7 @@ if command -v kubectl >/dev/null; then
     grep -q '../nats-client-tls/' "$k" || continue
     out="$(kubectl kustomize "$(dirname "$k")")" || fail "$k does not render"
     used="$(grep -oE 'nats-tls\.[A-Za-z-]+' <<<"$out" | sort -u)"
-    [[ "$(wc -l <<<"$used")" == 1 && "$names" == *" ${used#nats-tls.} "* ]] || fail "$k: unknown certificate name: $used"
+    (( $(wc -l <<<"$used") == 1 )) && [[ "$names" == *" ${used#nats-tls.} "* ]] || fail "$k: unknown certificate name: $used"
   done
 fi
 

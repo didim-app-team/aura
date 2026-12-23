@@ -7,8 +7,8 @@ use crate::acl_gate::{
     SELECT_MCP_ACL_WITH_NAME_SQL, SELECT_SOURCE_ACL_SQL,
 };
 use crate::pooler_select::{
-    platform_catalog_eligible, user_secrets_namespace, PoolerSelectError,
-    SELECT_SOURCE_META_SQL, SELECT_USER_META_BY_ID_SQL, SELECT_USER_META_ITEMS_SQL,
+    attach_capture_content, platform_catalog_eligible, user_secrets_namespace, PoolerSelectError,
+    SELECT_CAPTURE_CONTENT_SQL, SELECT_SOURCE_META_SQL, SELECT_USER_META_BY_ID_SQL, SELECT_USER_META_ITEMS_SQL,
 };
 use crate::tool_policies::{self, SELECT_TOOL_POLICIES_SQL};
 use crate::{build_resolve_response_with_overlay, validate_resolve_request};
@@ -116,7 +116,31 @@ pub async fn resolve_with_sqlx_pool(
         };
         tool_policies::attach(&mut done, policies);
     }
+    if req["kind"] == "agent" && done["type"] == "control.resolve.done" {
+        let tenant_id = req["tenant_id"].as_str().unwrap_or("");
+        let on = match capture_content(pool, tenant_id).await {
+            Ok(on) => on,
+            Err(e) => {
+                eprintln!("aura-control-resolve: capture_content read failed: {e}");
+                None
+            }
+        };
+        attach_capture_content(&mut done, on);
+    }
     Ok(done)
+}
+
+async fn capture_content(pool: &PgPool, tenant_id: &str) -> Result<Option<bool>, PoolerSelectError> {
+    let q = |e: sqlx::Error| PoolerSelectError::Query(e.to_string());
+    let mut tx = pool.begin().await.map_err(q)?;
+    sqlx::query(SET_TENANT_GUC_SQL).bind(tenant_id).execute(&mut *tx).await.map_err(q)?;
+    let row = sqlx::query(SELECT_CAPTURE_CONTENT_SQL)
+        .bind(tenant_id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(q)?;
+    tx.commit().await.map_err(q)?;
+    Ok(row.and_then(|r| r.try_get::<bool, _>("capture_content").ok()))
 }
 
 async fn load_tool_policies(

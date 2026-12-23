@@ -115,6 +115,53 @@ async def test_mcp_tool_gets_server_runtime_and_principal(fixtures):
     assert [(r["name"], r["version"]) for r in mcp_resolves] == [("weather", "1"), ("naver-search", "1")]
 
 
+class _RecCheckpoints:
+    def __init__(self, latest=None, fail=False):
+        self.latest, self.fail, self.rows, self.loads = latest, fail, [], []
+
+    async def load_latest(self, tenant_id, run_id):
+        self.loads.append((tenant_id, run_id))
+        return self.latest
+
+    async def write(self, row):
+        if self.fail:
+            raise RuntimeError("pg down")
+        self.rows.append(row)
+        return {"id": f"ck-{len(self.rows)}", "seq": row["seq"]}
+
+
+@pytest.mark.asyncio
+async def test_turn_writes_final_checkpoint_and_resume_continues_seq(fixtures):
+    """agent-checkpoints.md — Python parity with Node: final row per turn; resume chains seq/parent."""
+
+    async def resolve(_req):
+        return {"runtime": "python", "cfg": {}}
+
+    async def run_turn(_task, _deps):
+        return {"text": "ok"}
+
+    store = _RecCheckpoints()
+    out = await invoke_once(fixtures["valid"], {"resolve": resolve, "run_turn": run_turn, "checkpoints": store})
+    assert out["ok"] is True and store.loads == []
+    (row,) = store.rows
+    assert (row["kind"], row["seq"], row["parent_id"]) == ("final", 1, None)
+    assert row["tenant_id"] == fixtures["valid"]["principal"]["tenant_id"]
+    assert row["run_id"] == fixtures["valid"]["run_id"]
+    assert row["state"]["output_text"] == "ok"
+
+    store = _RecCheckpoints(latest={"id": "ck-prev", "seq": 3})
+    await invoke_once({**fixtures["valid"], "resume": True},
+                      {"resolve": resolve, "run_turn": run_turn, "checkpoints": store})
+    assert store.loads == [(fixtures["valid"]["principal"]["tenant_id"], fixtures["valid"]["run_id"])]
+    (row,) = store.rows
+    assert (row["seq"], row["parent_id"]) == (4, "ck-prev")
+
+    # A checkpoint failure does not fail the answered turn.
+    out = await invoke_once(fixtures["valid"],
+                            {"resolve": resolve, "run_turn": run_turn, "checkpoints": _RecCheckpoints(fail=True)})
+    assert out["ok"] is True
+
+
 @pytest.mark.asyncio
 async def test_recall_injects_memory_and_turn_publishes_capture(fixtures):
     """Parity with Node: recall → packed memory in system prompt + mem: evidence; capture at turn end."""
@@ -212,7 +259,7 @@ async def test_capture_failure_does_not_fail_turn(fixtures):
     assert out["ok"] is True
 
 
-async def _json_request(payload: dict) -> Request:
+async def _json_request(payload: dict, headers: list[tuple[bytes, bytes]] | None = None) -> Request:
     body = json.dumps(payload).encode("utf-8")
 
     async def receive():
@@ -228,7 +275,7 @@ async def _json_request(payload: dict) -> Request:
             "path": "/",
             "raw_path": b"/",
             "query_string": b"",
-            "headers": [(b"content-type", b"application/json")],
+            "headers": [(b"content-type", b"application/json"), *(headers or [])],
             "client": ("127.0.0.1", 123),
             "server": ("test", 80),
         },
@@ -497,3 +544,173 @@ async def test_task_messages_become_llm_history(fixtures):
         {"role": "assistant", "content": "지역을 알려주세요"},
         {"role": "user", "content": "서울"},
     ]
+
+
+class _RecTracer:
+    """Records spans; same surface as aura_otel_trace.Tracer."""
+
+    def __init__(self):
+        self.spans, self.flushes = [], 0
+
+    def start_span(self, name, *, parent=None, kind=1, attributes=None, **_):
+        tracer = self
+
+        class S:
+            def __init__(s):
+                s.name, s.parent, s.kind, s.attributes = name, parent, kind, dict(attributes or {})
+                s.status, s.ended, s.id = None, False, f"{len(tracer.spans) + 1:016x}"
+
+            def traceparent(s):
+                return f"00-{'a' * 32}-{s.id}-01"
+
+            def set_ok(s):
+                s.status = s.status or "ok"
+                return s
+
+            def set_error(s, err):
+                s.status = f"error:{err}"
+                return s
+
+            def end(s):
+                s.ended = True
+
+        s = S()
+        self.spans.append(s)
+        return s
+
+    async def flush(self):
+        self.flushes += 1
+
+
+CALLER_TP = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"
+ROUTER_TP = "00-0af7651916cd43dd8448eb211c80319c-1111111111111111-01"
+
+
+@pytest.mark.asyncio
+async def test_spans_agent_and_tool_under_caller_traceparent(fixtures):
+    """agent-observability-phoenix.md §2 — agent span ← caller · TOOL span per MCP call · no LLM span."""
+    tracer, sent, models = _RecTracer(), [], []
+    task = {**fixtures["valid"], "session_id": "sess-t"}
+
+    async def resolve(req):
+        return {"runtime": "python", "cfg": {"tools": []}}
+
+    async def mcp_tool(req, meta=None):
+        sent.append(meta)
+        return {"ok": True}
+
+    def create_agent(args):
+        models.append(args["model"])
+
+        class Agent:
+            async def invoke(self, _payload):
+                return {"content": "ok"}
+
+        return Agent()
+
+    async def run_turn(_task, deps):
+        await deps["mcp_tool"]({"action": "call", "server": "weather", "tool": "now"})
+        return {"text": "ok"}
+
+    out = await invoke_once(task, {"resolve": resolve, "mcp_tool": mcp_tool, "run_turn": run_turn,
+                                   "tracer": tracer, "traceparent": CALLER_TP})
+    assert out["ok"] is True
+    agent, tool = tracer.spans
+    assert (agent.name, agent.parent) == ("agent.invoke", CALLER_TP)
+    assert agent.attributes["aura.tenant_id"] == task["principal"]["tenant_id"]
+    assert agent.attributes["aura.run_id"] == task["run_id"]
+    assert agent.attributes["session.id"] == "sess-t"
+    assert agent.attributes["openinference.span.kind"] == "AGENT"
+    assert tool.parent == agent.traceparent()
+    assert tool.attributes["openinference.span.kind"] == "TOOL"
+    assert tool.attributes["aura.mcp.tool"] == "now"
+    assert agent.status == tool.status == "ok" and agent.ended and tool.ended
+    assert sent == [{"traceparent": tool.traceparent()}]
+    assert tracer.flushes == 1
+
+    # Default turn: its Gateway requests carry the agent span's traceparent; still no LLM span here.
+    tracer = _RecTracer()
+    await invoke_once(task, {"resolve": resolve, "create_agent": create_agent, "tracer": tracer,
+                             "llm_gateway_base_url": "http://aura-llm-gateway.aura.svc.cluster.local:8080",
+                             "llm_transport": lambda _r: {"status": 200, "body": {}}})
+    assert [s.name for s in tracer.spans] == ["agent.invoke"]
+    req = models[0]._build_request([])
+    assert req["traceparent"] == tracer.spans[0].traceparent()
+    assert (req["session_id"], req["run_id"]) == ("sess-t", task["run_id"])
+    assert "capture_content" not in req, "capture off unless resolve opts in"
+
+
+@pytest.mark.asyncio
+async def test_capture_content_opt_in_reaches_gateway_requests(fixtures):
+    """agent-observability-phoenix.md §4 — resolve `capture_content: true` → Gateway header flag."""
+    models = []
+
+    async def resolve(_req):
+        return {"runtime": "python", "cfg": {"tools": []}, "capture_content": True}
+
+    def create_agent(args):
+        models.append(args["model"])
+
+        class Agent:
+            async def invoke(self, _payload):
+                return {"content": "ok"}
+
+        return Agent()
+
+    await invoke_once(fixtures["valid"], {"resolve": resolve, "create_agent": create_agent,
+                                          "llm_gateway_base_url": "http://aura-llm-gateway.aura.svc.cluster.local:8080",
+                                          "llm_transport": lambda _r: {"status": 200, "body": {}}})
+    assert models[0]._build_request([])["capture_content"] is True
+
+
+@pytest.mark.asyncio
+async def test_agent_span_error_and_untraced_pass_through(fixtures):
+    tracer, sent = _RecTracer(), []
+
+    async def resolve(_req):
+        return {"runtime": "python", "cfg": {}}
+
+    async def boom(_task, _deps):
+        raise ValueError("boom")
+
+    with pytest.raises(ValueError):
+        await invoke_once(fixtures["valid"], {"resolve": resolve, "run_turn": boom, "tracer": tracer})
+    assert tracer.spans[0].status == "error:boom" and tracer.spans[0].ended
+
+    tracer = _RecTracer()
+    out = await invoke_once({**fixtures["valid"], "runtime": "nodejs"}, {"resolve": resolve, "tracer": tracer})
+    assert out["ok"] is False
+    assert tracer.spans[0].status == f"error:{out['error']}"
+
+    async def mcp_tool(req, meta=None):
+        sent.append(meta)
+        return {"ok": True}
+
+    async def run_turn(_task, deps):
+        await deps["mcp_tool"]({"action": "call", "server": "weather", "tool": "now"})
+        return {"text": "ok"}
+
+    await invoke_once(fixtures["valid"], {"resolve": resolve, "mcp_tool": mcp_tool, "run_turn": run_turn,
+                                          "traceparent": CALLER_TP})
+    assert sent == [{"traceparent": CALLER_TP}]
+
+
+@pytest.mark.asyncio
+async def test_main_reads_traceparent_header(fixtures):
+    tracer = _RecTracer()
+    # x-aura-traceparent wins over the traceparent the Fission Router rewrote.
+    req = await _json_request(fixtures["valid"], [(b"traceparent", ROUTER_TP.encode()),
+                                                  (b"x-aura-traceparent", CALLER_TP.encode())])
+
+    async def resolve(_req):
+        return {"runtime": "python", "cfg": {}, "source": {"entrypoint": "aura:createAgent"}}
+
+    async def publish_stream(_run_id, _frame):
+        return None
+
+    async def mcp_tool(_req):
+        return {"ok": True}
+
+    await main(req, {"resolve": resolve, "publish_stream": publish_stream, "mcp_tool": mcp_tool,
+                     "llm_gateway_base_url": None, "tracer": tracer})
+    assert tracer.spans[0].parent == CALLER_TP

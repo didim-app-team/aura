@@ -206,3 +206,34 @@ async def test_stream_falls_back_to_json_body(monkeypatch):
     )
     assert seen == []
     assert out == {"status": 200, "body": _FINAL}
+
+
+@pytest.mark.asyncio
+async def test_trace_context_goes_as_headers_only():
+    """agent-observability-phoenix.md §2 — the Gateway's LLM span joins the run's trace."""
+    seen = {}
+
+    async def transport(req):
+        seen.update(req)
+        return {"status": 200, "body": {}}
+
+    client = create_llm_gateway_client(base_url="http://aura-llm-gateway.aura.svc:8080", transport=transport)
+    await client.chat_completions({"tenant_id": "t", "model": "m", "messages": []})
+    assert "traceparent" not in seen["headers"]
+
+    tp = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"
+    await client.chat_completions(
+        {"tenant_id": "t", "model": "m", "messages": [], "traceparent": tp, "session_id": "s1", "run_id": "r1"}
+    )
+    assert seen["headers"]["traceparent"] == tp
+    assert seen["headers"]["x-aura-session-id"] == "s1"
+    assert seen["headers"]["x-aura-run-id"] == "r1"
+    assert "traceparent" not in seen["body"] and "run_id" not in seen["body"]
+    assert "x-aura-capture-content" not in seen["headers"]
+
+    # Tenant content-capture opt-in (agent-observability-phoenix.md §4): True only.
+    await client.chat_completions({"tenant_id": "t", "model": "m", "messages": [], "capture_content": True})
+    assert seen["headers"]["x-aura-capture-content"] == "true"
+    assert "capture_content" not in seen["body"]
+    await client.chat_completions({"tenant_id": "t", "model": "m", "messages": [], "capture_content": "true"})
+    assert "x-aura-capture-content" not in seen["headers"]

@@ -21,6 +21,7 @@
 | Ack / lease | consumer **AckWait≥150s**(`TASK_ACK_WAIT_MS`) · `working()` Progress heartbeat(`TASK_WORKING_INTERVAL_MS` 기본 **10s**) · `MaxDeliver=5` · ensure=`ensure-task-bridge-consumers.sh` |
 | 스케일 | Deployment lab=1(목표≥2) · Function 쪽 KEDA lag · min=0 허용 |
 | 라우팅 | `runtime`→Function. `custom`은 payload `function` 접두사 allowlist |
+| 트레이스 | NATS 헤더 `traceparent`(W3C 형식이 맞을 때만)를 Router 요청 HTTP 헤더로 옮긴다 — 같은 값을 `x-aura-traceparent`에도 싣는다(Fission Router가 `traceparent`를 바꿔 넣음) · 스팬은 만들지 않음 — [`agent-observability-phoenix.md`](../../deploy/docs/agent-observability-phoenix.md) §2 |
 | 금지 | handler 로직 · 언어별 MQT 이중 구독 |
 
 ## 구현
