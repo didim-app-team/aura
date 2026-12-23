@@ -6,6 +6,8 @@ const {
   isA2aEntrypoint,
   buildA2aRequest,
   a2aRunTurn,
+  jsonRpcUrlFromCard,
+  wellKnownCardUrl,
 } = require('./a2a-client');
 const { createAgentRunTurn } = require('./run-turn-create-agent');
 const { invokeOnce } = require('./handler');
@@ -22,9 +24,15 @@ function sse(events) {
 function fakeFetch(responses) {
   const calls = [];
   const fn = async (url, init) => {
-    calls.push({ url, init, body: JSON.parse(init.body) });
+    const method = (init && init.method) || 'GET';
+    calls.push({
+      url,
+      init,
+      body: init && init.body ? JSON.parse(init.body) : null,
+      method,
+    });
     const r = responses[calls.length - 1] || { status: 200, json: { jsonrpc: '2.0', id: 'x', result: {} } };
-    const text = r.sse != null ? r.sse : JSON.stringify(r.json);
+    const text = r.sse != null ? r.sse : JSON.stringify(r.json != null ? r.json : r.card || {});
     const chunks = r.chunks || [text];
     return {
       ok: (r.status || 200) < 300,
@@ -320,6 +328,216 @@ async function main() {
   } finally {
     srv.close();
   }
+
+  // Agent Card: JSONRPC url from supportedInterfaces
+  assert.strictEqual(
+    jsonRpcUrlFromCard({
+      supportedInterfaces: [
+        { url: 'https://grpc.example/a2a', protocolBinding: 'GRPC' },
+        { url: 'https://remote.example.com/rpc', protocolBinding: 'JSONRPC' },
+      ],
+    }),
+    'https://remote.example.com/rpc',
+  );
+  assert.strictEqual(
+    wellKnownCardUrl('https://remote.example.com/a2a'),
+    'https://remote.example.com/.well-known/agent-card.json',
+  );
+
+  // Discovery fills missing endpoint; failure keeps a manual endpoint
+  const card = {
+    name: 'r',
+    description: 'd',
+    version: '1',
+    capabilities: {},
+    defaultInputModes: ['text/plain'],
+    defaultOutputModes: ['text/plain'],
+    skills: [],
+    supportedInterfaces: [{ url: ENDPOINT, protocolBinding: 'JSONRPC', protocolVersion: '1.0' }],
+  };
+  const fDisc = fakeFetch([
+    { json: card },
+    { sse: sse([{ message: { role: 'ROLE_AGENT', messageId: 'd1', parts: [{ text: 'via card' }] } }]) },
+  ]);
+  const outDisc = await a2aRunTurn(
+    ctx({
+      a2aFetch: fDisc,
+      cfg: { a2a_card_url: 'https://remote.example.com/.well-known/agent-card.json' },
+    }),
+  );
+  assert.strictEqual(outDisc.text, 'via card');
+  assert.strictEqual(fDisc.calls[1].url, ENDPOINT);
+
+  const fKeep = fakeFetch([
+    { status: 404, json: { error: 'missing' } },
+    { sse: sse([{ message: { role: 'ROLE_AGENT', messageId: 'd2', parts: [{ text: 'manual ep' }] } }]) },
+  ]);
+  const outKeep = await a2aRunTurn(
+    ctx({
+      a2aFetch: fKeep,
+      cfg: {
+        a2a_endpoint: ENDPOINT,
+        a2a_card_url: 'https://remote.example.com/.well-known/agent-card.json',
+      },
+    }),
+  );
+  assert.strictEqual(outKeep.text, 'manual ep');
+  assert.strictEqual(fKeep.calls[fKeep.calls.length - 1].url, ENDPOINT);
+
+  // First turn still omits contextId; later turn echoes server contextId
+  const fCtx1 = fakeFetch([
+    {
+      sse: sse([
+        { task: { id: 'task-c', contextId: 'ctx-keep', status: { state: 'TASK_STATE_COMPLETED' } } },
+      ]),
+    },
+  ]);
+  await a2aRunTurn(ctx({ a2aFetch: fCtx1 }));
+  assert.ok(!('contextId' in fCtx1.calls[0].body.params.message));
+
+  const fCtx2 = fakeFetch([
+    {
+      sse: sse([
+        { task: { id: 'task-c2', contextId: 'ctx-keep', status: { state: 'TASK_STATE_COMPLETED' } } },
+      ]),
+    },
+  ]);
+  await a2aRunTurn(
+    ctx({
+      a2aFetch: fCtx2,
+      a2aPrior: { task_id: 'task-c', context_id: 'ctx-keep', state: 'TASK_STATE_COMPLETED' },
+    }),
+  );
+  assert.strictEqual(fCtx2.calls[0].body.params.message.contextId, 'ctx-keep');
+  assert.ok(!('taskId' in fCtx2.calls[0].body.params.message));
+
+  // INPUT_REQUIRED resume sends same taskId + contextId
+  const fResume = fakeFetch([
+    {
+      sse: sse([
+        { task: { id: 'task-3', contextId: 'ctx-3', status: { state: 'TASK_STATE_COMPLETED' } } },
+      ]),
+    },
+  ]);
+  await a2aRunTurn(
+    ctx({
+      a2aFetch: fResume,
+      input: { text: 'Paris' },
+      a2aPrior: { task_id: 'task-3', context_id: 'ctx-3', state: 'TASK_STATE_INPUT_REQUIRED' },
+    }),
+  );
+  assert.strictEqual(fResume.calls[0].body.params.message.taskId, 'task-3');
+  assert.strictEqual(fResume.calls[0].body.params.message.contextId, 'ctx-3');
+  assert.strictEqual(fResume.calls[0].body.params.message.parts[0].text, 'Paris');
+
+  // secrets_ref loader → Authorization; plaintext cfg rejected; header not required to echo in result
+  const fAuth = fakeFetch([
+    { sse: sse([{ message: { role: 'ROLE_AGENT', messageId: 'a', parts: [{ text: 'authed' }] } }]) },
+  ]);
+  const outAuth = await a2aRunTurn(
+    ctx({
+      a2aFetch: fAuth,
+      cfg: { a2a_endpoint: ENDPOINT, a2a_secrets_ref: 'k8s:secret/aura-a2a' },
+      resolveSecrets: (ref) => {
+        assert.strictEqual(ref, 'k8s:secret/aura-a2a');
+        return { token: 'lab-secret-token' };
+      },
+    }),
+  );
+  assert.strictEqual(outAuth.text, 'authed');
+  assert.strictEqual(fAuth.calls[0].init.headers.Authorization, 'Bearer lab-secret-token');
+  await rejects(
+    a2aRunTurn(ctx({ a2aFetch: fakeFetch([]), cfg: { a2a_endpoint: ENDPOINT, token: 'plain' } })),
+    /a2a_secrets_plaintext_forbidden/,
+  );
+
+  // Handler persists a2a on final checkpoint and next session turn resumes contextId
+  const writes = [];
+  const store = {
+    async loadLatestA2aBySession(_tenant, sessionId, agent) {
+      assert.strictEqual(sessionId, 'sess-1');
+      assert.strictEqual(agent, 'remote');
+      const last = writes[writes.length - 1];
+      return last && last.state && last.state.a2a ? last.state.a2a : null;
+    },
+    async loadLatest() {
+      return null;
+    },
+    async write(row) {
+      writes.push(row);
+      return { id: 'ck', seq: row.seq };
+    },
+  };
+  const fSess1 = fakeFetch([
+    {
+      sse: sse([
+        {
+          statusUpdate: {
+            taskId: 'task-s',
+            contextId: 'ctx-s',
+            status: {
+              state: 'TASK_STATE_INPUT_REQUIRED',
+              message: { role: 'ROLE_AGENT', parts: [{ text: 'Where?' }] },
+            },
+          },
+        },
+      ]),
+    },
+  ]);
+  const doneS1 = await invokeOnce(
+    {
+      run_id: '019a0000-0000-7000-8000-0000000000b1',
+      agent: 'remote',
+      version: '1',
+      session_id: 'sess-1',
+      stream: false,
+      input: { text: 'book' },
+      principal: { id: 'u', tenant_id: 't' },
+    },
+    {
+      resolve: async () => ({
+        type: 'control.resolve.done',
+        cfg: { a2a_endpoint: ENDPOINT },
+        source: { entrypoint: 'aura:a2a' },
+      }),
+      recall: async () => ({ items: [] }),
+      checkpoints: store,
+      a2aFetch: fSess1,
+    },
+  );
+  assert.strictEqual(doneS1.type, 'agent.invoke.done');
+  assert.ok(writes.some((w) => w.kind === 'final' && w.state && w.state.a2a && w.state.a2a.context_id === 'ctx-s'));
+
+  const fSess2 = fakeFetch([
+    {
+      sse: sse([
+        { task: { id: 'task-s', contextId: 'ctx-s', status: { state: 'TASK_STATE_COMPLETED' } } },
+      ]),
+    },
+  ]);
+  await invokeOnce(
+    {
+      run_id: '019a0000-0000-7000-8000-0000000000b2',
+      agent: 'remote',
+      version: '1',
+      session_id: 'sess-1',
+      stream: false,
+      input: { text: 'Paris' },
+      principal: { id: 'u', tenant_id: 't' },
+    },
+    {
+      resolve: async () => ({
+        type: 'control.resolve.done',
+        cfg: { a2a_endpoint: ENDPOINT },
+        source: { entrypoint: 'aura:a2a' },
+      }),
+      recall: async () => ({ items: [] }),
+      checkpoints: store,
+      a2aFetch: fSess2,
+    },
+  );
+  assert.strictEqual(fSess2.calls[0].body.params.message.contextId, 'ctx-s');
+  assert.strictEqual(fSess2.calls[0].body.params.message.taskId, 'task-s');
 
   console.log('a2a-client selftest: ok');
 }

@@ -1168,6 +1168,22 @@ async function main() {
   assert.strictEqual(a2aNoEp.status, 400);
   assert.strictEqual(a2aNoEp.body.error, 'a2a_endpoint_required');
 
+  const a2aPlain = await dispatch({
+    ...auth,
+    method: 'POST',
+    path: '/v1/sources',
+    body: {
+      kind: 'agent',
+      name: 'a2a-plain',
+      version: '1',
+      entrypoint: PLATFORM_A2A,
+      runtime: 'nodejs',
+      config: { a2a_endpoint: 'https://remote.example.com/a2a', token: 'plain-secret' },
+    },
+  });
+  assert.strictEqual(a2aPlain.status, 400);
+  assert.strictEqual(a2aPlain.body.error, 'a2a_secrets_plaintext_forbidden');
+
   const a2aCreated = await dispatch({
     ...auth,
     method: 'POST',

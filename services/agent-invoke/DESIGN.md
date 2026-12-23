@@ -67,7 +67,7 @@ resolve `cfg` 최상위. `runtime` 키는 금지. user overlay는 기존 1-depth
 
 서브에이전트는 부모 턴의 툴이다. 같은 `run_id`·admission·Function. 깊이 상한 2(루트 1 + 자식 1). 깊이 2에서는 자식 `sub_agents`를 붙이지 않고, 깊이 3 진입은 `agent_depth_exceeded`. 스택에 같은 `name@version`이 있으면 `agent_cycle`.
 
-**A2A (`aura:a2a`)** — `source.entrypoint`가 `aura:a2a`면 createAgent·LLM Gateway 대신 `a2a-client`(`a2a_client`)가 `cfg.a2a_endpoint`로 A2A v1.0 JSON-RPC를 호출한다. 루트 턴과 서브에이전트 모두 같은 분기다(서브에이전트는 resolve 결과의 `source.entrypoint`로 판단). 전송은 `ctx.a2aFetch`(Node) / `a2a_transport`(Python) 주입 가능. 와이어·매핑: [`deploy/docs/agent-a2a.md`](../../deploy/docs/agent-a2a.md).
+**A2A (`aura:a2a`)** — `source.entrypoint`가 `aura:a2a`면 createAgent·LLM Gateway 대신 `a2a-client`(`a2a_client`)가 `cfg.a2a_endpoint`로 A2A v1.0 JSON-RPC를 호출한다. 루트 턴과 서브에이전트 모두 같은 분기다(서브에이전트는 resolve 결과의 `source.entrypoint`로 판단). 전송은 `ctx.a2aFetch`(Node) / `a2a_transport`(Python) 주입 가능. Agent Card로 endpoint를 채우거나 검증하고, 같은 `session_id`에서는 서버 `contextId`를 이어 보내며 `INPUT_REQUIRED`는 `taskId`로 재개한다. 인증 헤더는 `secrets_ref` 로더만. 와이어·매핑: [`deploy/docs/agent-a2a.md`](../../deploy/docs/agent-a2a.md).
 
 스트림 `token` / `tool.started` / `tool.finished`에 `agent`(그 프레임을 낸 에이전트 이름)를 싣는다. 체크포인트 `state.agent`는 루트 태스크 이름이다.
 
@@ -110,6 +110,7 @@ node services/agent-invoke/nodejs/run-turn-create-agent.selftest.js
 node services/agent-invoke/nodejs/checkpoints.selftest.js
 node services/agent-invoke/nodejs/a2a-client.selftest.js
 (cd services/agent-invoke/python && ../../../.venv/bin/pytest test_a2a_client.py -q)
+bash deploy/scripts/smoke-a2a-live.sh
 node services/agent-invoke/nodejs/transcript-parts.selftest.js
 node services/agent-invoke/nodejs/attachments.selftest.js
 (cd services/agent-invoke/python && ../../.venv/bin/pytest test_run_control.py -q)

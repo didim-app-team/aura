@@ -149,6 +149,20 @@ agent + nodejs|python. Package/zip/Garage 업로드 **없음**(invoke도 GetObje
 | `bundle_uri` / `checksum` | 서버 마커 `platform://createAgent/{kind}/{name}@{version}` + 결정적 sha256 |
 | activate | Garage **미호출** · 마커 일치만 · download 거부 |
 
+### `entrypoint=aura:a2a` (외부 A2A 에이전트)
+
+Package/zip/Garage 업로드 **없음**. Bundles Entrypoint selector **agent** 전용 프리셋 · Config에 `a2a_endpoint` 시드. Agent Card(`a2a_card_url` 또는 endpoint origin `/.well-known/agent-card.json`)에서 JSONRPC URL을 채워 넣을 수 있다. 호출은 공유 `agent_invoke`([`agent-a2a.md`](agent-a2a.md)).
+
+| 필드 | 내용 |
+|------|------|
+| `entrypoint` | `aura:a2a` |
+| `kind` | **agent only** (`mcp` → `a2a_agent_only`) |
+| `runtime` | `nodejs` 또는 `python` |
+| `function` | **NULL** |
+| `config` | **`a2a_endpoint` 필수** · 선택 `a2a_card_url` · `a2a_secrets_ref`는 `k8s:secret/…`만 |
+| `bundle_uri` / `checksum` | 서버 마커 `platform://a2a/{name}@{version}` + 결정적 sha256 |
+| activate | Garage **미호출** · 마커 일치만 · download 거부 |
+
 ### `entrypoint=aura:streamableHttp` (외부 MCP HTTP)
 
 Package/zip/Garage 업로드 **없음**. Bundles Entrypoint selector **mcp** 전용 프리셋 · Config에 `transport`/`mcp_endpoint` 시드. 엔진은 테넌트 Deployment·Service; Aura는 공유 `aura-mcp-invoke-rpc`(+py)만. RAG별 Function alias · `runtime=custom` **금지**([`external-rag-mcp.md`](external-rag-mcp.md)).
@@ -222,7 +236,7 @@ append-only · FORCE RLS. activate / retire / overlay upsert·DELETE / source.cr
 
 | 규칙 | 내용 |
 |------|------|
-| Bundles | runtime 분기 · **Download scaffold** · Entrypoint selector: **`aura:createAgent`**=플랫폼 cfg 시드·무업로드 · **`aura:streamableHttp`**(mcp only)=`transport`/`mcp_endpoint` 시드·무업로드 · **`main:factory`**=Upload→zip `config.defaults.json` · Custom · Config pretty JSON · **`?from=`** · overlay copy |
+| Bundles | runtime 분기 · **Download scaffold** · Entrypoint selector: **`aura:createAgent`**=플랫폼 cfg 시드·무업로드 · **`aura:a2a`**(agent only)=`a2a_endpoint` 시드·무업로드 · Agent Card로 endpoint 채움 · **`aura:streamableHttp`**(mcp only)=`transport`/`mcp_endpoint` 시드·무업로드 · **`main:factory`**=Upload→zip `config.defaults.json` · Custom · Config pretty JSON · **`?from=`** · overlay copy |
 | Sources | status·kind 필터 · 이름 검색(부분 일치) · 타임라인 · **Create → `/bundles`** · **New version → `/bundles?from={id}`** |
 | Overlays | 목록 중심 · New/Edit **drawer** · Delete는 ConfirmDialog 유지 |
 | Tool policies | MCP 선택 → `tools/list`(annotations 힌트) 옆에서 도구별 모드·등급 · 유효 모드 미리보기 · platform 행 읽기 전용 ([`hitl-approval.md`](hitl-approval.md) §3.6) |

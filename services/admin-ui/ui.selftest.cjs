@@ -42,6 +42,15 @@ assert.ok(
     /aura:streamableHttp/.test(entrypointPresets),
   'entrypoint presets include streamableHttp'
 );
+assert.ok(
+  /ENTRYPOINT_A2A/.test(entrypointPresets) && /aura:a2a/.test(entrypointPresets),
+  'entrypoint presets include a2a'
+);
+assert.ok(
+  /ENTRYPOINT_A2A|aura:a2a/.test(bundlesPage),
+  'bundles a2a platform path'
+);
+assert.ok(/createPlatformA2aSchema/.test(bundlesPage), 'bundles a2a schema path');
 assert.ok(/ov-visibility/.test(overlays) && /visibility/.test(overlays), 'overlay visibility field');
 assert.ok(!/SecretsRefField/.test(overlays), 'overlay has no legacy secrets_ref field');
 assert.ok(!/secret_value|plaintext|api_key/.test(overlays), 'no plaintext secret inputs');

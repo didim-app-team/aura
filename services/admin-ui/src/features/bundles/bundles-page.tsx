@@ -20,15 +20,19 @@ import {
   type ConfigField,
 } from '@/lib/config-fields';
 import {
+  DEFAULT_A2A_CONFIG,
   DEFAULT_CREATE_AGENT_CONFIG,
   DEFAULT_STREAMABLE_HTTP_CONFIG,
+  shouldSeedA2aConfig,
   shouldSeedCreateAgentConfig,
   shouldSeedStreamableHttpConfig,
 } from '@/lib/config-defaults';
+import { discoverA2aEndpoint } from '@/lib/a2a-card';
 import type { ConfigEntry } from '@/lib/config-entries';
 import { shortId } from '@/lib/display';
 import { formatApiError } from '@/lib/errors';
 import {
+  ENTRYPOINT_A2A,
   ENTRYPOINT_CREATE_AGENT,
   ENTRYPOINT_CUSTOM,
   ENTRYPOINT_MAIN_FACTORY,
@@ -40,6 +44,7 @@ import {
 } from '@/lib/entrypoint-presets';
 import {
   createCustomSourceSchema,
+  createPlatformA2aSchema,
   createPlatformCreateAgentSchema,
   createPlatformStreamableHttpSchema,
   createSourceSchema,
@@ -105,9 +110,10 @@ export function BundlesPage() {
   const epPresets = entrypointPresets(kind);
   const isCreateAgent =
     !isCustom && kind === 'agent' && epMode === ENTRYPOINT_CREATE_AGENT;
+  const isA2a = !isCustom && kind === 'agent' && epMode === ENTRYPOINT_A2A;
   const isStreamableHttp =
     !isCustom && kind === 'mcp' && epMode === ENTRYPOINT_STREAMABLE_HTTP;
-  const needsBundleFile = !isCustom && !isCreateAgent && !isStreamableHttp;
+  const needsBundleFile = !isCustom && !isCreateAgent && !isA2a && !isStreamableHttp;
   const fieldCaps = inputCapabilities(kind, runtime);
 
   const fromSource = useQuery({
@@ -165,7 +171,11 @@ export function BundlesPage() {
       form.setValue('checksum', digest);
       const ep = form.getValues('entrypoint');
       // main:factory / Custom: developer defaults from zip — not platform markers.
-      if (ep !== ENTRYPOINT_CREATE_AGENT && ep !== ENTRYPOINT_STREAMABLE_HTTP) {
+      if (
+        ep !== ENTRYPOINT_CREATE_AGENT &&
+        ep !== ENTRYPOINT_STREAMABLE_HTTP &&
+        ep !== ENTRYPOINT_A2A
+      ) {
         const defaults = await readConfigDefaultsFromBundle(next);
         const schema = await readConfigSchemaFromBundle(next);
         if (schema) {
@@ -226,6 +236,22 @@ export function BundlesPage() {
     }
   }
 
+  function maybeSeedA2aConfig(
+    nextKind: FormValues['kind'],
+    nextEntrypoint: string,
+    currentEntries: ConfigEntry[] = entries
+  ) {
+    if (
+      shouldSeedA2aConfig({
+        kind: nextKind,
+        entrypoint: nextEntrypoint,
+        entries: currentEntries,
+      })
+    ) {
+      setEntries(fieldsFromConfig(DEFAULT_A2A_CONFIG));
+    }
+  }
+
   function maybeSeedStreamableHttpConfig(
     nextKind: FormValues['kind'],
     nextEntrypoint: string,
@@ -253,6 +279,11 @@ export function BundlesPage() {
       form.setValue('bundle_uri', '');
       form.setValue('checksum', '');
       maybeSeedStreamableHttpConfig(next, ep, [{ key: '', value: '' }]);
+    } else if (ep === ENTRYPOINT_A2A) {
+      setFile(null);
+      form.setValue('bundle_uri', '');
+      form.setValue('checksum', '');
+      maybeSeedA2aConfig(next, ep, [{ key: '', value: '' }]);
     } else if (next === 'mcp' || ep === ENTRYPOINT_MAIN_FACTORY) {
       // Factory cfg SoT = zip config.defaults.json — clear platform seeds.
       setEntries(fieldsFromConfig({}));
@@ -282,6 +313,7 @@ export function BundlesPage() {
       const current = form.getValues('entrypoint');
       if (
         current === ENTRYPOINT_CREATE_AGENT ||
+        current === ENTRYPOINT_A2A ||
         current === ENTRYPOINT_STREAMABLE_HTTP ||
         current === ENTRYPOINT_MAIN_FACTORY
       ) {
@@ -307,6 +339,13 @@ export function BundlesPage() {
       maybeSeedStreamableHttpConfig(kind, ENTRYPOINT_STREAMABLE_HTTP, [
         { key: '', value: '' },
       ]);
+      return;
+    }
+    if (preset === ENTRYPOINT_A2A) {
+      setFile(null);
+      form.setValue('bundle_uri', '');
+      form.setValue('checksum', '');
+      maybeSeedA2aConfig(kind, ENTRYPOINT_A2A, [{ key: '', value: '' }]);
       return;
     }
     if (preset === ENTRYPOINT_MAIN_FACTORY) {
@@ -376,6 +415,29 @@ export function BundlesPage() {
           name: raw.name,
           version: raw.version,
           entrypoint: ENTRYPOINT_CREATE_AGENT,
+          runtime: raw.runtime === 'python' ? 'python' : 'nodejs',
+          config,
+          ...inputsFields,
+        });
+        const created = await api.post<{
+          source?: { id?: string; checksum?: string; bundle_uri?: string };
+        }>('/v1/sources', parsed);
+        if (created.status >= 400) throw new Error(formatApiError(created));
+        if (created.body.source?.checksum) {
+          form.setValue('checksum', created.body.source.checksum);
+        }
+        if (created.body.source?.bundle_uri) {
+          form.setValue('bundle_uri', created.body.source.bundle_uri);
+        }
+        createdBody = created.body;
+      } else if (raw.entrypoint === ENTRYPOINT_A2A) {
+        setStatus('creating pending a2a source…');
+        setFile(null);
+        const parsed = createPlatformA2aSchema.parse({
+          kind: 'agent',
+          name: raw.name,
+          version: raw.version,
+          entrypoint: ENTRYPOINT_A2A,
           runtime: raw.runtime === 'python' ? 'python' : 'nodejs',
           config,
           ...inputsFields,
@@ -652,6 +714,52 @@ export function BundlesPage() {
                   Platform LangChain path — cfg only; no zip / Garage upload.
                 </p>
               ) : null}
+              {epMode === ENTRYPOINT_A2A ? (
+                <div className="space-y-2">
+                  <p className="text-xs text-neutral-500">
+                    Shared <span className="font-mono">agent_invoke</span> opens{' '}
+                    <span className="font-mono">config.a2a_endpoint</span> — fill the
+                    JSON-RPC URL or discover it from the Agent Card. No zip / Garage.
+                    Auth uses <span className="font-mono">a2a_secrets_ref</span> only.
+                  </p>
+                  <Button
+                    id="btn-a2a-discover"
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={async () => {
+                      const card =
+                        entries.find((e) => e.key === 'a2a_card_url')?.value ||
+                        entries.find((e) => e.key === 'a2a_endpoint')?.value ||
+                        '';
+                      const got = await discoverA2aEndpoint(card);
+                      if (!got.endpoint) {
+                        setStatus(
+                          `Agent Card discovery failed (${got.error || 'unknown'}) — keep manual a2a_endpoint`
+                        );
+                        return;
+                      }
+                      setEntries((prev) => {
+                        const next = prev.map((e) =>
+                          e.key === 'a2a_endpoint' ? { ...e, value: got.endpoint || '' } : e
+                        );
+                        if (!next.some((e) => e.key === 'a2a_endpoint')) {
+                          next.push({
+                            key: 'a2a_endpoint',
+                            value: got.endpoint || '',
+                            type: 'auto',
+                            secretRef: '',
+                          });
+                        }
+                        return next;
+                      });
+                      setStatus(`Agent Card JSON-RPC URL → ${got.endpoint}`);
+                    }}
+                  >
+                    Fill endpoint from Agent Card
+                  </Button>
+                </div>
+              ) : null}
               {epMode === ENTRYPOINT_STREAMABLE_HTTP ? (
                 <p className="text-xs text-neutral-500">
                   Shared <span className="font-mono">aura-mcp-invoke-rpc</span> opens{' '}
@@ -695,6 +803,11 @@ export function BundlesPage() {
               <span className="font-mono">aura:streamableHttp</span> — server markers
               only · set <span className="font-mono">mcp_endpoint</span>.
             </p>
+          ) : isA2a ? (
+            <p className="self-end text-xs text-neutral-500 md:col-span-1">
+              <span className="font-mono">aura:a2a</span> — server markers only · set{' '}
+              <span className="font-mono">a2a_endpoint</span>.
+            </p>
           ) : (
             <p className="self-end text-xs text-neutral-500 md:col-span-1">
               <span className="font-mono">aura:createAgent</span> — server markers only
@@ -711,7 +824,7 @@ export function BundlesPage() {
                 readOnly
                 value={checksum || ''}
                 placeholder={
-                  isCreateAgent || isStreamableHttp
+                  isCreateAgent || isA2a || isStreamableHttp
                     ? 'filled by server'
                     : 'filled from file'
                 }
@@ -727,9 +840,11 @@ export function BundlesPage() {
                 placeholder={
                   isCreateAgent
                     ? 'platform://createAgent/…'
-                    : isStreamableHttp
-                      ? 'platform://streamable-http/…'
-                      : 'filled on register'
+                    : isA2a
+                      ? 'platform://a2a/…'
+                      : isStreamableHttp
+                        ? 'platform://streamable-http/…'
+                        : 'filled on register'
                 }
                 className="bg-neutral-50 font-mono text-xs"
               />
@@ -792,9 +907,11 @@ export function BundlesPage() {
             ? 'Flow: function (allowlisted prefix) → pending · entrypoint=null → Activate (no Garage).'
             : isCreateAgent
               ? 'Flow: agent + aura:createAgent + cfg → pending (server markers) → Activate (no Garage).'
-              : isStreamableHttp
-                ? 'Flow: mcp + aura:streamableHttp + mcp_endpoint → pending (server markers) → Activate (no Garage) · set egress host.'
-                : 'Flow: Download scaffold → zip (include config.defaults.json) → upload → Config auto-fill → Activate.'}
+              : isA2a
+                ? 'Flow: agent + aura:a2a + a2a_endpoint → pending (server markers) → Activate (no Garage) · set egress host.'
+                : isStreamableHttp
+                  ? 'Flow: mcp + aura:streamableHttp + mcp_endpoint → pending (server markers) → Activate (no Garage) · set egress host.'
+                  : 'Flow: Download scaffold → zip (include config.defaults.json) → upload → Config auto-fill → Activate.'}
         </p>
         <ConfirmDialog
           open={activateOpen}

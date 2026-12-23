@@ -499,6 +499,24 @@ async function invokeOnce(task, deps) {
           }
         : mcpTool;
 
+    let a2aPrior = null;
+    if (
+      isA2aEntrypoint(source.entrypoint) &&
+      checkpoints &&
+      typeof checkpoints.loadLatestA2aBySession === 'function' &&
+      task.session_id
+    ) {
+      try {
+        a2aPrior = await checkpoints.loadLatestA2aBySession(
+          tenantId,
+          task.session_id,
+          task.agent,
+        );
+      } catch (_) {
+        a2aPrior = null;
+      }
+    }
+
     let turnOut;
     try {
       if (runControl) runControl.raiseIfCancelled();
@@ -511,6 +529,9 @@ async function invokeOnce(task, deps) {
         principal: task.principal,
         cfg: (resolved && resolved.cfg) || {},
         secrets_ref: (resolved && resolved.secrets_ref) || null,
+        secret_refs: (resolved && resolved.secret_refs) || null,
+        resolveSecrets: d.resolveSecrets,
+        a2aPrior,
         source,
         resolve,
         depth: 1,
@@ -551,6 +572,7 @@ async function invokeOnce(task, deps) {
       output_text: (turnOut && turnOut.text) || '',
       agent: task.agent,
       version: task.version,
+      ...(turnOut && turnOut.a2a ? { a2a: turnOut.a2a } : {}),
     });
 
     // Bundle scaffolds that return toolResult/text without streaming still need SSE frames.

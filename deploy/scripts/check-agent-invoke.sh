@@ -71,6 +71,7 @@ node "$INVOKE_DIR/checkpoints.selftest.js" || fail "checkpoints.selftest.js fail
 node "$INVOKE_DIR/tool-frames.selftest.js" || fail "tool-frames.selftest.js failed"
 node "$INVOKE_DIR/transcript-parts.selftest.js" || fail "transcript-parts.selftest.js failed"
 node "$INVOKE_DIR/a2a-client.selftest.js" || fail "a2a-client.selftest.js failed"
+bash "$ROOT/deploy/scripts/smoke-a2a-live.sh" || fail "smoke-a2a-live.sh failed"
 
 MQT="$K8S_DIR/mqt.yaml"
 FN="$K8S_DIR/function.yaml"

@@ -57,6 +57,36 @@ export const createPlatformCreateAgentSchema = z.object({
   inputs: z.array(z.unknown()).optional(),
 });
 
+/** Platform external A2A agent — no Garage zip; server fills markers. */
+export const createPlatformA2aSchema = z.object({
+  kind: z.literal('agent'),
+  name: z.string().min(1),
+  version: z.string().min(1),
+  entrypoint: z.literal('aura:a2a'),
+  runtime: z.enum(['nodejs', 'python']).default('nodejs'),
+  sig_uri: z.string().optional(),
+  inputs: z.array(z.unknown()).optional(),
+  secret_refs: z.record(z.string()).optional(),
+  config: configObjectSchema.default({}).superRefine((val, ctx) => {
+    if (typeof val.a2a_endpoint !== 'string' || !val.a2a_endpoint.trim()) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'a2a_endpoint_required',
+        path: ['a2a_endpoint'],
+      });
+    }
+    for (const k of ['token', 'authorization', 'api_key', 'apiKey', 'bearer', 'password']) {
+      if (k in val) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: 'a2a_secrets_plaintext_forbidden',
+          path: [k],
+        });
+      }
+    }
+  }),
+});
+
 /** Platform external MCP Streamable HTTP — no Garage zip; server fills markers. */
 export const createPlatformStreamableHttpSchema = z.object({
   kind: z.literal('mcp'),
@@ -154,5 +184,6 @@ export type CreatePlatformCreateAgentInput = z.infer<
 export type CreatePlatformStreamableHttpInput = z.infer<
   typeof createPlatformStreamableHttpSchema
 >;
+export type CreatePlatformA2aInput = z.infer<typeof createPlatformA2aSchema>;
 export type CreateCustomSourceInput = z.infer<typeof createCustomSourceSchema>;
 export type OverlayInput = z.infer<typeof overlaySchema>;

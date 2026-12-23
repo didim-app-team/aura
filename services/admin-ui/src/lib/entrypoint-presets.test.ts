@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  ENTRYPOINT_A2A,
   ENTRYPOINT_CREATE_AGENT,
   ENTRYPOINT_CUSTOM,
   ENTRYPOINT_MAIN_FACTORY,
@@ -20,6 +21,7 @@ describe('entrypoint-presets', () => {
     const values = entrypointPresets('agent').map((p) => p.value);
     expect(values).toEqual([
       ENTRYPOINT_CREATE_AGENT,
+      ENTRYPOINT_A2A,
       ENTRYPOINT_MAIN_FACTORY,
       ENTRYPOINT_CUSTOM,
     ]);
@@ -36,6 +38,8 @@ describe('entrypoint-presets', () => {
 
   it('maps known values to preset mode and others to custom', () => {
     expect(entrypointMode('aura:createAgent', 'agent')).toBe(ENTRYPOINT_CREATE_AGENT);
+    expect(entrypointMode('aura:a2a', 'agent')).toBe(ENTRYPOINT_A2A);
+    expect(entrypointMode('aura:a2a', 'mcp')).toBe(ENTRYPOINT_CUSTOM);
     expect(entrypointMode('aura:streamableHttp', 'mcp')).toBe(
       ENTRYPOINT_STREAMABLE_HTTP
     );
@@ -51,6 +55,9 @@ describe('entrypoint-presets', () => {
     );
     expect(normalizeEntrypointForKind('aura:streamableHttp', 'agent')).toBe(
       ENTRYPOINT_CREATE_AGENT
+    );
+    expect(normalizeEntrypointForKind('aura:a2a', 'mcp')).toBe(
+      ENTRYPOINT_MAIN_FACTORY
     );
     expect(normalizeEntrypointForKind('lib/x:y', 'mcp')).toBe('lib/x:y');
     expect(normalizeEntrypointForKind('main:factory', 'agent')).toBe('main:factory');

@@ -1,5 +1,6 @@
 import type { ConfigEntry } from './config-entries';
 import {
+  ENTRYPOINT_A2A,
   ENTRYPOINT_CREATE_AGENT,
   ENTRYPOINT_STREAMABLE_HTTP,
 } from './entrypoint-presets';
@@ -36,6 +37,22 @@ export const DEFAULT_STREAMABLE_HTTP_CONFIG: {
   mcp_protocol_version: '2025-06-18',
 };
 
+/**
+ * Platform `aura:a2a` cfg seed — fill `a2a_endpoint` (or discover from Agent Card).
+ * Shared `agent_invoke` opens JSON-RPC; no zip / Garage.
+ */
+export const DEFAULT_A2A_CONFIG: {
+  a2a_endpoint: string;
+  a2a_card_url: string;
+  a2a_streaming: boolean;
+  a2a_protocol_version: string;
+} = {
+  a2a_endpoint: '',
+  a2a_card_url: '',
+  a2a_streaming: true,
+  a2a_protocol_version: '1.0',
+};
+
 export function isConfigEntriesBlank(entries: ConfigEntry[]): boolean {
   return entries.every((e) => !(e.key || '').trim() && !(e.value || '').trim());
 }
@@ -49,6 +66,19 @@ export function shouldSeedCreateAgentConfig(opts: {
   return (
     opts.kind === 'agent' &&
     opts.entrypoint === ENTRYPOINT_CREATE_AGENT &&
+    isConfigEntriesBlank(opts.entries)
+  );
+}
+
+/** Seed only for blank Config on agent + aura:a2a. */
+export function shouldSeedA2aConfig(opts: {
+  kind: 'agent' | 'mcp';
+  entrypoint: string;
+  entries: ConfigEntry[];
+}): boolean {
+  return (
+    opts.kind === 'agent' &&
+    opts.entrypoint === ENTRYPOINT_A2A &&
     isConfigEntriesBlank(opts.entries)
   );
 }
