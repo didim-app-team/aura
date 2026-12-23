@@ -59,6 +59,7 @@ spec:
                   key: password
           securityContext:
             runAsNonRoot: true
+            runAsUser: 65532 # the image names its user, which kubelet cannot check
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
             capabilities:

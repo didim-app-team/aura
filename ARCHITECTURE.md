@@ -842,7 +842,7 @@ Function은 `aura.rpc.control.resolve` 브리지로 `source_meta`(+`overlay_id` 
 고위험 전용 RuntimeClass/노드풀(M5): [`deploy/docs/high-risk-tenant-nodepool.md`](deploy/docs/high-risk-tenant-nodepool.md) · `check-high-risk-tenant-nodepool.sh`.  
 Egress 차단 검증(오프라인 계산 · 랩 실접속): [`deploy/docs/egress-block-verify.md`](deploy/docs/egress-block-verify.md) · `deploy/k8s/sandbox-egress/`.
 
-> **구현 상태 (2026-12-23):** 권한 축소와 Egress 정책은 랩 `default`에 적용했다. 외부 주소 등록과 `aura-egress-proxy`는 구현했고([`egress-registration.md`](deploy/docs/egress-registration.md)) 랩 배포 전이다. 외부 443은 `enforce`로 바꿀 때까지 열려 있다. 정적 분석은 미구현이다. 잔여 = [ROADMAP 「실구현·배선 잔여」](ROADMAP.md#실구현배선-잔여-2026-12-22-코드-대조).
+> **구현 상태 (2026-12-23):** 권한 축소와 Egress 정책은 랩 `default`에 적용했다. 외부 주소 등록과 `aura-egress-proxy`는 구현했고([`egress-registration.md`](deploy/docs/egress-registration.md)) 랩에서 `observe`(기록만 · 막지 않음)로 돈다. 외부 443은 `enforce`로 바꿀 때까지 열려 있다. 정적 분석은 미구현이다. 잔여 = [ROADMAP 「실구현·배선 잔여」](ROADMAP.md#실구현배선-잔여-2026-12-22-코드-대조).
 
 ### 9.2 시크릿 전송 · 캐시
 
