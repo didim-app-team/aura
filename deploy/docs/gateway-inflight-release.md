@@ -28,15 +28,16 @@ done/error 구독은 Core라서 Gateway가 내려가 있는 동안의 이벤트�
 
 | 값 | 근거 |
 |----|------|
-| 재시도를 모두 쓴 실행 550초 | task-bridge 전달 5회(`MaxDeliver`) × invoke 제한 110초 |
-| bridge 비정상 종료 150초 | 마지막 heartbeat 뒤 `AckWait` 150초가 지나야 재전달됨 (`AckWait`은 heartbeat로 연장되므로 실행 시간의 상한이 아님) |
+| 정상 실행 170초 | task-bridge 시작 재시도 60초(`TASK_START_WINDOW_MS`) + invoke 제한 110초 · 실행은 첫 전달에서만 |
+| bridge 비정상 종료 약 320초 | 위 170초 + 마지막 heartbeat 뒤 `AckWait` 150초가 지나 재전달되면 실행 없이 error (`AckWait`은 heartbeat로 연장되므로 실행 시간의 상한이 아님) |
+| 이전 bridge 700초 | 실행 5회 × 110초 + `AckWait` 150초 — at-most-once 이전 이미지가 떠 있는 동안에도 일찍 풀리지 않게 |
 | 여유 200초 | 큐 대기·전달 지연 |
 
 - done/error 이벤트는 Core publish라 드물게 유실될 수 있다. 이 경우도 만료가 정리한다.
 - 늦게 온 done은 이미 만료된 항목이라 아무것도 바꾸지 않는다(다른 실행의 자리를 풀지 않음).
 - **한계:** 만료는 Gateway가 task를 발행한 때부터 잰다. 큐가 밀리거나 bridge가 내려가 있어 시작 전 대기까지 합쳐 900초를 넘긴 실행은 끝나기 전에 자리가 풀린다. 그동안 한도보다 많이 돌 수 있다.
 - 급하면 Admin의 quota reset으로 바로 비운다.
-- `MaxDeliver`·`AckWait`·fetch 제한 시간을 늘리면 `RUN_EXPIRY_MS`도 함께 올린다(버킷 항목 수명 1시간보다 짧아야 함).
+- 시작 재시도·invoke 제한 시간·`AckWait`을 늘리면 `RUN_EXPIRY_MS`도 함께 올린다(버킷 항목 수명 1시간보다 짧아야 함).
 
 ---
 

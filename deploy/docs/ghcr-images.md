@@ -47,6 +47,7 @@ CD 계약: [`.factory/cd.yaml`](../../.factory/cd.yaml) · `deploy/scripts/apply
 | `ghcr.io/<owner>/aura-memory-batch` | 저장소 루트 | `services/memory/Dockerfile.batch` | `aura/memory-batch:local` |
 | `ghcr.io/<owner>/aura-compliance-erase` | 저장소 루트 | `services/compliance/Dockerfile` | `aura/compliance-erase:local` |
 | `ghcr.io/<owner>/aura-auth` | 저장소 루트 | `services/auth/Dockerfile` | `aura/auth:local` |
+| `ghcr.io/<owner>/aura-backup` | `services/ops/backup` | `services/ops/backup/Dockerfile` | — (꺼진 CronJob용 · `apply-ghcr-pin.sh` 대상 아님 · [`backup-restore.md`](backup-restore.md)) |
 
 `<owner>` = `github.repository_owner` (랩 핀 기본 `didim-app-team`).
 

@@ -1,0 +1,26 @@
+# The image is published by images.yml after a merge, where one broken Dockerfile holds back every image.
+name: backup-image
+
+on:
+  pull_request:
+    paths:
+      - "services/ops/backup/**"
+      - ".github/workflows/backup-image.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v5
+      - run: docker build -t aura-backup services/ops/backup
+      - name: Tools start as the image's own user
+        run: |
+          docker run --rm --read-only aura-backup --help
+          docker run --rm --read-only --entrypoint bash aura-backup -ec \
+            'age --version; pg_dump --version; pg_dumpall --version; psql --version; kubectl version --client'

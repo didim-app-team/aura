@@ -31,7 +31,7 @@ function assertSafeSrc(src) {
 
 /**
  * Parse path-① Term DLQ envelope.
- * Body shape (smoke-dlq-term): { id, src, tries, path:"term", echo|payload, error? }
+ * Body shape: { id, src, tries, path:"term", echo|payload, error?, may_have_run? }
  *
  * @param {string|object|Buffer} raw
  */
@@ -68,6 +68,7 @@ function parseDlqEnvelope(raw) {
     path,
     payload,
     error: obj.error != null ? obj.error : null,
+    may_have_run: obj.may_have_run === true,
     raw: obj,
   };
 }
@@ -138,6 +139,7 @@ function selectRecords(records, filter = {}) {
  *   seqs?: number[],
  *   ids?: string[],
  *   src_prefix?: string,
+ *   allow_rerun?: boolean, // also tasks that may have run (their tools may run twice)
  * }} input
  */
 function planReplay(input) {
@@ -168,6 +170,9 @@ function planReplay(input) {
     try {
       const env = envelopeFromRecord(rec);
       const pub = buildReplayPublish(env);
+      if (env.may_have_run && input.allow_rerun !== true) {
+        throw err('may_have_run', 'the task may have run already; check its effects, then use --allow-rerun');
+      }
       publishes.push({
         seq: rec.seq,
         id: env.id,

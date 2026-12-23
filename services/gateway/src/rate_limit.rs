@@ -17,7 +17,8 @@ pub const DEFAULT_BURST: f64 = 30.0;
 pub const DEFAULT_MAX_INFLIGHT: u32 = 20;
 const MAX_CAS_ATTEMPTS: u64 = 32;
 /// A slot whose release never arrived (Gateway down when the run ended) frees itself after this.
-/// 5 deliveries x 110 s invoke limit, 150 s to notice a dead bridge, 200 s of slack for queueing
+/// A run ends within 170 s, 320 s if its bridge dies, 700 s with a bridge that still retries;
+/// the rest is slack for queueing
 /// (deploy/docs/gateway-inflight-release.md).
 pub const RUN_EXPIRY_MS: u64 = 900_000;
 /// One quota decision, CAS retries included. Past this the caller is told to retry.

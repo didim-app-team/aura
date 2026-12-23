@@ -13,7 +13,8 @@ agent/mcp async: [`k8s/nats-task-bridge`](k8s/nats-task-bridge/) → Router (`ru
 **이 문서 범위:** 컨트롤 플레인 설치·스모크 + JetStream 스트림 사전 생성 + async/sync 분리(V0.1) + async MQT echo + V0.3 poison→errorTopic + V0.2 sync Core RR + **V0.4 `AURA_DLQ` ① Term**.  
 **후속:** Fission MQT Term 미들웨어 이식 · async 콜드 p95.  
 **M1 PG+Pooler:** 제품=CloudNativePG `Pooler`([docs/pg-pooler-smoke-plan.md](docs/pg-pooler-smoke-plan.md) · [`k8s/pg-pooler`](k8s/pg-pooler/)) — `install-pg-pooler.sh` / `check-pg-pooler.sh` / **V1.1** `smoke-pg-pooler.sh`(+ `rls-smoke-fixture.sql`).  
-**M1 PG HA 초안:** [docs/pg-ha-pitr-topology.md](docs/pg-ha-pitr-topology.md) · `k8s/pg-pooler/cluster-ha.draft.yaml` · `check-pg-ha.sh` — **RPO ≤ 5m · RTO ≤ 1h**. **M4 드릴(확정):** [docs/pg-pitr-drill.md](docs/pg-pitr-drill.md) · `check-pg-pitr-drill.sh` · lab-1 실측 충족. **M5 캘린더:** [docs/pg-pitr-drill-calendar.md](docs/pg-pitr-drill-calendar.md) · `check-pg-pitr-drill-calendar.sh`.
+**M1 PG HA 초안:** [docs/pg-ha-pitr-topology.md](docs/pg-ha-pitr-topology.md) · `k8s/pg-pooler/cluster-ha.draft.yaml` · `check-pg-ha.sh` — **RPO ≤ 5m · RTO ≤ 1h**. **M4 드릴(확정):** [docs/pg-pitr-drill.md](docs/pg-pitr-drill.md) · `check-pg-pitr-drill.sh` · lab-1 실측 충족. **M5 캘린더:** [docs/pg-pitr-drill-calendar.md](docs/pg-pitr-drill-calendar.md) · `check-pg-pitr-drill-calendar.sh`.  
+**백업·복구:** [docs/backup-restore.md](docs/backup-restore.md) — 암호화 백업 파일 · 빈 환경 복구 · 자동 백업은 꺼 둠.
 
 ## 전제
 

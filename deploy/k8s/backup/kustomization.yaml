@@ -1,0 +1,7 @@
+# Opt-in: no apply script uses this directory, and the CronJob is suspended.
+# Settings and credentials: settings.example.yaml. Runbook: deploy/docs/backup-restore.md «자동 백업 켜기».
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - rbac.yaml
+  - cronjob.yaml

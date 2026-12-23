@@ -15,10 +15,11 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 **내부 공개 전에 고칠 것**
 
 - [~] **Gateway 상태 공유** — 요청 제한·inflight를 파드 메모리에서 JetStream KV로 이관(재시작해도 유지 · 유실된 실행은 900초 뒤 자동 해제) — **코드 완료 · 랩 미배포**. Gateway는 **1대 유지**: 2대로 늘리려면 실행 정보(`RunRegistry`)·`after_seq` 버퍼(`RunHub`)·승인 대기 상태도 먼저 공유해야 함(미착수 · 필요해지면) — [`gateway-fair-queue.md`](deploy/docs/gateway-fair-queue.md#gateway를-2대로-늘리기-전에) · **담당: 민경 · 배포 대기**
-- [~] **`AURA_DLQ` 적재** — 스트림·재처리 도구는 있으나 제품 코드에 `aura.dlq.*` 발행이 없음 → 마지막 delivery에서 DLQ로 복사 후 Term(M0 결정 ①) · **담당: 민경 · 예정**
+- [~] **`AURA_DLQ` 적재** — **코드 완료 · 랩 배포 전** · task-bridge가 답을 받지 못한 agent·mcp task를 `aura.dlq.tasks.*`에 저장한 뒤 Term — [`dlq-replay.md`](deploy/docs/dlq-replay.md) · **담당: 민경**
 - [~] **CI 확대** — Node·Python·UI 테스트가 CI에서 돌지 않음 · `rust.yml` 경로에 `services/auth/**`가 없어 auth만 바꾼 PR은 Rust CI도 실행되지 않음 · **담당: 민경 · 예정**
 - [~] **Node 런타임 버전 고정** — `runtime-envs`의 `node-env`·`node-builder`가 `latest` → 버전 태그로 고정 · **담당: 민경 · 예정**
-- [~] **긴 실행의 중복 방지** — task-bridge가 110초에 invoke를 끊고 Nak → 같은 task가 다시 전달됨(최대 5회). 먼저 시작한 실행이 이미 부른 도구(메일 발송 등)가 또 실행될 수 있음 · **담당: 민경 · 예정**
+- [~] **긴 실행의 중복 방지** — **코드 완료 · 랩 배포 전** · 시작되지 않은 것이 확실한 task만 다시 시도하고, 결과를 모르면 실행하지 않고 실패로 알림. 보장 범위 — [`nats-task-bridge.md`](deploy/docs/nats-task-bridge.md) «실패 분류» · **담당: 민경**
+- [~] **백업 기반** — 암호화 백업·빈 환경 복구 스크립트와 안내서는 구현, 임시 환경에서 복구 확인 · **저장 장소 미정 · 자동 백업은 꺼 둠 · 실제 백업은 아직 없음** — [`backup-restore.md`](deploy/docs/backup-restore.md) · **담당: 민경**
 
 **외부 공개(추후)**
 
@@ -366,8 +367,8 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 - [x] createAgent → **LLM Gateway(ollama lab)** + MCP tool 스트림(Node/Python 패리티 · archive 재빌드)
 - [~] (후속) — `rust-env` 핫패스 PoC · `custom-env`
 - [x] **BYO Agent 표준 프로토콜 어댑터 = A2A v1.0 (P1 outbound + P2 sub_agents)** — `entrypoint=aura:a2a` + `cfg.a2a_endpoint` · 공유 `agent_invoke`(nodejs/python) JSON-RPC 클라이언트 · A2A 이벤트→`aura.stream` AG-UI · cancel→`CancelTask` · `cfg.sub_agents`로 원격 A2A 에이전트 조합 · `svc-control` 등록 마커 (§1 #21 · [`agent-a2a.md`](deploy/docs/agent-a2a.md)). **비범위:** 브리지 handler · BYO sidecar 기본 · LLM Gateway에 A2A/MCP 흡수 · AG-UI를 BYO 백엔드 표준으로 오인(AG-UI=Gateway↔Chat)
-- [ ] A2A 후속 — Admin UI `aura:a2a` 프리셋 · Agent Card 디스커버리 · 턴 간 `contextId` 연속성(INPUT_REQUIRED 재개) · 인증 헤더(`secrets_ref`) · lab 라이브 스모크
-- [ ] A2A P3 (미결정) — Gateway inbound A2A 서버(Agent Card 발행 · `SendStreamingMessage`→Fair Queue→`aura.tasks.agent.invoke`) · `verify_principal`·가시성 ACL 선행
+- [x] A2A 후속 — Admin UI `aura:a2a` 프리셋 · Agent Card 디스커버리 · 턴 간 `contextId` 연속성(INPUT_REQUIRED 재개) · 인증 헤더(`secrets_ref`) · lab 라이브 스모크
+- [~] A2A P3 (미결정) — Gateway inbound A2A 서버(Agent Card 발행 · `SendStreamingMessage`→Fair Queue→`aura.tasks.agent.invoke`) · `verify_principal`·가시성 ACL 선행 · **2026-12-23 Eric 보류**
 
 **성공 기준**
 
@@ -469,7 +470,7 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 - [ ] **`aura.events.control.secrets.rotated`** — 발행·구독(현재 TTL ≤60s로만 갱신)
 - [ ] **`memory_audit` 기록** — svc-memory 쓰기 경로
 - [ ] **저장 암호화 + 키 파기** — `content_ref.enc` 쓰기 · OpenBao · erase의 키 파기 단계
-- [ ] **백업 복구 뒤 재파기** — 복구 시점 이후 완료된 요청을 다시 실행(완료 시 사용자 ID를 지우므로 재실행용 식별자 보관 방식부터 결정)
+- [ ] **백업 복구 뒤 재파기** — 복구 시점 이후 완료된 요청을 다시 실행(완료 시 사용자 ID를 지우므로 재실행용 식별자 보관 방식부터 결정) · 그 전까지 수동 절차 — [`backup-restore.md`](deploy/docs/backup-restore.md) «개인정보»
 - [ ] **행 없는 개인 시크릿 정리** — 생성 도중 중단되면 K8s에만 값이 남고 erase가 찾지 못함
 - [ ] **파기 범위 밖 사본** — 로그·OTel 보존 기간 · LLM 제공자/외부 MCP 삭제 요청 · 번들 내부 검사(지금은 결과에 `not_checked`로만 표시)
 - [x] **`agent.invoke.error`에 tenant/session** — task-bridge가 agent·mcp 실패 이벤트에 원본 task의 소유자를 적고 erase가 판정 · 200으로 답한 Python 실패도 error 토픽으로 · `will_retry` — [`deploy/docs/nats-task-bridge.md`](deploy/docs/nats-task-bridge.md)

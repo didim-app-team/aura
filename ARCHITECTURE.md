@@ -206,8 +206,9 @@ Fission이 KEDA로 수십~수백 파드로 늘 때 각 프로세스가 PG에 붙
 | 규칙 | 내용 |
 |------|------|
 | `MaxDeliver` | WorkQueue consumer별 유한값(초안 **5**, DESIGN 확정). 초과 시 재전달 중단 |
+| 재실행 | 외부 효과가 있는 task(agent·mcp invoke)는 **시작되지 않은 것이 확실할 때만** 다시 시도한다. 시간 초과·연결 끊김·재전달처럼 결과를 모르면 실행하지 않고 실패로 알린 뒤 DLQ로 보낸다 — [`nats-task-bridge.md`](deploy/docs/nats-task-bridge.md) «실패 분류» |
 | DLQ 스트림 | `AURA_DLQ` (Limits), subject `aura.dlq.>` — 원본 subject·마지막 오류·payload 메타 복사 |
-| 적재 경로 | **① 함수/미들웨어 Term** — 마지막 delivery에서 `AURA_DLQ` 발행 후 `Term()`/`Ack`. JetStream 자동 이관 없음. **② Advisory 구독 비채택** |
+| 적재 경로 | **① 함수/미들웨어 Term** — 더 시도하지 않을 때 `AURA_DLQ` 저장을 **확인한 뒤** `Term()`/`Ack`(agent·mcp=task-bridge). JetStream 자동 이관 없음. **② Advisory 구독 비채택** |
 | 격리 | poison이 워커 슬롯을 점유하며 재시도 루프하지 않음; `errorTopic`(MQT / task-bridge)과 병행·역할 분리 |
 | 재처리 | 운영 Replay 도구(CLI/admin)만 — [`deploy/docs/dlq-replay.md`](deploy/docs/dlq-replay.md) · 자동 무한 replay 금지 |
 
@@ -248,7 +249,7 @@ RPC 타임아웃·페이로드 상한(기본 256KB)은 구현 시 `DESIGN.md`에
 | Subject | 발행 | 구독 | 의미 |
 |---------|------|------|------|
 | `aura.stream.<run_id>` | `agent_invoke` | Gateway | AG-UI 이벤트(+`seq`) |
-| `aura.control.<run_id>` | Gateway | `agent_invoke`(턴 중) | cancel / HITL / tool_result / a2ui.action |
+| `aura.control.<run_id>` | Gateway · task-bridge(결과를 모르는 런의 `cancel`만) | `agent_invoke`(턴 중) | cancel / HITL / tool_result / a2ui.action |
 
 **AG-UI 스트림 이벤트 (payload `type`, + 필수 `seq`)**
 
