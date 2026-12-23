@@ -33,6 +33,7 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 
 | 날짜 | 결정 | 근거 |
 |------|------|------|
+| 2026-12-23 | **관측 수집 = Rust OTLP 인젝터 (`aura-otlp-ingester`)** — Phoenix(Python) 메모리 큐 OOM 위험(상한 기본 2만 스팬≈1GiB) 해소 · 컴포넌트 → NATS Core **`aura.otel.traces`** 발행(JetStream 금지 · protobuf 배치 ≤512 KiB · `llm-gateway` `aura-nats` 연결) → 인젝터 queue-group 구독 · 상한 `mpsc`+더블 버퍼 · 런타임 `sqlx::query`+`PgPool`(Pooler) 벌크 INSERT로 `aura-pg` `phoenix` 스키마 적재 · Phoenix는 **읽기 전용 · 평소 0대 · 내장 보존 삭제 비활성(`PHOENIX_DEFAULT_RETENTION_POLICY_DAYS=0`)** · 5일 보존 삭제는 인젝터만 수행 · 핀한 `alembic_version` 불일치 시 적재 중단 · `span_costs` 미계산 · 대상 내부 NPU/K3s | §1 #17 · §3.1 · §9.9 · [`agent-observability-phoenix.md`](deploy/docs/agent-observability-phoenix.md) §5 |
 | 2026-12-23 | **에이전트 관측 = Phoenix + DeepEval (Opik 대체)** — 컴포넌트 → Phoenix **OTLP/HTTP 직접**(Collector 없음 · NATS에는 `traceparent`만) · project=`tenant_id`(`x-project-name`) · **ops 전용** · `aura-pg` 스키마 `phoenix` · 보존 **5일** · 백업 대상 아님(WAL 혼입 감수) · 원문은 **테넌트 opt-in**(골든셋 예외) · 엔진 vLLM/SGLang/ollama · **엔진 스냅샷을 스팬에**(CLEAR 준비) · DeepEval **개발자 PC 먼저** · 속성 정책=`services/otel`·`crates/aura-otel`·Python 3종 fixture 패리티 | §1 #17 · §9.2 · §9.9 · [`agent-observability-phoenix.md`](deploy/docs/agent-observability-phoenix.md) · 아래 «Agent 관측» |
 | 2026-12-21 | **도구 실행 승인(HITL) = 플랫폼 강제** — 정책 `control_tool_policies`(플랫폼·테넌트 · `auto`/`required`/`deny` · 등급 4단계) · 에이전트 cfg는 조임만 · **미등록=`auto`**(명시 등록만 승인) · 조회 실패=거부 · 게이트 1차 `agent_invoke` `bindMcp` + 2차 `mcp_invoke` · 결정 증인=Gateway Ed25519 증명(인자 JCS 해시 결속 · 비밀키 Gateway만) · 거부/타임아웃=도구 결과 · 감사=`aura.events.agent.hitl.*` → `svc-control` consumer → `control_audit`. **대기=1단계 in-process**(`functionTimeout` 120s 내 · 기본 60s) → 2단계 AG-UI interrupt·resume. MCP `annotations`는 표시 힌트만 | §1 #22 · §9.8 · [`hitl-approval.md`](deploy/docs/hitl-approval.md) · 아래 «HITL 거버넌스» |
 | 2026-12-21 | **멀티에이전트 외부 연동 = A2A v1.0 (경계 전용)** — 내부 에이전트끼리는 기존 `sub_agents`(NATS·같은 Function) 유지, 제3자 에이전트만 `agent_invoke` 안 A2A JSON-RPC 클라이언트(`aura:a2a`)로 호출. MCP 대칭(#12)과 같은 모양. 공식 SDK(`a2a-sdk`/`@a2a-js/sdk` 1.0)는 도입하지 않고 최소 JSON-RPC만 직접 구현(Function deps 증가 회피). inbound(Aura를 A2A 서버로 노출)=P3 미결정 | §1 #21 · [`agent-a2a.md`](deploy/docs/agent-a2a.md) |
@@ -595,13 +596,14 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 1. [x] **설계 문서** — 계약 §9.9 · 결정 로그 · Opik 대체.
 2. [x] **속성 정책 라이브러리** — Node `services/otel` · Rust `crates/aura-otel` · Python `services/otel/python` · 허용 목록 확장(LLM·엔진·MCP) · 원문 opt-in redact/8192자 절삭 · 검사 순서 통일 · 공용 fixture `services/otel/testdata/attr-policy.json` · Node 마스킹 자체 포함(`services/otel/mask.js`).
 3. [ ] **`traceparent` 전파** — NATS 헤더(Gateway → task/rpc 브리지 → `agent_invoke` → `mcp_invoke`) · LLM Gateway HTTP(`traceparent` · `X-Aura-Session-Id` · `X-Aura-Run-Id`) · 왕복 보존 테스트.
-4. [ ] **exporter 래퍼 + LLM Gateway 스팬** — tenant별 OTLP/HTTP 배치·드롭 · TTFT/TPOT · 엔진 스냅샷 백그라운드 수집(vLLM/SGLang · ollama 생략) · opt-in SoR(`svc-control`)·헤더.
+4. [ ] **NATS 스팬 exporter 래퍼 + LLM Gateway 스팬** — Node·Python·Rust `aura.otel.traces`(NATS Core) 배치 발행(≤64스팬·512 KiB)·드롭 · `llm-gateway` `aura-nats` 연결 · TTFT/TPOT · 엔진 스냅샷 백그라운드 수집(vLLM/SGLang · ollama 생략) · opt-in SoR(`svc-control`)·헤더.
 5. [ ] **`agent_invoke`/`mcp_invoke` 스팬(Node·Python)** — agent·tool 스팬 · LLM 스팬 중복 금지 · 번들이 exporter 설정에 접근 불가.
-6. [ ] **Phoenix 매니페스트** — `deploy/k8s/phoenix/` · 스키마 `phoenix` · 보존 5일(매일 스케줄) · 인증 · ops 전용 · PG 연결 경로 실측 · 랩 스모크.
-7. [ ] **DeepEval 개발자 PC 스위트** — 결정론 단언 → LLM Judge · Capability/Regression 분리 · Judge도 LLM Gateway 경유.
-8. [ ] **골든셋 승격 스크립트** — Phoenix REST로 opt-in 테넌트 실패·👎 트레이스 추출 → DeepEval 픽스처.
+6. [ ] **OTLP 인젝터** — `services/otlp-ingester/`(Rust) · NATS Core `aura.otel.traces` queue-group 구독 · 상한 `mpsc`+더블 버퍼 · 런타임 `sqlx::query`+`PgPool` 벌크 INSERT(누적 컬럼 Phoenix 규칙) · 5일 보존 삭제 · `alembic_version` 검사 · `deploy/k8s/otlp-ingester/` · Phoenix 적재 결과 비교 픽스처.
+7. [ ] **Phoenix 매니페스트** — `deploy/k8s/phoenix/` · 스키마 `phoenix` · 읽기 전용 `replicas=0` 기본 · `PHOENIX_DEFAULT_RETENTION_POLICY_DAYS=0`(내장 보존 삭제 비활성) · 인증 · ops 전용 · PG 연결 경로 실측 · 랩 스모크.
+8. [ ] **DeepEval 개발자 PC 스위트** — 결정론 단언 → LLM Judge · Capability/Regression 분리 · Judge도 LLM Gateway 경유.
+9. [ ] **골든셋 승격 스크립트** — Phoenix REST로 opt-in 테넌트 실패·👎 트레이스 추출 → DeepEval 픽스처.
 
-**Non-goals:** Collector · Phoenix 포크 · 테넌트 Phoenix UI · CI LLM Judge(후속) · 무손실 감사.
+**Non-goals:** Collector · 관측 스팬 JetStream 적재 · Phoenix 내장 보존 삭제 · Phoenix 포크 · 테넌트 Phoenix UI · CI LLM Judge(후속) · 무손실 감사 · 인젝터 `span_costs` 계산.
 
 ---
 
@@ -841,7 +843,7 @@ Strangler lab: [`deploy/docs/service-rust-strangler-lab.md`](deploy/docs/service
 - ~~암호화 키 KMS 제품~~ — **M4 고정:** OpenBao Transit (`openbao-transit`); 클라우드 KMS·live apply=`@eric`/M5
 - **온디맨드 memory tool** — 턴 시작 inject(요약 슬롯)만 존재. Agent가 유형별 재질의·item 상세를 tool로 보는 경로 미정. 후보: 플랫폼 내장/서명 MCP → NATS `aura.rpc.memory.recall` 재호출 또는 `memory.get`(예산·원문 덤프 금지는 inject와 동일) · **테넌트 번들/MCP의 PG 직접 SELECT 금지** · `mcp_invoke` PG 금지 유지. 마일스톤 배정=후속(M3.5+/M4 후보)
 - ~~외부 RAG를 플랫폼 엔진으로 내장할지~~ — **고정(2026-11-29):** 외부 RAG=제3자 MCP 다수 옵트인 · 카탈로그 [`external_rags/`](external_rags/) · 계약 [`deploy/docs/external-rag-mcp.md`](deploy/docs/external-rag-mcp.md) · recall 비대체
-- ~~**Opik (LLM Agent 관측)**~~ — **Phoenix로 확정(2026-12-23)** · [`agent-observability-phoenix.md`](deploy/docs/agent-observability-phoenix.md). **잔여 미정:** Phoenix의 PG 연결 경로(transaction Pooler 실측 실패 시 전용 session Pooler) · 테넌트 opt-in 필드 이름·DDL(3단계 착수 시)
+- ~~**Opik (LLM Agent 관측)**~~ — **Phoenix로 확정(2026-12-23)** · [`agent-observability-phoenix.md`](deploy/docs/agent-observability-phoenix.md). **잔여 미정:** Phoenix의 PG 연결 경로(transaction Pooler 실측 실패 시 전용 session Pooler) · 테넌트 opt-in 필드 이름·DDL(3단계 착수 시) · 인젝터 채널·배치 수치(랩 실측)
 - **LLM 추론 런타임 KEDA 스케일** — **방향 고정(2026-12-02):** vLLM · SGLang · ollama 등 엔진의 **대기 요청수**(waiting/queued request count · 예: vLLM `num_requests_waiting`)를 KEDA 트리거로 상한 스케일. 노출은 엔진 메트릭/HTTP → KEDA `prometheus` 또는 `metrics-api`(엔진별). **비채택:** CPU-only를 1순위 · JetStream lag로 추론 파드 깨우기. Aura가 가중치 서빙을 제품으로 가져오지는 않음(「범위 밖」) — 랩·인접 추론 Deployment를 둘 때의 **스케일 계약**만 ROADMAP에 고정. 마일스톤·매니페스트·체크=후속 착수 시.
 - **BYO Agent 백엔드 프로토콜** — **방향 고정(2026-12-14):** BYO=업계 표준만(Aura SDK 금지) · 플랫폼 공용 `agent_invoke` 어댑터로 중계(MCP=`mcp_invoke` Streamable HTTP와 대칭·완료). **확정(2026-12-21):** A2A v1.0 JSON-RPC · `aura:a2a` + `cfg.a2a_endpoint`. **미정:** OpenAI-compat 등 추가 채택 · inbound A2A 서버(P3). AG-UI는 Chat↔Gateway 유지(BYO 백엔드 후보 아님). 브리지 직행·sidecar 기본·LLM Gateway 흡수=비채택.
 
