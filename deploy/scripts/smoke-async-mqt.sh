@@ -2,6 +2,8 @@
 # Live MQT gate: aura.tasks.smoke → echo → respTopic / errorTopic (SETUP naming).
 # Requires: streams + async-smoke + Fission internalAuth.enabled=false.
 set -euo pipefail
+# shellcheck source=nats-box-lib.sh
+source "$(dirname "${BASH_SOURCE[0]}")/nats-box-lib.sh"
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 NATS_NS="${NATS_NS:-aura}"
@@ -24,8 +26,7 @@ kubectl -n "$NATS_NS" get sts nats >/dev/null 2>&1 \
 cleanup() { kubectl -n "$NATS_NS" delete pod "$POD" --ignore-not-found --wait=false >/dev/null 2>&1 || true; }
 trap cleanup EXIT
 
-kubectl -n "$NATS_NS" run "$POD" --restart=Never --image="$NATS_BOX_IMAGE" \
-  --command -- sleep 600
+run_nats_box "$NATS_NS" "$POD" "$NATS_BOX_IMAGE" 600
 kubectl -n "$NATS_NS" wait --for=condition=Ready "pod/$POD" --timeout=90s
 kubectl -n "$NATS_NS" cp "$INNER" "$POD:/tmp/smoke-async-mqt-inner.sh"
 

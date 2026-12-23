@@ -853,9 +853,9 @@ Egress 차단 검증(오프라인 계산 · 랩 실접속): [`deploy/docs/egress
 | 프로세스 캐시 | Function 메모리 캐시 **TTL 짧음**(초안 ≤ 60s) + **키 로테이션/revoke 이벤트** 시 무효화(`aura.events.control.secrets.rotated`) |
 | 금지 | 시크릿을 `AURA_EVENTS`·DLQ·스트림 프레임·OTel attribute에 기록 |
 
-M3 와이어(오버레이·mask/cache/tls 가드·체크): [`deploy/docs/nats-mtls-secrets.md`](deploy/docs/nats-mtls-secrets.md) · `deploy/k8s/nats-mtls/` · `check-nats-mtls-secrets.sh`. live cert 발급·시크릿 스토어 본구현은 후속.
+M3 와이어(오버레이·mask/cache/tls 가드·체크): [`deploy/docs/nats-mtls-secrets.md`](deploy/docs/nats-mtls-secrets.md) · `deploy/k8s/nats-mtls/` · `check-nats-mtls-secrets.sh`. 시크릿 스토어 본구현은 후속.
 
-> **구현 상태 (2026-12-22):** 서비스 연결 코드는 mTLS를 지원하지만 인증서를 배포하지 않아 아직 **평문 NATS**다. 마스킹은 `crates/aura-otel`. `secrets.rotated` 발행·구독은 없고 번들 입력 시크릿은 TTL ≤ 60s로만 갱신된다. 잔여 = [ROADMAP 「실구현·배선 잔여」](ROADMAP.md#실구현배선-잔여-2026-12-22-코드-대조).
+> **구현 상태 (2026-12-22):** 서비스 연결 코드와 배포 설정은 mTLS를 지원하지만 랩에 인증서를 적용하지 않아 아직 **평문 NATS**다. 마스킹은 `crates/aura-otel`. `secrets.rotated` 발행·구독은 없고 번들 입력 시크릿은 TTL ≤ 60s로만 갱신된다. 잔여 = [ROADMAP 「실구현·배선 잔여」](ROADMAP.md#실구현배선-잔여-2026-12-22-코드-대조).
 
 M4 OTel (Function·NATS·PG) attribute allowlist + 상관 ID + `maskSecrets` 재사용: [`deploy/docs/otel-function-nats-pg.md`](deploy/docs/otel-function-nats-pg.md) · [`services/otel/`](services/otel/) · `check-otel-function-nats-pg.sh`. live Collector/OTLP CI 필수는 Non-goal. **구현 상태 (2026-12-22):** 스팬 빌더만 있고 서비스에서 호출하지 않는다.
 

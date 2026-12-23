@@ -1,0 +1,55 @@
+# NATS client certificate for the Fission Environments (deploy/docs/nats-mtls-secrets.md).
+# Secret default/nats-tls.aura-functions, made by deploy/scripts/nats-certs.sh. Without it: plaintext.
+# Fission takes volumes only from `podspec`, and either that or `container`, so the container moves there
+# as is (securityContext included; Fission merges both the same way).
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+patches:
+  - target:
+      kind: Environment
+    patch: |-
+      - op: add
+        path: /spec/runtime/podspec
+        value:
+          containers: []
+          volumes:
+            - name: nats-tls
+              secret:
+                secretName: nats-tls.aura-functions
+                optional: true
+      - op: move
+        from: /spec/runtime/container
+        path: /spec/runtime/podspec/containers/-
+      - op: add
+        path: /spec/runtime/podspec/containers/0/volumeMounts
+        value:
+          - name: nats-tls
+            mountPath: /etc/nats-tls
+            readOnly: true
+      - op: add
+        path: /spec/runtime/podspec/containers/0/env/-
+        value:
+          name: NATS_TLS_CA_FILE
+          valueFrom:
+            secretKeyRef:
+              name: nats-tls.aura-functions
+              key: NATS_TLS_CA_FILE
+              optional: true
+      - op: add
+        path: /spec/runtime/podspec/containers/0/env/-
+        value:
+          name: NATS_TLS_CERT_FILE
+          valueFrom:
+            secretKeyRef:
+              name: nats-tls.aura-functions
+              key: NATS_TLS_CERT_FILE
+              optional: true
+      - op: add
+        path: /spec/runtime/podspec/containers/0/env/-
+        value:
+          name: NATS_TLS_KEY_FILE
+          valueFrom:
+            secretKeyRef:
+              name: nats-tls.aura-functions
+              key: NATS_TLS_KEY_FILE
+              optional: true

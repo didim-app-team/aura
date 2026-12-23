@@ -2,6 +2,8 @@
 # V0.2 live gate: aura.rpc.smoke Core RR — Warm success + scale-0 No Responders.
 # Requires: apply-split-deploy (aura-rpc-smoke-rr replicas>=2). No MQT/lag.
 set -euo pipefail
+# shellcheck source=nats-box-lib.sh
+source "$(dirname "${BASH_SOURCE[0]}")/nats-box-lib.sh"
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 NATS_NS="${NATS_NS:-aura}"
@@ -34,8 +36,7 @@ new_probe_pod() {
   POD="aura-smoke-sync-rpc-$$-${POD_SEQ}"
   # wait until previous name is gone if any race
   kubectl -n "$NATS_NS" wait --for=delete "pod/$POD" --timeout=5s >/dev/null 2>&1 || true
-  kubectl -n "$NATS_NS" run "$POD" --restart=Never --image="$NATS_BOX_IMAGE" \
-    --command -- sleep 3600 >/dev/null
+  run_nats_box "$NATS_NS" "$POD" "$NATS_BOX_IMAGE" 3600 >/dev/null
   kubectl -n "$NATS_NS" wait --for=condition=Ready "pod/$POD" --timeout=60s >/dev/null
 }
 
