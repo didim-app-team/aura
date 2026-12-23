@@ -68,7 +68,7 @@ for i in $(seq 1 40); do
   fi
   # admin-ui may not expose /healthz — accept nginx root or /chat/
   if curl -sf http://127.0.0.1:18180/healthz >/dev/null \
-    && curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18181/chat/ | grep -Eq '200|301|302|304'; then
+    && grep -Eq '200|301|302|304' <<<"$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18181/chat/)"; then
     break
   fi
   sleep 0.5

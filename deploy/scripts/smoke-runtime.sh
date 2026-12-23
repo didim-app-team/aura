@@ -9,7 +9,7 @@ ok() { echo "OK: $*"; }
 echo "== NATS (ns=aura) =="
 kubectl -n aura get sts nats >/dev/null 2>&1 || fail "StatefulSet aura/nats missing"
 kubectl -n aura rollout status sts/nats --timeout=120s || fail "nats not Ready"
-kubectl -n aura exec sts/nats -- wget -qO- http://127.0.0.1:8222/healthz | grep -qi ok \
+grep -qi ok <<<"$(kubectl -n aura exec sts/nats -- wget -qO- http://127.0.0.1:8222/healthz)" \
   || fail "nats /healthz"
 # JetStream must be on (monitor varz /jsz)
 kubectl -n aura exec sts/nats -- wget -qO- http://127.0.0.1:8222/jsz >/dev/null \

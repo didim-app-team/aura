@@ -153,16 +153,16 @@ OUT="$(printf '%s\n' "$FULL_SQL" | kubectl -n "$NS" exec -i "$POD" -- \
   psql -v ON_ERROR_STOP=1 -At 2>&1)" || fail "psql apply failed:
 $OUT"
 
-printf '%s\n' "$OUT" | grep -Eq '^ext_ver=0\.(8|9|[1-9][0-9])' \
+grep -Eq '^ext_ver=0\.(8|9|[1-9][0-9])' <<<"$OUT" \
   || fail "pgvector must be ≥ 0.8 (got ext_ver line):
 $OUT"
-printf '%s\n' "$OUT" | grep -qx 'undim_hnsw_fail=1' || fail "undimensioned HNSW must fail:
+grep -qx 'undim_hnsw_fail=1' <<<"$OUT" || fail "undimensioned HNSW must fail:
 $OUT"
-printf '%s\n' "$OUT" | grep -qx 'short_term_reject=1' || fail "short_term INSERT must be rejected:
+grep -qx 'short_term_reject=1' <<<"$OUT" || fail "short_term INSERT must be rejected:
 $OUT"
-printf '%s\n' "$OUT" | grep -qx 'long_term_ok=1' || fail "long_term INSERT should succeed:
+grep -qx 'long_term_ok=1' <<<"$OUT" || fail "long_term INSERT should succeed:
 $OUT"
-printf '%s\n' "$OUT" | grep -qx 'guc_ok=1' || fail "iterative_scan / ef_search GUCs missing:
+grep -qx 'guc_ok=1' <<<"$OUT" || fail "iterative_scan / ef_search GUCs missing:
 $OUT"
 
 ok "short_term refuse + undim HNSW fail + pgvector≥0.8 GUCs via pooler"

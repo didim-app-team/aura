@@ -60,8 +60,8 @@ UPSERT="$(curl -sf -X PUT http://127.0.0.1:18080/auth/users \
   -H "Content-Type: application/json" \
   -d "{\"tenant_id\":\"${TENANT}\",\"username\":\"smoke\",\"principal_id\":\"user-smoke\",\"password\":\"SmokePass1!\"}")" \
   || fail "upsert failed"
-echo "$UPSERT" | grep -q '"username":"smoke"' || fail "upsert body: $UPSERT"
-echo "$UPSERT" | grep -qi password && fail "upsert leaked password"
+grep -q '"username":"smoke"' <<<"$UPSERT" || fail "upsert body: $UPSERT"
+grep -qi password <<<"$UPSERT" && fail "upsert leaked password"
 ok "upsert"
 
 LOGIN="$(curl -sf -X POST http://127.0.0.1:18080/auth/login \
@@ -101,8 +101,8 @@ CHG="$(curl -sf -X POST http://127.0.0.1:18080/auth/password \
   -H "Content-Type: application/json" \
   -d '{"current_password":"SmokePass1!","new_password":"SmokePass2!"}')" \
   || fail "change password failed"
-echo "$CHG" | grep -q '"ok":true' || fail "change body: $CHG"
-echo "$CHG" | grep -qi password && fail "change leaked password"
+grep -q '"ok":true' <<<"$CHG" || fail "change body: $CHG"
+grep -qi password <<<"$CHG" && fail "change leaked password"
 ok "change password"
 
 LOGIN2="$(curl -sf -X POST http://127.0.0.1:18080/auth/login \
@@ -116,7 +116,7 @@ RESET="$(curl -sf -X PUT http://127.0.0.1:18080/auth/users \
   -H "Content-Type: application/json" \
   -d "{\"tenant_id\":\"${TENANT}\",\"username\":\"smoke\",\"principal_id\":\"user-smoke\",\"password\":\"SmokePass1!\"}")" \
   || fail "admin reset failed"
-echo "$RESET" | grep -qi password && fail "reset leaked password"
+grep -qi password <<<"$RESET" && fail "reset leaked password"
 ok "admin password reset"
 
 echo "smoke-local-auth: PASS (live)"

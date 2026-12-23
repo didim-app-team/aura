@@ -85,7 +85,7 @@ ok "seed $SID"
 TOKEN="${AURA_ADMIN_BEARER:-}"
 if [[ -z "$TOKEN" ]]; then
   TOKEN="$(kubectl -n "$NS" get deploy aura-control-admin -o jsonpath='{range .spec.template.spec.containers[0].env[*]}{.name}{"="}{.value}{"\n"}{end}' \
-    | awk -F= '$1=="AURA_ADMIN_BEARER"{print $2; exit}')"
+    | awk -F= '$1=="AURA_ADMIN_BEARER" && !n++ {print $2}')"
 fi
 TOKEN="${TOKEN:-ops-dev-token}"
 
@@ -102,18 +102,18 @@ done
 
 H=(-H "authorization: Bearer $TOKEN" -H "x-aura-tenant-id: $TENANT" -H "x-aura-principal-id: $PRINCIPAL")
 LIST="$(curl -sf "http://127.0.0.1:18083/v1/favorites" "${H[@]}")"
-echo "$LIST" | grep -q "$SID" && fail "unexpected pre-star: $LIST" || true
+grep -q "$SID" <<<"$LIST" && fail "unexpected pre-star: $LIST" || true
 ok "list empty-ish"
 
 STAR="$(curl -sf -X PUT "http://127.0.0.1:18083/v1/favorites/$SID" "${H[@]}")"
-echo "$STAR" | grep -q '"favorite":true\|"favorite": true' || fail "star: $STAR"
+grep -q '"favorite":true\|"favorite": true' <<<"$STAR" || fail "star: $STAR"
 LIST2="$(curl -sf "http://127.0.0.1:18083/v1/favorites" "${H[@]}")"
-echo "$LIST2" | grep -q "$SID" || fail "list missing after star: $LIST2"
+grep -q "$SID" <<<"$LIST2" || fail "list missing after star: $LIST2"
 ok "star+list"
 
 curl -sf -X DELETE "http://127.0.0.1:18083/v1/favorites/$SID" "${H[@]}" >/dev/null
 LIST3="$(curl -sf "http://127.0.0.1:18083/v1/favorites" "${H[@]}")"
-echo "$LIST3" | grep -q "$SID" && fail "still listed after unstar: $LIST3"
+grep -q "$SID" <<<"$LIST3" && fail "still listed after unstar: $LIST3"
 ok "unstar"
 
 echo "smoke-chat-favorites: PASS (live)"

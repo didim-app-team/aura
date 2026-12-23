@@ -18,7 +18,7 @@ ok() { echo "OK: $*"; }
 sql_flat="$(tr '\n' ' ' <"$SQL" | tr -s ' ')"
 
 # DDL SoR: short_term cannot land in memory_embeddings.
-printf '%s\n' "$sql_flat" | grep -Eq "CHECK \(memory_type IN \('episodic', 'long_term', 'semantic'\)\)" \
+grep -Eq "CHECK \(memory_type IN \('episodic', 'long_term', 'semantic'\)\)" <<<"$sql_flat" \
   || fail "DDL must CHECK memory_type excludes short_term"
 
 # DESIGN: dual-path guard + iterative_scan numbers.

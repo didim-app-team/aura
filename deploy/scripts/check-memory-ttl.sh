@@ -34,7 +34,7 @@ grep -q 'EPISODIC_HOT_MONTHS: u32 = 24;' "$TTL_RS" || fail "ttl.rs episodic hot 
 grep -q "hi + interval '14 days'" "$ENSURE_SQL" || fail "partition ensure must not recreate expired short_term months"
 grep -q "interval '14 days'" "$ROOT/services/memory/src/recall.rs" || fail "short_term recall must apply the 14-day hot window"
 grep -q 'k8s/memory-ttl' "$ROOT/deploy/scripts/apply-ghcr-pin.sh" || fail "apply-ghcr-pin must apply the ttl manifest (NATS_URL)"
-if sed -n '/pub fn handle_ttl_request/,/^}/p' "$HANDLERS" | grep -q 'stub'; then
+if grep -q 'stub' <<<"$(sed -n '/pub fn handle_ttl_request/,/^}/p' "$HANDLERS")"; then
   fail "handle_ttl_request must not be a stub"
 fi
 grep -Eq 'memory-ttl-drop\.md|aura\.tasks\.memory\.ttl' "$DESIGN" || fail "DESIGN must cover ttl"

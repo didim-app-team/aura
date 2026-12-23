@@ -38,8 +38,8 @@ RESULT=$(kubectl -n "$NATS_NS" exec "$POD" -- \
   sh /tmp/smoke-async-mqt-inner.sh)
 
 printf '%s\n' "$RESULT"
-echo "$RESULT" | grep -q OK_DONE || fail "respTopic missing for id=$SMOKE_ID"
-echo "$RESULT" | grep -q OK_ERR || fail "errorTopic missing for id=$FAIL_ID"
+grep -q OK_DONE <<<"$RESULT" || fail "respTopic missing for id=$SMOKE_ID"
+grep -q OK_ERR <<<"$RESULT" || fail "errorTopic missing for id=$FAIL_ID"
 ok "respTopic echo for $SMOKE_ID"
 ok "errorTopic for $FAIL_ID"
 

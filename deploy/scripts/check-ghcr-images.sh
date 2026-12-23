@@ -51,13 +51,13 @@ done
 merge_names="$(awk '/^  merge:/{p=1} /^  cleanup:/{p=0} p' "$WF" | grep -E '^\s+- aura-' | sed 's/^[[:space:]]*-[[:space:]]*//' || true)"
 cleanup_names="$(awk '/^  cleanup:/{p=1} /^  [a-z]/{if(/^  cleanup:/)next; p=0} p' "$WF" | grep -E '^\s+- aura-' | sed 's/^[[:space:]]*-[[:space:]]*//' || true)"
 for pkg in "${PRODUCT_IMAGES[@]}"; do
-  echo "$merge_names" | grep -qx "$pkg" || fail "workflow merge matrix must include $pkg"
-  echo "$cleanup_names" | grep -qx "$pkg" || fail "workflow cleanup matrix must include $pkg"
+  grep -qx "$pkg" <<<"$merge_names" || fail "workflow merge matrix must include $pkg"
+  grep -qx "$pkg" <<<"$cleanup_names" || fail "workflow cleanup matrix must include $pkg"
 done
 
 # apply-ghcr-pin must cover auth (and every GHCR product deploy/cron)
 rows="$(ghcr_workload_rows)"
-echo "$rows" | grep -q '|auth$' || fail "ghcr_workload_rows must include auth deploy"
+grep -q '|auth$' <<<"$rows" || fail "ghcr_workload_rows must include auth deploy"
 grep -q 'services/auth/' "$WF" || fail "workflow paths/matrix must cover services/auth"
 
 grep -q 'ghcr.io' "$WF" || fail "workflow must push to ghcr.io"

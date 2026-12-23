@@ -124,13 +124,13 @@ OUT="$(printf '%s\n' "$FULL_SQL" | kubectl -n "$NS" exec -i "$POD" -- \
   psql -v ON_ERROR_STOP=1 -At 2>&1)" || fail "psql apply failed:
 $OUT"
 
-printf '%s\n' "$OUT" | grep -qx 'b_sees_a=0' || fail "RLS: B must not see A embeds:
+grep -qx 'b_sees_a=0' <<<"$OUT" || fail "RLS: B must not see A embeds:
 $OUT"
-printf '%s\n' "$OUT" | grep -qx 'parts_v2=1' || fail "fixture v2 partition missing after swap:
+grep -qx 'parts_v2=1' <<<"$OUT" || fail "fixture v2 partition missing after swap:
 $OUT"
-printf '%s\n' "$OUT" | grep -qx 'parts_v1_gone=0' || fail "fixture v1 should be dropped after DETACH:
+grep -qx 'parts_v1_gone=0' <<<"$OUT" || fail "fixture v1 should be dropped after DETACH:
 $OUT"
-printf '%s\n' "$OUT" | grep -qx 'idx_v2=1' || fail "fixture v2 HNSW missing:
+grep -qx 'idx_v2=1' <<<"$OUT" || fail "fixture v2 HNSW missing:
 $OUT"
 
 ok "embeddings LIST + RLS + fixture ATTACH/switch/DETACH via pooler"

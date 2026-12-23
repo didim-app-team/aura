@@ -51,9 +51,9 @@ ensure_one() {
   fi
   local info
   info=$(nexec nats consumer info "$STREAM" "$durable" -s "$NATS_URL")
-  echo "$info" | grep -Eq "Ack Wait: *150(\.00)?s|Ack Wait: *2m30s" \
+  grep -Eq "Ack Wait: *150(\.00)?s|Ack Wait: *2m30s" <<<"$info" \
     || fail "${durable}: AckWait not ~150s after ensure (got: $(echo "$info" | grep -i 'Ack Wait' || true))"
-  echo "$info" | grep -q "Maximum Deliveries: *${MAX_DELIVER}" \
+  grep -q "Maximum Deliveries: *${MAX_DELIVER}" <<<"$info" \
     || fail "${durable}: MaxDeliver not ${MAX_DELIVER}"
   echo "OK: ${STREAM}/${durable} AckWait≈150s MaxDeliver=${MAX_DELIVER}"
 }

@@ -63,7 +63,7 @@ run_inner() {
 
 echo "== Warm Core RR =="
 run_inner "$SMOKE_ID"
-echo "$LAST_OUT" | grep -q OK_RR || fail "Warm RR missing OK_RR"
+grep -q OK_RR <<<"$LAST_OUT" || fail "Warm RR missing OK_RR"
 ok "Warm RR aura.rpc.smoke → rpc.smoke.done"
 
 echo "== Warm single-hop timing (n=20) =="
@@ -76,8 +76,8 @@ for i in $(seq 1 20); do
     env NATS_URL="$NATS_URL" SID="$sid" \
     sh -c 'nats req -s "$NATS_URL" aura.rpc.smoke "{\"id\":\"$SID\"}" --timeout=3s' 2>&1) \
     || fail "timing req $i: $line"
-  echo "$line" | grep -q rpc.smoke.done || fail "timing type $i: $line"
-  rtt=$(echo "$line" | sed -n 's/.*Received with rtt \([^ ]*\).*/\1/p' | head -1)
+  grep -q rpc.smoke.done <<<"$line" || fail "timing type $i: $line"
+  rtt=$(echo "$line" | sed -n 's/.*Received with rtt \([^ ]*\).*/\1/p' | sed -n 1p)
   samples="${samples}${rtt}"$'\n'
 done
 p95=$(SAMPLES="$samples" python3 - <<'PY'
@@ -120,14 +120,14 @@ new_probe_pod
 nr=$(kubectl -n "$NATS_NS" exec "$POD" -- \
   nats req -s "$NATS_URL" aura.rpc.smoke '{"id":"expect-no-responder"}' --timeout=2s 2>&1 || true)
 echo "$nr"
-echo "$nr" | grep -qi 'no responders' || fail "expected No Responders when replicas=0"
+grep -qi 'no responders' <<<"$nr" || fail "expected No Responders when replicas=0"
 ok "replicas=0 → No Responders"
 
 echo "== restore Warm + RR =="
 kubectl -n "$RR_NS" scale deploy/"$RR_DEPLOY" --replicas=2 >/dev/null
 kubectl -n "$RR_NS" rollout status deploy/"$RR_DEPLOY" --timeout=120s
 run_inner "${SMOKE_ID}-restore"
-echo "$LAST_OUT" | grep -q OK_RR || fail "restore RR missing OK_RR"
+grep -q OK_RR <<<"$LAST_OUT" || fail "restore RR missing OK_RR"
 ok "replicas=2 restored → RR ok"
 
 echo "== one-pod loss still RR (queue HA) =="
@@ -137,7 +137,7 @@ kubectl -n "$RR_NS" delete pod "$pod1" --wait=false >/dev/null
 # brief settle; remaining replica should answer
 sleep 1
 run_inner "${SMOKE_ID}-ha"
-echo "$LAST_OUT" | grep -q OK_RR || fail "HA RR missing OK_RR"
+grep -q OK_RR <<<"$LAST_OUT" || fail "HA RR missing OK_RR"
 ok "deleted $pod1; remaining replica answered"
 kubectl -n "$RR_NS" rollout status deploy/"$RR_DEPLOY" --timeout=120s >/dev/null
 

@@ -41,10 +41,10 @@ grep -q 'walk_caps_unchanged_by_write_module\|GRAPH_MAX_DEPTH' "$GRAPH_RS" \
   || fail "graph tests must assert walk caps unchanged"
 
 # SQL constants must not use WITH RECURSIVE (test assert! strings may mention it)
-if awk '/^pub const |^const /{p=1} p && /;/{print; p=0} p' "$GRAPH_RS" | grep -Eq 'WITH RECURSIVE'; then
+if grep -Eq 'WITH RECURSIVE' <<<"$(awk '/^pub const |^const /{p=1} p && /;/{print; p=0} p' "$GRAPH_RS")"; then
   fail "WITH RECURSIVE forbidden in graph write SQL"
 fi
-if grep -Eq 'accepted_stub' "$HANDLERS" | grep -q 'handle_graph_write'; then
+if grep -q 'accepted_stub' <<<"$(sed -n '/pub fn handle_graph_write_request/,/^}/p' "$HANDLERS")"; then
   fail "graph write handler must not return accepted_stub"
 fi
 

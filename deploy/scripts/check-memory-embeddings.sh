@@ -15,26 +15,26 @@ ok() { echo "OK: $*"; }
 
 sql_flat="$(tr '\n' ' ' <"$SQL" | tr -s ' ')"
 
-printf '%s\n' "$sql_flat" | grep -Eq 'PARTITION BY LIST \(model_key\)' \
+grep -Eq 'PARTITION BY LIST \(model_key\)' <<<"$sql_flat" \
   || fail "parent must PARTITION BY LIST (model_key)"
-printf '%s\n' "$sql_flat" | grep -Eq 'embedding[[:space:]]+halfvec[[:space:]]+NOT NULL' \
+grep -Eq 'embedding[[:space:]]+halfvec[[:space:]]+NOT NULL' <<<"$sql_flat" \
   || fail "parent embedding must be undimensioned halfvec"
-printf '%s\n' "$sql_flat" | grep -Eq "CHECK \(model_key = model \|\| ':' \|\| version\)" \
+grep -Eq "CHECK \(model_key = model \|\| ':' \|\| version\)" <<<"$sql_flat" \
   || fail "model_key must equal model||':'||version"
-printf '%s\n' "$sql_flat" | grep -Eq "CHECK \(memory_type IN \('episodic', 'long_term', 'semantic'\)\)" \
+grep -Eq "CHECK \(memory_type IN \('episodic', 'long_term', 'semantic'\)\)" <<<"$sql_flat" \
   || fail "short_term embed must be forbidden via memory_type CHECK"
-printf '%s\n' "$sql_flat" | grep -Eq 'FORCE ROW LEVEL SECURITY' \
+grep -Eq 'FORCE ROW LEVEL SECURITY' <<<"$sql_flat" \
   || fail "must FORCE ROW LEVEL SECURITY"
-printf '%s\n' "$sql_flat" | grep -Eq "current_setting\('app\.tenant_id'" \
+grep -Eq "current_setting\('app\.tenant_id'" <<<"$sql_flat" \
   || fail "RLS must use app.tenant_id GUC"
-printf '%s\n' "$sql_flat" | grep -Eq 'CREATE EXTENSION IF NOT EXISTS vector' \
+grep -Eq 'CREATE EXTENSION IF NOT EXISTS vector' <<<"$sql_flat" \
   || fail "vector extension required"
 
 # Forbidden: parent-level undimensioned HNSW; vector-typed HNSW path.
-if printf '%s\n' "$sql_flat" | grep -Eqi 'USING hnsw[[:space:]]*\([[:space:]]*embedding[[:space:]]*\)'; then
+if grep -Eqi 'USING hnsw[[:space:]]*\([[:space:]]*embedding[[:space:]]*\)' <<<"$sql_flat"; then
   fail "parent/direct hnsw(embedding) forbidden — use halfvec(N) expression on partitions"
 fi
-if printf '%s\n' "$sql_flat" | grep -Eqi 'embedding[[:space:]]+vector[[:space:]]'; then
+if grep -Eqi 'embedding[[:space:]]+vector[[:space:]]' <<<"$sql_flat"; then
   fail "vector-typed embedding column forbidden — halfvec only"
 fi
 

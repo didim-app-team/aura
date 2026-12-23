@@ -20,7 +20,7 @@ need() { command -v "$1" >/dev/null 2>&1 || fail "need $1"; }
 
 expect_line() {
   local haystack="$1" needle="$2"
-  printf '%s\n' "$haystack" | grep -qxF "$needle" || fail "missing marker '$needle' in:
+  grep -qxF "$needle" <<<"$haystack" || fail "missing marker '$needle' in:
 $haystack"
 }
 

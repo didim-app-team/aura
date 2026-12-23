@@ -66,10 +66,10 @@ OUT=$(kubectl -n "$NS" exec "$POD" -- \
   sh /tmp/smoke-gateway-after-seq-inner.sh)
 printf '%s\n' "$OUT"
 
-echo "$OUT" | grep -q OK_INVOKE_202 || fail "missing OK_INVOKE_202"
-echo "$OUT" | grep -q OK_SSE_PASS1 || fail "missing OK_SSE_PASS1"
-echo "$OUT" | grep -q OK_AFTER_SEQ_REPLAY || fail "missing OK_AFTER_SEQ_REPLAY"
-echo "$OUT" | grep -q INNER_PASS || fail "missing INNER_PASS"
+grep -q OK_INVOKE_202 <<<"$OUT" || fail "missing OK_INVOKE_202"
+grep -q OK_SSE_PASS1 <<<"$OUT" || fail "missing OK_SSE_PASS1"
+grep -q OK_AFTER_SEQ_REPLAY <<<"$OUT" || fail "missing OK_AFTER_SEQ_REPLAY"
+grep -q INNER_PASS <<<"$OUT" || fail "missing INNER_PASS"
 
 ok "after_seq replay verified"
 echo

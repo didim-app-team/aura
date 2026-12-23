@@ -81,15 +81,15 @@ OUT=$(kubectl -n "$NS" exec "$POD" -- \
   sh /tmp/smoke-gateway-agent-invoke-inner.sh)
 printf '%s\n' "$OUT"
 
-echo "$OUT" | grep -q OK_INVOKE_202 || fail "missing OK_INVOKE_202"
-echo "$OUT" | grep -q OK_EVENTS_OWNER || fail "missing OK_EVENTS_OWNER"
-echo "$OUT" | grep -q OK_SSE_MCP_AND_RESPONSE || fail "missing OK_SSE_MCP_AND_RESPONSE"
-echo "$OUT" | grep -q OK_EVENTS_403 || fail "missing OK_EVENTS_403"
-echo "$OUT" | grep -q OK_EVENTS_404 || fail "missing OK_EVENTS_404"
-echo "$OUT" | grep -q INNER_PASS || fail "missing INNER_PASS"
-echo "$OUT" | grep -q stream_pump_deferred_to_canary && fail "live SSE required — soft-skip not allowed"
+grep -q OK_INVOKE_202 <<<"$OUT" || fail "missing OK_INVOKE_202"
+grep -q OK_EVENTS_OWNER <<<"$OUT" || fail "missing OK_EVENTS_OWNER"
+grep -q OK_SSE_MCP_AND_RESPONSE <<<"$OUT" || fail "missing OK_SSE_MCP_AND_RESPONSE"
+grep -q OK_EVENTS_403 <<<"$OUT" || fail "missing OK_EVENTS_403"
+grep -q OK_EVENTS_404 <<<"$OUT" || fail "missing OK_EVENTS_404"
+grep -q INNER_PASS <<<"$OUT" || fail "missing INNER_PASS"
+grep -q stream_pump_deferred_to_canary <<<"$OUT" && fail "live SSE required — soft-skip not allowed"
 
-run_id=$(echo "$OUT" | sed -n 's/^RUN_ID=//p' | head -1)
+run_id=$(echo "$OUT" | sed -n 's/^RUN_ID=//p' | sed -n 1p)
 [[ -n "$run_id" ]] || fail "missing RUN_ID"
 python3 - "$run_id" <<'PY'
 import sys, uuid
