@@ -91,6 +91,9 @@ bash "$ROOT/deploy/scripts/apply-memory-ddl.sh"
 echo "== tool approval key + settings (before the Gateway and the Functions) =="
 bash "$ROOT/deploy/scripts/ensure-hitl-signing.sh"
 
+echo "== login token key (before auth, control-admin and the Gateway) =="
+bash "$ROOT/deploy/scripts/ensure-hmac-secret.sh"
+
 echo "== product kustomize =="
 PRODUCT=(
   gateway

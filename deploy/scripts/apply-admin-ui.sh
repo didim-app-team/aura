@@ -21,6 +21,7 @@ kubectl -n aura delete configmap \
   --ignore-not-found
 
 echo "== apply kustomize =="
+bash "$ROOT/deploy/scripts/ensure-hmac-secret.sh"
 kubectl apply -k "$ROOT/deploy/k8s/control-admin"
 kubectl apply -k "$ROOT/deploy/k8s/admin-ui"
 

@@ -547,7 +547,7 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 8. [x] **Chat 승인 카드·빌더 배지/토글** — `HitlForm` 확장 · 재연결 409 처리 · History `hitl` 조각.
 9. [x] **게이트** — `check-hitl-approval.sh` · `smoke-hitl-approval-e2e.sh`(로컬 전 구간: 승인·편집·거부·타임아웃·차단·우회 · Node/Python).
 10. [x] **Gateway 토큰 인증** — `AURA_AUTHN_BYPASS` 기본 off · Chat이 로그인 토큰 전송 · 비밀값 이름 `AURA_HMAC_SECRET`로 통일([`chat-authn-edge.md`](deploy/docs/chat-authn-edge.md)).
-11. [ ] **랩 적용** — 배포 후 `shadow` 관측 → `AURA_HMAC_SECRET`을 저장소 기본값에서 교체 → `on`.
+11. [ ] **랩 적용** — 배포 → `AURA_HMAC_SECRET`을 저장소 기본값에서 교체(2026-12-23 완료 · Secret `aura-hmac`) → 정책 등록 → `shadow` 관측 → `on`.
 
 ### 2단계 — 장시간 승인 · 승인자 분리
 
