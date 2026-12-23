@@ -8,7 +8,7 @@ use async_nats::jetstream::{
     Context,
 };
 use aura_memory::batch_event::Publisher;
-use aura_nats::{connect, connect_options_insecure_for_lab};
+use aura_nats::connect_from_env;
 use chrono::DateTime;
 use futures_util::StreamExt;
 use std::time::Duration;
@@ -34,7 +34,7 @@ impl Nats {
             .build()
             .map_err(|e| e.to_string())?;
         let client = rt
-            .block_on(connect(url, connect_options_insecure_for_lab()))
+            .block_on(connect_from_env(url))
             .map_err(|e| format!("connect: {e}"))?;
         Ok(Self { rt, js: jetstream::new(client) })
     }

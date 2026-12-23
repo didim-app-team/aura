@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sys
 from typing import Any
 
 from fastapi import Request, Response
@@ -211,8 +212,8 @@ async def main(request: Request, deps: dict[str, Any] | None = None) -> Response
             from nats_deps import get_resolve
 
             d["resolve"] = await get_resolve()
-        except Exception:
-            pass
+        except Exception as exc:
+            print(f"mcp-invoke: NATS unavailable: {exc}", file=sys.stderr, flush=True)
     out = await invoke_tool_once(req, d)
     return Response(
         content=json.dumps(out),

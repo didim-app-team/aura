@@ -450,8 +450,7 @@ pub struct TaskBridgeConfig {
 }
 
 pub async fn run_task_bridge(cfg: TaskBridgeConfig) -> Result<(), String> {
-    let opts = aura_nats::connect_options_insecure_for_lab();
-    let client = aura_nats::connect(&cfg.nats_url, opts)
+    let client = aura_nats::connect_from_env(&cfg.nats_url)
         .await
         .map_err(|e| e.to_string())?;
     let js = async_nats::jetstream::new(client.clone());

@@ -104,7 +104,8 @@ async function connectNats() {
   }
   try {
     const { connect } = require('nats');
-    const nc = await connect({ servers: url });
+    const { natsTlsOptions } = require('../nats-tls/nats-tls');
+    const nc = await connect({ servers: url, ...natsTlsOptions() });
     // eslint-disable-next-line no-console
     console.log('aura-control-admin nats connected', url);
     return nc;

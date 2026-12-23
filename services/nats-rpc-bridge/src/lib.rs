@@ -425,8 +425,7 @@ pub async fn run_bridge(
     fetch_timeout_ms: u64,
     metrics_addr: Option<SocketAddr>,
 ) -> Result<(), String> {
-    let opts = aura_nats::connect_options_insecure_for_lab();
-    let client = aura_nats::connect(nats_url, opts)
+    let client = aura_nats::connect_from_env(nats_url)
         .await
         .map_err(|e| e.to_string())?;
     let http = reqwest::Client::new();

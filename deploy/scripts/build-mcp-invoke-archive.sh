@@ -12,6 +12,7 @@ cp "$SRC/streamable-http.js" "$STAGE/"
 cp "$SRC/factory.js" "$STAGE/"
 cp "$SRC/bundle-factory.js" "$STAGE/"
 cp "$ROOT/services/object-store/get-object.js" "$STAGE/"
+cp "$ROOT/services/nats-tls/nats-tls.js" "$STAGE/"
 cp "$ROOT/services/object-store/bundle-cache.js" "$STAGE/"
 cp "$ROOT/services/object-store/bundle-zip.js" "$STAGE/"
 # Secret materialize + bundle input selection (bundle-inputs-user-secrets.md §4.2).
