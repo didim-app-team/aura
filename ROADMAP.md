@@ -2,7 +2,7 @@
 
 Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITECTURE.md](ARCHITECTURE.md).
 
-체크리스트(factory `pm-roadmap-sync`): `- [ ]` 할 일 · `- [x]` 완료 · `- [-]` 취소/불필요/won't-do · `- [~]` 연기(임시; 가능하면 대상 `##`로 이동).
+체크리스트(factory `pm-roadmap-sync`): `- [ ]` 할 일 · `- [x]` 완료 · `- [-]` 취소/불필요/won't-do · `- [~]` 연기(임시; 가능하면 대상 `##`로 이동) 또는 **factory 밖에서 담당자가 맡은 일**(줄 끝 `담당: 이름 · 상태` — 티켓을 만들지 않는다. 끝나면 `[x]`, 손을 떼면 `[ ]`로 되돌린다).
 
 ---
 
@@ -439,13 +439,13 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 - [x] **LLM Gateway Circuit Breaker 배선** — 비스트림·스트림 공용 · 연속 장애 5회 → 30초 차단 · 4xx 거절은 제외 — [`services/llm-gateway/DESIGN.md`](services/llm-gateway/DESIGN.md)
 - [ ] **OTel 계측** — 서비스에서 스팬 생성·전파·OTLP 송신
 - [x] **NATS mTLS 클라이언트 지원** — Rust·Node·Python 연결이 `NATS_TLS_{CA,CERT,KEY}_FILE`로 mTLS · 없으면 평문 — [`deploy/docs/nats-mtls-secrets.md`](deploy/docs/nats-mtls-secrets.md)
-- [ ] **NATS mTLS 적용** — 인증서 스크립트·배포 설정은 구현(`nats-certs.sh` · `nats-client-tls`) · 잔여: 랩에서 평문/TLS 동시 허용 → 서비스별 전환 → 평문 차단
+- [~] **NATS mTLS 적용** — 인증서 스크립트·배포 설정은 구현(`nats-certs.sh` · `nats-client-tls`) · 잔여: 랩에서 평문/TLS 동시 허용 → 서비스별 전환 → 평문 차단 · **담당: 민경 · 진행 중(2026-12-23)**
 - [x] **샌드박스: 권한 축소 + Egress 차단** — `default` 전체 deny-default · 비root/seccomp · 랩 적용(2026-12-23) — [`mcp-bundle-isolation.md`](deploy/docs/mcp-bundle-isolation.md)
-- [ ] **샌드박스: 번들 정적 분석** — 활성화 때 검사 · 결과를 Admin에 표시 · 경고로 시작
+- [~] **샌드박스: 번들 정적 분석** — 활성화 때 검사 · 결과를 Admin에 표시 · 경고로 시작 · **담당: 민경 · 다음 예정**
 - [x] **샌드박스: 외부 주소 등록 + `aura-egress-proxy`** — Admin에서 버전별 등록 · 등록하면 허용 · 감사 · `smoke-egress-proxy.sh` — [`egress-registration.md`](deploy/docs/egress-registration.md)
-- [ ] **외부 주소 강제** — 랩 `observe` 배포 완료(2026-12-23 · `sha-feee789`) · 남은 순서: 쓰는 커넥터 주소 등록 → `enforce` + 임시 443 정책 삭제
+- [~] **외부 주소 강제** — 랩 `observe` 배포 완료(2026-12-23 · `sha-feee789`) · 남은 순서: 쓰는 커넥터 주소 등록 → `enforce` + 임시 443 정책 삭제 · **담당: 민경 · 진행 중(2026-12-23)**
 - [ ] **외부 주소 승인 절차** — 지금은 ops가 등록하면 바로 허용
-- [ ] **입력 시크릿 토큰 분리** — 번들이 읽을 수 있는 `aura-mcp-input-reader` 토큰을 Function 파드 밖으로
+- [~] **입력 시크릿 토큰 분리** — 번들이 읽을 수 있는 `aura-mcp-input-reader` 토큰을 Function 파드 밖으로 · **담당: 민경 · 다음 예정**
 - [ ] **`aura.events.control.secrets.rotated`** — 발행·구독(현재 TTL ≤60s로만 갱신)
 - [ ] **`memory_audit` 기록** — svc-memory 쓰기 경로
 - [ ] **저장 암호화 + 키 파기** — `content_ref.enc` 쓰기 · OpenBao · erase의 키 파기 단계
@@ -534,6 +534,8 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 ## HITL 거버넌스 — 도구 실행 승인
 
 설계 기준은 [도구 실행 승인](deploy/docs/hitl-approval.md)이다(§1 #22 · §9.8). 각 단계는 테스트 실패 → 구현 → 통과 순서이며, `AURA_HITL_ENFORCE=off` 기본이라 병합해도 기존 동작은 바뀌지 않는다.
+
+**담당: 민경 · 1단계 «랩 적용» 진행 중(2026-12-23)** — factory 티켓을 만들지 않는다. 2·3단계는 1단계를 써 본 뒤 시작 여부와 담당을 정한다.
 
 ### 1단계 — 강제 게이트 (in-process 대기)
 
