@@ -818,7 +818,9 @@ module.exports = async function (context) {
     tracer: context && context.tracer,
     traceparent: (() => {
       const h = context && context.request && context.request.headers;
-      return h && typeof h.traceparent === 'string' ? h.traceparent : null;
+      if (!h) return null;
+      const tp = h['x-aura-traceparent'] || h.traceparent;
+      return typeof tp === 'string' ? tp : null;
     })(),
   };
 

@@ -21,6 +21,8 @@ use tokio::sync::mpsc;
 pub const SUBJECT: &str = "aura.otel.traces";
 pub const PROJECT_HEADER: &str = "x-project-name";
 pub const TRACEPARENT_HEADER: &str = "traceparent";
+/// Fission Router rewrites `traceparent` with its own unexported span.
+pub const AURA_TRACEPARENT_HEADER: &str = "x-aura-traceparent";
 pub const MAX_BATCH_SPANS: usize = 64;
 pub const MAX_BATCH_BYTES: usize = 512 * 1024;
 

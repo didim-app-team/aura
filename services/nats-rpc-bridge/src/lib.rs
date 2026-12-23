@@ -259,7 +259,9 @@ pub async fn invoke_http(
     let timeout = Duration::from_millis(fetch_timeout_ms.max(1));
     let mut req = client.post(url);
     if let Some(tp) = traceparent {
-        req = req.header(aura_otel::trace::TRACEPARENT_HEADER, tp);
+        req = req
+            .header(aura_otel::trace::TRACEPARENT_HEADER, tp)
+            .header(aura_otel::trace::AURA_TRACEPARENT_HEADER, tp);
     }
     let res = req
         .header("Content-Type", "application/json")
@@ -496,8 +498,8 @@ mod tests {
 
     const TP: &str = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01";
 
-    /// One HTTP request; yields the `traceparent` header it carried.
-    async fn one_shot_server() -> (String, tokio::task::JoinHandle<Option<String>>) {
+    /// One HTTP request; yields its `traceparent` and `x-aura-traceparent` headers.
+    async fn one_shot_server() -> (String, tokio::task::JoinHandle<(Option<String>, Option<String>)>) {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
@@ -507,7 +509,8 @@ mod tests {
             let n = sock.read(&mut buf).await.unwrap();
             let req = String::from_utf8_lossy(&buf[..n]).to_string();
             sock.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{}").await.unwrap();
-            req.lines().find_map(|l| l.strip_prefix("traceparent: ").map(str::to_string))
+            let header = |name: &str| req.lines().find_map(|l| l.strip_prefix(name).map(str::to_string));
+            (header("traceparent: "), header("x-aura-traceparent: "))
         });
         (url, seen)
     }
@@ -530,7 +533,9 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(out.status, 200);
-        assert_eq!(seen.await.unwrap().as_deref(), Some(TP));
+        let (tp, aura_tp) = seen.await.unwrap();
+        assert_eq!(tp.as_deref(), Some(TP));
+        assert_eq!(aura_tp.as_deref(), Some(TP));
     }
 
     #[test]

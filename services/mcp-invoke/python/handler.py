@@ -325,7 +325,7 @@ async def main(request: Request, deps: dict[str, Any] | None = None) -> Response
     if not isinstance(req, dict):
         req = {}
     d = dict(deps or {})
-    d.setdefault("traceparent", request.headers.get("traceparent"))
+    d.setdefault("traceparent", request.headers.get("x-aura-traceparent") or request.headers.get("traceparent"))
     if (deps is None or "resolve" not in deps) and not callable(d.get("resolve")):
         try:
             from nats_deps import get_resolve, publish_event

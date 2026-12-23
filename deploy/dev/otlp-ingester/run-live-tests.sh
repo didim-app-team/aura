@@ -50,7 +50,7 @@ echo '"postgres" "pw"' >"$TMP/userlist.txt"
 chmod 644 "$TMP"/*
 docker run -d --name "$NAME-pgb" --network "$NET" --network-alias aura-pg-pooler -p 127.0.0.1::5432 \
   -v "$TMP:/etc/pgbouncer:ro" "$PGB_IMAGE" >/dev/null
-PGB_PORT="$(docker port "$NAME-pgb" 5432/tcp | head -1 | sed 's/.*://')"
+PGB_PORT="$(docker port "$NAME-pgb" 5432/tcp | sed -n '1s/.*://p')"
 
 echo "== Phoenix db migrate via Pooler ($PHOENIX_IMAGE) =="
 # Same user, read-only root, env names and ConfigMap values as deploy/k8s/phoenix.
@@ -76,7 +76,7 @@ echo "== Phoenix serve via Pooler (reference ingestion) =="
 # shellcheck disable=SC2046
 docker run -d --name "$NAME-phx" --network "$NET" -p 127.0.0.1::6006 $(phx_args phxref) \
   -e PHOENIX_ENABLE_AUTH=false "$PHOENIX_IMAGE" >/dev/null
-PHX_PORT="$(docker port "$NAME-phx" 6006/tcp | head -1 | sed 's/.*://')"
+PHX_PORT="$(docker port "$NAME-phx" 6006/tcp | sed -n '1s/.*://p')"
 for _ in $(seq 90); do curl -fsS "http://127.0.0.1:$PHX_PORT/healthz" >/dev/null 2>&1 && break; sleep 1; done
 curl -fsS "http://127.0.0.1:$PHX_PORT/healthz" >/dev/null || { docker logs "$NAME-phx" | tail -30; fail "phoenix not healthy"; }
 
@@ -97,12 +97,12 @@ fi
 echo "== E2E: Node exporter → NATS Core → aura-otlp-ingester image → Pooler → PG =="
 docker build -q -f services/otlp-ingester/Dockerfile -t aura/otlp-ingester:local . >/dev/null
 docker run -d --name "$NAME-nats" --network "$NET" --network-alias nats -p 127.0.0.1::4222 "$NATS_IMAGE" >/dev/null
-NATS_PORT="$(docker port "$NAME-nats" 4222/tcp | head -1 | sed 's/.*://')"
+NATS_PORT="$(docker port "$NAME-nats" 4222/tcp | sed -n '1s/.*://p')"
 docker run -d --name "$NAME-ing" --network "$NET" --read-only \
   -e NATS_URL=nats://nats:4222 -e AURA_DATABASE_HOST=aura-pg-pooler -e AURA_DATABASE_USER=postgres \
   -e AURA_DATABASE_PASSWORD=pw -e AURA_DATABASE_NAME=aura -e AURA_OTLP_FLUSH_MS=200 \
   -e AURA_OTLP_SCHEMA_CHECK_SECS=1 -e AURA_OTLP_STATS_SECS=1 aura/otlp-ingester:local >/dev/null
-for _ in $(seq 30); do docker logs "$NAME-ing" 2>&1 | grep -q 'subject=aura.otel.traces' && break; sleep 1; done
+for _ in $(seq 30); do docker logs "$NAME-ing" 2>&1 | grep 'subject=aura.otel.traces' >/dev/null && break; sleep 1; done
 sleep 1
 span_count() { sql -d aura -c "SELECT count(*) FROM phoenix.spans s JOIN phoenix.traces t ON t.id = s.trace_rowid
   JOIN phoenix.projects p ON p.id = t.project_rowid WHERE p.name = '$1'"; }
@@ -119,26 +119,27 @@ echo "OK: 3 spans · root cumulative 1 error / 11+4 tokens · session"
 
 echo "== E2E: revision mismatch pauses writes, matching revision resumes =="
 sql -d aura -c "UPDATE phoenix.alembic_version SET version_num = 'not-pinned'" >/dev/null
-for _ in $(seq 20); do docker logs "$NAME-ing" 2>&1 | grep -q 'paused: alembic_version' && break; sleep 0.25; done
+for _ in $(seq 20); do docker logs "$NAME-ing" 2>&1 | grep 'paused: alembic_version' >/dev/null && break; sleep 0.25; done
 T2="e2e-paused-$$-$RANDOM"
 node deploy/dev/otlp-ingester/publish.js "nats://127.0.0.1:$NATS_PORT" "$T2" >/dev/null
 sleep 2
 [[ "$(span_count "$T2")" == 0 ]] || fail "wrote spans while revision mismatched"
 sql -d aura -c "UPDATE phoenix.alembic_version SET version_num = '$REV'" >/dev/null
-for _ in $(seq 20); do docker logs "$NAME-ing" 2>&1 | grep -q 'resumed' && break; sleep 0.25; done
+# The first "resumed" line is from startup; wait for the second.
+for _ in $(seq 20); do (( $(docker logs "$NAME-ing" 2>&1 | grep -c 'resumed') >= 2 )) && break; sleep 0.25; done
 node deploy/dev/otlp-ingester/publish.js "nats://127.0.0.1:$NATS_PORT" "$T2" >/dev/null
 wait_spans "$T2" 3 || fail "did not resume after revision restored"
 docker logs "$NAME-ing" 2>&1 | grep 'stats' | tail -1
 echo "OK: paused spans dropped, resumed after fix"
 docker stop -t 10 "$NAME-ing" >/dev/null
-docker logs "$NAME-ing" 2>&1 | grep -q 'aura-otlp-ingester stopped' || fail "no graceful stop"
+docker logs "$NAME-ing" 2>&1 | grep 'aura-otlp-ingester stopped' >/dev/null || fail "no graceful stop"
 
 echo "== Phoenix UI as deployed (auth on) over the ingester's rows: deletes nothing =="
 before="$(sql -d aura -c 'SELECT count(*) FROM phoenix.spans')"
 # shellcheck disable=SC2046
 docker run -d --name "$NAME-ui" --network "$NET" -p 127.0.0.1::6006 $(phx_args aura) \
   -e PHOENIX_SECRET="a1$(openssl rand -hex 20)" "$PHOENIX_IMAGE" >/dev/null
-UI_PORT="$(docker port "$NAME-ui" 6006/tcp | head -1 | sed 's/.*://')"
+UI_PORT="$(docker port "$NAME-ui" 6006/tcp | sed -n '1s/.*://p')"
 for _ in $(seq 90); do curl -fsS "http://127.0.0.1:$UI_PORT/healthz" >/dev/null 2>&1 && break; sleep 1; done
 curl -fsS "http://127.0.0.1:$UI_PORT/healthz" >/dev/null || { docker logs "$NAME-ui" | tail -30; fail "phoenix UI not healthy"; }
 code="$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$UI_PORT/v1/projects")"

@@ -250,7 +250,14 @@ async function main() {
     };
     const tp = '00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01';
     const traced = await handler({
-      request: { body: JSON.stringify(base), headers: { 'x-aura-rpc': 'aura.rpc.mcp.tool', traceparent: tp } },
+      request: {
+        body: JSON.stringify(base),
+        headers: {
+          'x-aura-rpc': 'aura.rpc.mcp.tool',
+          traceparent: '00-0af7651916cd43dd8448eb211c80319c-1111111111111111-01',
+          'x-aura-traceparent': tp,
+        },
+      },
       resolve: deps.resolve,
       runTool: deps.runTool,
       tracer,

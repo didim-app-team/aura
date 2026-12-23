@@ -935,7 +935,7 @@ M5 테넌트 하드 $ budget: [`deploy/docs/llm-gateway-budget.md`](deploy/docs/
 | 백엔드 | Arize Phoenix self-hosted · 버전 핀 · 포크 금지 · **읽기 전용 · 평소 0대** · 내장 보존 삭제 비활성(`PHOENIX_DEFAULT_RETENTION_POLICY_DAYS=0`) · 인젝터는 핀한 `alembic_version`과 다르면 적재 중단 |
 | 전송 | 컴포넌트 → NATS Core **`aura.otel.traces`**(JetStream 금지 · protobuf 배치 ≤512 KiB) → 인젝터 · Collector 없음 · 비동기 배치 · 큐 초과·점검 시 **드롭**(요청 경로 비차단) · `llm-gateway`도 `aura-nats` 발행 사용 |
 | 전파 | 실행 메시지(`aura.tasks.*`·`aura.rpc.*`·내부 HTTP)에는 W3C `traceparent` 헤더만 전파 — 스팬 수집 채널(`aura.otel.traces`)과 분리 |
-| 계측점 | Gateway 런 루트 스팬 → `agent_invoke` agent 스팬 → MCP 호출별 tool 스팬 → `mcp_invoke` 스팬 · LLM 스팬은 LLM Gateway만 · 브리지는 `traceparent` 중계만(스팬 없음) · 번들 코드는 exporter에 접근하지 않는다 |
+| 계측점 | Gateway 런 루트 스팬 → `agent_invoke` agent 스팬 → MCP 호출별 tool 스팬 → `mcp_invoke` 스팬 · LLM 스팬은 LLM Gateway만 · 브리지는 `traceparent` 중계만(스팬 없음 · Fission Router가 덮어쓰므로 `x-aura-traceparent`에도 실어 Function은 이쪽을 먼저 읽음) · 번들 코드는 exporter에 접근하지 않는다 |
 | 테넌트 | Phoenix project = `tenant_id` (NATS 헤더 `x-project-name`) · UI·API는 **플랫폼 ops 전용** |
 | 저장 · 보존 | `aura-pg` 스키마 `phoenix`(Pooler 경유 · 테이블 정본=핀한 Phoenix 모델) · 5일(인젝터만 삭제 · Phoenix 보존 삭제 비활성) · 백업 대상 아님(물리 WAL 혼입은 감수) |
 | 속성 | §9.2 허용 목록 확장(LLM·엔진 스냅샷·MCP 요약) · 필수 `aura.tenant_id`/`aura.session_id`/`aura.run_id` |
@@ -945,7 +945,7 @@ M5 테넌트 하드 $ budget: [`deploy/docs/llm-gateway-budget.md`](deploy/docs/
 
 설계 정본: [`deploy/docs/agent-observability-phoenix.md`](deploy/docs/agent-observability-phoenix.md).
 
-> **구현 상태 (2026-12-23):** 인젝터·exporter(3언어)·전파·스팬·Phoenix 매니페스트는 코드 완료(로컬 PgBouncer+NATS E2E PASS) · 원문 opt-in = `tenant_meta.capture_content`(기본 off · Admin API만 · UI 후속) · 랩 미배포.
+> **구현 상태 (2026-12-23):** 인젝터·exporter(3언어)·전파·스팬·Phoenix 매니페스트는 코드 완료(로컬 PgBouncer+NATS E2E PASS) · 원문 opt-in = `tenant_meta.capture_content`(기본 off · Admin API + Tenant 화면 토글) · 랩 미배포.
 
 ---
 

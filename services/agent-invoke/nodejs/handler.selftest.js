@@ -690,6 +690,29 @@ async function main() {
     assert.strictEqual(turnCtx.traceparent, agent.traceparent());
     assert.strictEqual(flushes, 1);
 
+    // HTTP entry: x-aura-traceparent wins over the traceparent the Fission Router rewrote.
+    spans.length = 0;
+    const routerTp = '00-0af7651916cd43dd8448eb211c80319c-1111111111111111-01';
+    await handler({
+      request: {
+        body: JSON.stringify({
+          run_id: '019a0000-0000-7000-8000-0000000000c3',
+          agent: 'demo',
+          version: '1.0.0',
+          stream: false,
+          input: { text: 'ping' },
+          principal: { id: 'user-1', tenant_id: tenant },
+        }),
+        headers: { traceparent: routerTp, 'x-aura-traceparent': callerTp },
+      },
+      tracer,
+      resolve: async () => ({ runtime: 'nodejs', cfg: {}, source: {} }),
+      recall: async () => ({ items: [] }),
+      runTurn: async () => ({ text: 'ok' }),
+    });
+    assert.strictEqual(spans[0].name, 'agent.invoke');
+    assert.strictEqual(spans[0].parent, callerTp);
+
     // A failing turn ends the agent span as an error; without a tracer the caller's header is passed on.
     spans.length = 0;
     await assert.rejects(

@@ -254,13 +254,15 @@ class _RecTracer:
 
 
 CALLER_TP = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"
+ROUTER_TP = "00-0af7651916cd43dd8448eb211c80319c-1111111111111111-01"
 
 
 @pytest.mark.asyncio
 async def test_main_span_under_caller_traceparent(fixtures):
     """agent-observability-phoenix.md §2 — server side of the caller's TOOL span."""
     tracer = _RecTracer()
-    req = await _json_request(dict(fixtures["valid_list"]), [(b"traceparent", CALLER_TP.encode())])
+    req = await _json_request(dict(fixtures["valid_list"]), [(b"traceparent", ROUTER_TP.encode()),
+                                                             (b"x-aura-traceparent", CALLER_TP.encode())])
     resp = await main(req, {"resolve": None, "tracer": tracer})
     body = json.loads(resp.body.decode("utf-8"))
     (span,) = tracer.spans

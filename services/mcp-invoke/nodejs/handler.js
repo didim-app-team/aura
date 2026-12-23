@@ -538,7 +538,10 @@ module.exports = async function (context) {
     publishEvent: context && context.publishEvent,
     fetchImpl: context && context.fetchImpl,
     tracer: context && context.tracer,
-    traceparent: headerGet(context && context.request && context.request.headers, 'traceparent') || null,
+    traceparent:
+      headerGet(context && context.request && context.request.headers, 'x-aura-traceparent') ||
+      headerGet(context && context.request && context.request.headers, 'traceparent') ||
+      null,
   };
 
   if (!deps.resolve) {

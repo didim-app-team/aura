@@ -524,9 +524,23 @@ mod tests {
         let port = listener.local_addr().unwrap().port();
         let server = std::thread::spawn(move || {
             let (mut sock, _) = listener.accept().unwrap();
-            let mut buf = vec![0u8; 16 * 1024];
-            let n = sock.read(&mut buf).unwrap();
-            let req = String::from_utf8_lossy(&buf[..n]).to_string();
+            // Read the whole request (headers + body); answering earlier resets the client mid-send.
+            let (mut raw, mut buf) = (Vec::new(), [0u8; 4096]);
+            let req = loop {
+                if let Some(end) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
+                    let head = String::from_utf8_lossy(&raw[..end]).to_lowercase();
+                    let len = head
+                        .lines()
+                        .find_map(|l| l.strip_prefix("content-length:"))
+                        .map_or(0, |v| v.trim().parse::<usize>().unwrap());
+                    if raw.len() >= end + 4 + len {
+                        break String::from_utf8_lossy(&raw).to_string();
+                    }
+                }
+                let n = sock.read(&mut buf).unwrap();
+                assert!(n > 0, "client closed before the request was complete");
+                raw.extend_from_slice(&buf[..n]);
+            };
             let reply = json!({"choices": [{"message": {"content":
                 "{\"topic_id\": null, \"title\": \"서울 날씨\", \"summary\": \"맑음\"}"}}]})
             .to_string();

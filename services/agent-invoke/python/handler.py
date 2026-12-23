@@ -748,7 +748,7 @@ async def main(request: Request, deps: dict[str, Any] | None = None) -> Response
     if not isinstance(task, dict):
         task = {}
     d = dict(deps or {})
-    d.setdefault("traceparent", request.headers.get("traceparent"))
+    d.setdefault("traceparent", request.headers.get("x-aura-traceparent") or request.headers.get("traceparent"))
     if not (
         callable(d.get("resolve"))
         and callable(d.get("publish_stream") or d.get("publishStream"))

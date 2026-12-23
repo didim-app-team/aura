@@ -48,7 +48,7 @@ Gateway ──traceparent(NATS hdr)──► task-bridge ──HTTP hdr──►
 - Phoenix는 트레이스를 **처음 도착한 스팬의 project**에 고정한다. 한 런의 모든 스팬이 같은 `x-project-name: <tenant_id>` NATS 헤더로 나가야 트레이스가 쪼개지지 않는다.
 - 내보내기는 **비동기 배치 + 상한 큐** 후 NATS Core publish(fire-and-forget · JetStream 금지)다. 송신 배치는 NATS `max_payload`(기본 1 MiB) 이내인 **64스팬·512 KiB 이하**로 자른다. 송신 큐가 차거나 인젝터·PG가 점검 중이면 **스팬을 드롭**하고 요청 경로를 막지 않는다(드롭 카운터만 남긴다).
 - `default` 네임스페이스 Function 파드는 기존 NATS 4222 허용 규칙을 그대로 쓰며 별도 인젝터 Egress 포트를 열지 않는다. `llm-gateway`는 `crates/aura-nats` 발행 연결을 추가한다.
-- 브리지는 중계만 한다 — NATS 헤더 `traceparent`(형식이 맞을 때만)를 Fission/Service HTTP 헤더로 옮기고 스팬은 만들지 않는다.
+- 브리지는 중계만 한다 — NATS 헤더 `traceparent`(형식이 맞을 때만)를 Fission/Service HTTP 헤더로 옮기고 스팬은 만들지 않는다. 같은 값을 `x-aura-traceparent`에도 싣고, Function은 이 헤더를 먼저 읽는다 — Fission Router(`OTEL_PROPAGATORS=tracecontext`)가 `traceparent`를 내보내지 않는 자기 스팬 id로 바꿔 넣어 부모가 끊기기 때문이다(랩 실측).
 - LLM 호출 스팬은 **LLM Gateway가 단일 계측점**이다. `agent_invoke`의 프레임워크 자동 계측이 LLM 스팬을 중복 생성하지 않게 한다.
 
 ### 2.1 스팬 트리 (구현)
@@ -105,7 +105,7 @@ LLM Gateway 스트리밍 경로에서 직접 측정한다. `llm.ttft_ms` = 요�
 
 ## 4. 테넌트 opt-in · 접근
 
-- opt-in SoR = `tenant_meta.capture_content`(`BOOLEAN NOT NULL DEFAULT false` · `control_meta.sql`). 켜고 끄기 = Admin `PATCH /v1/tenants/:id` `{ "capture_content": true|false }`(ops · `control_audit` `tenant.capture_content`) · 목록 `GET /v1/tenants`에 함께 표시.
+- opt-in SoR = `tenant_meta.capture_content`(`BOOLEAN NOT NULL DEFAULT false` · `control_meta.sql`). 켜고 끄기 = Admin `PATCH /v1/tenants/:id` `{ "capture_content": true|false }`(ops · `control_audit` `tenant.capture_content`) · 목록 `GET /v1/tenants`에 함께 표시 · Admin UI Tenant 화면 토글(이름 있는 테넌트만).
 - `aura.rpc.control.resolve`(`kind=agent`)의 done 응답에 호출자 테넌트 값 `capture_content`(bool)를 싣는다. 행이 없거나 읽기에 실패하면 `false`(원문을 실수로 남기지 않는 쪽).
 - `agent_invoke`(Node·Python)는 이 값이 `true`일 때만 LLM Gateway 요청에 `x-aura-capture-content: true`를 붙인다(하위 에이전트 포함). 런타임 스팬(agent·tool·mcp)에는 원문을 싣지 않는다.
 - opt-in 테넌트의 트레이스만 골든셋 추출 대상이다.

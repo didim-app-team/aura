@@ -536,6 +536,7 @@ class _RecTracer:
 
 
 CALLER_TP = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"
+ROUTER_TP = "00-0af7651916cd43dd8448eb211c80319c-1111111111111111-01"
 
 
 @pytest.mark.asyncio
@@ -650,7 +651,9 @@ async def test_agent_span_error_and_untraced_pass_through(fixtures):
 @pytest.mark.asyncio
 async def test_main_reads_traceparent_header(fixtures):
     tracer = _RecTracer()
-    req = await _json_request(fixtures["valid"], [(b"traceparent", CALLER_TP.encode())])
+    # x-aura-traceparent wins over the traceparent the Fission Router rewrote.
+    req = await _json_request(fixtures["valid"], [(b"traceparent", ROUTER_TP.encode()),
+                                                  (b"x-aura-traceparent", CALLER_TP.encode())])
 
     async def resolve(_req):
         return {"runtime": "python", "cfg": {}, "source": {"entrypoint": "aura:createAgent"}}
