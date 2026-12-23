@@ -18,7 +18,11 @@ This file provides guidance to AI coding assistants (Claude Code, Codex, Gemini,
 | `README.md` | 저장소 방문자용 소개 + 로컬 quickstart | 루트 |
 | `package.json` · `requirements.txt` · `.venv/` · `node_modules/` | 모노레포 **로컬 deps** (npm workspaces + 공유 venv; `admin-ui`는 제외·자체 lock) | 루트 |
 | `Cargo.toml` · `crates/` · `services/*/` | 플랫폼 **Rust workspace** (서비스 루트 `src/` · agent/mcp는 `nodejs/`/`python/` · LLM clients=`clients/`) — [`crates/DESIGN.md`](crates/DESIGN.md) · [`deploy/docs/service-rust-phase0.md`](deploy/docs/service-rust-phase0.md) | 루트 |
-| `.github/workflows/rust.yml` | Rust `cargo test` + `clippy -D warnings` | `.github/workflows/` |
+| `.github/workflows/rust.yml` | Rust `cargo test` + `clippy -D warnings` + cargo를 쓰는 `check-*.sh` · 모든 PR | `.github/workflows/` |
+| `.github/workflows/tests.yml` · `.github/actions/test-deps/` | Node selftest · Python pytest · UI vitest+빌드 · `check-*.sh` · 모든 PR (클러스터·시크릿 불필요) | `.github/` |
+| `deploy/scripts/run-tests.sh` | 위 테스트를 로컬에서도 실행 (`node`·`python`·`checks`·`rust-checks` · 파일 이름으로 찾음) | `deploy/scripts/` |
+| `deploy/scripts/check-syntax.sh` | 테스트가 없는 파일까지 문법 검사 — 셸·JS·Python(없는 이름 사용 포함 · `services/ops/backup` 등) | `deploy/scripts/` |
+| `requirements.lock` | CI·로컬 Python 테스트 의존성 고정 (`uv pip compile --universal --python-version 3.13 --generate-hashes requirements.txt -o requirements.lock`) | 루트 |
 | `ROADMAP.md` | 수행 계획(마일스톤·순서·미결정 항목) | 루트 |
 | `<comp>/DESIGN.md` | 컴포넌트 *내부* 설계 + `## Commands` | 코드 진입 시: `services/memory/`, `services/control/`, `runtimes/` 등 |
 | `deploy/SETUP.md` | 클러스터 부트스트랩 런북 (NATS·KEDA·Fission) | `deploy/` |
@@ -118,7 +122,7 @@ This file provides guidance to AI coding assistants (Claude Code, Codex, Gemini,
 | `deploy/scripts/ensure-hitl-signing.sh` | 승인 서명 키 Secret `aura/aura-hitl-signing` + ConfigMap `default/aura-hitl`(플래그·공개키) — Function 적용 **전에** 실행 | `deploy/scripts/` |
 | `deploy/dev/hitl-approval/` | 도구 승인 로컬 전 구간 하네스 (`smoke-hitl-approval-e2e.sh`) | `deploy/dev/` |
 | `services/llm-gateway/` | LLM Gateway 내부 DESIGN + client egress 가드 + Fallback/과금 집계 + **`aura-auto` 휴리스틱 라우터** + **exact-match `ResponseCache`**([`llm-gateway-cache.md`](deploy/docs/llm-gateway-cache.md)) + **하드 $ budget**([`llm-gateway-budget.md`](deploy/docs/llm-gateway-budget.md)) (`aura-llm-gateway`만) | `services/llm-gateway/` |
-| `services/otel/` | OTel attribute 허용 목록 + Function·NATS·PG span 빌더 (**서비스 미배선** · 의존하는 `services/control/secrets-mask.js`가 없어 현재 로드 불가) | `services/otel/` |
+| `services/otel/` | OTel attribute 허용 목록 + Function·NATS·PG span 빌더 (**서비스 미배선**) | `services/otel/` |
 | `services/compliance/` | `compliance.erase` 작업자 (Rust · 승인된 요청의 개인정보 파기 + 잔여 집계 · `.done`/`.partial`/`.error`) | `services/compliance/` |
 | `services/control/erasures.js` · `deploy/docs/compliance-erase.md` | 파기 계획·승인·취소 API `/v1/erasures`(ops · 승인 뒤 24시간 유예) · 동작/결과 해석 정본 | `services/control/` · `deploy/docs/` |
 | `deploy/docs/offboarding.md` | 사용자 탈퇴·테넌트 해지 **설계**(미구현 · 마지막에 erase 호출) | `deploy/docs/` |
@@ -147,7 +151,7 @@ This file provides guidance to AI coding assistants (Claude Code, Codex, Gemini,
 - **`deploy/k8s/` = 제품**, **`deploy/dev/` = smoke·로컬 하네스**. 스모크 매니페스트를 `deploy/k8s/`에 두지 않는다. 프로덕션 apply 경로에 `deploy/dev/`·`apply-split-deploy.sh`·`smoke-*.sh`를 넣지 않는다.
 - **Fission Environment는 `deploy/k8s/runtime-envs/` 런타임×계급 공용** (`aura-nodejs-*` · `aura-python-*`; 후속 custom). 서비스별 Environment·서비스별 `*-rr` Deployment를 추가하지 않는다. **제품 Fission Function = agent 2 + MCP 4만.** memory capture/recall · control-resolve · compliance-erase는 ns `aura` Deployment; memory batch는 CronJob([`memory-control-hardcode.md`](deploy/docs/memory-control-hardcode.md) · [`memory-batch-cronjobs.md`](deploy/docs/memory-batch-cronjobs.md)). sync RPC: `aura-nats-rpc-bridge` → recall/resolve는 **Service HTTP**, mcp는 Fission Router(`poolmgr`). agent/mcp async는 `aura-nats-task-bridge` → Router(언어별 MQT 금지).
 - 파일이 새로 생기거나 용도가 바뀌면 위 표를 즉시 갱신한다.
-- 배포 런북은 `deploy/SETUP.md`, Kustomize는 `deploy/k8s/base/`, CI는 [`.github/workflows/rust.yml`](.github/workflows/rust.yml)(cargo test/clippy)·[`.github/workflows/images.yml`](.github/workflows/images.yml)(GHCR 이미지 14종). **빈 stub을 만들지 않는다** — 실제 절차·매니페스트가 생길 때 작성한다.
+- 배포 런북은 `deploy/SETUP.md`, Kustomize는 `deploy/k8s/base/`, CI는 [`.github/workflows/rust.yml`](.github/workflows/rust.yml)(cargo test/clippy)·[`.github/workflows/tests.yml`](.github/workflows/tests.yml)(Node·Python·UI·정적 검사)·[`.github/workflows/images.yml`](.github/workflows/images.yml)(GHCR 이미지 14종). **빈 stub을 만들지 않는다** — 실제 절차·매니페스트가 생길 때 작성한다.
 
 ## 2. 수행 방법 (How we work in this repo)
 

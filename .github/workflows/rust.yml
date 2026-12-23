@@ -2,41 +2,15 @@
 # Policy: deploy/docs/service-rust-phase0.md · crates/DESIGN.md
 name: rust
 
+# No path filter: a list of crates went stale once and let services/auth changes skip these tests.
 on:
   push:
     branches: [main]
-    paths:
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "crates/**"
-      - "services/nats-rpc-bridge/**"
-      - "services/nats-task-bridge/**"
-      - "services/gateway/**"
-      - "services/llm-gateway/**"
-      - "services/control/**"
-      - "services/memory/**"
-      - "services/compliance/**"
-      - ".github/workflows/rust.yml"
-      - "deploy/docs/service-rust-phase0.md"
-      - "deploy/docs/service-rust-strangler-lab.md"
-      - "deploy/scripts/check-service-rust-phase0.sh"
   pull_request:
-    paths:
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "crates/**"
-      - "services/nats-rpc-bridge/**"
-      - "services/nats-task-bridge/**"
-      - "services/gateway/**"
-      - "services/llm-gateway/**"
-      - "services/control/**"
-      - "services/memory/**"
-      - "services/compliance/**"
-      - ".github/workflows/rust.yml"
-      - "deploy/docs/service-rust-phase0.md"
-      - "deploy/docs/service-rust-strangler-lab.md"
-      - "deploy/scripts/check-service-rust-phase0.sh"
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 concurrency:
   group: rust-${{ github.workflow }}-${{ github.ref }}
@@ -57,11 +31,40 @@ jobs:
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
 
+      # Same version as deploy/k8s/base. The live task-bridge and quota tests need it.
+      - name: Install nats-server
+        run: |
+          curl -fsSL -o /tmp/nats.tar.gz https://github.com/nats-io/nats-server/releases/download/v2.15.3/nats-server-v2.15.3-linux-amd64.tar.gz
+          echo "32e18c1e78d7ef4f86e483070eef3abb2647c3d4d67e29668077c7ad81da0797  /tmp/nats.tar.gz" | sha256sum -c
+          tar xzf /tmp/nats.tar.gz -C "$RUNNER_TEMP" --strip-components=1
+          echo "NATS_SERVER_BIN=$RUNNER_TEMP/nats-server" >> "$GITHUB_ENV"
+
       - name: cargo test
         run: cargo test --workspace
+
+      - name: Gateway quota on a real nats-server
+        run: cargo test -p aura-gateway --test quota_kv -- --ignored
 
       - name: cargo clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
 
-      - name: Phase 0 static gate
-        run: bash deploy/scripts/check-service-rust-phase0.sh
+  # check-*.sh that call cargo (check-service-rust-phase0.sh is one of them). Its own job and cache:
+  # the checks build crates one at a time, which gives them other features than the workspace build.
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.94"
+          components: clippy
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      - uses: ./.github/actions/test-deps
+
+      - run: deploy/scripts/run-tests.sh rust-checks

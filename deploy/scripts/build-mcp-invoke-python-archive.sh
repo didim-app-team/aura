@@ -33,7 +33,7 @@ cp "$SRC/requirements.txt" "$STAGE/" 2>/dev/null || true
     [[ -f requirements.txt ]] || { echo "FAIL: BUILD_INSTALL_DEPS=$DEPS needs requirements.txt" >&2; exit 1; }
     command -v docker >/dev/null 2>&1 \
       || { echo "FAIL: docker required (BUILD_INSTALL_DEPS=$DEPS) to vendor musl wheels via $ENV_IMG" >&2; exit 1; }
-    docker run --rm --platform "$TARGET_PLATFORM" \
+    docker run --rm --platform "$TARGET_PLATFORM" --user "$(id -u):$(id -g)" -e HOME=/tmp \
       -v "$STAGE:/stage" \
       --entrypoint sh \
       "$ENV_IMG" \

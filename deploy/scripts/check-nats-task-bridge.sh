@@ -28,7 +28,7 @@ fi
 if grep -q 'initContainers' "$ROOT/deploy/k8s/nats-rpc-bridge/deployment.yaml"; then
   fail "rpc-bridge must not use initContainers"
 fi
-grep -q 'aura/nats-rpc-bridge' "$ROOT/deploy/k8s/nats-rpc-bridge/deployment.yaml" \
+grep -q '/aura-nats-rpc-bridge:' "$ROOT/deploy/k8s/nats-rpc-bridge/deployment.yaml" \
   || fail "rpc-bridge must use baked image"
 
 DEP="$ROOT/deploy/k8s/nats-task-bridge/deployment.yaml"

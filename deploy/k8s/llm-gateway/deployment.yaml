@@ -1,6 +1,6 @@
 # LLM Gateway — always-on HA (ARCHITECTURE §9.4). Sole Function→provider exit.
 # Image: ghcr.io/didim-app-team/aura-llm-gateway:sha-<short>.
-# Provider catalog: ConfigMap aura-llm-gateway-providers (default ollama gemma4:e2b).
+# Provider catalog: ConfigMap aura-llm-gateway-providers (default vLLM gemma-4-12b-it).
 # Kinds: stub | ollama | openai | vllm | sglang. Keys via Secret env, not this file.
 # HTTP: POST /v1/chat/completions · POST /v1/embeddings · GET /v1/billing/usage · GET /healthz
 # Routing: model aura-auto + ConfigMap routing.tiers · optional X-Aura-Route-Pin.

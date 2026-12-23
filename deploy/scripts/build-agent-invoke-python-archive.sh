@@ -47,7 +47,7 @@ cp "$SRC/requirements.txt" "$STAGE/" 2>/dev/null || true
       || { echo "FAIL: docker required (BUILD_INSTALL_DEPS=$DEPS) to vendor musl wheels via $ENV_IMG" >&2; exit 1; }
     if [[ "$DEPS" == "full" ]]; then
       [[ -f requirements.txt ]] || { echo "FAIL: BUILD_INSTALL_DEPS=full needs requirements.txt" >&2; exit 1; }
-      docker run --rm --platform "$TARGET_PLATFORM" \
+      docker run --rm --platform "$TARGET_PLATFORM" --user "$(id -u):$(id -g)" -e HOME=/tmp \
         -v "$STAGE:/stage" \
         --entrypoint sh \
         "$ENV_IMG" \
@@ -55,7 +55,7 @@ cp "$SRC/requirements.txt" "$STAGE/" 2>/dev/null || true
       [[ -d langchain_core || -d langchain ]] \
         || { echo "FAIL: full pip install missing langchain_core" >&2; exit 1; }
     elif [[ "$DEPS" == "nats" ]]; then
-      docker run --rm --platform "$TARGET_PLATFORM" \
+      docker run --rm --platform "$TARGET_PLATFORM" --user "$(id -u):$(id -g)" -e HOME=/tmp \
         -v "$STAGE:/stage" \
         --entrypoint sh \
         "$ENV_IMG" \

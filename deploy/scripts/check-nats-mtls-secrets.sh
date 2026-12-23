@@ -77,7 +77,7 @@ for v in NATS_TLS_CA_FILE NATS_TLS_CERT_FILE NATS_TLS_KEY_FILE; do
 done
 node "$ROOT/services/nats-tls/nats-tls.selftest.js" || fail "nats-tls selftest"
 if grep -rnE 'async_nats::connect\(|ConnectOptions::' --include='*.rs' "$ROOT/services" "$ROOT/crates" \
-  | grep -v 'crates/aura-nats/'; then
+  | grep -vE 'crates/aura-nats/|/tests/'; then  # tests start their own local server
   fail "Rust services must use aura_nats::connect_from_env"
 fi
 for f in agent-invoke/nodejs/nats-deps.js mcp-invoke/nodejs/handler.js control/admin-entrypoint.js; do
