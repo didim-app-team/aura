@@ -2,7 +2,7 @@
 
 계약: [ARCHITECTURE.md](../../ARCHITECTURE.md) §1 #17 · §9.2 (로그/트레이스 마스킹 · OTel attribute 허용 목록).  
 내부: [`../../services/otel/DESIGN.md`](../../services/otel/DESIGN.md).  
-M3 마스킹 재사용: [`nats-mtls-secrets.md`](nats-mtls-secrets.md) · `services/control/secrets-mask.js`.
+마스킹: `services/otel/mask.js` (`maskSecrets` · 규칙은 [`nats-mtls-secrets.md`](nats-mtls-secrets.md) M3와 동일 · Rust `aura-otel::mask_secrets` 패리티).
 
 **이 문서 범위:** Function · NATS · PG 스팬에 **`aura.tenant_id` / `aura.session_id` / `aura.run_id`** 필수 · attribute **allowlist** · `maskSecrets` 재사용으로 시크릿 평문 금지.  
 **Non-goals:** live full-cluster Collector/OTLP exporter CI 필수 · erase · PITR · M5 대시보드 · auto-instrumentation SDK 본배선 · query parameter / DSN attribute.
@@ -34,15 +34,17 @@ M3 마스킹 재사용: [`nats-mtls-secrets.md`](nats-mtls-secrets.md) · `servi
 | NATS | `messaging.system.name`=`nats` · `messaging.operation.name` · `messaging.destination.name` |
 | PG | `db.system.name`=`postgresql` · `db.operation.name` · `db.query.summary` · (선택) parameterized `db.query.text` |
 | 공통 | `server.address` · `server.port` · `error.type` |
+| 관측 확장 (§9.9) | LLM · 엔진 스냅샷 · MCP 요약 · 원문(opt-in) — 목록 정본 [`agent-observability-phoenix.md`](agent-observability-phoenix.md) §3 |
 
 빌더: `buildFunctionSpanAttributes` · `buildNatsSpanAttributes` · `buildPgSpanAttributes` (`services/otel/spans.js`).  
+구현 3종(Node `services/otel` · Rust `crates/aura-otel` · Python `services/otel/python`)은 공용 fixture `services/otel/testdata/attr-policy.json`으로 패리티를 검증한다.  
 PG는 `query_params` / `connection_string`을 **무시**한다 — DSN·바인드 값 평문 금지.
 
 ---
 
 ## 시크릿 마스킹
 
-1. `sanitizeAttributes` → `maskSecrets` (M3) 후 allowlist 필터.  
+1. `sanitizeAttributes` → `maskSecrets` 후 allowlist 필터. 원문 키는 테넌트 opt-in일 때만 남기고 값 패턴을 가린다(§9.9).  
 2. `assertSafeAttributes` → 필수 상관 ID + 비허용 키 거부 + Bearer/`sk-`/DSN 패턴 잔존 거부.  
 3. Collector redaction allowlist(운영)는 동일 키 집합을 따르되, **앱 계층 거부가 SoR** — live Collector는 Non-goal.
 

@@ -10,6 +10,7 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 
 | 날짜 | 결정 | 근거 |
 |------|------|------|
+| 2026-12-23 | **에이전트 관측 = Phoenix + DeepEval (Opik 대체)** — 컴포넌트 → Phoenix **OTLP/HTTP 직접**(Collector 없음 · NATS에는 `traceparent`만) · project=`tenant_id`(`x-project-name`) · **ops 전용** · `aura-pg` 스키마 `phoenix` · 보존 **5일** · 백업 대상 아님(WAL 혼입 감수) · 원문은 **테넌트 opt-in**(골든셋 예외) · 엔진 vLLM/SGLang/ollama · **엔진 스냅샷을 스팬에**(CLEAR 준비) · DeepEval **개발자 PC 먼저** · 속성 정책=`services/otel`·`crates/aura-otel`·Python 3종 fixture 패리티 | §1 #17 · §9.2 · §9.9 · [`agent-observability-phoenix.md`](deploy/docs/agent-observability-phoenix.md) · 아래 «Agent 관측» |
 | 2026-12-21 | **도구 실행 승인(HITL) = 플랫폼 강제** — 정책 `control_tool_policies`(플랫폼·테넌트 · `auto`/`required`/`deny` · 등급 4단계) · 에이전트 cfg는 조임만 · **미등록=`auto`**(명시 등록만 승인) · 조회 실패=거부 · 게이트 1차 `agent_invoke` `bindMcp` + 2차 `mcp_invoke` · 결정 증인=Gateway Ed25519 증명(인자 JCS 해시 결속 · 비밀키 Gateway만) · 거부/타임아웃=도구 결과 · 감사=`aura.events.agent.hitl.*` → `svc-control` consumer → `control_audit`. **대기=1단계 in-process**(`functionTimeout` 120s 내 · 기본 60s) → 2단계 AG-UI interrupt·resume. MCP `annotations`는 표시 힌트만 | §1 #22 · §9.8 · [`hitl-approval.md`](deploy/docs/hitl-approval.md) · 아래 «HITL 거버넌스» |
 | 2026-12-21 | **멀티에이전트 외부 연동 = A2A v1.0 (경계 전용)** — 내부 에이전트끼리는 기존 `sub_agents`(NATS·같은 Function) 유지, 제3자 에이전트만 `agent_invoke` 안 A2A JSON-RPC 클라이언트(`aura:a2a`)로 호출. MCP 대칭(#12)과 같은 모양. 공식 SDK(`a2a-sdk`/`@a2a-js/sdk` 1.0)는 도입하지 않고 최소 JSON-RPC만 직접 구현(Function deps 증가 회피). inbound(Aura를 A2A 서버로 노출)=P3 미결정 | §1 #21 · [`agent-a2a.md`](deploy/docs/agent-a2a.md) |
 | 2026-12-21 | **오버레이 키·값 분리(`user_meta` + `user_meta_items`) · 공개 범위 · `control_input_bindings` 통합** (12-17 제거 후보 철회) — `user_meta`에서 JSONB `config`·`secrets_ref`를 제거하고 공개 범위(`visibility`=`private\|group\|tenant`, `owner_principal`, `group_id`) 헤더만 두며, 값·시크릿 참조는 하위 `user_meta_items`(`overlay_id`, `key`, `value \| user_secret_id \| secret_ref`)로 분리(기존 `control_input_bindings` 흡수·제거). resolve는 `overlay_id` 지정 시 번들+오버레이 공개 범위를 모두 검사 후 항목 병합하고, 미지정 시 `user_meta` 조회 없이 번들 기본값+번들 공개 범위만 검사 | §1 #12 · §6.1.1 · [`bundle-inputs-user-secrets.md`](deploy/docs/bundle-inputs-user-secrets.md) §9 · [`svc-control-resolve.md`](deploy/docs/svc-control-resolve.md) |
@@ -422,7 +423,7 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 - [x] DLQ Replay 운영 도구 + 런북 — [`deploy/docs/dlq-replay.md`](deploy/docs/dlq-replay.md) · `check-dlq-replay.sh` · `dlq-replay.sh` · [`services/ops/dlq-replay/`](services/ops/dlq-replay/)
 - [x] 정기 PG 복구 훈련 캘린더 — [`deploy/docs/pg-pitr-drill-calendar.md`](deploy/docs/pg-pitr-drill-calendar.md) · `check-pg-pitr-drill-calendar.sh` · [`services/ops/pitr-drill/calendar.js`](services/ops/pitr-drill/calendar.js) (분기≥1 · 스택변경≤14일 · lab-1이 2026-Q4 시드)
 - [~] (출시 후 후보) NATS Account 격리 설계 착수 — eric 연기 (2026-11-19)
-- [~] **Opik (LLM Agent 관측)** — self-hosted/self-service **in-cluster K8s** · OTLP → Opik · `services/otel` allowlist·마스킹 유지 · Gateway/`agent_invoke` 스팬 · Cloud SaaS 비범위 · 마일스톤 미배정 (2026-11-27)
+- [-] **Opik (LLM Agent 관측)** — **Phoenix로 대체**(2026-12-23) → 아래 «Agent 관측 (Phoenix + DeepEval)»
 
 ---
 
@@ -514,6 +515,23 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 ### 3단계 — 추론 투명성
 
 - [ ] AG-UI `REASONING_*` · LLM Gateway 추론 요약 채널 · Gateway 허용 목록 · History `reasoning` 조각 · 테넌트 표시 옵션 · 승인 카드에 직전 추론 요약.
+
+---
+
+## Agent 관측 (Phoenix + DeepEval)
+
+설계 기준은 [Agent 관측 · 평가 · 개선](deploy/docs/agent-observability-phoenix.md)이다(§1 #17 · §9.2 · §9.9). 각 단계는 테스트 실패 → 구현 → 통과 순서다.
+
+1. [x] **설계 문서** — 계약 §9.9 · 결정 로그 · Opik 대체.
+2. [x] **속성 정책 라이브러리** — Node `services/otel` · Rust `crates/aura-otel` · Python `services/otel/python` · 허용 목록 확장(LLM·엔진·MCP) · 원문 opt-in redact/8192자 절삭 · 검사 순서 통일 · 공용 fixture `services/otel/testdata/attr-policy.json` · Node 마스킹 자체 포함(`services/otel/mask.js`).
+3. [ ] **`traceparent` 전파** — NATS 헤더(Gateway → task/rpc 브리지 → `agent_invoke` → `mcp_invoke`) · LLM Gateway HTTP(`traceparent` · `X-Aura-Session-Id` · `X-Aura-Run-Id`) · 왕복 보존 테스트.
+4. [ ] **exporter 래퍼 + LLM Gateway 스팬** — tenant별 OTLP/HTTP 배치·드롭 · TTFT/TPOT · 엔진 스냅샷 백그라운드 수집(vLLM/SGLang · ollama 생략) · opt-in SoR(`svc-control`)·헤더.
+5. [ ] **`agent_invoke`/`mcp_invoke` 스팬(Node·Python)** — agent·tool 스팬 · LLM 스팬 중복 금지 · 번들이 exporter 설정에 접근 불가.
+6. [ ] **Phoenix 매니페스트** — `deploy/k8s/phoenix/` · 스키마 `phoenix` · 보존 5일(매일 스케줄) · 인증 · ops 전용 · PG 연결 경로 실측 · 랩 스모크.
+7. [ ] **DeepEval 개발자 PC 스위트** — 결정론 단언 → LLM Judge · Capability/Regression 분리 · Judge도 LLM Gateway 경유.
+8. [ ] **골든셋 승격 스크립트** — Phoenix REST로 opt-in 테넌트 실패·👎 트레이스 추출 → DeepEval 픽스처.
+
+**Non-goals:** Collector · Phoenix 포크 · 테넌트 Phoenix UI · CI LLM Judge(후속) · 무손실 감사.
 
 ---
 
@@ -753,7 +771,7 @@ Strangler lab: [`deploy/docs/service-rust-strangler-lab.md`](deploy/docs/service
 - ~~암호화 키 KMS 제품~~ — **M4 고정:** OpenBao Transit (`openbao-transit`); 클라우드 KMS·live apply=`@eric`/M5
 - **온디맨드 memory tool** — 턴 시작 inject(요약 슬롯)만 존재. Agent가 유형별 재질의·item 상세를 tool로 보는 경로 미정. 후보: 플랫폼 내장/서명 MCP → NATS `aura.rpc.memory.recall` 재호출 또는 `memory.get`(예산·원문 덤프 금지는 inject와 동일) · **테넌트 번들/MCP의 PG 직접 SELECT 금지** · `mcp_invoke` PG 금지 유지. 마일스톤 배정=후속(M3.5+/M4 후보)
 - ~~외부 RAG를 플랫폼 엔진으로 내장할지~~ — **고정(2026-11-29):** 외부 RAG=제3자 MCP 다수 옵트인 · 카탈로그 [`external_rags/`](external_rags/) · 계약 [`deploy/docs/external-rag-mcp.md`](deploy/docs/external-rag-mcp.md) · recall 비대체
-- **Opik (LLM Agent 관측)** — **self-hosted/self-service in-cluster K8s** 후보(2026-11-27). OTLP sink · `services/otel` attribute 정책과 분리 · 스팬=LLM Gateway/`agent_invoke` · prompt/PII redaction·Egress·테넌트 매핑·Collector live·마일스톤=미정. Comet Cloud SaaS 비채택(현 시점)
+- ~~**Opik (LLM Agent 관측)**~~ — **Phoenix로 확정(2026-12-23)** · [`agent-observability-phoenix.md`](deploy/docs/agent-observability-phoenix.md). **잔여 미정:** Phoenix의 PG 연결 경로(transaction Pooler 실측 실패 시 전용 session Pooler) · 테넌트 opt-in 필드 이름·DDL(3단계 착수 시)
 - **LLM 추론 런타임 KEDA 스케일** — **방향 고정(2026-12-02):** vLLM · SGLang · ollama 등 엔진의 **대기 요청수**(waiting/queued request count · 예: vLLM `num_requests_waiting`)를 KEDA 트리거로 상한 스케일. 노출은 엔진 메트릭/HTTP → KEDA `prometheus` 또는 `metrics-api`(엔진별). **비채택:** CPU-only를 1순위 · JetStream lag로 추론 파드 깨우기. Aura가 가중치 서빙을 제품으로 가져오지는 않음(「범위 밖」) — 랩·인접 추론 Deployment를 둘 때의 **스케일 계약**만 ROADMAP에 고정. 마일스톤·매니페스트·체크=후속 착수 시.
 - **BYO Agent 백엔드 프로토콜** — **방향 고정(2026-12-14):** BYO=업계 표준만(Aura SDK 금지) · 플랫폼 공용 `agent_invoke` 어댑터로 중계(MCP=`mcp_invoke` Streamable HTTP와 대칭·완료). **확정(2026-12-21):** A2A v1.0 JSON-RPC · `aura:a2a` + `cfg.a2a_endpoint`. **미정:** OpenAI-compat 등 추가 채택 · inbound A2A 서버(P3). AG-UI는 Chat↔Gateway 유지(BYO 백엔드 후보 아님). 브리지 직행·sidecar 기본·LLM Gateway 흡수=비채택.
 

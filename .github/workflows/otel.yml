@@ -1,0 +1,37 @@
+# OTel attribute policy — Node selftests + Python pytest (Rust side runs in rust.yml).
+# Policy: services/otel/DESIGN.md · deploy/docs/agent-observability-phoenix.md
+name: otel
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "services/otel/**"
+      - ".github/workflows/otel.yml"
+  pull_request:
+    paths:
+      - "services/otel/**"
+      - ".github/workflows/otel.yml"
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Node selftests
+        run: npm test --prefix services/otel
+
+      - name: Python pytest
+        run: |
+          pip install "pytest>=8,<9"
+          cd services/otel/python && python -m pytest -q
