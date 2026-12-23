@@ -55,7 +55,7 @@ echo만으로는 tool schema·외부 HTTPS·에러 경로를 배우기 어렵다
 | Egress 등록 | `openapi.naver.com` | `api.open-meteo.com` |
 | 오프라인 테스트 | mock `fetchImpl` | mock `fetch_impl` |
 
-공통 제약: Egress deny-default · gVisor · zip에 deps 금지 · **`mcp_invoke` PG 금지** · [`mcp-bundle-isolation.md`](mcp-bundle-isolation.md) · [`egress-block-verify.md`](egress-block-verify.md).  
+공통 제약: Egress deny-default · 비root · zip에 deps 금지 · **`mcp_invoke` PG 금지** · [`mcp-bundle-isolation.md`](mcp-bundle-isolation.md) · [`egress-block-verify.md`](egress-block-verify.md).  
 온디맨드 메모리 드릴은 scaffold 범위 밖(ARCHITECTURE §6.3 · ROADMAP 미결정).
 
 ---

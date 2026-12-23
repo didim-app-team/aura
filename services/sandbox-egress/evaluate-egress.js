@@ -1,228 +1,138 @@
 'use strict';
 
 /**
- * Offline NetworkPolicy egress simulator for deploy/k8s/sandbox-egress/.
- * Maps candidate destinations to labeled peers and checks manifest egress rules.
- * External MCP HTTPS uses app-layer allowlist (services/mcp-invoke/nodejs/egress-allowlist.js).
+ * Offline simulator for the NetworkPolicies in deploy/k8s/sandbox-egress/ (ns `default`, every pod).
+ * Answers "would a pod in `default` reach this destination?" without a cluster.
+ * The live counterpart is deploy/scripts/smoke-sandbox-egress.sh.
  */
 
 const fs = require('fs');
+const net = require('net');
 const path = require('path');
-const {
-  decideEgress: decideAppLayer,
-  parseDestination,
-  DEFAULT_POLICY,
-} = require('../mcp-invoke/nodejs/egress-allowlist');
 
-/** @typedef {{ labels: Record<string,string>, namespace?: string, ports?: number[] }} Peer */
+const MANIFEST_DIR = path.join(__dirname, '../../deploy/k8s/sandbox-egress');
 
-/** In-cluster DNS names → label set the NP rules target. */
-const PEER_CATALOG = Object.freeze({
-  'nats': { labels: { app: 'nats' }, namespace: 'aura', ports: [4222] },
-  'nats.aura.svc.cluster.local': { labels: { app: 'nats' }, namespace: 'aura', ports: [4222] },
-  'aura-pg-pooler.aura.svc.cluster.local': {
-    labels: { 'aura.db/role': 'pooler' },
-    namespace: 'aura',
-    ports: [5432],
-  },
-  'aura-llm-gateway.aura.svc.cluster.local': {
-    labels: { app: 'aura-llm-gateway' },
-    namespace: 'aura',
-    ports: [80, 443, 8080],
-  },
-  'rustfs.aura.svc.cluster.local': {
-    labels: { app: 'aura-content' },
-    namespace: 'aura',
-    ports: [80, 443, 9000],
-  },
-  'aura-mcp-proxy.aura.svc.cluster.local': {
-    labels: { app: 'aura-mcp-proxy' },
-    namespace: 'aura',
-    ports: [80, 443],
-  },
-  'kube-dns.kube-system.svc.cluster.local': {
-    labels: { 'k8s-app': 'kube-dns' },
-    namespace: 'kube-system',
-    ports: [53],
-  },
-  'aura-pg-rw.aura.svc.cluster.local': {
-    labels: { 'aura.db/role': 'primary' },
-    namespace: 'aura',
-    ports: [5432],
-  },
+/** `<service>.<ns>` → the pods behind it. `ports` maps service port → pod port: policies see the pod's. */
+const SERVICES = Object.freeze({
+  'nats.aura': { labels: { app: 'nats' }, ports: { 4222: 4222, 8222: 8222 } },
+  'aura-llm-gateway.aura': { labels: { 'app.kubernetes.io/name': 'aura-llm-gateway' }, ports: { 8080: 8080 } },
+  'aura-control-resolve.aura': { labels: { 'app.kubernetes.io/name': 'aura-control-resolve' }, ports: { 8080: 8080 } },
+  'rustfs.aura': { labels: { app: 'aura-content', 'app.kubernetes.io/name': 'rustfs' }, ports: { 9000: 9000 } },
+  'aura-control-admin.aura': { labels: { 'app.kubernetes.io/name': 'aura-control-admin' }, ports: { 8080: 8080 } },
+  'aura-gateway.aura': { labels: { 'app.kubernetes.io/name': 'aura-gateway' }, ports: { 8080: 8080 } },
+  'aura-pg-pooler.aura': { labels: { 'cnpg.io/poolerName': 'aura-pg-pooler' }, ports: { 5432: 5432 } },
+  'aura-pg-rw.aura': { labels: { 'cnpg.io/cluster': 'aura-pg' }, ports: { 5432: 5432 } },
+  'storagesvc.fission': { labels: { svc: 'storagesvc' }, ports: { 80: 8000 } },
+  'router-internal.fission': { labels: { svc: 'router' }, ports: { 8889: 8889 } },
+  'kube-dns.kube-system': { labels: { 'k8s-app': 'kube-dns' }, ports: { 53: 53 } },
+  'didimrag-engine.didimrag': { labels: { app: 'didimrag-engine' }, ports: { 48082: 48082 } },
+  'didimrag-db.didimrag': { labels: { app: 'didimrag-db' }, ports: { 5432: 5432 } },
+  'sql-mcp.sql-mcp': { labels: { 'app.kubernetes.io/name': 'sql-mcp' }, ports: { 8080: 8080 } },
 });
 
-const METADATA_DENY_HOSTS = Object.freeze([
-  '169.254.169.254',
-  'metadata.google.internal',
-  'metadata',
-]);
-
-function normalizeHost(host) {
-  return String(host || '')
-    .trim()
-    .toLowerCase()
-    .replace(/\.$/, '');
-}
-
-function catalogPeer(host) {
-  const h = normalizeHost(host);
-  if (PEER_CATALOG[h]) return PEER_CATALOG[h];
-  for (const [key, peer] of Object.entries(PEER_CATALOG)) {
-    if (h === key || h.endsWith(`.${key}`)) return peer;
-  }
-  return null;
-}
-
-function parseSimpleYamlEgressRules(yamlText) {
+/** Reads only the YAML shape these manifests use: one key per line, block style. */
+function parseEgressRules(text) {
   const rules = [];
-  const lines = yamlText.split(/\r?\n/);
-  let inEgress = false;
-  let depth = 0;
-  let current = null;
-  let pendingNs = null;
-
-  for (const raw of lines) {
-    const line = raw.replace(/\s+#.*$/, '');
-    if (!line.trim()) continue;
-    if (/^\s*egress:\s*$/.test(line)) {
-      inEgress = true;
+  let rule = null;
+  let peer = null;
+  let selector = null;
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.replace(/(^|\s)#.*$/, '').trimEnd();
+    const t = line.trim();
+    if (!t) continue;
+    if (t === '---') {
+      rule = null;
       continue;
     }
-    if (!inEgress) continue;
-    if (/^\S/.test(line) && !/^\s*-\s/.test(line)) {
-      if (!line.startsWith('  ') && !line.startsWith('\t')) break;
-    }
-
-    if (/^\s{2}-\s+to:\s*$/.test(line) || /^\s+-\s+to:\s*$/.test(line)) {
-      if (current) rules.push(current);
-      current = { podLabels: {}, namespaceLabels: {}, ports: [] };
-      pendingNs = null;
+    if (t === '- to:') {
+      rule = { peers: [], ports: [] };
+      rules.push(rule);
+      peer = null;
       continue;
     }
-    const podLabel = line.match(/^\s+app:\s+(\S+)/) || line.match(/^\s+matchLabels:\s*$/);
-    const labelKv =
-      line.match(/^\s+([a-zA-Z0-9._/-]+):\s+(\S+)\s*$/) ||
-      line.match(/^\s{10,}([a-zA-Z0-9._/-]+):\s+(\S+)\s*$/);
-    if (labelKv && current) {
-      const key = labelKv[1];
-      const val = labelKv[2].replace(/^["']|["']$/g, '');
-      if (key === 'app' || key.startsWith('aura.') || key === 'k8s-app') {
-        current.podLabels[key] = val;
+    if (!rule) continue;
+    // A dash starts a new peer; selectors without one are ANDed into the current peer.
+    const start = t.match(/^(- )?(namespaceSelector|podSelector|ipBlock):$/);
+    if (start) {
+      if (start[1]) {
+        peer = { ns: null, pod: null, cidr: null, except: [] };
+        rule.peers.push(peer);
       }
-      if (key === 'kubernetes.io/metadata.name') {
-        current.namespaceLabels[key] = val;
-        pendingNs = val;
-      }
+      selector = start[2];
+      if (selector === 'namespaceSelector') peer.ns = {};
+      if (selector === 'podSelector') peer.pod = {};
+      continue;
     }
-    const portMatch = line.match(/^\s+port:\s+(\d+)\s*$/);
-    if (portMatch && current) {
-      current.ports.push(Number(portMatch[1]));
+    if (t === 'ports:') {
+      selector = 'ports';
+      continue;
+    }
+    if (t === 'matchLabels:' || t === 'except:') continue;
+    const kv = t.match(/^(?:- )?([^\s:]+): "?([^"]+)"?$/);
+    if (selector === 'ports') {
+      if (kv && kv[1] === 'protocol') rule.ports.push({ protocol: kv[2] });
+      else if (kv && kv[1] === 'port') rule.ports[rule.ports.length - 1].port = Number(kv[2]);
+      else throw new Error(`cannot read policy line: ${t}`);
+    } else if (selector === 'ipBlock') {
+      if (kv && kv[1] === 'cidr') peer.cidr = kv[2];
+      else if (/^- [\d.]+\/\d+$/.test(t)) peer.except.push(t.slice(2));
+      else throw new Error(`cannot read policy line: ${t}`);
+    } else if (kv && peer) {
+      peer[selector === 'podSelector' ? 'pod' : 'ns'][kv[1]] = kv[2];
+    } else {
+      throw new Error(`cannot read policy line: ${t}`);
     }
   }
-  if (current) rules.push(current);
   return rules;
 }
 
-function loadSandboxEgressRules(manifestDir) {
-  const npPath = path.join(manifestDir, 'networkpolicy-sandbox-egress.yaml');
-  const text = fs.readFileSync(npPath, 'utf8');
-  if (/\begress:\s*\[\s*\{\s*\}\s*\]/.test(text)) {
-    throw new Error('networkpolicy must not contain open egress: [{}]');
-  }
-  if (/0\.0\.0\.0\/0/.test(text)) {
-    throw new Error('networkpolicy must not contain 0.0.0.0/0 ipBlock');
-  }
-  return parseSimpleYamlEgressRules(text);
+function loadEgressRules(dir = MANIFEST_DIR) {
+  return fs
+    .readdirSync(dir)
+    .filter((f) => /^networkpolicy-.*\.yaml$/.test(f))
+    .sort()
+    .flatMap((f) => parseEgressRules(fs.readFileSync(path.join(dir, f), 'utf8')));
 }
 
-function labelsMatch(ruleLabels, peerLabels) {
-  const keys = Object.keys(ruleLabels || {});
-  if (!keys.length) return false;
-  return keys.every((k) => peerLabels[k] === ruleLabels[k]);
+function inCidr(ip, cidr) {
+  const [base, bits] = cidr.split('/');
+  const n = (a) => a.split('.').reduce((acc, o) => acc * 256 + Number(o), 0);
+  const size = 2 ** (32 - Number(bits));
+  return Math.floor(n(ip) / size) === Math.floor(n(base) / size);
 }
 
-function ruleAllowsPeer(rule, peer) {
-  if (!labelsMatch(rule.podLabels, peer.labels)) return false;
-  if (rule.namespaceLabels['kubernetes.io/metadata.name']) {
-    const want = rule.namespaceLabels['kubernetes.io/metadata.name'];
-    const ns = peer.namespace || 'aura';
-    if (want !== ns) return false;
+function matches(want, have) {
+  return Object.entries(want).every(([k, v]) => have[k] === v);
+}
+
+function peerMatches(peer, target) {
+  if (peer.cidr) {
+    return Boolean(target.ip) && inCidr(target.ip, peer.cidr) && !peer.except.some((c) => inCidr(target.ip, c));
   }
-  return true;
+  if (target.ip) return false;
+  const ns = { 'kubernetes.io/metadata.name': target.namespace };
+  // No namespaceSelector = the policy's own namespace.
+  const nsOk = peer.ns ? matches(peer.ns, ns) : target.namespace === 'default';
+  return nsOk && (!peer.pod || matches(peer.pod, target.labels));
 }
 
-function npAllowsPort(rule, port) {
-  if (!rule.ports.length) return true;
-  if (port == null) return true;
-  return rule.ports.includes(port);
-}
-
-/**
- * @param {string} destination host:port or URL
- * @param {{ rules?: object[], appPolicy?: object }} [opts]
- */
-function decideNpEgress(destination, opts) {
-  const dest = parseDestination(destination);
-  if (METADATA_DENY_HOSTS.includes(dest.host)) {
-    return { ok: false, layer: 'np', reason: 'metadata_denied' };
+/** `host:port` → pod labels or an address. Any name outside the cluster stands for a public address. */
+function resolveTarget(destination) {
+  const [host, p] = destination.split(':');
+  const port = Number(p);
+  if (net.isIPv4(host)) return { ip: host, port };
+  const key = host.replace(/\.svc(\.cluster\.local)?$/, '');
+  if (SERVICES[key]) {
+    const s = SERVICES[key];
+    return { namespace: key.split('.')[1], labels: s.labels, port: s.ports[port] || port };
   }
-
-  const peer = catalogPeer(dest.host);
-  if (!peer) {
-    return { ok: false, layer: 'np', reason: 'no_cluster_peer' };
-  }
-
-  const rules = opts?.rules || [];
-  for (const rule of rules) {
-    if (ruleAllowsPeer(rule, peer) && npAllowsPort(rule, dest.port)) {
-      return { ok: true, layer: 'np', peer: dest.host };
-    }
-  }
-  return { ok: false, layer: 'np', reason: 'np_denied' };
+  if (/\.svc(\.cluster\.local)?$/.test(host)) throw new Error(`unknown service: ${host}`);
+  return { ip: '93.184.215.14', port };
 }
 
-/**
- * Combined NP (in-cluster) + app-layer (external MCP HTTPS).
- * @param {string} destination
- * @param {{ manifestDir?: string, appPolicy?: object }} [opts]
- */
-function decideSandboxEgress(destination, opts) {
-  const manifestDir =
-    opts?.manifestDir ||
-    path.join(__dirname, '../../deploy/k8s/sandbox-egress');
-  const rules = loadSandboxEgressRules(manifestDir);
-  const dest = parseDestination(destination);
-
-  if (METADATA_DENY_HOSTS.includes(dest.host)) {
-    return { ok: false, reason: 'egress_denied' };
-  }
-
-  const np = decideNpEgress(destination, { rules });
-  if (np.ok) return { ok: true, layer: 'np', role: inferRole(dest.host) };
-
-  const app = decideAppLayer(destination, opts?.appPolicy || DEFAULT_POLICY);
-  if (app.ok) return { ok: true, layer: 'app', role: app.role };
-
-  return { ok: false, reason: 'egress_denied' };
+function allows(destination, rules = loadEgressRules()) {
+  const target = resolveTarget(destination);
+  return rules.some((r) => r.ports.some((p) => p.port === target.port) && r.peers.some((p) => peerMatches(p, target)));
 }
 
-function inferRole(host) {
-  const p = catalogPeer(host);
-  if (!p) return 'unknown';
-  if (p.labels.app === 'nats') return 'nats';
-  if (p.labels['aura.db/role'] === 'pooler') return 'pooler';
-  if (p.labels.app === 'aura-llm-gateway') return 'llm_gateway';
-  if (p.labels.app === 'aura-content') return 'object_store';
-  if (p.labels['k8s-app'] === 'kube-dns') return 'dns';
-  if (p.labels.app === 'aura-mcp-proxy') return 'mcp_proxy';
-  return 'unknown';
-}
-
-module.exports = {
-  PEER_CATALOG,
-  loadSandboxEgressRules,
-  decideNpEgress,
-  decideSandboxEgress,
-  parseDestination,
-};
+module.exports = { MANIFEST_DIR, parseEgressRules, loadEgressRules, allows };

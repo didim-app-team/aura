@@ -38,8 +38,8 @@ npm test
 | 주제 | 규칙 |
 |------|------|
 | **시크릿** | 입력 항목 번들: 관리자 공통 값=공통 Secret 키(`secret_refs`) · 사용자=내 시크릿을 개인 오버레이 항목에 연결. Client Id/Secret을 cfg·번들·로그에 넣지 말 것. 값 없으면 `inputs_required`/`secrets_unresolved`. |
-| **Egress** | 샌드박스 deny-default. 클러스터 실호출 전 테넌트 MCP allowlist(+프록시/`toFQDNs`)에 **`openapi.naver.com`** 등록. |
-| **격리** | 커스텀/미서명 → RuntimeClass **`gvisor`**. 서명되어도 Egress 완화 없음. |
+| **Egress** | deny-default. 외부는 443만 열려 있다. 주소 등록제가 되면 **`openapi.naver.com`** 등록. |
+| **격리** | 비root(65532)로 실행. 임시 파일은 `/tmp`에 쓴다. 서명되어도 완화 없음. |
 | **번들** | 소스 zip만 · `node_modules` 금지 · 공유 Function deps만 (`nats`). |
 | **PG** | `mcp_invoke` **PG 금지**. |
 | **프로토콜** | agent↔mcp = NATS RR. 제3자 HTTP는 Function 안에서만. |

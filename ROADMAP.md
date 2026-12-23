@@ -159,6 +159,7 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 | 2026-12-02 | **LLM 추론 런타임 스케일(방향)** — vLLM · SGLang · ollama 등 **대기 요청수**(waiting/queued)를 KEDA가 보고 스케일. CPU-only·JetStream lag 비채택. 가중치 서빙 제품화는 범위 밖 유지 · 랩/인접 추론 Deployment 시 이 패턴 | §9.4 · 아래 미결정 · 「범위 밖」주석 |
 | 2026-12-22 | **compliance.erase 범위 확정·구현** — 개인정보 파기 ≠ 사용자 탈퇴 ≠ 테넌트 해지 · erase는 계정·에이전트·MCP를 지우거나 이전하지 않고 잔여로 보고 · 남으면 `partial` · 근거는 DB 승인 행(NATS는 깨우기) · 저장 암호화 전까지 직접 삭제(2026-11-19 초안의 OpenBao 선행 단계 대체) | §9.3 · [`deploy/docs/compliance-erase.md`](deploy/docs/compliance-erase.md) · [`deploy/docs/offboarding.md`](deploy/docs/offboarding.md) |
 | 2026-12-22 | **compliance.erase 리뷰 반영** — 승인은 등록만, 삭제는 전부 작업자(시크릿 포함 · `delete` 전용 RBAC) · 계획 유효 24시간 ≠ 삭제 유예 24시간 + 취소 · 기준 시각은 저장 시각이 아닌 **요청 시각**(UUIDv7) · 행 단위 보호 · 메시지 소유는 subject별 필드만 · 작업 결과와 잔여 검증 분리 | §9.3 · [`deploy/docs/compliance-erase.md`](deploy/docs/compliance-erase.md) |
+| 2026-12-23 | **샌드박스 기준 변경** — 번들은 내부 직원만 올린다는 전제로 gVisor 필수를 빼고 K8s 권한 축소 + `default` 전체 Egress deny-default + 정적 분석 + 외부 주소 등록제(승인은 후속) · 외부 고객이 올리기 전에 재검토 | [`mcp-bundle-isolation.md`](deploy/docs/mcp-bundle-isolation.md) |
 | (M0) | async 콜드 p95 기입 | M0 잔여 |
 
 ---
@@ -439,7 +440,10 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 - [ ] **OTel 계측** — 서비스에서 스팬 생성·전파·OTLP 송신
 - [x] **NATS mTLS 클라이언트 지원** — Rust·Node·Python 연결이 `NATS_TLS_{CA,CERT,KEY}_FILE`로 mTLS · 없으면 평문 — [`deploy/docs/nats-mtls-secrets.md`](deploy/docs/nats-mtls-secrets.md)
 - [ ] **NATS mTLS 적용** — 인증서 발급·Secret · overlay 수정 · 평문/TLS 동시 허용 → 서비스별 전환 → 평문 차단
-- [ ] **샌드박스 적용** — agent/mcp 파드에 `aura.swfactory.io/sandbox` label + `runtimeClassName` · live Egress 차단 확인
+- [ ] **샌드박스: 권한 축소 + Egress 차단** — `default` 전체 deny-default · 비root/seccomp 매니페스트와 `smoke-sandbox-egress.sh`(임시 ns 실접속) 완료 · **남은 것: 랩 `default` 적용** — [`mcp-bundle-isolation.md`](deploy/docs/mcp-bundle-isolation.md)
+- [ ] **샌드박스: 번들 정적 분석** — 활성화 때 검사 · 결과를 Admin에 표시 · 경고로 시작
+- [ ] **샌드박스: 외부 주소 등록 + `aura-mcp-proxy`** — K8s 밖으로 나가는 주소만 · 등록하면 허용(승인은 후속) · 되면 임시 443 닫기
+- [ ] **입력 시크릿 토큰 분리** — 번들이 읽을 수 있는 `aura-mcp-input-reader` 토큰을 Function 파드 밖으로
 - [ ] **`aura.events.control.secrets.rotated`** — 발행·구독(현재 TTL ≤60s로만 갱신)
 - [ ] **`memory_audit` 기록** — svc-memory 쓰기 경로
 - [ ] **저장 암호화 + 키 파기** — `content_ref.enc` 쓰기 · OpenBao · erase의 키 파기 단계

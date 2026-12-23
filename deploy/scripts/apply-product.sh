@@ -74,6 +74,9 @@ bash "$ROOT/deploy/scripts/build-hardcoded-memory-images.sh" \
 echo "== shared runtime Environments (nodejs + python) =="
 kubectl apply -k "$ROOT/deploy/k8s/runtime-envs"
 
+echo "== egress allowlist for the Function namespace =="
+bash "$ROOT/deploy/scripts/apply-sandbox-egress.sh"
+
 echo "== task-bridge JetStream consumers (AckWait≥150s) =="
 bash "$ROOT/deploy/scripts/ensure-task-bridge-consumers.sh" \
   || echo "WARN: ensure-task-bridge-consumers deferred — bridge jsm ensure on start"

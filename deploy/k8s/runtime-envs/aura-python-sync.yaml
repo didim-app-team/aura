@@ -14,6 +14,21 @@ spec:
   version: 3
   runtime:
     image: ghcr.io/fission/python-fastapi-env:1.35.0
+    container:
+      name: aura-python-sync
+      env:
+        - name: HOME
+          value: /tmp
+      # Bundles run in this container: no root, no extra privileges. 65532 = the fetcher's user, who owns the files.
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: ["ALL"]
+        seccompProfile:
+          type: RuntimeDefault
   builder:
     image: ghcr.io/fission/python-fastapi-builder:1.35.0
   poolsize: 2

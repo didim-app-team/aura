@@ -4,6 +4,8 @@
 기반(M3): [`mcp-bundle-isolation.md`](mcp-bundle-isolation.md) · Egress: [`egress-block-verify.md`](egress-block-verify.md).  
 매니페스트: [`../k8s/sandbox-egress/`](../k8s/sandbox-egress/).
 
+> **2026-12-23:** 지금 기준에는 gVisor·Kata가 없다([`mcp-bundle-isolation.md`](mcp-bundle-isolation.md)). 아래 `standard`=`gvisor`는 외부 고객이 번들을 올리게 될 때의 기준이다.
+
 **이 문서 범위:** 고위험 테넌트 분류 · RuntimeClass=`kata` **전용 노드풀** 스케줄링(label/taint/`nodeSelector`/`tolerations`) · 오프라인 배치 규칙.  
 **Non-goals:** 라이브 노드풀 provision · Kata/handler 노드 설치 CI · 테넌트당 exclusive 노드(풀은 고위험끼리 공유) · F1 subject 샤딩 · gVisor 기본 티어 변경.
 
