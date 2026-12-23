@@ -176,6 +176,18 @@ function testNoAutoInfiniteReplay() {
   assert.strictEqual(plan.auto_loop, false);
 }
 
+function testPlanRefusesTasksThatMayHaveRun() {
+  const records = [
+    { seq: 1, data: sampleEnvelope({ id: 'ran', may_have_run: true }) },
+    { seq: 2, data: sampleEnvelope({ id: 'not', may_have_run: false }) },
+  ];
+  const plan = planReplay({ records, mode: 'confirm' });
+  assert.deepStrictEqual(plan.publishes.map((p) => p.id), ['not']);
+  assert.deepStrictEqual(plan.refused.map((r) => [r.seq, r.reason]), [[1, 'may_have_run']]);
+  const all = planReplay({ records, mode: 'confirm', allow_rerun: true });
+  assert.strictEqual(all.publishes.length, 2);
+}
+
 function run() {
   testConstants();
   testParseEnvelopeObject();
@@ -191,6 +203,7 @@ function run() {
   testPlanMaxBatch();
   testPlanRefusesBadEnvelope();
   testNoAutoInfiniteReplay();
+  testPlanRefusesTasksThatMayHaveRun();
   console.log('dlq-replay.selftest: PASS');
 }
 
