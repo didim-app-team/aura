@@ -138,6 +138,7 @@ export const auditItemSchema = z.object({
   resource_type: z.string(),
   resource_id: z.string(),
   reason: z.string().nullable().optional(),
+  detail: z.record(z.unknown()).nullable().optional(),
   at: z.string(),
 });
 

@@ -5,7 +5,7 @@
  * Only table: agent_checkpoints. set_config(..., true) only.
  */
 
-const ALLOWED_KINDS = new Set(['turn', 'tool', 'final']);
+const ALLOWED_KINDS = new Set(['turn', 'tool', 'final', 'interrupt']);
 
 /**
  * @param {object} opts

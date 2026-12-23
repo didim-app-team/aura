@@ -14,15 +14,27 @@ CREATE TABLE IF NOT EXISTS agent_checkpoints (
   principal_id          TEXT NOT NULL,
   seq                   BIGINT NOT NULL,        -- monotonic within (tenant_id, run_id)
   parent_id             UUID,                   -- prior checkpoint in same run (soft lineage)
-  kind                  TEXT NOT NULL,          -- 'turn' | 'tool' | 'final'
+  kind                  TEXT NOT NULL,          -- 'turn' | 'tool' | 'final' | 'interrupt'
   state_schema_version  INTEGER NOT NULL DEFAULT 1,
   state                 JSONB NOT NULL DEFAULT '{}'::jsonb,  -- small resumable snapshot
   content_ref           TEXT,                   -- large / PII → Object Store (§8); never plaintext secrets
   created_at            TIMESTAMPTZ NOT NULL DEFAULT now(),
-  CONSTRAINT chk_agent_checkpoints_kind CHECK (kind IN ('turn', 'tool', 'final')),
+  CONSTRAINT chk_agent_checkpoints_kind CHECK (kind IN ('turn', 'tool', 'final', 'interrupt')),
   CONSTRAINT chk_agent_checkpoints_seq_nonneg CHECK (seq >= 0),
   CONSTRAINT uq_agent_checkpoints_tenant_run_seq UNIQUE (tenant_id, run_id, seq)
 );
+
+-- Tables created before 'interrupt' existed (hitl-approval.md §4.2). Runs once: a wider check needs no row scan again.
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint
+                  WHERE conrelid = 'agent_checkpoints'::regclass AND conname = 'chk_agent_checkpoints_kind'
+                    AND pg_get_constraintdef(oid) LIKE '%interrupt%') THEN
+    ALTER TABLE agent_checkpoints DROP CONSTRAINT IF EXISTS chk_agent_checkpoints_kind;
+    ALTER TABLE agent_checkpoints ADD CONSTRAINT chk_agent_checkpoints_kind
+      CHECK (kind IN ('turn', 'tool', 'final', 'interrupt'));
+  END IF;
+END $$;
 
 CREATE INDEX IF NOT EXISTS idx_agent_checkpoints_run
   ON agent_checkpoints (tenant_id, run_id, seq DESC);

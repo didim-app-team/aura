@@ -919,7 +919,7 @@ M5 테넌트 하드 $ budget: [`deploy/docs/llm-gateway-budget.md`](deploy/docs/
 | 대기 | 1단계 in-process(`timeout_s` 기본 60s · Function `functionTimeout` 내) · 2단계 AG-UI interrupt·resume(`agent_checkpoints`) |
 | 비대화형 | `required` 도구는 `approval_required_noninteractive`로 거부 |
 | 감사 | `aura.events.agent.hitl.{requested,decided,expired}` → `svc-control` consumer → `control_audit`(`detail` = 해시·식별자만) |
-| 롤아웃 | `AURA_HITL_ENFORCE` = `off` → `shadow` → `on` (테넌트 단계) |
+| 롤아웃 | `AURA_HITL_ENFORCE` = `off` → `shadow` → `on` (클러스터 공통 · 미등록=`auto`라 정책을 등록한 테넌트만 영향) |
 | 투명성 | AG-UI `REASONING_*` 이벤트(3단계 · 공급자 요약 제공 시 · 테넌트 표시 옵션) |
 
 설계 정본: [`deploy/docs/hitl-approval.md`](deploy/docs/hitl-approval.md).

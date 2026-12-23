@@ -31,6 +31,8 @@ const NO_TEXT: &[&str] = &[
     "aura.events.memory.ttl.",
     "aura.events.memory.object_gc.",
     "aura.events.control.",
+    "aura.events.agent.hitl.",
+    "aura.events.mcp.tool.approval_denied",
     "aura.events.tasks.smoke.",
     "aura.tasks.compliance.",
 ];

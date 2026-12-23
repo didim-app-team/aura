@@ -2,3 +2,5 @@
 # fastapi: fastapi-env 런타임에도 있음 · 로컬/archive 명시.
 fastapi>=0.115,<1
 nats-py>=2.16,<3
+# 도구 승인 증명(Ed25519) 검증 — hitl-approval.md §5
+cryptography>=46,<52

@@ -201,11 +201,15 @@ name = "aura-gateway"
 version = "0.1.0"
 dependencies = [
  "async-nats",
+ "aura-envelope",
  "aura-nats",
  "aura-principal",
  "axum",
+ "base64 0.22.1",
  "bytes",
+ "chrono",
  "futures-util",
+ "ring",
  "serde",
  "serde_json",
  "thiserror 2.0.21",

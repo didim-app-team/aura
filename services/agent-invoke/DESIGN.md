@@ -75,7 +75,7 @@ payload의 `cfg` / `config` / `system_prompt` / `tools` / `sub_agents` / `bundle
 
 ---
 
-## 도구 승인 게이트 (HITL · 계획 1단계)
+## 도구 승인 게이트 (HITL 1단계 · `nodejs/tool-gate.js` · `python/tool_gate.py`)
 
 설계 정본: [`deploy/docs/hitl-approval.md`](../../deploy/docs/hitl-approval.md) · 계약 §1 #22 · §9.8.
 
@@ -88,6 +88,8 @@ payload의 `cfg` / `config` / `system_prompt` / `tools` / `sub_agents` / `bundle
 | 실효 대기 | `min(timeout_s, 남은 functionTimeout − 15s)` · 기본 60s |
 | 비대화형 | `stream=false`면 `approval_required_noninteractive` |
 | 인자 | JCS 해시 계산은 이벤트·체크포인트 기록용 — 결속 검증의 권위는 Gateway(서명)와 `mcp_invoke`(대조) |
+| 번들 쪽 정보 | `run-turn`이 `_gate{tool_call_id, agent, approval_required, schema}`를 붙이고 게이트가 떼어 낸다 — 번들이 넣어도 승인을 **추가**할 수만 있다 |
+| 결과 표시 | 결정 뒤 `CUSTOM hitl.resolved` → Chat 카드 접기 · History `hitl` 조각 |
 | 키 | 서명·검증 키를 갖지 않는다 |
 | 롤아웃 | `AURA_HITL_ENFORCE` `off`(기본) · `shadow`(판정·이벤트만) · `on` |
 
@@ -102,6 +104,8 @@ bash deploy/scripts/build-agent-invoke-archive.sh
 bash deploy/scripts/build-agent-invoke-python-archive.sh
 node services/agent-invoke/nodejs/handler.selftest.js
 node services/agent-invoke/nodejs/run-control.selftest.js
+node services/agent-invoke/nodejs/tool-gate.selftest.js   # 도구 승인 게이트
+bash deploy/scripts/check-hitl-approval.sh
 node services/agent-invoke/nodejs/run-turn-create-agent.selftest.js
 node services/agent-invoke/nodejs/checkpoints.selftest.js
 node services/agent-invoke/nodejs/a2a-client.selftest.js

@@ -4,11 +4,63 @@ from __future__ import annotations
 
 import json
 import sys
+import time
+from pathlib import Path
 from typing import Any
 
 from fastapi import Request, Response
 
 from factory import _ensure_secrets_resolver_path, open_factory
+
+if not (Path(__file__).resolve().parent / "hitl_approval.py").exists():  # repo layout
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "hitl"))
+from hitl_approval import JtiCache, check_call, enforce_mode, hitl_event, public_keys, setting  # noqa: E402
+
+EVENT_DENIED = "aura.events.mcp.tool.approval_denied"
+_jti = JtiCache()
+
+
+async def _refused(req: dict[str, Any], resolved: Any, d: dict[str, Any]) -> str | None:
+    """Second check of tool approval (hitl-approval.md §5 · parity with Node assertApproved).
+
+    The caller may be a bundle that skipped agent_invoke's gate, so policy and proof are read again here.
+    """
+    enforce = d.get("hitl_enforce") or enforce_mode()
+    if enforce == "off" or req["action"] != "call":
+        return None
+    error = check_call(
+        resolved,
+        req,
+        keys=public_keys(d.get("hitl_public_keys") or setting("AURA_HITL_PUBLIC_KEYS")),
+        jti=d.get("jti") or _jti,
+        now=time.time(),
+    )
+    if error is None:
+        return None
+    # In shadow nobody is asked, so a call agent_invoke already reported would show up twice.
+    if enforce == "on" or not req.get("run_id"):
+        try:
+            if callable(d.get("publish_event")):
+                await d["publish_event"](
+                    hitl_event(
+                        EVENT_DENIED,
+                        req["principal"]["tenant_id"],
+                        {
+                            "run_id": req.get("run_id") or None,
+                            "tool_call_id": req.get("tool_call_id") or None,
+                            "server": req["server"],
+                            "version": req["version"],
+                            "tool": req["tool"],
+                            "principal_id": req["principal"]["id"],
+                            "reason": error,
+                            "enforce": enforce,
+                        },
+                    )
+                )
+        except Exception as err:
+            print(f"hitl: approval_denied event failed: {err}", flush=True)
+    return error if enforce == "on" else None
+
 
 # Sentinel: no inputs on the source → factory reads legacy secrets_ref itself.
 _LEGACY = object()
@@ -106,6 +158,10 @@ async def invoke_tool_once(req: dict[str, Any], deps: dict[str, Any] | None = No
     rt = assert_runtime_stamp(req, resolved_runtime)
     if not rt.get("ok"):
         return {"type": "mcp.invoke.error", "ok": False, "error": rt["error"]}
+
+    refused = await _refused(req, resolved, d)
+    if refused:
+        return {"type": "mcp.invoke.error", "ok": False, "error": refused}
 
     try:
         cfg, selected_secrets = await _select_resolved_inputs(resolved, cfg, d)
@@ -209,9 +265,10 @@ async def main(request: Request, deps: dict[str, Any] | None = None) -> Response
     d = dict(deps or {})
     if (deps is None or "resolve" not in deps) and not callable(d.get("resolve")):
         try:
-            from nats_deps import get_resolve
+            from nats_deps import get_resolve, publish_event
 
             d["resolve"] = await get_resolve()
+            d.setdefault("publish_event", publish_event)
         except Exception as exc:
             print(f"mcp-invoke: NATS unavailable: {exc}", file=sys.stderr, flush=True)
     out = await invoke_tool_once(req, d)

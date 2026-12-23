@@ -273,6 +273,7 @@ pub fn normalize_control_uplink(body: &Value) -> Result<Value, &'static str> {
             let interrupt_id = body
                 .get("interrupt_id")
                 .or_else(|| body.pointer("/value/interrupt_id"))
+                .filter(|v| v.as_str().is_some_and(|s| !s.is_empty()))
                 .cloned()
                 .ok_or("interrupt_id_required")?;
             Ok(json!({

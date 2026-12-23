@@ -9,6 +9,7 @@ import {
   type RenderedSurface,
   DEFAULT_A2UI_CATALOG,
 } from './a2ui-renderer';
+import { hitlStatus, readToolApproval, type HitlStatus, type ToolApproval } from './tool-approval';
 
 export type AgUiHeaders = {
   tenantId: string;
@@ -46,7 +47,12 @@ export type AgUiContentPart =
       type: 'hitl';
       interruptId: string;
       payload?: unknown;
-      status?: 'pending' | 'approved' | 'rejected';
+      status?: HitlStatus;
+      /** Set when the platform asks before a tool runs; absent for a bundle's own request. */
+      approval?: ToolApproval;
+      /** `server.tool` and the hash of what ran, once decided. */
+      tool?: string;
+      argsHash?: string;
     }
   | { type: 'a2ui'; surfaces: RenderedSurface[] };
 
@@ -176,12 +182,26 @@ export function applyAgUiEvent(
     });
   } else if (t === 'CUSTOM' && event.name === 'hitl.request') {
     const value = (event.value || {}) as Record<string, unknown>;
+    const approval = readToolApproval(value);
     next.push({
       type: 'hitl',
       interruptId: String(value.interrupt_id || ''),
-      payload: value.payload,
       status: 'pending',
+      ...(approval ? { approval } : { payload: value.payload }),
     });
+  } else if (t === 'CUSTOM' && event.name === 'hitl.resolved') {
+    const value = (event.value || {}) as Record<string, unknown>;
+    const id = String(value.interrupt_id || '');
+    next = next.map((p) =>
+      p.type === 'hitl' && p.interruptId === id
+        ? {
+            ...p,
+            status: hitlStatus(value.decision),
+            tool: `${value.server}.${value.tool}`,
+            argsHash: String(value.args_sha256 ?? '').slice(0, 8),
+          }
+        : p,
+    );
   } else if (t === 'CUSTOM' && event.name === 'a2ui') {
     const msgs = extractA2uiMessages(event.value);
     const updated = applyA2uiMessages(msgs, catalog, surfaces);

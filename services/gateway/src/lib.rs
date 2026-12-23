@@ -1,9 +1,11 @@
 //! Aura Gateway core (ARCHITECTURE §1 #13·#16 · §2.2) — AG-UI B+ + Fair Queue.
 
 mod ag_ui;
+mod approval;
 mod rate_limit;
 
 pub use ag_ui::*;
+pub use approval::*;
 pub use rate_limit::*;
 
 use serde_json::{json, Value};
@@ -120,6 +122,8 @@ pub fn validate_principal(principal: Option<&Principal>) -> Result<(), GatewayEr
 struct RunRecord {
     principal_id: String,
     tenant_id: String,
+    /// Questions shown to the user and not answered yet, by interrupt id (hitl-approval.md §4.3).
+    interrupts: HashMap<String, PendingInterrupt>,
 }
 
 #[derive(Default)]
@@ -142,9 +146,44 @@ impl RunRegistry {
             RunRecord {
                 principal_id: principal.id.clone(),
                 tenant_id: principal.tenant_id.clone(),
+                interrupts: HashMap::new(),
             },
         );
         Ok(())
+    }
+
+    /// Call for every event before it reaches the user.
+    pub fn observe(&self, run_id: &str, event: &Value) {
+        let mut runs = self.runs.lock().unwrap();
+        let Some(run) = runs.get_mut(run_id) else { return };
+        if is_terminal_ag_ui(event) {
+            run.interrupts.clear();
+        } else if let Some((id, pending)) = read_interrupt(event) {
+            run.interrupts.insert(id, pending);
+        }
+    }
+
+    /// Removes the interrupt only when `use_it` accepts it. One lock, so two answers cannot both win.
+    fn take_interrupt<T>(
+        &self,
+        run_id: &str,
+        interrupt_id: &str,
+        use_it: impl FnOnce(&PendingInterrupt) -> Result<T, GatewayError>,
+    ) -> Result<T, GatewayError> {
+        let mut runs = self.runs.lock().unwrap();
+        let pending = runs.get_mut(run_id).map(|r| &mut r.interrupts);
+        let Some(all) = pending.filter(|p| p.contains_key(interrupt_id)) else {
+            return Err(GatewayError::bad("interrupt_not_pending", 409));
+        };
+        let out = use_it(&all[interrupt_id])?;
+        all.remove(interrupt_id);
+        Ok(out)
+    }
+
+    fn put_interrupt(&self, run_id: &str, interrupt_id: String, pending: PendingInterrupt) {
+        if let Some(run) = self.runs.lock().unwrap().get_mut(run_id) {
+            run.interrupts.insert(interrupt_id, pending);
+        }
     }
 
     pub fn authorize(&self, run_id: &str, principal: &Principal) -> Result<(), GatewayError> {
@@ -565,29 +604,55 @@ pub fn prepare_control_uplink(
     Ok((subject, payload))
 }
 
+/// `publish(subject, message)` must wait for the stream's ack on `aura.events.*`: a decision that was
+/// not recorded is not passed on.
 pub async fn handle_control_http(
     run_id: &str,
     principal: &Principal,
     registry: &RunRegistry,
     body: &Value,
-    publish_control: impl FnOnce(String, Value) -> Result<(), String>,
+    mut publish: impl FnMut(String, Value) -> Result<(), String>,
     rate_limiter: Option<&TenantRateLimiter>,
+    signer: Option<&ApprovalSigner>,
 ) -> (u16, Value) {
-    match prepare_control_uplink(run_id, principal, registry, body) {
-        Ok((subject, payload)) => {
-            let is_cancel = payload.get("type").and_then(|v| v.as_str()) == Some("cancel");
-            if let Err(e) = publish_control(subject.clone(), payload.clone()) {
-                return (500, json!({ "error": e }));
-            }
-            if is_cancel {
-                if let (Some(rl), Some(tid)) = (rate_limiter, registry.tenant_of(run_id)) {
-                    rl.release(&tid, run_id).await;
-                }
-            }
-            (202, json!({ "ok": true, "subject": subject, "control": payload }))
+    let (subject, mut payload) = match prepare_control_uplink(run_id, principal, registry, body) {
+        Ok(v) => v,
+        Err(e) => return (e.status, json!({ "error": e.message })),
+    };
+    let decision = if payload["type"] == "hitl.resume" {
+        match decide(registry, signer, run_id, principal, &payload, chrono::Utc::now().timestamp_millis()) {
+            Ok(d) => Some(d),
+            Err(e) => return (e.status, json!({ "error": e.message })),
         }
-        Err(e) => (e.status, json!({ "error": e.message })),
+    } else {
+        None
+    };
+    let sent = match &decision {
+        Some(d) => {
+            payload = d.payload.clone();
+            d.event
+                .clone()
+                .map_or(Ok(()), |e| publish(EVENT_HITL_DECIDED.into(), e))
+                .and_then(|()| publish(subject.clone(), payload.clone()))
+        }
+        None => publish(subject.clone(), payload.clone()),
+    };
+    if let Err(e) = sent {
+        if let Some(d) = decision {
+            d.undo(registry, run_id);
+        }
+        return (500, json!({ "error": e }));
     }
+    if payload["type"] == "cancel" {
+        if let (Some(rl), Some(tid)) = (rate_limiter, registry.tenant_of(run_id)) {
+            rl.release(&tid, run_id).await;
+        }
+    }
+    // The proof is for the agent, not for the browser.
+    if let Some(o) = payload.as_object_mut() {
+        o.remove("approval");
+    }
+    (202, json!({ "ok": true, "subject": subject, "control": payload }))
 }
 
 #[derive(Debug)]

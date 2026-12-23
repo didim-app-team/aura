@@ -532,14 +532,16 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 ### 1단계 — 강제 게이트 (in-process 대기)
 
 1. [x] **설계 문서** — 계약 #22 · §3.4/§3.5/§6.1/§9.8 · `hitl-approval.md` · 컴포넌트 DESIGN · Chat/Gateway wire.
-2. [ ] **정책 DDL·resolve** — `deploy/sql/control_tool_policies.sql`(ensure · FORCE RLS) · `control_audit.detail` · `kind=mcp` resolve `tool_policies` 합성(가장 엄격 · 버전 NULL 상속 · `*` · `unavailable`) — Rust `pooler_select`·Node `pooler-lookup` 패리티 테스트 먼저.
-3. [ ] **Admin 정책 CRUD** — `/v1/tool-policies` + audit · Admin UI «Tool policies»(annotations 힌트 · 유효 모드 미리보기).
-4. [ ] **`agent_invoke` 게이트(Node·Python)** — `bindMcp` 판정 · `deny` 목록 제외 · interrupt emit · `waitHitl` 실효 타임아웃 · 결정별 도구 결과 · 비대화형 거부 · 서브에이전트 동일 · `shadow` 모드.
-5. [ ] **Gateway 증인** — 대기 interrupt 기록 · 409 · JCS 해시 재계산 · Ed25519 증명 · `hitl.decided` · 키 Secret/ConfigMap 매니페스트.
-6. [ ] **`mcp_invoke` 2차 검증(Node·Python)** — 증명 검증 · 인자 해시 대조 · `jti` 파드 캐시 · `approval_denied` 이벤트 · 번들 직접 `aura.rpc.mcp.tool` 발행 차단 사례.
-7. [ ] **감사 consumer** — `aura_control_hitl_audit` durable · 멱등 INSERT · Admin Audit `hitl.*` 필터.
-8. [ ] **Chat 승인 카드·빌더 배지/토글** — `HitlForm` 확장 · 재연결 409 처리 · History `hitl` 조각.
-9. [ ] **게이트·랩** — `check-hitl-approval.sh` · `smoke-hitl-approval-e2e.sh`(승인·편집·거부·타임아웃·우회) · 랩 테넌트 `shadow` → `on`.
+2. [x] **정책 DDL·resolve** — `deploy/sql/control_tool_policies.sql`(ensure · FORCE RLS) · `control_audit.detail` · `kind=mcp` resolve `tool_policies` 합성(가장 엄격 · 버전 NULL 상속 · `*` · `unavailable`) — Rust `aura-control-resolve`와 Node `tool-policies.js`(Admin 미리보기)가 같은 사례 파일로 테스트. 라이브가 아닌 Node `pooler-lookup`에는 넣지 않음.
+3. [x] **Admin 정책 CRUD** — `/v1/tool-policies` + audit · Admin UI «Tool policies»(annotations 힌트 · 유효 모드 미리보기).
+4. [x] **`agent_invoke` 게이트(Node·Python)** — `bindMcp` 판정 · `deny` 목록 제외 · interrupt emit · `waitHitl` 실효 타임아웃 · 결정별 도구 결과 · 비대화형 거부 · 서브에이전트 동일 · `shadow` 모드.
+5. [x] **Gateway 증인** — 대기 interrupt 기록 · 409 · JCS 해시 재계산 · Ed25519 증명 · `hitl.decided` · 키 Secret/ConfigMap 매니페스트.
+6. [x] **`mcp_invoke` 2차 검증(Node·Python)** — 증명 검증 · 인자 해시 대조 · `jti` 파드 캐시 · `approval_denied` 이벤트 · 번들 직접 `aura.rpc.mcp.tool` 발행 차단 사례.
+7. [x] **감사 consumer** — `aura_control_hitl_audit` durable · 멱등 INSERT · Admin Audit `hitl.*` 필터.
+8. [x] **Chat 승인 카드·빌더 배지/토글** — `HitlForm` 확장 · 재연결 409 처리 · History `hitl` 조각.
+9. [x] **게이트** — `check-hitl-approval.sh` · `smoke-hitl-approval-e2e.sh`(로컬 전 구간: 승인·편집·거부·타임아웃·차단·우회 · Node/Python).
+10. [ ] **`on` 전 선행** — Gateway `AURA_AUTHN_BYPASS` 끄기(켜져 있으면 요청 헤더만으로 승인자가 정해짐) + Chat이 Gateway에 토큰 전송 · Gateway `AURA_AUTHN_HMAC_SECRET`와 나머지 서비스 `AURA_HMAC_SECRET` 이름 통일.
+11. [ ] **랩 적용** — `apply-product.sh` 배포 후 `shadow` 관측 → `on`.
 
 ### 2단계 — 장시간 승인 · 승인자 분리
 

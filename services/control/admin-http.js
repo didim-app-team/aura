@@ -53,6 +53,7 @@ const {
   adminValueMissing,
 } = require('./inputs-schema');
 const inputsAdmin = require('./inputs-admin');
+const toolPolicies = require('./tool-policies');
 const { checkBundleIdentity } = require('./bundle-identity');
 const { findRetireDependents, retireBlocked } = require('./retire-dependents');
 
@@ -82,6 +83,7 @@ const CONTENT_IMMUTABLE = new Set([
  * @param {{ list: Function, upsert: Function, meta: Function, remove: Function, namespace: string }} [opts.inputSecretsStore]
  *   ns aura-mcp-secrets — admin shared + personal input secrets (bundle-inputs-user-secrets.md §3.1)
  * @param {(req: object) => Promise<{status:number,body:object}>} [opts.chatHistoryProxy]
+ * @param {(req: object) => Promise<object>} [opts.mcpToolRpc] aura.rpc.mcp.tool (tools/list for the policy screen)
  */
 function createAdminHandlers(opts = {}) {
   const client = opts.client;
@@ -261,6 +263,23 @@ function createAdminHandlers(opts = {}) {
         return approveErasure(client, tenantId, actor, requestId, req.body || {});
       }
       if (method === 'POST' && erasure[2] === '/cancel') return cancelErasure(client, tenantId, actor, requestId);
+    }
+
+    // Tool approval policies (hitl-approval.md §3.6). Chat users may only read effective modes and tool names.
+    if (path === '/v1/tool-policies') {
+      if (method === 'GET') return toolPolicies.listToolPolicies(client, tenantId, req.query || {});
+      if (method === 'PUT') return toolPolicies.putToolPolicy(client, tenantId, actor, req.body || {});
+    }
+    if (method === 'GET' && path === '/v1/tool-policies/effective') {
+      return toolPolicies.effectiveToolPolicies(client, tenantId, req.query || {});
+    }
+    if (method === 'GET' && path === '/v1/mcp-tools') {
+      return toolPolicies.listMcpTools(client, opts.mcpToolRpc, tenantId, selfPrincipal, req.query || {});
+    }
+    const toolPolicy = path.match(/^\/v1\/tool-policies\/([^/]+)$/);
+    if (method === 'DELETE' && toolPolicy) {
+      const reason = (req.body && req.body.reason) || (req.query && req.query.reason);
+      return toolPolicies.deleteToolPolicy(client, tenantId, actor, decodeURIComponent(toolPolicy[1]), reason);
     }
 
     if (method === 'GET' && path === '/v1/principals') {
@@ -1800,7 +1819,7 @@ async function listAudit(client, tenantId, query) {
 
   const rows = await withTenantTx(client, tenantId, async (c) => {
     const res = await c.query(
-      `SELECT id::text AS id, actor, action, resource_type, resource_id, reason, at
+      `SELECT id::text AS id, actor, action, resource_type, resource_id, reason, detail, at
          FROM control_audit
         WHERE tenant_id = $1::uuid
           AND ($2::text IS NULL OR at < (SELECT at FROM control_audit WHERE id = $2::uuid AND tenant_id = $1::uuid))

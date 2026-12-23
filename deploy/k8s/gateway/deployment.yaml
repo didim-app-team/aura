@@ -35,6 +35,13 @@ spec:
               value: nats://nats.aura.svc.cluster.local:4222
             - name: PORT
               value: "8080"
+            # Signs tool approvals (ensure-hitl-signing.sh). Without it approvals answer 503.
+            - name: AURA_HITL_SIGNING_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: aura-hitl-signing
+                  key: AURA_HITL_SIGNING_KEY
+                  optional: true
           readinessProbe:
             httpGet:
               path: /healthz

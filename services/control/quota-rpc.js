@@ -57,4 +57,16 @@ function createQuotaRpc(opts = {}) {
   };
 }
 
-module.exports = { createQuotaRpc, RPC_GATEWAY_QUOTA };
+/** One `aura.rpc.mcp.tool` request (tools/list for the policy screen). Throws on transport failure. */
+function createMcpToolRpc({ nc, timeoutMs = 15000 }) {
+  return async function mcpToolRpc(payload) {
+    const msg = await nc.request('aura.rpc.mcp.tool', Buffer.from(JSON.stringify(payload)), { timeout: timeoutMs });
+    return JSON.parse(Buffer.from(msg.data).toString('utf8') || '{}');
+  };
+}
+
+module.exports = {
+  createMcpToolRpc,
+  createQuotaRpc,
+  RPC_GATEWAY_QUOTA,
+};

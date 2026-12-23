@@ -266,6 +266,7 @@ async fn sse_ws_authorize_403_404_and_frames() {
             Ok(())
         },
         None,
+        None,
     )
     .await;
     assert_eq!(c_status, 202);
@@ -273,6 +274,41 @@ async fn sse_ws_authorize_403_404_and_frames() {
 
     let deny = handle_sse_http(&accepted.run_id, &other, &reg, None, |_, _| {}).await;
     assert_eq!(deny.status, 403);
+}
+
+#[tokio::test]
+async fn hitl_resume_is_recorded_before_it_is_passed_on() {
+    let p = Principal { id: "u1".into(), tenant_id: "t1".into() };
+    let other = Principal { id: "u2".into(), tenant_id: "t1".into() };
+    let reg = RunRegistry::new();
+    let run = issue_run_id();
+    reg.register(&run, &p).unwrap();
+    let expires = (chrono::Utc::now() + chrono::Duration::seconds(60)).to_rfc3339();
+    reg.observe(&run, &json!({"type": "CUSTOM", "name": "hitl.request", "value": {
+        "interrupt_id": "i1", "reason": "tool_call", "toolCallId": "c1", "expiresAt": expires,
+        "metadata": {"server": "s", "version": "1", "tool": "t", "args": {}},
+    }}));
+    let reject = json!({"type": "hitl.resume", "interrupt_id": "i1", "approval": "forged",
+                        "payload": {"decision": "reject"}});
+
+    let (status, _) = handle_control_http(&run, &other, &reg, &reject, |_, _| panic!("sent"), None, None).await;
+    assert_eq!(status, 403);
+
+    // The record fails: nothing reaches the agent and the user can answer again.
+    let mut seen = vec![];
+    let (status, _) = handle_control_http(&run, &p, &reg, &reject, |s, _| { seen.push(s); Err("down".into()) }, None, None).await;
+    assert_eq!((status, seen), (500, vec![EVENT_HITL_DECIDED.to_string()]));
+
+    let mut sent = vec![];
+    let (status, out) = handle_control_http(&run, &p, &reg, &reject, |s, m| { sent.push((s, m)); Ok(()) }, None, None).await;
+    assert_eq!(status, 202);
+    assert_eq!(sent[0].0, EVENT_HITL_DECIDED);
+    assert_eq!(sent[1].0, format!("aura.control.{run}"));
+    assert!(sent[1].1.get("approval").is_none(), "a proof sent by the client must be dropped");
+    assert!(out["control"].get("approval").is_none());
+
+    let (status, _) = handle_control_http(&run, &p, &reg, &reject, |_, _| panic!("sent"), None, None).await;
+    assert_eq!(status, 409);
 }
 
 #[tokio::test]
