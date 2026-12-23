@@ -32,7 +32,7 @@ MCP: [`../mcp-invoke/DESIGN.md`](../mcp-invoke/DESIGN.md).
 | Archive deps | Node/Python 기본 `BUILD_INSTALL_DEPS=full` · Node는 `npm` 없으면 **FAIL** · Python은 docker(musl) 없으면 **FAIL** · apply는 **storagesvc URL** (`apply-product.sh`) |
 | Chat History 조각 | 핸들러가 자신이 발행하는 AG-UI 이벤트를 탭해 text·tool-call·a2ui 조각으로 축약(`transcript-parts.js` / `transcript_parts.py`) → capture `recent_turns[assistant].parts`. 번들은 관여 안 함 — 계약 [`chat-history-memory.md`](../../deploy/docs/chat-history-memory.md) |
 | 스트림 dedupe | turn이 이미 `token`/`tool.started`를 내면 handler가 동일 프레임을 재발행하지 않음 (chat-ui concat 방지) |
-| PG | `memory_*` **금지**. 예외=`agent_checkpoints`만 Pooler + `set_config(..., true)` |
+| PG | `memory_*` **금지**. 예외=`agent_checkpoints`만 Pooler + `set_config(..., true)` · 계정 `aura_agent`([`agent-checkpoints.md`](../../deploy/docs/agent-checkpoints.md#db-계정)) |
 | LLM | `assertFunctionLlmEgress` + LLM Gateway client only (§9.4) |
 
 ---

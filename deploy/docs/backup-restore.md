@@ -31,8 +31,8 @@ DB, 파일 저장소, K8s Secret을 **암호화된 파일 하나**로 묶는다.
 | `aura-hmac` | `ensure-hmac-secret.sh` | 모두 다시 로그인 |
 | `aura-hitl-signing` | `ensure-hitl-signing.sh` | 대기 중이던 도구 승인 무효 |
 | `aura-nats-ca` · `aura-nats-mtls` · `nats-tls.*` | `nats-certs.sh` | 없음 |
-| `aura-pg-*` | CNPG operator | 새 비밀번호. 백업의 것과 달라도 됨 |
-| `aura-agent-pg` | `ensure-agent-checkpoint-dsn.sh` | 없음 |
+| `aura-pg-agent` · `aura-agent-pg` | `ensure-agent-checkpoint-dsn.sh`(DDL 스크립트 **뒤에**) | 새 비밀번호. 백업의 것과 달라도 됨 |
+| 그 밖의 `aura-pg-*` | CNPG operator | 새 비밀번호. 백업의 것과 달라도 됨 |
 | `rustfs-root` · `aura-object-store-creds` | `deploy/k8s/rustfs/bootstrap.sh` | 없음 |
 | `ghcr-pull` | GitHub 토큰 새로 발급 | 없으면 이미지를 못 받음 |
 | `aura-backup` · `aura-backup-pg` | 이 문서 | 자동 백업 설정을 다시 입력 |
@@ -126,6 +126,8 @@ python3 services/ops/backup/aura_backup.py restore --file aura-backup-lab-….ta
    ```bash
    kubectl -n aura patch cluster aura-pg --type merge --patch-file deploy/k8s/backup/pg-role.patch.yaml
    ```
+
+   이 patch는 역할 목록을 통째로 바꾼다. 이어서 `ensure-agent-checkpoint-dsn.sh`를 실행해 `aura_agent`를 목록에 다시 넣는다(DB의 역할과 비밀번호는 그 사이에도 그대로다).
 
 4. `cronjob.yaml`의 이미지를 게시된 `aura-backup:sha-<short>`로 바꾸고 적용한다.
 

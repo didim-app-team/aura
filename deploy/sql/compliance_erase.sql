@@ -103,7 +103,9 @@ RETURNS boolean LANGUAGE sql STABLE AS $$
           WHERE status IN ('approved', 'running') AND (scope = 'tenant' OR principal_id = p)) c), true)
 $$;
 
-CREATE OR REPLACE FUNCTION memory_guard_erased_session() RETURNS trigger LANGUAGE plpgsql AS $$
+-- Runs as the table owner, like memory_guard_content_ref: the writer may not be able to read the fence.
+CREATE OR REPLACE FUNCTION memory_guard_erased_session() RETURNS trigger LANGUAGE plpgsql
+  SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
 DECLARE s text; turn text;
 BEGIN
   IF TG_ARGV[0] = 'props' THEN s := NEW.props ->> 'session_id'; turn := NEW.props ->> 'turn_id';
@@ -123,6 +125,7 @@ BEGIN
   END IF;
   RETURN NEW;
 END $$;
+REVOKE EXECUTE ON FUNCTION memory_guard_erased_session() FROM PUBLIC;
 
 DO $$
 DECLARE t record;

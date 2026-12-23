@@ -64,6 +64,7 @@ This file provides guidance to AI coding assistants (Claude Code, Codex, Gemini,
 | `deploy/docs/memory-capture-topic-ltm.md` | capture topic LTM (summarize→triple→persist) · 4유형 재정의 · consolidate 흡수 | `deploy/docs/` |
 | `deploy/scripts/smoke-memory-capture-ltm-e2e.sh` | lab live: JetStream capture → topic/items/graph PG 검증 | `deploy/scripts/` |
 | `deploy/sql/memory_topic_summaries.sql` | 세션 topic 라우팅/커서 SoR DDL+RLS | `deploy/sql/` |
+| `deploy/sql/agent_db_role.sql` · `deploy/scripts/ensure-agent-checkpoint-dsn.sh` | agent-invoke 전용 DB 계정 `aura_agent`의 권한(`agent_checkpoints` 추가·읽기만) / 역할·비밀번호·`default/aura-agent-pg` ensure — DDL **뒤에** 실행 · 스모크 `smoke-agent-db-role.sh`(로컬 PostgreSQL·PgBouncer · `deploy/dev/agent-db-role/`) — [`agent-checkpoints.md`](deploy/docs/agent-checkpoints.md) | `deploy/` |
 | `deploy/scripts/apply-memory-ddl.sh` | memory_*·`agent_checkpoints` DDL **ensure**(Pooler · 행 보존 · `apply-product.sh`가 호출) · 랩 wipe=`init-memory.sh --yes` | `deploy/scripts/` |
 | `deploy/k8s/memory-recall/` | `svc-memory` recall **Deployment+Service** (`aura/memory-recall` Rust · replicas=1 lab · rpc-bridge→Service HTTP) | `deploy/k8s/memory-recall/` |
 | `services/memory/` · `compliance/` | memory/compliance **Rust** → `aura/memory-{capture,recall,batch}` · `aura/compliance-erase` | `services/` |

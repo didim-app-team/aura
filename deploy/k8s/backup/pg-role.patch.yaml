@@ -1,4 +1,5 @@
 # kubectl -n aura patch cluster aura-pg --type merge --patch-file deploy/k8s/backup/pg-role.patch.yaml
+# Replaces the whole role list: run deploy/scripts/ensure-agent-checkpoint-dsn.sh afterwards to declare aura_agent again.
 # Reads every row: FORCE ROW LEVEL SECURITY would make pg_dump fail for any other login.
 spec:
   managed:

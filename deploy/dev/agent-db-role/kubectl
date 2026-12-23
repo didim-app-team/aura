@@ -1,0 +1,87 @@
+#!/usr/bin/env python3
+"""Stand-in kubectl for smoke-agent-db-role.sh. Objects are JSON files; `exec` runs here against the local
+Pooler; writing the Cluster does what CloudNativePG does with managed roles."""
+import base64, json, os, pathlib, subprocess, sys
+
+root = pathlib.Path(os.environ["FAKE_KUBE"])
+args = sys.argv[1:]
+with open(root / "argv.log", "a") as f:
+    f.write(" ".join(args) + "\n")
+command = []
+if "--" in args:
+    args, command = args[: args.index("--")], args[args.index("--") + 1 :]
+
+
+def option(*names, default=None):
+    for n in names:
+        if n in args:
+            i = args.index(n)
+            value = args[i + 1]
+            del args[i : i + 2]
+            return value
+    return default
+
+
+ns = option("-n", "--namespace", default="default")
+out, patch = option("-o"), option("-p")
+option("-f"), option("--type")
+words = [a for a in args if not a.startswith("-")]
+verb, words = words[0], words[1:]
+path = lambda kind, name, space=ns: root / f"{space}.{kind.lower().split('.')[0]}.{name}.json"  # noqa: E731
+
+
+def put(obj):
+    m = obj["metadata"]
+    p = path(obj["kind"], m["name"], m.get("namespace", ns))
+    if "stringData" in obj:
+        obj["data"] = {k: base64.b64encode(v.encode()).decode() for k, v in obj.pop("stringData").items()}
+    old = json.loads(p.read_text()) if p.exists() else None
+    if old:
+        old["metadata"].pop("resourceVersion", None)
+    if old == obj:
+        return
+    m["resourceVersion"] = str(int((root / "rv").read_text() or 0) + 1)
+    (root / "rv").write_text(m["resourceVersion"])
+    p.write_text(json.dumps(obj))
+
+
+def secret(name, key):
+    return base64.b64decode(json.loads(path("secret", name).read_text())["data"][key]).decode()
+
+
+if verb == "get":
+    kind, name = words[0].split("/") if "/" in words[0] else words[:2]
+    p = path({"cm": "configmap"}.get(kind, kind), name)
+    if not p.exists():
+        sys.exit(0 if "--ignore-not-found" in args else f'Error from server (NotFound): "{name}" not found')
+    if out == "json":
+        print(p.read_text())
+elif verb in ("create", "apply"):
+    obj = json.load(sys.stdin)
+    if verb == "create" and path(obj["kind"], obj["metadata"]["name"], obj["metadata"].get("namespace", ns)).exists():
+        sys.exit("Error from server (AlreadyExists)")
+    put(obj)
+elif verb == "patch":
+    p, change = path(*words[:2]), json.loads(patch)
+    obj = json.loads(p.read_text())
+    if change.get("metadata", {}).get("resourceVersion", obj["metadata"]["resourceVersion"]) != obj["metadata"]["resourceVersion"]:
+        sys.exit("Error from server (Conflict)")
+    obj["spec"].setdefault("managed", {})["roles"] = change["spec"]["managed"]["roles"]
+    put(obj)
+    if not os.environ.get("FAKE_OPERATOR_DOWN"):
+        for r in obj["spec"]["managed"]["roles"]:
+            s = r["passwordSecret"]["name"]
+            if path("secret", s).exists():
+                sql = f"""DO $$ BEGIN CREATE ROLE {r['name']}; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+                    ALTER ROLE {r['name']} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '{secret(s, 'password')}';"""
+                subprocess.run(["psql", "-XqU", "postgres", "-h", os.environ["FAKE_PG_SOCKET"], "-d", "postgres"], input=sql.encode(), check=True, stderr=subprocess.DEVNULL)
+elif verb == "exec":
+    pod = json.loads(path("pod", words[0]).read_text())
+    env = dict(os.environ)
+    for e in pod["spec"]["containers"][0].get("env", []):
+        env[e["name"]] = e["value"] if "value" in e else secret(e["valueFrom"]["secretKeyRef"]["name"], e["valueFrom"]["secretKeyRef"]["key"])
+    sys.exit(subprocess.run(command, env=env).returncode)
+elif verb == "delete":
+    path(*words[:2]).unlink(missing_ok=True)
+elif verb != "wait":
+    sys.exit(f"stand-in kubectl: unsupported {verb}")
