@@ -285,7 +285,7 @@ Gateway가 발급하고 `mcp_invoke`가 검증한다. **Ed25519 서명** — Gat
 
 **형식:** `base64url(JSON 클레임) "." base64url(앞부분 ASCII에 대한 Ed25519 서명)`. `kid`는 설정값이 아니라 공개키(원시 32바이트) SHA-256의 앞 16자리 hex다. 공용 구현은 [`services/hitl/`](../../services/hitl/)(Node·Python), 서명은 Gateway `approval.rs`이고 셋이 같은 벡터(`services/gateway/testdata/hitl-approval.cases.json`)로 테스트한다.
 
-**키 배포:** `deploy/scripts/ensure-hitl-signing.sh` — Secret `aura/aura-hitl-signing`(없을 때만 생성) · ConfigMap `default/aura-hitl`(`AURA_HITL_ENFORCE` · `AURA_HITL_PUBLIC_KEYS`, 쉼표로 여러 개). Fission Function은 env를 줄 수 없어 ConfigMap을 `/configs/default/aura-hitl/`로 마운트한다. **ConfigMap이 없으면 Function이 뜨지 않으므로** 스크립트를 먼저 실행한다(`apply-product.sh` 순서).
+**키 배포:** `deploy/scripts/ensure-hitl-signing.sh` — Secret `aura/aura-hitl-signing`(없을 때만 생성) · ConfigMap `default/aura-hitl`(`AURA_HITL_ENFORCE` · `AURA_HITL_PUBLIC_KEYS`, 쉼표로 여러 개). Fission Function은 env를 줄 수 없어 ConfigMap을 `/configs/default/aura-hitl/`로 마운트한다. **ConfigMap이 없으면 Function이 뜨지 않으므로** 스크립트를 먼저 실행한다(`apply-product.sh` · `apply-ghcr-pin.sh`가 이 순서로 실행).
 
 **키 교체:** 새 공개키를 ConfigMap에 추가 → Function 재특수화 → Secret 교체 · Gateway 재시작 → 2분 뒤 옛 공개키 제거.
 
