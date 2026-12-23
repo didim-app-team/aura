@@ -12,8 +12,8 @@ metadata:
 spec:
   version: 3
   runtime:
-    image: ghcr.io/fission/node-env:latest
-    # node-env:latest defaults LOAD_ESM=true; our archives are CJS (`type:commonjs`).
+    image: ghcr.io/fission/node-env:1.35@sha256:d6c7ce0e0858a2eaddf8221089f0fb137f631360a2b1b03a9cdac7c80b6f8a25
+    # node-env defaults LOAD_ESM=true; our archives are CJS (`type:commonjs`).
     container:
       name: aura-nodejs-sync
       env:
@@ -40,6 +40,6 @@ spec:
         seccompProfile:
           type: RuntimeDefault
   builder:
-    image: ghcr.io/fission/node-builder:latest
+    image: ghcr.io/fission/node-builder:1.35@sha256:0e087a39c75602f5e93607979acdfebc1c5c6bf21340432bbace4077ff7958a0
   poolsize: 2
   resources: {}
