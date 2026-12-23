@@ -13,7 +13,6 @@ ALLOW=(
   nats.aura.svc.cluster.local:4222
   aura-llm-gateway.aura.svc.cluster.local:8080
   aura-control-resolve.aura.svc.cluster.local:8080
-  aura-egress-proxy.aura.svc.cluster.local:3128
   rustfs.aura.svc.cluster.local:9000
   storagesvc.fission.svc.cluster.local:80
   didimrag-engine.didimrag.svc.cluster.local:48082
