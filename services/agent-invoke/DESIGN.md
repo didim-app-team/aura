@@ -92,7 +92,7 @@ payload의 `cfg` / `config` / `system_prompt` / `tools` / `sub_agents` / `bundle
 | 번들 쪽 정보 | `run-turn`이 `_gate{tool_call_id, agent, approval_required, schema}`를 붙이고 게이트가 떼어 낸다 — 번들이 넣어도 승인을 **추가**할 수만 있다 |
 | 결과 표시 | 결정 뒤 `CUSTOM hitl.resolved` → Chat 카드 접기 · History `hitl` 조각 |
 | 키 | 서명·검증 키를 갖지 않는다 |
-| 롤아웃 | `AURA_HITL_ENFORCE` `off`(기본) · `shadow`(판정·이벤트만) · `on` |
+| 롤아웃 | `AURA_HITL_ENFORCE` `off`(기본) · `shadow`(판정·이벤트만 · `on`과 같은 판정) · `on` |
 
 ---
 

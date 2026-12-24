@@ -138,7 +138,7 @@ async function createNatsDeps(opts) {
     },
     /** Envelope → JetStream, subject = its type. Resolves once stored. */
     async publishEvent(event) {
-      await nc.jetstream().publish(event.type, sc.encode(JSON.stringify(event)));
+      await nc.jetstream().publish(event.type, sc.encode(JSON.stringify(event)), { msgID: event.id }); // one per id
     },
     async close() {
       if (nc && typeof nc.close === 'function') await nc.close();

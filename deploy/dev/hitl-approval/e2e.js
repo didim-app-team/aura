@@ -5,6 +5,8 @@
  * agent/mcp Function handlers and the audit consumer. Only the Fission router and svc-control's
  * resolve RPC are stood in for. Run by deploy/scripts/smoke-hitl-approval-e2e.sh.
  *
+ * HITL_ENFORCE=shadow: nothing is blocked or asked, and every call that `on` would stop is recorded once.
+ *
  * Env: NATS_URL · AURA_GATEWAY_BIN · PG* (a database with the control DDL) · HITL_RUNTIME=nodejs|python
  */
 
@@ -31,7 +33,7 @@ function userToken(principal) {
 }
 
 const { privateKey, publicKey } = crypto.generateKeyPairSync('ed25519');
-process.env.AURA_HITL_ENFORCE = 'on';
+process.env.AURA_HITL_ENFORCE = process.env.HITL_ENFORCE || 'on';
 process.env.AURA_HITL_PUBLIC_KEYS = Buffer.from(publicKey.export({ format: 'jwk' }).x, 'base64url').toString('base64');
 
 const { loadToolPolicies, putToolPolicy } = require(path.join(ROOT, 'services/control/tool-policies'));
@@ -198,7 +200,44 @@ async function main() {
     assert.deepStrictEqual(found.map((x) => x.action).sort(), [...want].sort());
     assert.ok(!found.some((x) => /[ab]@x/.test(x.detail)), 'no argument text in the audit table');
   };
+  const principal = { id: OWNER, tenant_id: TENANT };
+  const direct = async (over) =>
+    parse(await nc.request('aura.rpc.mcp.tool', json({ action: 'call', server: 'mail', version: '1', tool: 'send', arguments: { to: 'a@x' }, principal, run_id: 'direct', tool_call_id: 'c', ...over }), { timeout: 5000 }));
+
   const step = (name) => console.log(`OK: ${RUNTIME} · ${name}`);
+
+  if (process.env.AURA_HITL_ENFORCE === 'shadow') {
+    const events = async () => (await jsm.streams.info('AURA_EVENTS', { subjects_filter: 'aura.events.>' })).state.subjects || {};
+    const reports = async () => {
+      const seen = await events();
+      return (seen['aura.events.agent.hitl.requested'] || 0) + (seen['aura.events.mcp.tool.approval_denied'] || 0);
+    };
+    const calls = [
+      ['read', undefined],
+      ['send', null],
+      ['drop', 'tool_denied_by_policy'],
+    ];
+    let want = 0;
+    for (const [tool, reason] of calls) {
+      const before = ran.length;
+      const r = await run(tool);
+      assert.deepStrictEqual([ran.length, r.events.some((e) => e.name === 'hitl.request')], [before + 1, false], tool);
+      if (reason === undefined) continue;
+      want += 1;
+      await audited(r.runId, 'hitl.requested');
+      const [row] = await rows(r.runId);
+      const detail = JSON.parse(row.detail);
+      assert.deepStrictEqual([detail.reason ?? null, detail.enforce, detail.tool], [reason, 'shadow', tool]);
+    }
+    step('shadow: every call runs · what on would stop is recorded with its reason');
+    assert.strictEqual((await direct({})).ok, true);
+    await audited('direct', 'hitl.bypass_denied');
+    // agent_invoke and mcp_invoke both judged the calls of the runs.
+    assert.strictEqual(await reports(), want + 1);
+    step('shadow: a call past the gate is recorded, also with a run id · one event per call');
+    console.log(`hitl-approval e2e (${RUNTIME}, shadow): PASS`);
+    return;
+  }
 
   let r = await run('read');
   assert.match(r.result, /a@x/);
@@ -238,9 +277,6 @@ async function main() {
 
   r = await run('drop');
   assert.ok(!r.events.some((e) => e.name === 'hitl.request'));
-  const principal = { id: OWNER, tenant_id: TENANT };
-  const direct = async (over) =>
-    parse(await nc.request('aura.rpc.mcp.tool', json({ action: 'call', server: 'mail', version: '1', tool: 'send', arguments: { to: 'a@x' }, principal, run_id: 'direct', tool_call_id: 'c', ...over }), { timeout: 5000 }));
   assert.strictEqual((await direct({ tool: 'drop' })).error, 'tool_denied_by_policy');
   assert.strictEqual((await direct({})).error, 'approval_required');
   assert.strictEqual((await direct({ approval: 'x.y' })).error, 'approval_invalid');

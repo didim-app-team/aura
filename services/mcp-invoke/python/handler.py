@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sys
 import time
 from pathlib import Path
@@ -17,6 +18,7 @@ if not (Path(__file__).resolve().parent / "hitl_approval.py").exists():  # repo 
 from hitl_approval import JtiCache, check_call, enforce_mode, hitl_event, public_keys, setting  # noqa: E402
 
 EVENT_DENIED = "aura.events.mcp.tool.approval_denied"
+_UUID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 _jti = JtiCache()
 
 
@@ -37,28 +39,24 @@ async def _refused(req: dict[str, Any], resolved: Any, d: dict[str, Any]) -> str
     )
     if error is None:
         return None
-    # In shadow nobody is asked, so a call agent_invoke already reported would show up twice.
-    if enforce == "on" or not req.get("run_id"):
-        try:
-            if callable(d.get("publish_event")):
-                await d["publish_event"](
-                    hitl_event(
-                        EVENT_DENIED,
-                        req["principal"]["tenant_id"],
-                        {
-                            "run_id": req.get("run_id") or None,
-                            "tool_call_id": req.get("tool_call_id") or None,
-                            "server": req["server"],
-                            "version": req["version"],
-                            "tool": req["tool"],
-                            "principal_id": req["principal"]["id"],
-                            "reason": error,
-                            "enforce": enforce,
-                        },
-                    )
-                )
-        except Exception as err:
-            print(f"hitl: approval_denied event failed: {err}", flush=True)
+    # In shadow agent_invoke may have reported this call already: under its id only one of the two is kept.
+    given = req.get("hitl_event_id")
+    event_id = given if enforce == "shadow" and isinstance(given, str) and _UUID.fullmatch(given) else None
+    detail = {
+        "run_id": req.get("run_id") or None,
+        "tool_call_id": req.get("tool_call_id") or None,
+        "server": req["server"],
+        "version": req["version"],
+        "tool": req["tool"],
+        "principal_id": req["principal"]["id"],
+        "reason": error,
+        "enforce": enforce,
+    }
+    try:
+        if callable(d.get("publish_event")):
+            await d["publish_event"](hitl_event(EVENT_DENIED, req["principal"]["tenant_id"], detail, event_id))
+    except Exception as err:
+        print(f"hitl: approval_denied event failed: {err}", flush=True)
     return error if enforce == "on" else None
 
 

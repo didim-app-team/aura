@@ -47,9 +47,9 @@ async def get_resolve() -> Callable[[dict[str, Any]], Awaitable[dict[str, Any]]]
 
 
 async def publish_event(event: dict[str, Any]) -> None:
-    """Envelope → JetStream, subject = its type."""
+    """Envelope → JetStream, subject = its type. The stream keeps one event per id."""
     await get_resolve()
-    await _nc.jetstream().publish(event["type"], json.dumps(event).encode("utf-8"))
+    await _nc.jetstream().publish(event["type"], json.dumps(event).encode("utf-8"), headers={"Nats-Msg-Id": event["id"]})
 
 
 async def publish_spans(subject: str, payload: bytes, headers: dict[str, str]) -> None:

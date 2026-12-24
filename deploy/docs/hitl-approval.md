@@ -317,6 +317,19 @@ Gateway가 발급하고 `mcp_invoke`가 검증한다. **Ed25519 서명** — Gat
 
 `detail`에는 해시·식별자·등급만 넣고 인자 원문·comment 본문은 넣지 않는다(§9.3 · consumer가 허용한 키만 옮김). 행 `id`=이벤트 id라서 재전달돼도 중복되지 않는다. `shadow`에서 나온 행은 `detail.enforce="shadow"`다.
 
+**`shadow` 기록:** `on`과 `shadow`는 같은 판정 함수를 쓴다. `on`에서 막히거나 승인을 물을 호출은 `shadow`에서 실행되면서 `hitl.requested`로 한 번 남는다.
+
+| `detail.reason` | `on`에서 일어날 일 |
+|-----------------|--------------------|
+| 없음 | 승인을 묻는다 |
+| §9의 agent 오류 코드(`approval_policy_unavailable` · `tool_denied_by_policy` · `approval_required_noninteractive` · `approval_args_too_large` · `approval_args_invalid` · `hitl_timeout`) | 묻지 않고 거부한다 |
+| resolve 오류 코드(`acl_denied` · `not_found` 등) | 도구 서버를 찾지 못해 거부한다 |
+
+- 도구 목록 조회(`action=list`)가 거부될 경우도 남는다. `tool`은 `*`이고 `args_sha256`은 없다. 그 에이전트는 `on`에서 그 서버의 도구를 하나도 쓰지 못한다.
+- `deny` 도구는 `on`이면 목록에서 빠져 호출 자체가 없다. `shadow`에서는 목록에 남고, 호출되면 기록된다.
+- `mcp_invoke`도 따로 판정해 `hitl.bypass_denied`로 보고한다. `agent_invoke`를 지난 호출은 두 이벤트가 같은 id(`hitl_event_id`)를 써서 먼저 저장된 것만 남는다 — JetStream 중복 제거(`Nats-Msg-Id`)와 `control_audit` 기본 키.
+- 사람이 어떻게 답할지(거부·시간 초과·편집 오류)는 `shadow`로 알 수 없다.
+
 Admin Audit 화면은 `hitl.*` 필터를 추가한다.
 
 ---
@@ -345,7 +358,7 @@ Admin Audit 화면은 `hitl.*` 필터를 추가한다.
 
 플래그 변경: ConfigMap `default/aura-hitl` 수정 → agent/mcp Function 재특수화(이미 떠 있는 파드는 옛 값을 유지).
 
-**`on` 전 선행 조건:** ① `aura-control-resolve`가 `tool_policies`를 돌려주는 이미지로 배포됨(아니면 모든 도구가 거부됨) ② Gateway가 토큰으로 호출자를 확인함 — `AURA_AUTHN_BYPASS`가 꺼져 있고(기본) `AURA_HMAC_SECRET`이 저장소 기본값이 아님. 아니면 남의 승인을 대신할 수 있다([`chat-authn-edge.md`](chat-authn-edge.md)) ③ `shadow` 기간의 `hitl.bypass_denied`(게이트를 거치지 않는 호출자)가 없음.
+**`on` 전 선행 조건:** ① `aura-control-resolve`가 `tool_policies`를 돌려주는 이미지로 배포됨(아니면 모든 도구가 거부됨) ② Gateway가 토큰으로 호출자를 확인함 — `AURA_AUTHN_BYPASS`가 꺼져 있고(기본) `AURA_HMAC_SECRET`이 저장소 기본값이 아님. 아니면 남의 승인을 대신할 수 있다([`chat-authn-edge.md`](chat-authn-edge.md)) ③ `shadow` 기간의 `hitl.bypass_denied`(게이트를 거치지 않는 호출자)가 없음 ④ `shadow` 기간의 `hitl.requested` 중 `detail.reason`이 있는 행을 모두 확인함 — `on`에서 묻지 않고 막힐 호출이다(§6).
 
 ---
 
@@ -374,4 +387,4 @@ Admin Audit 화면은 `hitl.*` 필터를 추가한다.
 | Gateway | 소유자 외 403 · 만료 409 · 해시 재계산 · 편집 해시 · 서명 (Rust) |
 | 2차 검증 | 증명 없음·위조·인자 변조·만료·서버 불일치 거부 · 번들의 직접 `aura.rpc.mcp.tool` 발행 차단 (Node·Python) |
 | 감사 | 이벤트 → `control_audit` 행 · 멱등 · 원문 미포함 |
-| 게이트 스크립트 | `check-hitl-approval.sh`(문서·DDL·selftest) · `smoke-hitl-approval-e2e.sh`(한 대에서 전 구간: 실제 Gateway·NATS·PG·핸들러·감사 consumer · Node/Python · 승인·편집·거부·타임아웃·차단·우회) |
+| 게이트 스크립트 | `check-hitl-approval.sh`(문서·DDL·selftest) · `smoke-hitl-approval-e2e.sh`(한 대에서 전 구간: 실제 Gateway·NATS·PG·핸들러·감사 consumer · Node/Python · 승인·편집·거부·타임아웃·차단·우회 · `shadow` 기록) |

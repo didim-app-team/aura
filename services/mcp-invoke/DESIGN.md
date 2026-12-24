@@ -64,7 +64,7 @@ resolve 한 번에 `source`(`entrypoint`·`bundle_uri`·`checksum`·`sig_uri`)�
 | `required` | 요청 `approval` 검증: Ed25519 서명·`kid`(공개키 ConfigMap) · `exp` · `tid`/`server`/`version`/`tool` 일치 · **실제 `args`의 JCS SHA-256 = `args_sha256`** · `jti` 파드 로컬 미사용. 실패 시 `approval_required`/`approval_invalid` + `aura.events.mcp.tool.approval_denied` |
 | 정책 `unavailable` | `approval_policy_unavailable` (fail-closed) |
 
-검증은 factory·Streamable HTTP 호출 **이전**에 한다. 비밀키를 두지 않는다(테넌트 factory가 같은 프로세스). 공용 구현은 [`services/hitl/`](../hitl/)이다. `shadow`에서는 막지 않고, `agent_invoke`가 이미 보고한 호출(`run_id` 있음)은 다시 보고하지 않는다. 이벤트 발행에 `nats`가 필요해 Node archive도 deps를 포함한다(`BUILD_INSTALL_DEPS` 기본 1); 따라서 resolve도 NATS RR이 기본이고 NATS가 없을 때만 HTTP다. PG 금지는 그대로다.
+검증은 factory·Streamable HTTP 호출 **이전**에 한다. 비밀키를 두지 않는다(테넌트 factory가 같은 프로세스). 공용 구현은 [`services/hitl/`](../hitl/)이다. `shadow`에서는 막지 않고 보고만 한다. `agent_invoke`가 이미 보고한 호출은 이벤트 id(`hitl_event_id`)가 같아 하나만 남는다. 이벤트 발행에 `nats`가 필요해 Node archive도 deps를 포함한다(`BUILD_INSTALL_DEPS` 기본 1); 따라서 resolve도 NATS RR이 기본이고 NATS가 없을 때만 HTTP다. PG 금지는 그대로다.
 
 ---
 

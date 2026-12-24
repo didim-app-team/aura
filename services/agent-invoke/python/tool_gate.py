@@ -9,6 +9,7 @@ import asyncio
 import json
 import sys
 import time
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Awaitable, Callable
@@ -105,6 +106,19 @@ async def _side_effect(what: str, fn: Any, *args: Any) -> None:
         print(f"hitl: {what} failed: {err}", flush=True)
 
 
+@dataclass
+class Verdict:
+    """`error` refuses the call, `ask` asks a person, neither runs it."""
+
+    policy: dict[str, Any] | None = None
+    mode: str | None = None
+    error: str | None = None
+    ask: bool = False
+    args: dict[str, Any] = field(default_factory=dict)
+    args_hash: str | None = None
+    wait_s: float = 0.0
+
+
 class ToolGate:
     def __init__(
         self,
@@ -140,33 +154,62 @@ class ToolGate:
         if self.enforce == "on":
             # Only a decision taken below may put a proof on the request.
             req.pop("approval", None)
-            if isinstance(resolved, dict) and resolved.get("type") == "control.resolve.error":
-                return _refuse(str(resolved.get("error") or "resolve_failed"))
+        req.pop("hitl_event_id", None)
         # mcp_invoke names the call by these in its own refusal event (§6).
         req["run_id"] = self._task["run_id"]
         req["tool_call_id"] = info.get("tool_call_id")
+        verdict = self._judge(req, info, resolved)
+        if self.enforce == "shadow":
+            await self._shadow(req, info, verdict)
+        elif verdict.error:
+            return _refuse(verdict.error)
         if req.get("action") == "list":
             return await self._list(req, resolved, send)
+        if self.enforce == "on" and verdict.ask:
+            return await self._ask(req, info, verdict, send)
+        return await send(req)
 
-        policy = policy_for(resolved, req.get("tool"))
-        mode = policy["mode"] if policy else None
+    def _judge(self, req: dict[str, Any], info: dict[str, Any], resolved: Any) -> Verdict:
+        """What `on` does with a call. `shadow` reports the same verdict, so a refusal that is added here is
+        seen before it blocks anybody."""
+        if isinstance(resolved, dict) and resolved.get("type") == "control.resolve.error":
+            return Verdict(error=str(resolved.get("error") or "resolve_failed"))
+        is_list = req.get("action") == "list"
+        policy = policy_for(resolved, "*" if is_list else req.get("tool"))
+        if policy is None:
+            return Verdict(error="approval_policy_unavailable")
+        if is_list:
+            return Verdict()
+        mode = policy["mode"]
         if mode == "auto" and (info.get("approval_required") or tightened(self._cfg_tools, req)):
             mode = "required"
-        if self.enforce == "shadow":
-            if policy and mode != "auto":
-                await _side_effect("shadow event", self._shadow, req, info, policy, mode)
-            return await send(req)
-        if policy is None:
-            return _refuse("approval_policy_unavailable")
+        v = Verdict(policy=policy, mode=mode)
         if mode == "deny":
-            return _refuse("tool_denied_by_policy")
-        if mode == "auto":
-            return await send(req)
-        return await self._ask(req, info, policy, send)
+            v.error = "tool_denied_by_policy"
+        elif mode != "auto":
+            v.error = self._unanswerable(req, v)
+            v.ask = v.error is None
+        return v
+
+    def _interactive(self) -> bool:
+        return bool(self._stream and self._run_control() is not None)
+
+    def _unanswerable(self, req: dict[str, Any], v: Verdict) -> str | None:
+        if not self._interactive():
+            return "approval_required_noninteractive"
+        v.args = req.get("arguments") if isinstance(req.get("arguments"), dict) else {}
+        try:
+            size = len(json.dumps(v.args, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+            v.args_hash = args_sha256(v.args)
+        except (TypeError, ValueError):  # not JSON, or a number the other side would read differently
+            return "approval_args_invalid"
+        if size > MAX_ARGS_BYTES:
+            return "approval_args_too_large"
+        left = self._started_at + FUNCTION_TIMEOUT_S - RESERVE_S - time.monotonic()
+        v.wait_s = min(float(v.policy.get("timeout_s") or 60), left)
+        return "hitl_timeout" if v.wait_s < self._min_wait_s else None
 
     async def _list(self, req: dict[str, Any], resolved: Any, send) -> Any:
-        if self.enforce == "on" and policy_for(resolved, "*") is None:
-            return _refuse("approval_policy_unavailable")
         out = await send(req)
         if not isinstance(out, dict) or not isinstance(out.get("tools"), list):
             return out
@@ -178,7 +221,7 @@ class ToolGate:
         kept = [t for t in out["tools"] if not isinstance(t, dict) or policy_for(resolved, t.get("name"))["mode"] != "deny"]
         return {**out, "tools": kept}
 
-    def _describe(self, req, info, policy, interrupt_id: str, args_hash: str) -> dict[str, Any]:
+    def _describe(self, req, info, policy, interrupt_id: str, args_hash: str | None) -> dict[str, Any]:
         return {
             "interrupt_id": interrupt_id,
             "run_id": self._task["run_id"],
@@ -186,40 +229,44 @@ class ToolGate:
             "server": req.get("server"),
             "version": req.get("version"),
             "tool": req.get("tool"),
-            "risk": policy.get("risk") or "medium",
+            "risk": (policy.get("risk") or "medium") if policy else None,
             "agent": info.get("agent") or self._task["agent"],
             "args_sha256": args_hash,
             "principal_id": self._task["principal"]["id"],
         }
 
-    async def _emit(self, event_type: str, detail: dict[str, Any]) -> None:
+    async def _emit(self, event_type: str, detail: dict[str, Any], event_id: str | None = None) -> None:
         if callable(self._publish_event):
-            await self._publish_event(hitl_event(event_type, self._task["principal"]["tenant_id"], detail))
+            await self._publish_event(hitl_event(event_type, self._task["principal"]["tenant_id"], detail, event_id))
 
-    async def _shadow(self, req, info, policy, mode: str) -> None:
-        detail = self._describe(req, info, policy, uuidv7(), args_sha256(req.get("arguments") or {}))
-        interactive = bool(self._stream and self._run_control() is not None)
-        await self._emit(EVENT_REQUESTED, {**detail, "mode": mode, "enforce": "shadow", "interactive": interactive})
+    async def _shadow(self, req: dict[str, Any], info: dict[str, Any], v: Verdict) -> None:
+        event_id = uuidv7()
+        is_list = req.get("action") == "list"
+        if not is_list:
+            # mcp_invoke judges calls as well. Both report under this id, and only one of the two is kept (§6).
+            req["hitl_event_id"] = event_id
+        if v.error is None and not v.ask:
+            return
+        args_hash = v.args_hash
+        if args_hash is None and not is_list:
+            try:
+                args_hash = args_sha256(req.get("arguments") or {})
+            except (TypeError, ValueError):
+                pass
+        detail = {
+            **self._describe(req, info, v.policy, event_id, args_hash),
+            "mode": v.mode,
+            "enforce": "shadow",
+            "interactive": self._interactive(),
+            "reason": v.error,
+            **({"tool": "*"} if is_list else {}),
+        }
+        await _side_effect("shadow event", self._emit, EVENT_REQUESTED, detail, event_id)
 
-    async def _ask(self, req: dict[str, Any], info: dict[str, Any], policy: dict[str, Any], send) -> Any:
-        control = self._run_control()
-        if not self._stream or control is None:
-            return _refuse("approval_required_noninteractive")
-        args = req.get("arguments") if isinstance(req.get("arguments"), dict) else {}
-        try:
-            size = len(json.dumps(args, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
-            args_hash = args_sha256(args)
-        except (TypeError, ValueError):  # not JSON, or a number the other side would read differently
-            return _refuse("approval_args_invalid")
-        if size > MAX_ARGS_BYTES:
-            return _refuse("approval_args_too_large")
-        left = self._started_at + FUNCTION_TIMEOUT_S - RESERVE_S - time.monotonic()
-        wait_s = min(float(policy.get("timeout_s") or 60), left)
-        if wait_s < self._min_wait_s:
-            return _refuse("hitl_timeout")
-
+    async def _ask(self, req: dict[str, Any], info: dict[str, Any], v: Verdict, send) -> Any:
+        control, args, wait_s = self._run_control(), v.args, v.wait_s
         interrupt_id = uuidv7()
-        detail = self._describe(req, info, policy, interrupt_id, args_hash)
+        detail = self._describe(req, info, v.policy, interrupt_id, v.args_hash)
         server, version, tool = req.get("server"), req.get("version"), req.get("tool")
         schema = info.get("schema") or self._schemas.get((server, version, tool))
         expires_at = datetime.now(timezone.utc) + timedelta(seconds=wait_s)

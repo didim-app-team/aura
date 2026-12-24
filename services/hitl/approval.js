@@ -130,9 +130,9 @@ function checkCall({ resolved, req, keys, claimJti, now }) {
 }
 
 /** Event in the common envelope (ARCHITECTURE §8). Its id makes the audit write idempotent. */
-function hitlEvent(type, tenantId, payload) {
+function hitlEvent(type, tenantId, payload, id = uuidv7()) {
   return {
-    id: uuidv7(),
+    id,
     type,
     tenant_id: tenantId,
     occurred_at: new Date().toISOString(),
