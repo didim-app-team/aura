@@ -7,7 +7,7 @@
 
 const { z } = require('zod');
 const { createGatewayChatModel, assertFunctionLlmEgress } = require('./llm-gateway-model');
-const { toolCallFrames } = require('./tool-frames');
+const { toolCallFrames, toolOutputForModel } = require('./tool-frames');
 const { userContentWithAttachments } = require('./attachments');
 const { isA2aEntrypoint, a2aRunTurn } = require('./a2a-client');
 const { tightened } = require('./tool-gate');
@@ -188,7 +188,7 @@ function bindMcpToolLc(toolFn, mcpTool, principal, publish, runId, stream, spec)
       if (stream && publish) {
         await publish(runId, finished(out));
       }
-      return typeof out === 'string' ? out : JSON.stringify(out);
+      return toolOutputForModel(toolName, out);
     },
     {
       name: toolName,
@@ -211,7 +211,7 @@ const PROMPT_TOOL_NAMES_MAX = 30;
  *  - this conversation's earlier turns — only when no chat history is sent (history already has them).
  * The current conversation always wins over notes ("that file" means the one in this conversation).
  * @param {string|{conversation?: string, notes?: string}} memory — a plain string = notes (legacy)
- * @param {{ hasHistory?: boolean }} [opts]
+ * @param {{ hasHistory?: boolean, unavailable?: string[] }} [opts] unavailable = MCP servers without tools this turn
  */
 function composeSystemPrompt(basePrompt, toolNames, memory, opts) {
   const parts = [basePrompt || 'You are an Aura agent.'];
@@ -224,6 +224,14 @@ function composeSystemPrompt(basePrompt, toolNames, memory, opts) {
         "Always use them to look up or change the user's data before answering. " +
         'Never answer that you have "no access" or "no permission" to something these tools cover. ' +
         'If a tool call fails, report its error as is.',
+    );
+  }
+  const unavailable = (opts && opts.unavailable) || [];
+  if (unavailable.length) {
+    parts.push(
+      `[Unavailable tools]\nThe tools of these servers could not be loaded for this answer: ${unavailable.join(', ')}.\n` +
+        'You cannot use them now. If the request needs them, tell the user plainly that they are unavailable right now. ' +
+        'Never guess or make up what they would have returned, and never say that such an action was done.',
     );
   }
   const m = memory && typeof memory === 'object' ? memory : { notes: memory };
@@ -272,18 +280,15 @@ function serverOnlyEntry(spec) {
 /**
  * cfg.tools may name a whole MCP server (`{server, version}` without `name`):
  * expand it to one entry per tool via aura.rpc.mcp.tool action=list.
- * A server whose list fails contributes no tools (the turn still runs).
+ * A server whose list fails contributes no tools and is named in `unavailable` (the turn still runs).
+ * @returns {Promise<{ allowlist: object[]|undefined, unavailable: string[] }>}
  */
 async function expandServerTools(mcpTool, principal, allowlist) {
-  if (!Array.isArray(allowlist)) return allowlist;
-  if (!allowlist.some(serverOnlyEntry)) return allowlist;
-  const out = [];
-  for (const spec of allowlist) {
-    if (!serverOnlyEntry(spec)) {
-      out.push(spec);
-      continue;
-    }
-    if (typeof mcpTool !== 'function') continue;
+  if (!Array.isArray(allowlist) || !allowlist.some(serverOnlyEntry)) return { allowlist, unavailable: [] };
+  const unavailable = [];
+  // Side by side: one slow server must not use up the time of the others.
+  const expanded = await Promise.all(allowlist.map(async (spec) => {
+    if (!serverOnlyEntry(spec)) return [spec];
     let listed;
     const overlayId = typeof spec.overlay_id === 'string' && spec.overlay_id ? spec.overlay_id : null;
     try {
@@ -294,10 +299,16 @@ async function expandServerTools(mcpTool, principal, allowlist) {
         ...(overlayId ? { overlay_id: overlayId } : {}),
         principal,
       });
-    } catch (_) {
-      continue;
+    } catch (err) {
+      if (err && err.code === 'cancelled') throw err;
+      listed = null;
     }
-    if (!listed || listed.ok === false || !Array.isArray(listed.tools)) continue;
+    if (!listed || listed.ok === false || !Array.isArray(listed.tools)) {
+      console.warn(`agent-invoke: tools of ${spec.server}@${spec.version} not loaded: ${(listed && listed.error) || 'no answer'}`);
+      unavailable.push(spec.server);
+      return [];
+    }
+    const out = [];
     for (const t of listed.tools) {
       if (!t || typeof t.name !== 'string' || !t.name) continue;
       out.push({
@@ -311,8 +322,11 @@ async function expandServerTools(mcpTool, principal, allowlist) {
         ...(jsonObjectSchema(t.inputSchema) ? { schema: t.inputSchema } : {}),
       });
     }
-  }
-  return out;
+    return out;
+  }));
+  // In cfg order, whichever answered first.
+  const names = [...new Set(allowlist.map((s) => s && s.server).filter((n) => unavailable.includes(n)))];
+  return { allowlist: expanded.flat(), unavailable: names };
 }
 
 async function wrapMcpTools(mcpTool, principal, publish, runId, stream, allowlist) {
@@ -490,6 +504,7 @@ function subAgentTools(ctx, stack, depth, publish, opts) {
             llmTransport: ctx.llmTransport,
             createAgent: ctx.createAgent,
             chatModel: ctx.chatModel,
+            runControl: ctx.runControl,
           },
           opts,
         );
@@ -575,11 +590,14 @@ async function createAgentRunTurn(ctx, opts) {
             _gate: { ...req._gate, agent: agentName, approval_required: tightened(ctx.cfg && ctx.cfg.tools, req) },
           })
       : ctx.mcpTool;
-  const allowlist = await expandServerTools(
+  const { allowlist, unavailable } = await expandServerTools(
     mcpTool,
     ctx.principal,
     ctx.cfg && Array.isArray(ctx.cfg.tools) ? ctx.cfg.tools : undefined,
   );
+  if (unavailable.length && stream) {
+    await publish(ctx.run_id, { type: 'CUSTOM', name: 'tools.unavailable', value: { servers: unavailable } });
+  }
   const { emitA2uiAndWait, DEFAULT_A2UI_CATALOG } = require('./a2ui');
   const a2uiEnabled = !(ctx.cfg && ctx.cfg.a2ui === false);
   const toolFn = await tryLoadTool();
@@ -645,6 +663,7 @@ async function createAgentRunTurn(ctx, opts) {
         runId: ctx.run_id || null,
         captureContent: ctx.capture_content === true,
       },
+      signal: ctx.runControl && ctx.runControl.signal,
     });
   }
 
@@ -658,7 +677,7 @@ async function createAgentRunTurn(ctx, opts) {
     ctx.cfg && ctx.cfg.system_prompt,
     tools.map((t) => t && t.name).filter((n) => n !== 'emit_a2ui'),
     ctx.memory || ctx.memoryText,
-    { hasHistory: history.length > 0 },
+    { hasHistory: history.length > 0, unavailable },
   );
   const userText =
     ctx.input && typeof ctx.input.text === 'string' ? ctx.input.text : '';
@@ -695,16 +714,19 @@ async function createAgentRunTurn(ctx, opts) {
     name: ctx.agent,
   });
 
+  // Cancel ends the loop at once, also while the model or a tool is being waited for.
+  const abort = ctx.runControl && ctx.runControl.signal ? { signal: ctx.runControl.signal } : {};
   let result;
   if (typeof agent.stream === 'function' && stream && publish) {
     // "messages": one chunk per model token → `token` frames as they arrive.
     // "values": full state → final answer text (the input messages are skipped).
     const iterable = await agent.stream(
       { messages: llmMessages },
-      { streamMode: ['messages', 'values'] },
+      { streamMode: ['messages', 'values'], ...abort },
     );
     let text = '';
     let published = false;
+    let sawState = false;
     let lastLen = 0;
     for await (const ev of iterable) {
       if (Array.isArray(ev) && ev.length === 2 && typeof ev[0] === 'string') {
@@ -716,6 +738,7 @@ async function createAgentRunTurn(ctx, opts) {
             await publish(ctx.run_id, { type: 'token', text: piece });
           }
         } else if (mode === 'values') {
+          sawState = true;
           const t = extractStreamText(payload, llmMessages.length);
           if (t) text = t;
         }
@@ -739,11 +762,10 @@ async function createAgentRunTurn(ctx, opts) {
       }
     }
     if (text && !published) await publish(ctx.run_id, { type: 'token', text });
-    if (!text) {
-      // LangGraph stream shapes vary; fall back to invoke for final text.
-      const out = await agent.invoke({
-        messages: llmMessages,
-      });
+    if (!text && !sawState) {
+      // LangGraph stream shapes vary; fall back to invoke for final text. Not after a final state:
+      // that turn is over with an empty answer, and a second one would run its tools again.
+      const out = await agent.invoke({ messages: llmMessages }, abort);
       text = String(evContent(out) || (out && out.content) || (out && out.text) || '');
       if (text) await publish(ctx.run_id, { type: 'token', text });
       result = { text, mode: 'create_agent_invoke' };
@@ -751,9 +773,7 @@ async function createAgentRunTurn(ctx, opts) {
       result = { text, mode: 'create_agent_stream' };
     }
   } else {
-    const out = await agent.invoke({
-      messages: llmMessages,
-    });
+    const out = await agent.invoke({ messages: llmMessages }, abort);
     const text = String(
       evContent(out) || (out && out.content) || (out && out.text) || '',
     );

@@ -18,6 +18,9 @@ function requireNatsTls() {
   return require(found);
 }
 
+/** Longer than aura-nats-rpc-bridge waits for the Function (25s), so that its answer still arrives. */
+const MCP_TIMEOUT_MS = 27000;
+
 function buildStreamSubject(runId) {
   return `aura.stream.${runId}`;
 }
@@ -67,11 +70,11 @@ async function createNatsDeps(opts) {
     return h;
   };
 
-  async function requestJson(subject, payload, traceparent) {
+  async function requestJson(subject, payload, { traceparent, timeoutMs = timeout } = {}) {
     const msg = await nc.request(
       subject,
       sc.encode(JSON.stringify(payload || {})),
-      traceparent ? { timeout, headers: natsHeaders({ traceparent }) } : { timeout },
+      { timeout: timeoutMs, ...(traceparent ? { headers: natsHeaders({ traceparent }) } : {}) },
     );
     return JSON.parse(sc.decode(msg.data));
   }
@@ -84,9 +87,9 @@ async function createNatsDeps(opts) {
     async recall(req) {
       return requestJson('aura.rpc.memory.recall', req);
     },
-    /** `meta.traceparent` → NATS header (rpc-bridge relays it to mcp_invoke). */
+    /** `meta.traceparent` → NATS header (rpc-bridge relays it to mcp_invoke) · `meta.timeoutMs`. */
     async mcpTool(req, meta) {
-      return requestJson('aura.rpc.mcp.tool', req, meta && meta.traceparent);
+      return requestJson('aura.rpc.mcp.tool', req, { timeoutMs: MCP_TIMEOUT_MS, ...meta });
     },
     /** Span export (services/otel/trace.js publish): Core, fire-and-forget. */
     publishSpans(subject, payload, headers) {
@@ -161,6 +164,7 @@ function createCapturePublisher(opts) {
 }
 
 module.exports = {
+  MCP_TIMEOUT_MS,
   buildStreamSubject,
   createNatsDeps,
   createCapturePublisher,

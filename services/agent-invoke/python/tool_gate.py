@@ -31,7 +31,7 @@ GRACE_S = 2.0
 
 
 class RunCancelled(Exception):
-    """The user cancelled while an approval was open. Not CancelledError: no task was cancelled."""
+    """The user cancelled the run. Not CancelledError: that would mean that the handler itself is torn down."""
 
 
 def _refuse(error: str, **extra: Any) -> dict[str, Any]:
@@ -267,7 +267,8 @@ class ToolGate:
             answered.cancel()
             reason = "cancelled" if control.cancelled else "timeout"
             task = asyncio.current_task()
-            if task is not None and task.cancelling():  # this turn itself is being torn down
+            # A cancel of the run also cancels the turn's task (handler `_until_cancelled`): still say so below.
+            if task is not None and task.cancelling() and not control.cancelled:  # the turn itself is being torn down
                 raise
             await _side_effect("expired event", self._emit, EVENT_EXPIRED, {**detail, "reason": reason})
             if reason == "cancelled":

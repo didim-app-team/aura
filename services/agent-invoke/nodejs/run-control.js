@@ -12,6 +12,7 @@ function buildControlSubject(runId) {
 class RunControl {
   constructor() {
     this.cancelled = false;
+    this._abort = new AbortController();
     this.toolResults = new Map();
     this.a2uiActions = [];
     this._hitl = new Map();
@@ -24,6 +25,7 @@ class RunControl {
     const t = msg.type;
     if (t === 'cancel') {
       this.cancelled = true;
+      this._abort.abort();
       for (const map of [this._hitl, this._toolWait, this._a2uiWait]) {
         for (const [, entry] of map) {
           entry.reject(Object.assign(new Error('cancelled'), { code: 'cancelled' }));
@@ -72,6 +74,11 @@ class RunControl {
       return 'a2ui.action';
     }
     return 'ignored';
+  }
+
+  /** Aborted on cancel: for work that is waiting on something else, such as an LLM call. */
+  get signal() {
+    return this._abort.signal;
   }
 
   raiseIfCancelled() {

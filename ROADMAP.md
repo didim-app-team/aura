@@ -28,10 +28,10 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 
 - [~] **메모리 저장 실패 때 재시도** — **구현 완료 · 배포 전** · 일시 오류는 간격을 두고 다시, 끝내 실패하면 `AURA_DLQ` · 다시 처리해도 한 번만 저장 · 잘못된 사실 하나는 그것만 건너뜀 — [`memory-capture-topic-ltm.md`](deploy/docs/memory-capture-topic-ltm.md) · `smoke-memory-capture-retry.sh`
 - [~] **옛 기억 교체** — 이어진 주제의 요약은 한 행으로 갱신(완료) · 같은 사실이 반복 저장되고, 바뀐 사실이 옛것을 닫지 않음(consolidate 퇴역 뒤 대신하는 코드 없음)
-- [~] **LLM 오류 표시** — agent의 LLM 호출이 HTTP 오류를 빈 답변으로 처리 · Chat이 `RUN_ERROR`를 표시하지 않음 · 스트림 도중 오류도 정상 완료로 처리
-- [~] **도구를 못 불러왔을 때** — 도구 목록 조회가 실패하면 표시 없이 도구 없이 답함 → 사용자와 모델에 알림
-- [~] **실행 중단** — Python은 중단 뒤에도 도구를 실행 · Node·Python 모두 진행 중인 LLM 호출은 멈추지 않음
-- [~] **도구 응답 대기 시간** — agent는 5초, rpc-bridge는 25초라 느린 도구가 실행됐는데도 실패로 보임
+- [x] **LLM 오류 표시** — 랩 적용 전 · LLM 오류(중간에 끊긴 스트림 포함)를 실행 오류로 끝내고 Chat이 안내 문장으로 표시 · LLM Gateway가 끊긴 답을 캐시하지 않음
+- [x] **도구를 못 불러왔을 때** — 랩 적용 전 · 못 불러온 도구 서버를 모델과 사용자에게 알림 · 실패한 도구 호출을 모델에 문장으로 전달
+- [x] **실행 중단** — 랩 적용 전 · 중단하면 진행 중인 LLM 호출을 끊고 그 뒤 도구를 실행하지 않음(Node·Python) · 이미 보낸 도구 호출은 되돌리지 못함
+- [x] **도구 응답 대기 시간** — 랩 적용 전 · agent의 도구 대기를 27초로 늘림(rpc-bridge 25초보다 길게) · 다른 RPC는 5초 그대로
 - [~] **큰 첨부** — Chat은 5MB까지 받지만 LLM Gateway 요청 상한이 2MB
 - [~] **Admin UI 번들 등록** — 등록할 때 서버가 `sig_uri` 표시를 채워 zip 번들이 실행됨 · 코드 완료, 랩 배포 전 · 실제 서명 검증은 미구현
 - [~] **관리 API 권한 검사 보강** — 코드 완료, 랩 배포 전 — [`chat-self-service.md`](deploy/docs/chat-self-service.md) «경계»

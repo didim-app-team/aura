@@ -2,6 +2,7 @@
 import { hitlStatus } from './tool-approval';
 import { apiErrorFromHttp, apiErrorFromNetwork } from './api-error';
 import type { AgUiContentPart } from './ag-ui-client';
+import { toolsUnavailable } from './run-error';
 import {
   applyA2uiMessages,
   DEFAULT_A2UI_CATALOG,
@@ -268,6 +269,8 @@ export function restoredContent(
         tool: `${p.server}.${p.toolName}`,
         argsHash: String(p.argsHash ?? ''),
       });
+    } else if (p.type === 'tools-unavailable') {
+      out.push(toolsUnavailable(p.servers));
     } else if (p.type === 'a2ui' && Array.isArray(p.messages)) {
       const surfaces = applyA2uiMessages(extractA2uiMessages(p.messages), catalog);
       if (surfaces.size > 0) out.push({ type: 'a2ui', surfaces: [...surfaces.values()] });

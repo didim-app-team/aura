@@ -46,7 +46,7 @@ class Turn:
                 raise TimeoutError("timeout")
             return {"runtime": "python", "tool_policies": kw.get("policies")}
 
-        async def mcp_tool(r):
+        async def mcp_tool(r, _meta=None):
             self.sent.append(r)
             if r["action"] == "list":
                 return {"type": "mcp.invoke.done", "ok": True, "tools": [{"name": "send", "inputSchema": SCHEMA}, {"name": "drop"}]}

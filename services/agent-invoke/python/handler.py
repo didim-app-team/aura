@@ -13,7 +13,12 @@ from pathlib import Path
 
 from fastapi import Request, Response
 
-from tool_gate import RunCancelled, ToolGate
+from run_errors import log_run_error, run_error_code
+from tool_gate import FUNCTION_TIMEOUT_S, RunCancelled, ToolGate
+
+# Less what the run needs to say how it ended.
+TOOL_DEADLINE_S = FUNCTION_TIMEOUT_S - 5.0
+MIN_TOOL_S = 1.0
 
 DEFAULT_LLM_GATEWAY_URL = "http://aura-llm-gateway.aura.svc.cluster.local:8080"
 
@@ -342,7 +347,7 @@ async def _traced_tool(d: dict[str, Any], task: dict[str, Any], req: dict[str, A
     """One TOOL span per MCP call; its traceparent rides the NATS request to mcp_invoke."""
     tracer = d.get("tracer")
     if tracer is None:
-        return await (call({"traceparent": d["traceparent"]}) if d.get("traceparent") else call(None))
+        return await call({"traceparent": d["traceparent"]} if d.get("traceparent") else {})
     span = tracer.start_span(
         f"tool {req.get('tool') or req.get('action') or 'mcp'}",
         parent=d.get("traceparent"),
@@ -369,7 +374,24 @@ async def _traced_tool(d: dict[str, Any], task: dict[str, Any], req: dict[str, A
         span.end()
 
 
-def _bind_mcp_runtime(mcp_tool, resolve, task: dict[str, Any], gate: ToolGate, d: dict[str, Any]):
+async def _until_cancelled(control: Any, turn: Any) -> Any:
+    """Run the turn. Cancel ends it at once, also while it waits for the model, and is never a normal end."""
+    running = asyncio.ensure_future(turn)
+    if hasattr(control, "on_cancel"):
+        control.on_cancel(running.cancel)
+    try:
+        out = await running
+    except asyncio.CancelledError:
+        here = asyncio.current_task()
+        if getattr(control, "cancelled", False) and not (here and here.cancelling()):
+            raise RunCancelled("cancelled") from None
+        raise
+    if getattr(control, "cancelled", False):
+        raise RunCancelled("cancelled")
+    return out
+
+
+def _bind_mcp_runtime(mcp_tool, resolve, task: dict[str, Any], gate: ToolGate, d: dict[str, Any], *, control, started_at: float):
     """Inject principal + MCP server runtime (parity with Node handler).
 
     aura-nats-rpc-bridge routes aura.rpc.mcp.tool by req.runtime (default nodejs),
@@ -378,7 +400,12 @@ def _bind_mcp_runtime(mcp_tool, resolve, task: dict[str, Any], gate: ToolGate, d
     """
     principal = task["principal"]
 
+    def raise_if_cancelled() -> None:
+        if getattr(control(), "cancelled", False):
+            raise RunCancelled("cancelled")
+
     async def bound(req: dict[str, Any] | None = None) -> Any:
+        raise_if_cancelled()
         r = dict(req or {})
         info = r.pop("_gate", None) or {}
         if not r.get("principal") or gate.enforce == "on":
@@ -402,11 +429,24 @@ def _bind_mcp_runtime(mcp_tool, resolve, task: dict[str, Any], gate: ToolGate, d
                     r["runtime"] = rs["runtime"]
             except Exception:
                 pass  # keep bridge default runtime · the gate refuses when it is on
-        from run_turn import mcp_reply
+        from nats_deps import MCP_TIMEOUT_S
+        from run_turn import mcp_call_failure, mcp_reply
 
-        # Unwrap the mcp-invoke envelope once for list expansion, tool results and frames.
         async def send(x: dict[str, Any]) -> Any:
-            return mcp_reply(await _traced_tool(d, task, x, lambda meta: mcp_tool(x, meta) if meta else mcp_tool(x)))
+            # Looking up the tool and asking for approval take time: look again right before it runs.
+            raise_if_cancelled()
+            left = started_at + TOOL_DEADLINE_S - time.monotonic()
+            if left < MIN_TOOL_S:
+                return {"ok": False, "error": "run_time_exceeded"}
+            timeout_s = min(MCP_TIMEOUT_S, left)
+            try:
+                # Unwrap the mcp-invoke envelope once for list expansion, tool results and frames.
+                return mcp_reply(await _traced_tool(d, task, x, lambda meta: mcp_tool(x, {**meta, "timeout_s": timeout_s})))
+            except Exception as err:
+                raise_if_cancelled()
+                what = f"{x.get('server')} {x.get('tool') or x.get('action')}"
+                print(f"agent-invoke: {what}: {type(err).__name__}: {err}", file=sys.stderr, flush=True)
+                return mcp_call_failure(err)
 
         return await gate.run(r, info, rs, send)
 
@@ -494,7 +534,7 @@ async def _invoke(task: dict[str, Any], deps: dict[str, Any] | None = None) -> d
             publish_event=d.get("publish_event"),
             started_at=started_at,
         )
-        bound = _bind_mcp_runtime(raw_mcp, resolve, task, gate, d)
+        bound = _bind_mcp_runtime(raw_mcp, resolve, task, gate, d, control=lambda: control, started_at=started_at)
         d = {**d, "mcp_tool": bound, "mcpTool": bound}
 
     control = d.get("run_control")
@@ -537,7 +577,7 @@ async def _invoke(task: dict[str, Any], deps: dict[str, Any] | None = None) -> d
 
         if control is not None and getattr(control, "cancelled", False):
             if stream:
-                await publish(task["run_id"], {"type": "error", "message": "cancelled"})
+                await publish(task["run_id"], {"type": "error", "message": "cancelled", "code": "cancelled"})
             return {"type": "agent.invoke.error", "ok": False, "error": "cancelled"}
 
         memory_text = ""
@@ -614,6 +654,9 @@ async def _invoke(task: dict[str, Any], deps: dict[str, Any] | None = None) -> d
                     "a2a_transport": d.get("a2a_transport"),
                 }
             )
+            # It stops the remote task itself (a2a_client).
+            if getattr(control, "cancelled", False):
+                raise RunCancelled("cancelled")
             writer = getattr(checkpoints, "write", None) if checkpoints is not None else None
             if callable(writer):
                 try:
@@ -643,21 +686,16 @@ async def _invoke(task: dict[str, Any], deps: dict[str, Any] | None = None) -> d
             await _publish_capture(d, task, turn["text"], seen["transcript"].snapshot())
             return _done_body(task, turn["text"])
 
-        try:
-            from bundle_turn import open_agent_turn
+        from bundle_turn import open_agent_turn
 
-            bundled = await open_agent_turn(
-                resolved if isinstance(resolved, dict) else None,
-                d,
-                task["principal"]["tenant_id"],
-            )
-        except RuntimeError as err:
-            if stream:
-                await publish(task["run_id"], {"type": "error", "message": str(err)})
-            return {"type": "agent.invoke.error", "ok": False, "error": str(err)}
+        bundled = await open_agent_turn(
+            resolved if isinstance(resolved, dict) else None,
+            d,
+            task["principal"]["tenant_id"],
+        )
 
         if callable(bundled):
-            turn = await bundled(
+            turn = await _until_cancelled(control, bundled(
                 {
                     "run_id": task["run_id"],
                     "agent": task["agent"],
@@ -678,7 +716,7 @@ async def _invoke(task: dict[str, Any], deps: dict[str, Any] | None = None) -> d
                     "memory": memory,
                     "history": history,
                 }
-            )
+            ))
             text = (turn or {}).get("text") if isinstance(turn, dict) else ""
             await _finish_stream(
                 stream=stream,
@@ -694,9 +732,9 @@ async def _invoke(task: dict[str, Any], deps: dict[str, Any] | None = None) -> d
 
         run_turn = d.get("run_turn")
         if callable(run_turn):
-            result = await run_turn(
+            result = await _until_cancelled(control, run_turn(
                 task, {**d, "publish_stream": publish, "run_control": control, "memory_text": memory_text, "memory": memory, "history": history}
-            )
+            ))
             if isinstance(result, dict):
                 result.setdefault("type", "agent.invoke.done")
                 result.setdefault("ok", True)
@@ -724,7 +762,7 @@ async def _invoke(task: dict[str, Any], deps: dict[str, Any] | None = None) -> d
             turn_opts["create_agent"] = d["create_agent"]
         if d.get("chat_model") is not None:
             turn_opts["chat_model"] = d["chat_model"]
-        turn = await run_agent_turn(
+        turn = await _until_cancelled(control, run_agent_turn(
             {
                 "run_id": task["run_id"],
                 "agent": task["agent"],
@@ -752,7 +790,7 @@ async def _invoke(task: dict[str, Any], deps: dict[str, Any] | None = None) -> d
                 "a2a_transport": d.get("a2a_transport"),
             },
             turn_opts,
-        )
+        ))
         text = (turn or {}).get("text") if isinstance(turn, dict) else ""
         await _finish_stream(
             stream=stream,
@@ -765,9 +803,14 @@ async def _invoke(task: dict[str, Any], deps: dict[str, Any] | None = None) -> d
         await _write_final_checkpoint(d, task, text or "")
         await _publish_capture(d, task, text or "", seen["transcript"].snapshot())
         return _done_body(task, text or "")
-    except RunCancelled:
-        await publish(task["run_id"], {"type": "error", "message": "cancelled"})
-        return {"type": "agent.invoke.error", "ok": False, "error": "cancelled"}
+    except Exception as err:
+        # Whatever the cancel surfaced as, it is the reason.
+        code = "cancelled" if isinstance(err, RunCancelled) or getattr(control, "cancelled", False) else run_error_code(err)
+        if code != "cancelled":
+            log_run_error(task["run_id"], err)
+        if stream:
+            await publish(task["run_id"], {"type": "error", "message": code, "code": code})
+        return {"type": "agent.invoke.error", "ok": False, "error": code}
     finally:
         await _stop_control()
 

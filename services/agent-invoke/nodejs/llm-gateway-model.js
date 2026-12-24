@@ -22,6 +22,7 @@ const {
   convertToOpenAITool,
 } = require('@langchain/core/utils/function_calling');
 const { ChatGenerationChunk } = require('@langchain/core/outputs');
+const { LlmError, llmErrorCode } = require('./run-errors');
 
 function loadGatewayClient() {
   const candidates = [
@@ -169,7 +170,7 @@ function parseToolCalls(raw) {
 }
 
 /**
- * @param {{ baseUrl: string, tenantId: string, model?: string, transport?: Function, routePin?: string|null, boundTools?: any[], maxTokens?: number, temperature?: number, trace?: { traceparent?: string|null, sessionId?: string|null, runId?: string|null, captureContent?: boolean } }} fields
+ * @param {{ baseUrl: string, tenantId: string, model?: string, transport?: Function, routePin?: string|null, boundTools?: any[], maxTokens?: number, temperature?: number, trace?: { traceparent?: string|null, sessionId?: string|null, runId?: string|null, captureContent?: boolean }, signal?: AbortSignal }} fields
  */
 class GatewayChatModel extends BaseChatModel {
   constructor(fields) {
@@ -200,6 +201,8 @@ class GatewayChatModel extends BaseChatModel {
     this._routePin =
       f.routePin != null && f.routePin !== '' ? String(f.routePin) : null;
     this.trace = f.trace && typeof f.trace === 'object' ? f.trace : null;
+    /** Aborts the call in progress (run cancel). */
+    this.signal = f.signal;
     this._client = createLlmGatewayClient({
       baseUrl: f.baseUrl,
       transport: f.transport,
@@ -224,6 +227,7 @@ class GatewayChatModel extends BaseChatModel {
       maxTokens: this.maxTokens,
       temperature: this.temperature,
       trace: this.trace,
+      signal: this.signal,
     });
   }
 
@@ -269,12 +273,36 @@ class GatewayChatModel extends BaseChatModel {
     }
   }
 
-  async _generate(messages, _options) {
-    const res = await this._client.chatCompletions(this._buildRequest(messages));
+  /** The answer in a Gateway reply. Anything else is an error, never an empty answer. */
+  _answer(res, streamed) {
     const body = res && res.body;
+    const status = res && res.status;
+    if (typeof status === 'number' && (status < 200 || status > 299)) {
+      const error = body && body.error;
+      throw new LlmError(llmErrorCode(status, error), { status, error, aura: body && body.aura });
+    }
+    const msg = body && Array.isArray(body.choices) && body.choices[0] && body.choices[0].message;
+    if (!msg || typeof msg !== 'object') {
+      throw new LlmError(streamed ? 'llm_stream_interrupted' : 'llm_invalid_response', { status, error: body && body.error });
+    }
     this._rememberRoute(body);
-    const choice = body && body.choices && body.choices[0];
-    const msg = choice && choice.message ? choice.message : {};
+    return msg;
+  }
+
+  _callFailed(err, streamed) {
+    if (this.signal && this.signal.aborted) return Object.assign(new Error('cancelled'), { code: 'cancelled' });
+    const cause = err && err.cause && err.cause.message;
+    return new LlmError(streamed ? 'llm_stream_interrupted' : 'llm_unavailable', cause || String(err && err.message));
+  }
+
+  async _generate(messages, _options) {
+    let res;
+    try {
+      res = await this._client.chatCompletions({ ...this._buildRequest(messages), signal: this.signal });
+    } catch (err) {
+      throw this._callFailed(err, false);
+    }
+    const msg = this._answer(res, false);
     const content = typeof msg.content === 'string' ? msg.content : '';
     const toolCalls = parseToolCalls(msg.tool_calls);
     const ai = new AIMessage({
@@ -309,6 +337,7 @@ class GatewayChatModel extends BaseChatModel {
       .chatCompletions({
         ...this._buildRequest(messages),
         stream: true,
+        signal: this.signal,
         onDelta: (piece) => {
           queue.push(piece);
           signal();
@@ -348,12 +377,9 @@ class GatewayChatModel extends BaseChatModel {
         wake = r;
       });
     }
-    if (failure) throw failure;
+    if (failure) throw this._callFailed(failure, streamed);
 
-    const body = res && res.body;
-    this._rememberRoute(body);
-    const choice = body && body.choices && body.choices[0];
-    const msg = choice && choice.message ? choice.message : {};
+    const msg = this._answer(res, streamed);
     const content = typeof msg.content === 'string' ? msg.content : '';
     if (!streamed && content) yield await emit(content);
     const toolCalls = parseToolCalls(msg.tool_calls);
@@ -373,7 +399,7 @@ class GatewayChatModel extends BaseChatModel {
 }
 
 /**
- * @param {{ baseUrl: string, tenantId: string, model?: string, transport?: Function, routePin?: string|null, maxTokens?: number, temperature?: number }} opts
+ * @param {{ baseUrl: string, tenantId: string, model?: string, transport?: Function, routePin?: string|null, maxTokens?: number, temperature?: number, signal?: AbortSignal }} opts
  */
 function createGatewayChatModel(opts) {
   return new GatewayChatModel(opts);

@@ -83,6 +83,8 @@ function createTranscriptCollector() {
         decision: String(v.decision || ''),
         argsHash: String(v.args_sha256 || '').slice(0, 8),
       });
+    } else if (t === 'CUSTOM' && event.name === 'tools.unavailable') {
+      parts.push({ type: 'tools-unavailable', servers: ((event.value || {}).servers || []).map(String) });
     } else if (t === 'CUSTOM' && event.name === 'a2ui') {
       const msgs = a2uiMessagesOf(event.value);
       if (msgs.length === 0) return;
@@ -118,7 +120,7 @@ function createTranscriptCollector() {
         });
       } else if (p.type === 'a2ui') {
         out.push({ type: 'a2ui', messages: p.messages });
-      } else if (p.type === 'hitl') {
+      } else if (p.type === 'hitl' || p.type === 'tools-unavailable') {
         out.push({ ...p });
       }
     }

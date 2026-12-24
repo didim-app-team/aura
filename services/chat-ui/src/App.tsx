@@ -17,7 +17,7 @@ import { checkMyInputs, type MissingInput } from '@/lib/my-inputs';
 import { StatePanel } from '@/components/StatePanel';
 import { ChatShell } from '@/components/shell/ChatShell';
 import { decisionError } from '@/lib/tool-approval';
-import { createAgUiClient } from '@/lib/ag-ui-client';
+import { createAgUiClient, type AgUiContentPart } from '@/lib/ag-ui-client';
 import { toastMessageForApiError } from '@/lib/api-error';
 import {
   type AuthModeInfo,
@@ -133,6 +133,9 @@ export function App() {
   const [myGroups, setMyGroups] = useState<MyGroup[]>([]);
   const [agentState, setAgentState] = useState<unknown>(null);
   const lastSeqRef = useRef(0);
+  const shownRef = useRef<AgUiContentPart[]>([]);
+  /** Run whose end came over the re-subscribed stream; the first stream breaking off is then no news. */
+  const endedRunRef = useRef<string | null>(null);
   const handledToolsRef = useRef(new Set<string>());
   const busyRef = useRef(false);
   const runIdRef = useRef<string | null>(null);
@@ -490,9 +493,11 @@ export function App() {
         },
         ac.signal,
       )) {
+        if (y.end === 'broken' && endedRunRef.current === y.runId) break;
         setActiveRunId(y.runId);
         runIdRef.current = y.runId;
         lastSeqRef.current = y.lastSeq;
+        shownRef.current = y.content;
         setMessages((m) =>
           m.map((row) =>
             row.id === asstId ? { ...row, content: y.content } : row,
@@ -568,8 +573,12 @@ export function App() {
       const runId = runIdRef.current;
       void (async () => {
         try {
-          for await (const y of client.subscribeRun(runId, seq)) {
+          for await (const y of client.subscribeRun(runId, seq, undefined, shownRef.current)) {
+            // The first stream says so itself if it broke off too.
+            if (y.end === 'broken' || runIdRef.current !== runId) return;
+            if (y.end) endedRunRef.current = runId;
             lastSeqRef.current = y.lastSeq;
+            shownRef.current = y.content;
             setMessages((m) => {
               const idx = [...m]
                 .map((row, i) => ({ row, i }))

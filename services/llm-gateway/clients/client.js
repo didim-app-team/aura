@@ -131,9 +131,10 @@ function createLlmGatewayClient(opts) {
 
   return {
     /**
-     * @param {{ tenant_id: string, model: string, messages: object[], stream?: boolean, route_pin?: string|null, onDelta?: (text: string) => unknown, traceparent?: string, session_id?: string, run_id?: string, capture_content?: boolean }} req
+     * @param {{ tenant_id: string, model: string, messages: object[], stream?: boolean, route_pin?: string|null, onDelta?: (text: string) => unknown, traceparent?: string, session_id?: string, run_id?: string, capture_content?: boolean, signal?: AbortSignal }} req
      * `stream: true` + `onDelta`: content pieces go to onDelta as the Gateway streams them;
      * the resolved body is the final chat.completion either way.
+     * `signal` drops the connection, and with it the Gateway's call to the provider.
      */
     async chatCompletions(req) {
       const r = req && typeof req === 'object' ? req : {};
@@ -177,6 +178,7 @@ function createLlmGatewayClient(opts) {
           headers,
           body,
           ...(onDelta ? { onDelta } : {}),
+          ...(r.signal ? { signal: r.signal } : {}),
         });
       }
       // Async HTTP — parity with client.py httpx.AsyncClient (never block the event loop).
@@ -184,6 +186,7 @@ function createLlmGatewayClient(opts) {
         method: 'POST',
         headers,
         body: JSON.stringify(body),
+        ...(r.signal ? { signal: r.signal } : {}),
       });
       const ctype = (res.headers && res.headers.get && res.headers.get('content-type')) || '';
       if (onDelta && res.body && ctype.includes('event-stream')) {

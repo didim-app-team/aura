@@ -41,6 +41,8 @@ pub const DEFAULT_CIRCUIT_COOLDOWN_MS: u64 = 30_000;
 
 /// `ProviderOutcome::Err` code: the provider refused this request but is itself healthy.
 pub const PROVIDER_REJECTED: &str = "provider_rejected";
+/// The caller hung up during a stream. Says nothing about the provider: no fallback, no circuit failure.
+pub const CALLER_GONE: &str = "caller_gone";
 
 #[derive(Debug, Clone)]
 pub struct ProviderResponse {
@@ -82,12 +84,14 @@ pub trait ChatProvider: Send + Sync {
     fn complete(&self, model: &str, messages: &[Value], extras: &Value) -> ProviderOutcome;
     /// `stream: true`: pass content pieces to `on_delta` as they arrive, then return the whole
     /// response. Default: one `complete` call, its content as a single delta.
+    /// `gone`: nobody waits for the answer any more, end with [`CALLER_GONE`].
     fn complete_stream(
         &self,
         model: &str,
         messages: &[Value],
         extras: &Value,
         on_delta: &mut dyn FnMut(&str),
+        _gone: &dyn Fn() -> bool,
     ) -> ProviderOutcome {
         let out = self.complete(model, messages, extras);
         if let ProviderOutcome::Ok(r) = &out {
@@ -350,6 +354,19 @@ pub struct ChatResult {
     pub body: Value,
 }
 
+/// About four characters of text per token; images are not counted.
+fn estimate_prompt_tokens(messages: &[Value]) -> u64 {
+    let chars = |v: &Value| v.as_str().map_or(0, |s| s.chars().count() as u64);
+    let total: u64 = messages
+        .iter()
+        .map(|m| match &m["content"] {
+            Value::Array(parts) => parts.iter().map(|p| chars(&p["text"])).sum(),
+            text => chars(text),
+        })
+        .sum();
+    total.div_ceil(4)
+}
+
 fn estimate_cost(prompt: u64, completion: u64) -> f64 {
     (prompt as f64 * 0.00001) + (completion as f64 * 0.00003)
 }
@@ -371,7 +388,7 @@ pub fn chat_completions(
     budget: Option<&TenantBudgetBook>,
 ) -> ChatResult {
     chat_completions_inner(
-        tenant_id, body, pin, tiers, providers, billing, rate_limiter, circuit, cache, budget, None,
+        tenant_id, body, pin, tiers, providers, billing, rate_limiter, circuit, cache, budget, None, &|| false,
     )
 }
 
@@ -393,6 +410,7 @@ pub fn chat_completions_stream(
     cache: Option<&ResponseCache>,
     budget: Option<&TenantBudgetBook>,
     on_delta: &mut dyn FnMut(&str),
+    gone: &dyn Fn() -> bool,
 ) -> ChatResult {
     chat_completions_inner(
         tenant_id,
@@ -406,6 +424,7 @@ pub fn chat_completions_stream(
         cache,
         budget,
         Some(on_delta),
+        gone,
     )
 }
 
@@ -422,6 +441,7 @@ fn chat_completions_inner(
     cache: Option<&ResponseCache>,
     budget: Option<&TenantBudgetBook>,
     mut on_delta: Option<&mut dyn FnMut(&str)>,
+    gone: &dyn Fn() -> bool,
 ) -> ChatResult {
     if tenant_id.is_empty() {
         return ChatResult {
@@ -518,12 +538,12 @@ fn chat_completions_inner(
                 continue;
             }
         }
-        let mut emitted = false;
+        let mut deltas = 0;
         let outcome = match on_delta.as_mut() {
             Some(f) => p.complete_stream(&model, &messages, body, &mut |d: &str| {
-                emitted = true;
+                deltas += 1;
                 f(d)
-            }),
+            }, gone),
             None => p.complete(&model, &messages, body),
         };
         match outcome {
@@ -604,6 +624,22 @@ fn chat_completions_inner(
                     body: out,
                 };
             }
+            ProviderOutcome::Err { code, .. } if code == CALLER_GONE => {
+                // The provider sends its token counts last, so these are estimates: about one token
+                // per delta. Uncounted, hanging up early would get around the budget.
+                let (prompt_tokens, completion_tokens) = (estimate_prompt_tokens(&messages), deltas);
+                billing.record(UsageEntry {
+                    tenant_id: tenant_id.into(),
+                    prompt_tokens,
+                    completion_tokens,
+                    cost_usd: estimate_cost(prompt_tokens, completion_tokens),
+                    provider: pid,
+                    fallback_used: i > 0,
+                    route_tier: route.route.as_ref().map(|r| r.tier.clone()),
+                    recorded_at_ms: budget.map(|b| b.now_ms()).unwrap_or_else(wall_now_ms),
+                });
+                return ChatResult { status: 499, body: json!({ "error": CALLER_GONE }) };
+            }
             ProviderOutcome::Err { code, message } => {
                 if let Some(cb) = circuit.filter(|_| code != PROVIDER_REJECTED) {
                     cb.record_failure(&pid);
@@ -614,7 +650,7 @@ fn chat_completions_inner(
                     "error": code,
                     "message": message,
                 }));
-                if emitted {
+                if deltas > 0 {
                     // Part of this provider's answer already went out: no fallback.
                     return ChatResult {
                         status: 502,

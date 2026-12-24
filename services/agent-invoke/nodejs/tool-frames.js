@@ -19,26 +19,57 @@ function toolResultContent(out) {
   return text.length > TOOL_RESULT_MAX_CHARS ? `${text.slice(0, TOOL_RESULT_MAX_CHARS)}…` : text;
 }
 
+const isObject = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
+
 /**
  * aura.rpc.mcp.tool reply → what the agent works with.
- * mcp-invoke answers an envelope: `mcp.invoke.done { payload: {tools|result,…} }` or
- * `mcp.invoke.error { error, inputs? }` (Node RPC has no `ok`; Python adds `ok:false`).
- * done → payload · error → `{ ok:false, error, inputs? }` · anything else unchanged.
+ * mcp-invoke answers `mcp.tool.done {tools|result}` (RPC), `mcp.invoke.done {payload}` or
+ * `*.error {error, inputs?}`; without an answer from it, the reply is the bridge's or the Fission router's.
+ * done → payload · any failure → `{ ok:false, error, inputs?, result? }` · anything else unchanged.
+ * A tool may also fail inside a successful reply: `result.ok === false`, or MCP's own `result.isError`.
  */
 function mcpReply(out) {
-  if (!out || typeof out !== 'object' || Array.isArray(out)) return out;
-  const body = out.payload && typeof out.payload === 'object' ? out.payload : null;
+  if (!isObject(out)) return out;
+  if (!out.type && typeof out.component === 'string' && typeof out.reason === 'string') {
+    return { ok: false, error: 'tool_unavailable' };
+  }
+  const body = isObject(out.payload) ? out.payload : null;
+  const result = isObject((body || out).result) ? (body || out).result : null;
+  const resultFailed = Boolean(result) && (result.ok === false || result.isError === true);
   const failed =
-    out.type === 'mcp.invoke.error' || out.ok === false || (body && body.ok === false && body.error);
+    /\.error$/.test(String(out.type || '')) || out.ok === false || (body && body.ok === false && body.error) || resultFailed;
   if (failed) {
-    const src = out.error ? out : body || out;
-    const reply = { ok: false, error: String(src.error || 'tool_error') };
+    const error = [out, body, result].map((o) => o && o.error).find(Boolean) || 'tool_error';
+    const reply = { ok: false, error: typeof error === 'string' ? error : JSON.stringify(error) };
     const inputs = out.inputs || (body && body.inputs);
     if (Array.isArray(inputs)) reply.inputs = inputs;
+    if (resultFailed) reply.result = result;
     return reply;
   }
   if (out.type === 'mcp.invoke.done' && body) return body;
   return out;
+}
+
+/** No reply at all: the same shape as a refused call, so that the run goes on and the model hears of it. */
+function mcpCallFailure(err) {
+  const code = String((err && err.code) || '');
+  if (code === 'TIMEOUT') return { ok: false, error: 'tool_timeout' };
+  if (code === '503') return { ok: false, error: 'tool_unavailable' };
+  return { ok: false, error: 'tool_call_failed' };
+}
+
+/** Tool output as the model reads it. A failure starts with a sentence: small models read `{"ok":false}` as data. */
+function toolOutputForModel(tool, out) {
+  if (typeof out === 'string') return out;
+  const text = JSON.stringify(out === undefined ? null : out);
+  if (!isObject(out) || out.ok !== false) return text;
+  const unsure = out.error === 'tool_timeout'
+    ? 'It may still have been carried out, so tell the user to check before trying again. '
+    : '';
+  return (
+    `TOOL CALL FAILED: "${tool}" returned an error (${out.error || 'tool_error'}), not a result. ${unsure}` +
+    `Tell the user that it failed and why. Do not say it worked, and do not make up its data.\n${text}`
+  );
 }
 
 /** tool.started frame + finished(out) builder sharing one tool_call_id. */
@@ -67,4 +98,4 @@ function toolCallFrames(tool, server, args) {
   return { started, finished };
 }
 
-module.exports = { mcpReply, toolCallFrames, toolResultContent, TOOL_RESULT_MAX_CHARS };
+module.exports = { mcpCallFailure, mcpReply, toolCallFrames, toolOutputForModel, toolResultContent, TOOL_RESULT_MAX_CHARS };
