@@ -19,7 +19,14 @@ echo "== 1/3 NATS JetStream (deploy/k8s/base) =="
 case "$(kubectl -n aura get sts nats --ignore-not-found -o jsonpath='{.metadata.labels.aura\.swfactory\.io/mtls}')" in
   true) kubectl apply -k "$ROOT/deploy/k8s/nats-mtls" ;;
   mixed) kubectl apply -k "$ROOT/deploy/k8s/nats-mtls-mixed" ;;
-  *) kubectl apply -k "$ROOT/deploy/k8s/base" ;;
+  *)
+    # A NATS that was deleted: its server certificate is still there, and so are the clients' ones.
+    if [[ -z "$(kubectl -n aura get sts nats --ignore-not-found -o name)" \
+      && -n "$(kubectl -n aura get secret aura-nats-mtls --ignore-not-found -o name)" ]]; then
+      kubectl apply -k "$ROOT/deploy/k8s/nats-mtls"
+    else
+      kubectl apply -k "$ROOT/deploy/k8s/base"
+    fi ;;
 esac
 kubectl -n aura rollout status sts/nats --timeout=180s
 

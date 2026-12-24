@@ -45,7 +45,7 @@ bash deploy/scripts/smoke-sync-rpc.sh
 
 | 단계 | 구현 |
 |------|------|
-| NATS JetStream + monitor `:8222` | Kustomize [`deploy/k8s/base`](k8s/base/) → ns `aura`, NodePort `30422`/`30822` |
+| NATS JetStream + monitor `:8222` | Kustomize [`deploy/k8s/base`](k8s/base/) → ns `aura`, 클러스터 안에서만(`ClusterIP`) · 실행 중인 TLS 모드 유지 |
 | KEDA | Helm `kedacore/keda` `2.20.2` → ns `keda` |
 | Fission | CRDs(`kubectl create` 또는 **server-side apply**) + Helm `fission-charts/fission-all` `1.27.0`, **`mqt_keda.enabled=true`**, **`internalAuth.enabled=false`** (stock KEDA connector는 HMAC 미서명 → router-internal 401) → ns `fission` |
 | Streams | `ensure-streams.sh` (nats-box) — `AURA_TASKS` WorkQueue · `AURA_EVENTS` Limits 90d · `AURA_DLQ` Limits |
@@ -56,6 +56,8 @@ bash deploy/scripts/smoke-sync-rpc.sh
 | Sync Core RR (V0.2) | Deployment `aura-rpc-smoke-rr` replicas≥2 · subject `aura.rpc.smoke` · queue `aura-rpc-smoke` · `smoke-sync-rpc.sh` |
 
 Fission CRD OpenAPI가 커서 client-side `kubectl apply`의 `last-applied-configuration` 한도(262144)에 걸릴 수 있다. `install-runtime.sh`는 create 실패 시 `--server-side --force-conflicts`로 재시도한다.
+
+위 스모크 중 `apply-split-deploy.sh`가 만드는 것(`aura-rpc-smoke-rr` · async MQT)은 평문으로만 붙는다. mTLS만 받는 NATS에서는 쓰지 못한다([`docs/nats-mtls-secrets.md`](docs/nats-mtls-secrets.md)).
 
 ## 분리 배포 이름 (V0.1)
 
@@ -96,8 +98,8 @@ bash deploy/scripts/smoke-dlq-term.sh       # V0.4: MaxDeliver → Term → AURA
 
 | 용도 | 주소 |
 |------|------|
-| NATS client | `nats://nats.aura.svc.cluster.local:4222` (호스트 NodePort `30422`) |
-| NATS monitor (`/jsz`, KEDA scaler) | `nats.aura.svc.cluster.local:8222` (호스트 `30822`) |
+| NATS client | `nats://nats.aura.svc.cluster.local:4222` (밖에서는 `kubectl -n aura port-forward svc/nats 4222`) |
+| NATS monitor (`/jsz`, KEDA scaler) | `nats.aura.svc.cluster.local:8222` |
 | Fission | ns `fission` (router/executor/storagesvc/`mqtrigger-keda`) |
 
 후속 MQT metadata 예:

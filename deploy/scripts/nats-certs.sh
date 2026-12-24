@@ -4,7 +4,8 @@
 #   nats-certs.sh client <name>...    Client certificate(s): the workload uses mTLS from its next restart.
 #   nats-certs.sh wire <name>...      Adds the optional certificate mount to a running workload, nothing else.
 #   nats-certs.sh names               Known client names.
-#   nats-certs.sh status [--require-tls]   Certificate expiry and who is connected how.
+#   nats-certs.sh status [--require-tls]   Certificate expiry and who is connected how. Reads only.
+#                                     --require-tls: fails if closing plaintext would cut anyone off.
 # A certificate valid for 30 more days is kept unless RENEW=1. The CA is never replaced.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -131,33 +132,74 @@ PY
 }
 
 cmd_status() {
-  local name ns end
+  local name ns secret file end issued=0 since missing=()
   for name in server "${CLIENTS[@]}"; do
-    if [[ "$name" == server ]]; then set -- "$NS" aura-nats-mtls server-cert.pem "$@"
-    else ns="$(ns_of "$name")"; set -- "$ns" "nats-tls.$name" cert.pem "$@"; fi
-    if exists "$1" "$2"; then end="$(read_key "$1" "$2" "$3" | openssl x509 -noout -enddate | cut -d= -f2)"; else end="none (plaintext)"; fi
-    shift 3
+    if [[ "$name" == server ]]; then ns="$NS" secret=aura-nats-mtls file=server-cert.pem
+    else ns="$(ns_of "$name")" secret="nats-tls.$name" file=cert.pem; fi
+    if exists "$ns" "$secret"; then
+      read_key "$ns" "$secret" "$file" >"$TMP/cert.pem"
+      end="$(openssl x509 -in "$TMP/cert.pem" -noout -enddate | cut -d= -f2)"
+      openssl x509 -in "$TMP/cert.pem" -noout -checkend 0 >/dev/null || { end+=" (expired)"; missing+=("$name"); }
+      since="$(date -d "$(openssl x509 -in "$TMP/cert.pem" -noout -startdate | cut -d= -f2)" +%s)"
+      if (( since > issued )); then issued=$since; fi
+    else end="none (plaintext)"; missing+=("$name"); fi
     printf '%-28s %s\n' "$name" "$end"
   done
   echo
   kubectl get pods -A -o json >"$TMP/pods.json"
-  kubectl get --raw "/api/v1/namespaces/$NS/pods/nats-0:8222/proxy/connz?limit=4096" >"$TMP/connz.json"
-  python3 - "$TMP/pods.json" "$TMP/connz.json" "${1:-}" <<'PY'
-import json, sys
-pods = {p["status"].get("podIP"): p["metadata"]["namespace"] + "/" + p["metadata"]["name"]
-        for p in json.load(open(sys.argv[1]))["items"]
-        if not p["spec"].get("hostNetwork") and p["status"].get("phase") == "Running"}
-connz = json.load(open(sys.argv[2]))
-conns = connz["connections"]
-if len(conns) < connz["total"]:
-    sys.exit(f"FAIL: only {len(conns)} of {connz['total']} connections listed")
-plain = 0
-for c in sorted(conns, key=lambda c: pods.get(c["ip"], c["ip"])):
+  kubectl get deployments,statefulsets,daemonsets,cronjobs -A -o json >"$TMP/workloads.json"
+  # Names and times only, never the values.
+  kubectl get secrets -A -o custom-columns=NS:.metadata.namespace,NAME:.metadata.name,AT:.metadata.creationTimestamp \
+    --no-headers >"$TMP/secrets.txt"
+  local connz="/api/v1/namespaces/$NS/pods/nats-0:8222/proxy/connz?limit=20000"
+  kubectl get --raw "$connz" >"$TMP/open.json"
+  kubectl get --raw "$connz&state=closed" >"$TMP/closed.json"
+  python3 - "$TMP" "$issued" "${1:-}" "${missing[@]}" <<'PY'
+import json, re, sys
+from datetime import datetime
+tmp, issued, mode, missing = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4:]
+load = lambda name: json.load(open(f"{tmp}/{name}.json"))
+def seconds(t):
+    return datetime.fromisoformat(re.sub(r"\.\d+", "", t).replace("Z", "+00:00")).timestamp()
+def connections(name):
+    d = load(name)
+    if len(d["connections"]) < d["total"]:
+        sys.exit(f"FAIL: only {len(d['connections'])} of {d['total']} connections listed")
+    return d["connections"]
+name_of = lambda o: o["metadata"]["namespace"] + "/" + o["metadata"]["name"]
+
+pods = [p for p in load("pods")["items"] if p["status"].get("phase") == "Running"]
+by_ip = {p["status"].get("podIP"): name_of(p) for p in pods if not p["spec"].get("hostNetwork")}
+who = lambda c: by_ip.get(c["ip"], c["ip"])
+conns = connections("open")
+for c in sorted(conns, key=who):
     tls = c.get("tls_version")
-    plain += not tls
-    print(f"{'TLS ' + tls if tls else 'plaintext':<10} {pods.get(c['ip'], c['ip'])}")
-print(f"\n{len(conns)} connections, {plain} plaintext")
-sys.exit(1 if plain and sys.argv[3] == "--require-tls" else 0)
+    print(f"{'TLS ' + tls if tls else 'plaintext':<10} {who(c)}")
+plain = [c for c in conns if not c.get("tls_version")]
+print(f"\n{len(conns)} connections, {len(plain)} plaintext")
+
+problems = [f"no valid certificate: {n}" for n in missing] + [f"connected in plaintext: {who(c)}" for c in plain]
+# Came and went in plaintext since the newest certificate was issued: a job or somebody's CLI. The pod is
+# usually gone, so only the address is known. `lang` is empty for a bare TCP probe.
+for c in connections("closed"):
+    if not c.get("tls_version") and c.get("lang") and seconds(c["start"]) > issued:
+        problems.append(f"was connected in plaintext: {c['ip']} {c.get('name') or c['lang']} at {c['start'][:19]}Z")
+# Not connected now, perhaps scaled to 0 or waiting for its schedule.
+for o in load("workloads")["items"]:
+    spec = json.dumps(o["spec"])
+    if re.search(r'nats[^"\s]*:4222', spec) and '"nats-tls.' not in spec:
+        problems.append(f"uses NATS without a certificate setting: {o['kind']} {name_of(o)}")
+# The TLS variables are read when the container starts.
+made = {(ns, name): seconds(at) for ns, name, at in (line.split() for line in open(f"{tmp}/secrets.txt"))}
+for p in pods:
+    for secret in set(re.findall(r'"(nats-tls\.[\w-]+)"', json.dumps(p["spec"]))):
+        if made.get((p["metadata"]["namespace"], secret), 0) > seconds(p["status"]["startTime"]):
+            problems.append(f"started before its certificate existed, restart it: {name_of(p)}")
+for line in problems:
+    print("NOT READY:", line)
+if not problems:
+    print("OK: nothing depends on plaintext")
+sys.exit(1 if problems and mode == "--require-tls" else 0)
 PY
 }
 
@@ -168,5 +210,5 @@ case "$CMD" in
   wire) cmd_wire "$@" ;;
   names) printf '%s\n' "${CLIENTS[@]}" ;;
   status) cmd_status "$@" ;;
-  *) sed -n '3,8s/^# *//p' "$0"; exit 2 ;;
+  *) sed -n '3,9s/^# *//p' "$0"; exit 2 ;;
 esac

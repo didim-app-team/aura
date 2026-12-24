@@ -29,9 +29,19 @@ KUBECTL_REAL="$(command -v kubectl)"
 export KUBECTL_REAL
 cat >"$TMP/bin/kubectl" <<'PY'
 #!/usr/bin/env python3
-import json, os, pathlib, subprocess, sys
+import datetime, json, os, pathlib, subprocess, sys, urllib.request
 store, a = pathlib.Path(os.environ["FAKE_STORE"]), sys.argv[1:]
 store.mkdir(exist_ok=True)
+if "--raw" in a:  # the pod proxy of the API server -> a local server's monitor port
+    query = a[a.index("--raw") + 1].split("/proxy/")[1]
+    sys.exit(print(urllib.request.urlopen(f"http://localhost:{os.environ['FAKE_MON']}/{query}").read().decode()))
+if "-A" in a:
+    if a[1] == "secrets":
+        for f in store.iterdir():
+            at = datetime.datetime.fromtimestamp(f.stat().st_mtime, datetime.timezone.utc)
+            print(*f.name.split(".", 1), at.strftime("%Y-%m-%dT%H:%M:%SZ"))
+    else: print(json.dumps({"items": json.loads(os.environ.get("FAKE_" + a[1].split(",")[0].upper(), "[]"))}))
+    sys.exit()
 ns = a[a.index("-n") + 1]
 def keep(doc):
     (store / (ns + "." + doc["metadata"]["name"])).write_text(json.dumps(doc, sort_keys=True))
@@ -143,4 +153,32 @@ CHECKS=()
 (check mixed good tls; check mixed none plaintext) & CHECKS+=($!)
 wait "${CHECKS[@]}"
 [[ ! -e "$TMP/failed" ]] || fail "see above"
+
+# The check before plaintext is closed, against the real connection list of the mixed server.
+ready() { # expected text; empty = must pass
+  local out rc=0
+  out="$(FAKE_MON="${MON[mixed]}" certs good status --require-tls 2>&1)" || rc=$?
+  if [[ -z "$1" ]]; then
+    [[ $rc == 0 && "$out" == *"OK: nothing depends on plaintext"* ]] || fail "check must pass: $out"
+  else [[ $rc == 1 && "$out" == *"NOT READY: $1"* ]] || fail "check must report '$1' (rc=$rc): $out"; fi
+  echo "OK: --require-tls ${1:-passes}"
+}
+object() { # name startTime spec
+  printf '[{"kind":"Deployment","metadata":{"namespace":"aura","name":"%s"},"status":{"phase":"Running","startTime":"%s"},"spec":%s}]' "$@"
+}
+ready "no valid certificate: aura-ops"
+# shellcheck disable=SC2046
+FAKE_MODE=mixed certs good client $(certs good names) >/dev/null
+sleep 1  # certificate times are whole seconds
+ready ""  # the plaintext clients above came before the last certificate
+FAKE_DEPLOYMENTS="$(object idle - '{"env":"nats://nats.aura.svc:4222"}')" ready "uses NATS without a certificate setting: Deployment aura/idle"
+FAKE_PODS="$(object old 2020-01-01T00:00:00Z '{"secretName":"nats-tls.aura-gateway"}')" ready "started before its certificate existed, restart it: aura/old"
+FAKE_PODS="$(object new 2100-01-01T00:00:00Z '{"secretName":"nats-tls.aura-gateway"}')" ready ""
+NATS_URL="nats://localhost:${PORT[mixed]}" node -e "
+  require('$ROOT/services/agent-invoke/nodejs/nats-deps.js').createNatsDeps({}).then(() => console.log('up'))" >"$TMP/held" &
+HELD=$!; PIDS+=("$HELD")
+for _ in $(seq 50); do [[ -s "$TMP/held" ]] && break; sleep 0.1; done
+ready "connected in plaintext: "
+kill "$HELD"; wait "$HELD" 2>/dev/null || true; sleep 0.2
+ready "was connected in plaintext: "
 echo "smoke-nats-mtls: PASS"

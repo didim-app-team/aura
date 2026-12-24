@@ -6,7 +6,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 REPLAY_JS="$ROOT/services/ops/dlq-replay/replay.js"
-NATS_URL="${NATS_URL:-nats://nats.nats.svc.cluster.local:4222}"
+NATS_URL="${NATS_URL:-nats://nats.aura.svc.cluster.local:4222}"
 STREAM_DLQ="${STREAM_DLQ:-AURA_DLQ}"
 MAX_BATCH="${MAX_BATCH:-20}"
 
