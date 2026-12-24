@@ -4,17 +4,18 @@
 
 use crate::chat_history::{chat_messages_from_turns, ChatTurnMessage};
 use crate::embed::{embed_captured, Embedder, GatewayEmbedder};
-use crate::persist::{persist_capture_result, PersistCaptureInput, PersistError};
+use crate::persist::{check_turn, persist_capture_result, PersistCaptureInput};
 use crate::sqlx_client::open_pg_client;
-use crate::store::PgClient;
+use crate::store::{with_tenant_tx, PgClient, StoreError};
 use crate::summarizer::{
-    transcript_from_payload, LlmGatewaySummarizer, LlmSummary, Summarizer, TurnTranscript,
+    transcript_from_payload, LlmGatewaySummarizer, LlmSummary, Summarizer, SummarizerError, TurnTranscript,
 };
 use crate::topic_summaries::{
     should_skip_turn, TopicSummaryRow, LIST_TOPICS_BY_SESSION_SQL,
 };
 use aura_envelope::{Envelope, EnvelopeError};
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::str;
 use uuid::Uuid;
 
@@ -22,7 +23,6 @@ pub const TASK_SUBJECT: &str = "aura.tasks.memory.capture";
 pub const DONE_SUBJECT: &str = "aura.events.memory.capture.done";
 pub const ERROR_SUBJECT: &str = "aura.events.memory.capture.error";
 
-/// The worker has 60 s per message and up to two LLM calls of 20 s before this.
 const EMBED_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// Topic count above which title-only / embedding Top-N should be used (lab default).
@@ -41,15 +41,60 @@ pub enum CaptureError {
     InvalidCandidateMemoryType,
     #[error("turn_already_processed")]
     TurnAlreadyProcessed,
+    #[error("tenant_id_invalid")]
+    TenantIdInvalid,
+    #[error("session_owner_mismatch")]
+    SessionOwnerMismatch,
+    /// The user had this conversation erased after the turn.
+    #[error("session_erased")]
+    SessionErased,
     #[error("persist_failed:{0}")]
     PersistFailed(String),
+    /// The database refuses this turn as it is.
+    #[error("persist_rejected:{0}")]
+    PersistRejected(String),
+    #[error("llm_unavailable:{0}")]
+    LlmUnavailable(String),
 }
 
-impl From<PersistError> for CaptureError {
-    fn from(e: PersistError) -> Self {
+/// What the worker does with a capture that failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Failure {
+    /// Try again.
+    Temporary,
+    /// Trying again is useless, but someone may want to look and repair: DLQ.
+    Permanent,
+    /// Malformed, or must not be kept anywhere.
+    Discard,
+}
+
+impl CaptureError {
+    pub fn failure(&self) -> Failure {
+        match self {
+            Self::PersistFailed(_) | Self::LlmUnavailable(_) => Failure::Temporary,
+            Self::PersistRejected(_) => Failure::Permanent,
+            Self::Envelope(_)
+            | Self::TextRequired
+            | Self::TenantIdRequired
+            | Self::TenantIdInvalid
+            | Self::InvalidCandidateMemoryType
+            | Self::TurnAlreadyProcessed
+            | Self::SessionOwnerMismatch
+            | Self::SessionErased => Failure::Discard,
+        }
+    }
+}
+
+impl From<StoreError> for CaptureError {
+    fn from(e: StoreError) -> Self {
         match e {
-            PersistError::TenantIdRequired => Self::TenantIdRequired,
-            PersistError::Failed(s) => Self::PersistFailed(s),
+            StoreError::TenantIdRequired => Self::TenantIdRequired,
+            StoreError::SessionOwnerMismatch => Self::SessionOwnerMismatch,
+            StoreError::TurnAlreadyStored => Self::TurnAlreadyProcessed,
+            // Raised by the trigger memory_guard_erased_session.
+            StoreError::DataRejected(s) if s.contains("session_erased") => Self::SessionErased,
+            StoreError::QueryFailed(_) => Self::PersistFailed(e.to_string()),
+            e => Self::PersistRejected(e.to_string()),
         }
     }
 }
@@ -450,10 +495,25 @@ pub fn plan_capture_turn(
         existing_summaries,
         triples_override,
         summarizer,
+        false,
     )
     .map(|(p, _)| p)
 }
 
+/// `None` = go on without the LLM.
+fn llm_or_fallback<T>(answer: Result<T, SummarizerError>, wait_for_llm: bool) -> Result<Option<T>, CaptureError> {
+    match answer {
+        Ok(a) => Ok(Some(a)),
+        Err(SummarizerError::Http(e)) if wait_for_llm => Err(CaptureError::LlmUnavailable(e)),
+        Err(e) => {
+            eprintln!("memory-capture fallback: {e}");
+            Ok(None)
+        }
+    }
+}
+
+/// `wait_for_llm`: an unreachable LLM is an error (try again later) instead of the deterministic route.
+#[allow(clippy::too_many_arguments)]
 pub fn plan_capture_turn_used(
     tenant_id: &str,
     transcript: &TurnTranscript,
@@ -462,6 +522,7 @@ pub fn plan_capture_turn_used(
     existing_summaries: &[Value],
     triples_override: Option<Vec<Value>>,
     summarizer: Option<&dyn Summarizer>,
+    wait_for_llm: bool,
 ) -> Result<(CapturePlan, SummarizerUsed), CaptureError> {
     if tenant_id.trim().is_empty() {
         return Err(CaptureError::TenantIdRequired);
@@ -477,11 +538,10 @@ pub fn plan_capture_turn_used(
         return Err(CaptureError::TurnAlreadyProcessed);
     }
 
-    let llm = summarizer.and_then(|s| {
-        s.summarize(tenant_id, &candidates, &transcript.prompt_text())
-            .map_err(|e| eprintln!("memory-capture summarizer fallback: {e}"))
-            .ok()
-    });
+    let llm = match summarizer {
+        Some(s) => llm_or_fallback(s.summarize(tenant_id, &candidates, &transcript.prompt_text()), wait_for_llm)?,
+        None => None,
+    };
     let (topic, used) = match llm {
         Some(out) => (topic_from_llm(out, &candidates, session_id, turn_id), SummarizerUsed::Llm),
         None => (
@@ -500,10 +560,7 @@ pub fn plan_capture_turn_used(
         Some(t) => t,
         None => {
             let from_llm = match (used, summarizer) {
-                (SummarizerUsed::Llm, Some(s)) => s
-                    .triples(tenant_id, &topic.summary_text)
-                    .map_err(|e| eprintln!("memory-capture triple fallback: {e}"))
-                    .ok()
+                (SummarizerUsed::Llm, Some(s)) => llm_or_fallback(s.triples(tenant_id, &topic.summary_text), wait_for_llm)?
                     .filter(|t| !t.is_empty()),
                 _ => None,
             };
@@ -539,72 +596,29 @@ pub struct CaptureChatMeta {
     pub messages: Vec<ChatTurnMessage>,
 }
 
-/// Plan + optional live persist (Pooler when `AURA_DATABASE_PASSWORD` set).
-pub fn handle_capture_ltm(
-    tenant_id: &str,
-    text: &str,
-    session_id: &str,
-    turn_id: Option<&str>,
-    existing_summaries: &[Value],
-    triples_override: Option<Vec<Value>>,
-) -> Result<Envelope, CaptureError> {
-    handle_capture_ltm_with_meta(
-        tenant_id,
-        text,
-        session_id,
-        turn_id,
-        existing_summaries,
-        triples_override,
-        CaptureChatMeta::default(),
-    )
-}
-
-pub fn handle_capture_ltm_with_meta(
-    tenant_id: &str,
-    text: &str,
-    session_id: &str,
-    turn_id: Option<&str>,
-    existing_summaries: &[Value],
-    triples_override: Option<Vec<Value>>,
-    chat: CaptureChatMeta,
-) -> Result<Envelope, CaptureError> {
-    let t = TurnTranscript {
-        question: text.to_string(),
-        ..Default::default()
-    };
-    handle_capture_turn(
-        tenant_id,
-        &t,
-        session_id,
-        turn_id,
-        existing_summaries,
-        triples_override,
-        chat,
-        None,
-    )
-    .map(|(env, _)| env)
-}
-
 /// Live capture: plan (LLM or fallback) → persist in one tenant TX → done envelope.
 #[allow(clippy::too_many_arguments)]
-pub fn handle_capture_turn(
+fn capture_turn<C: PgClient>(
+    client: &mut C,
     tenant_id: &str,
     transcript: &TurnTranscript,
     session_id: &str,
-    turn_id: Option<&str>,
+    turn_id: &str,
     existing_summaries: &[Value],
     triples_override: Option<Vec<Value>>,
     chat: CaptureChatMeta,
     summarizer: Option<&dyn Summarizer>,
+    wait_for_llm: bool,
 ) -> Result<(Envelope, SummarizerUsed), CaptureError> {
     let (plan, used) = plan_capture_turn_used(
         tenant_id,
         transcript,
         session_id,
-        turn_id,
+        Some(turn_id),
         existing_summaries,
         triples_override,
         summarizer,
+        wait_for_llm,
     )?;
     let embedded: Vec<Value> = plan
         .items
@@ -617,10 +631,8 @@ pub fn handle_capture_turn(
             )
         })
         .collect();
-
-    let mut client = open_pg_client().map_err(|e| CaptureError::PersistFailed(e.to_string()))?;
     let persisted = persist_capture_result(
-        &mut client,
+        client,
         tenant_id,
         &PersistCaptureInput {
             topic: Some(plan.topic.clone()),
@@ -630,7 +642,7 @@ pub fn handle_capture_turn(
             principal_id: chat.principal_id,
             agent_name: chat.agent_name,
             agent_version: chat.agent_version,
-            turn_id: turn_id.map(|t| t.to_string()),
+            turn_id: Some(turn_id.to_string()),
             messages: chat.messages,
         },
     )?;
@@ -641,7 +653,7 @@ pub fn handle_capture_turn(
         .unwrap_or_else(|| plan.topic.to_value());
     // After the commit: the rows are safe whatever the Gateway does.
     let embedder = GatewayEmbedder::from_env(EMBED_TIMEOUT);
-    let embedding = embed_captured(&mut client, embedder.as_ref().map(|e| e as &dyn Embedder), tenant_id, &persisted.items);
+    let embedding = embed_captured(client, embedder.as_ref().map(|e| e as &dyn Embedder), tenant_id, &persisted.items);
     let items_out = if persisted.items.is_empty() {
         plan.items
     } else {
@@ -661,89 +673,78 @@ pub fn handle_capture_turn(
     })
 }
 
-fn load_existing_topics<C: PgClient>(
+/// The conversation's topics, once it is clear that the turn may and must be saved.
+fn open_turn<C: PgClient>(
     client: &mut C,
     tenant_id: &str,
     session_id: &str,
     principal_id: Option<&str>,
-    turn_id: Option<&str>,
-) -> Vec<Value> {
-    use crate::store::with_tenant_tx;
+    turn_id: &str,
+) -> Result<Vec<Value>, StoreError> {
     with_tenant_tx(client, tenant_id, |c| {
+        check_turn(c, tenant_id, session_id, principal_id, Some(turn_id))?;
         c.query(
             LIST_TOPICS_BY_SESSION_SQL,
-            &[json!(session_id), json!(principal_id.unwrap_or("")), json!(turn_id.unwrap_or(""))],
+            &[json!(session_id), json!(principal_id.unwrap_or("")), json!(turn_id)],
         )
     })
-    .unwrap_or_default()
 }
 
-/// Parse JetStream / HTTP body → `(status, json body)`.
+/// One capture message → `(status, json body)`. An unreachable LLM is worked around at once.
 pub fn handle_capture_request(raw: &[u8]) -> Result<(u16, String), CaptureError> {
+    capture_message(raw, false)
+}
+
+pub fn capture_message(raw: &[u8], wait_for_llm: bool) -> Result<(u16, String), CaptureError> {
     let text = str::from_utf8(raw).unwrap_or("");
     let v: Value = if text.trim().is_empty() {
         json!({})
     } else {
         serde_json::from_str(text).map_err(|_| CaptureError::TextRequired)?
     };
-    let tenant_id = v
-        .get("tenant_id")
-        .and_then(|x| x.as_str())
-        .unwrap_or("")
-        .to_string();
-    if tenant_id.is_empty() {
-        return Err(CaptureError::TenantIdRequired);
+    let nonblank = |v: Option<&Value>| {
+        v.and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string)
+    };
+    let tenant_id = nonblank(v.get("tenant_id")).ok_or(CaptureError::TenantIdRequired)?;
+    if Uuid::parse_str(&tenant_id).is_err() {
+        return Err(CaptureError::TenantIdInvalid);
     }
     let payload = v.get("payload").cloned().unwrap_or(json!({}));
-    let session_id = payload
-        .get("session_id")
-        .and_then(|x| x.as_str())
-        .unwrap_or("session");
-    let turn_id = payload
-        .get("turn_id")
-        .or_else(|| payload.get("last_processed_turn_id"))
-        .and_then(|x| x.as_str())
-        .or_else(|| v.get("id").and_then(|x| x.as_str()));
+    // A turn without any id is recognized by its content when it is delivered again.
+    let turn_id = nonblank(payload.get("turn_id"))
+        .or_else(|| nonblank(payload.get("last_processed_turn_id")))
+        .or_else(|| nonblank(v.get("id")))
+        .unwrap_or_else(|| format!("turn:{:x}", Sha256::digest(raw)));
+    // A run without a conversation is one of its own: a shared name would mix users.
+    let session_id = nonblank(payload.get("session_id")).unwrap_or_else(|| turn_id.clone());
 
     // Summary input = question + answer (recent_turns), never question-only when the answer is there.
     let transcript = transcript_from_payload(&payload);
+    if transcript.is_empty() {
+        return Err(CaptureError::TextRequired);
+    }
 
-    let principal_id = payload
-        .pointer("/principal/id")
-        .or_else(|| payload.get("principal_id"))
-        .and_then(|v| v.as_str())
-        .map(|s| s.to_string());
-    let mut existing = payload
+    let principal_id = nonblank(payload.pointer("/principal/id")).or_else(|| nonblank(payload.get("principal_id")));
+    let mut client = open_pg_client()?;
+    let stored = open_turn(&mut client, &tenant_id, &session_id, principal_id.as_deref(), &turn_id);
+    let topics = match stored {
+        Ok(t) => t,
+        Err(StoreError::TurnAlreadyStored) => return Ok(already_stored(&tenant_id)),
+        Err(e) => return Err(e.into()),
+    };
+    let existing = payload
         .get("existing_summaries")
         .and_then(|v| v.as_array())
+        .filter(|a| !a.is_empty())
         .cloned()
-        .unwrap_or_default();
-    if existing.is_empty() {
-        if let Ok(mut client) = open_pg_client() {
-            existing = load_existing_topics(
-                &mut client,
-                &tenant_id,
-                session_id,
-                principal_id.as_deref(),
-                turn_id,
-            );
-        }
-    }
+        .unwrap_or(topics);
     let triples_override = payload
         .get("triples")
         .and_then(|v| v.as_array())
         .cloned();
 
-    let agent_name = payload
-        .get("agent_name")
-        .or_else(|| payload.get("name"))
-        .and_then(|v| v.as_str())
-        .map(|s| s.to_string());
-    let agent_version = payload
-        .get("agent_version")
-        .or_else(|| payload.get("version"))
-        .and_then(|v| v.as_str())
-        .map(|s| s.to_string());
+    let agent_name = nonblank(payload.get("agent_name").or_else(|| payload.get("name")));
+    let agent_version = nonblank(payload.get("agent_version").or_else(|| payload.get("version")));
 
     let messages = payload
         .get("recent_turns")
@@ -752,11 +753,12 @@ pub fn handle_capture_request(raw: &[u8]) -> Result<(u16, String), CaptureError>
         .unwrap_or_default();
 
     let summarizer = LlmGatewaySummarizer::from_env();
-    let (env, used) = match handle_capture_turn(
+    let (env, used) = match capture_turn(
+        &mut client,
         &tenant_id,
         &transcript,
-        session_id,
-        turn_id,
+        &session_id,
+        &turn_id,
         &existing,
         triples_override,
         CaptureChatMeta {
@@ -766,16 +768,10 @@ pub fn handle_capture_request(raw: &[u8]) -> Result<(u16, String), CaptureError>
             messages,
         },
         summarizer.as_ref().map(|s| s as &dyn Summarizer),
+        wait_for_llm,
     ) {
         Ok(e) => e,
-        Err(CaptureError::TurnAlreadyProcessed) => {
-            let noop = json!({
-                "type": "memory.capture.done",
-                "tenant_id": tenant_id,
-                "payload": {"status": "noop", "reason": "turn_already_processed"}
-            });
-            return Ok((200, noop.to_string()));
-        }
+        Err(CaptureError::TurnAlreadyProcessed) => return Ok(already_stored(&tenant_id)),
         Err(e) => return Err(e),
     };
     let mut out = serde_json::to_value(&env).map_err(|_| CaptureError::TextRequired)?;
@@ -784,6 +780,21 @@ pub fn handle_capture_request(raw: &[u8]) -> Result<(u16, String), CaptureError>
         out["id"] = id.clone();
     }
     Ok((200, out.to_string()))
+}
+
+fn already_stored(tenant_id: &str) -> (u16, String) {
+    let noop = json!({
+        "type": "memory.capture.done",
+        "tenant_id": tenant_id,
+        "payload": {"status": "noop", "reason": "turn_already_processed"}
+    });
+    (200, noop.to_string())
+}
+
+/// Event for a capture that was given up: ids and the reason, no conversation text.
+pub fn capture_error_event(raw: &[u8], e: &CaptureError) -> Value {
+    let v: Value = serde_json::from_slice(raw).unwrap_or_default();
+    json!({"type": "memory.capture.error", "id": v["id"], "tenant_id": v["tenant_id"], "error": e.to_string()})
 }
 
 #[cfg(test)]
@@ -871,7 +882,7 @@ mod tests {
             seen: Default::default(),
         };
         let (plan, used) =
-            plan_capture_turn_used("tn", &turn(), "s", Some("turn-1"), &existing, None, Some(&f)).unwrap();
+            plan_capture_turn_used("tn", &turn(), "s", Some("turn-1"), &existing, None, Some(&f), false).unwrap();
         assert_eq!(used, SummarizerUsed::Llm);
         assert!(f.seen.borrow().contains("에이전트: 맑고 최고 3도입니다."), "answer goes to the LLM");
         assert_eq!(plan.topic.topic_id, "t1");
@@ -890,7 +901,7 @@ mod tests {
             calls: Cell::new(0),
             seen: Default::default(),
         };
-        let (plan, used) = plan_capture_turn_used("tn", &turn(), "s", Some("turn-1"), &[], None, Some(&f)).unwrap();
+        let (plan, used) = plan_capture_turn_used("tn", &turn(), "s", Some("turn-1"), &[], None, Some(&f), false).unwrap();
         assert_eq!(used, SummarizerUsed::Fallback);
         assert_eq!(plan.topic.topic_title, "오늘 서울 날씨");
         assert_eq!(plan.topic.summary_text, "오늘 서울 날씨\n맑고 최고 3도입니다.");
@@ -899,7 +910,7 @@ mod tests {
 
     #[test]
     fn no_summarizer_is_fallback_and_redelivery_skips_llm() {
-        let (_, used) = plan_capture_turn_used("tn", &turn(), "s", Some("turn-1"), &[], None, None).unwrap();
+        let (_, used) = plan_capture_turn_used("tn", &turn(), "s", Some("turn-1"), &[], None, None, false).unwrap();
         assert_eq!(used, SummarizerUsed::Fallback);
         let f = FakeSummarizer {
             reply: Err(SummarizerError::BadResponse),
@@ -908,7 +919,7 @@ mod tests {
             seen: Default::default(),
         };
         let existing = vec![json!({"topic_id": "t1", "last_processed_turn_id": "turn-1"})];
-        let err = plan_capture_turn_used("tn", &turn(), "s", Some("turn-1"), &existing, None, Some(&f)).unwrap_err();
+        let err = plan_capture_turn_used("tn", &turn(), "s", Some("turn-1"), &existing, None, Some(&f), false).unwrap_err();
         assert_eq!(err, CaptureError::TurnAlreadyProcessed);
         assert_eq!(f.calls.get(), 0);
     }

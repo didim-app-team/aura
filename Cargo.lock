@@ -272,6 +272,7 @@ dependencies = [
  "axum",
  "bytes",
  "chrono",
+ "futures-util",
  "parquet",
  "serde",
  "serde_json",

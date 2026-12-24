@@ -31,9 +31,9 @@ Checkpoints: [`agent-checkpoints.md`](agent-checkpoints.md).
 `memory_chat_sessions`: `tenant_id`, `session_id`, `principal_id`, `agent_name`, `agent_version`, `title`, `summary`, `updated_at`, `hidden_at` (soft-delete).  
 FORCE RLS + `set_config('app.tenant_id', $1, true)`.
 
-**capture/턴 종료:** topic LTM persist 직후 동일 TX에서 upsert — summary=`summary_text`(매 턴 갱신) · title=`topic_title`은 **세션 첫 행에서만** 쓰고 이후 턴은 기존 제목을 유지한다(rename·resummarize가 다음 턴에 덮이지 않게). `principal_id`/`agent_*`는 capture payload.
+**capture/턴 종료:** topic LTM persist 직후 동일 TX에서 upsert — summary=`summary_text`(매 턴 갱신) · title=`topic_title`은 **세션 첫 행에서만** 쓰고 이후 턴은 기존 제목을 유지한다(rename·resummarize가 다음 턴에 덮이지 않게). `agent_*`는 capture payload. `principal_id`는 **첫 턴의 사용자로 정하고 바꾸지 않는다** — 다른 사용자의 턴은 저장하지 않는다(첫 턴에 사용자가 없었으면 다음에 온 사용자가 주인).
 
-`memory_chat_messages`: `tenant_id`, `session_id`, `principal_id`, `turn_id`, `idx`, `role`(`user|assistant`), `content`, `parts`(JSONB · 기본 `[]`), `created_at`. UNIQUE(`tenant_id`,`session_id`,`turn_id`,`idx`) · FORCE RLS. 같은 capture TX에서 payload `recent_turns`(agent-invoke Node/Python 공통: user 입력 + assistant 최종 텍스트)를 `ON CONFLICT DO NOTHING`으로 적재 — JetStream 재전달에도 중복 없음. `content`는 64 KiB(문자)에서 자른다.  
+`memory_chat_messages`: `tenant_id`, `session_id`, `principal_id`, `turn_id`, `idx`, `role`(`user|assistant`), `content`, `parts`(JSONB · 기본 `[]`), `created_at`. UNIQUE(`tenant_id`,`session_id`,`turn_id`,`idx`) · FORCE RLS. 같은 capture TX에서 payload `recent_turns`(agent-invoke Node/Python 공통: user 입력 + assistant 최종 텍스트)를 `ON CONFLICT DO NOTHING`으로 적재 — JetStream 재전달에도 중복 없음. `created_at`은 사용자가 요청한 시각(`turn_id`의 UUIDv7)이라, 재시도로 늦게 저장돼도 순서가 맞다. `content`는 64 KiB(문자)에서 자른다.  
 
 **조각(`parts`) — assistant 메시지.** `agent_invoke`가 턴 동안 자신이 발행하는 AG-UI 이벤트를 축약해 `recent_turns[assistant].parts`로 보낸다(번들은 관여 안 함):
 

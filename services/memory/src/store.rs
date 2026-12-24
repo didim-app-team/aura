@@ -24,6 +24,18 @@ INSERT INTO memory_items (\
   updated_at = now()\
 RETURNING id, memory_type, created_at, (content_tsv IS NOT NULL) AS has_tsv";
 
+/// The one `episodic` row of a topic that goes on. `created_at` follows, as the age of the row decides
+/// how long it is recalled and when it is archived; the row may move to another month's partition.
+/// Only the newest row of the id: older versions of this program added one per turn.
+pub const REPLACE_EPISODIC_SQL: &str = "\
+UPDATE memory_items SET content = $4, metadata = $5::jsonb, \
+  principal_id = COALESCE($6, principal_id), created_at = now(), updated_at = now() \
+WHERE tenant_id = $1::uuid AND id = $2::uuid AND session_id = $3 \
+  AND memory_type = 'episodic' AND valid_until IS NULL \
+  AND created_at = (SELECT max(m.created_at) FROM memory_items m \
+    WHERE m.tenant_id = $1::uuid AND m.id = $2::uuid AND m.memory_type = 'episodic' AND m.valid_until IS NULL) \
+RETURNING id, memory_type, created_at, (content_tsv IS NOT NULL) AS has_tsv";
+
 const VALID_TYPES: &[&str] = &["short_term", "long_term", "episodic", "semantic"];
 
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -40,6 +52,15 @@ pub enum StoreError {
     ContentOrRefRequired,
     #[error("query_failed:{0}")]
     QueryFailed(String),
+    /// The database refuses this data (SQLSTATE 22, 23): the same data fails again.
+    #[error("query_failed:{0}")]
+    DataRejected(String),
+    /// Another user's conversation.
+    #[error("session_owner_mismatch")]
+    SessionOwnerMismatch,
+    /// Nothing to do: this turn is in the database.
+    #[error("turn_already_stored")]
+    TurnAlreadyStored,
 }
 
 impl StoreError {
@@ -50,13 +71,15 @@ impl StoreError {
             Self::MemoryTypeRequired => "memory_type_required",
             Self::MemoryTypeInvalid => "memory_type_invalid",
             Self::ContentOrRefRequired => "content_or_content_ref_required",
-            Self::QueryFailed(_) => "store_query_failed",
+            Self::QueryFailed(_) | Self::DataRejected(_) => "store_query_failed",
+            Self::SessionOwnerMismatch => "session_owner_mismatch",
+            Self::TurnAlreadyStored => "turn_already_stored",
         }
     }
 
     pub fn status(&self) -> u16 {
         match self {
-            Self::QueryFailed(_) => 500,
+            Self::QueryFailed(_) | Self::DataRejected(_) => 500,
             _ => 400,
         }
     }
@@ -356,12 +379,34 @@ pub fn upsert_item_in_tx<C: PgClient>(
         json!(item.created_at),
     ];
     let rows = client.query(UPSERT_MEMORY_ITEM_SQL, &params)?;
-    Ok(json!({
+    Ok(stored(item, &rows))
+}
+
+fn stored(item: &StoreItem, rows: &[Value]) -> Value {
+    json!({
         "id": item.id,
         "memory_type": item.memory_type,
         "status": "accepted",
         "has_tsv": rows.first().and_then(|r| r.get("has_tsv")).cloned().unwrap_or(json!(true))
-    }))
+    })
+}
+
+/// `None` = there is no such row (any more): insert one.
+pub fn replace_episodic_in_tx<C: PgClient>(
+    client: &mut C,
+    tenant_id: &str,
+    item: &StoreItem,
+) -> Result<Option<Value>, StoreError> {
+    let params = [
+        json!(tenant_id),
+        json!(item.id),
+        json!(item.session_id),
+        json!(item.resolved_content()),
+        item.resolved_metadata(),
+        json!(item.principal_id),
+    ];
+    let rows = client.query(REPLACE_EPISODIC_SQL, &params)?;
+    Ok((!rows.is_empty()).then(|| stored(item, &rows)))
 }
 
 /// Upsert one memory_items row under tenant GUC.

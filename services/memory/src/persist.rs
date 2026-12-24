@@ -2,48 +2,54 @@
 //! Contract: deploy/docs/memory-capture-topic-ltm.md · ARCHITECTURE §1 #5/#9
 
 use crate::chat_history::{
-    insert_chat_messages_pg, upsert_chat_session_pg, ChatTurnMessage, UpsertChatSessionPg,
+    insert_chat_messages_pg, may_use_session, upsert_chat_session_pg, ChatTurnMessage, UpsertChatSessionPg, NO_OWNER,
 };
-use crate::graph::{write_graph_in_tx, EdgeSpec, EntitySpec, GraphError, GraphExtraction};
-use crate::store::{upsert_item_in_tx, with_tenant_tx, PgClient, StoreError, StoreItem};
-use crate::topic_summaries::{upsert_topic_summary, TopicSummaryRow};
+use crate::graph::{write_graph_in_tx, EdgeSpec, EntitySpec, GraphExtraction};
+use crate::store::{replace_episodic_in_tx, upsert_item_in_tx, with_tenant_tx, PgClient, StoreError, StoreItem};
+use crate::topic_summaries::{free_title, upsert_topic_summary, TopicSummaryRow};
 use serde_json::{json, Value};
-use thiserror::Error;
 use uuid::Uuid;
 
-#[derive(Debug, Error, PartialEq, Eq)]
-pub enum PersistError {
-    #[error("tenant_id_required")]
-    TenantIdRequired,
-    #[error("persist_failed:{0}")]
-    Failed(String),
-}
+/// One capture of a conversation at a time (until COMMIT).
+const LOCK_SESSION_SQL: &str = "SELECT pg_advisory_xact_lock(hashtextextended('memory_capture:' || $1 || ':' || $2, 0))";
 
-impl PersistError {
-    pub fn code(&self) -> &'static str {
-        match self {
-            Self::TenantIdRequired => "tenant_id_required",
-            Self::Failed(_) => "persist_failed",
+/// Rows a turn leaves behind. Several places, because some of them expire or hold only the last turn.
+const TURN_STORED_SQL: &str = "\
+SELECT 1 AS hit FROM memory_items WHERE tenant_id = $1::uuid AND session_id = $2 AND metadata @> $4::jsonb \
+UNION ALL SELECT 1 FROM memory_chat_messages WHERE tenant_id = $1::uuid AND session_id = $2 AND turn_id = $3 \
+UNION ALL SELECT 1 FROM memory_topic_summaries WHERE tenant_id = $1::uuid AND session_id = $2 AND last_processed_turn_id = $3 \
+LIMIT 1";
+
+/// Before anything is written for a turn, and before the LLM is paid for it: is the conversation this
+/// user's, and is the turn new?
+pub fn check_turn<C: PgClient>(
+    c: &mut C,
+    tenant_id: &str,
+    session_id: &str,
+    principal_id: Option<&str>,
+    turn_id: Option<&str>,
+) -> Result<(), StoreError> {
+    if !may_use_session(c, session_id, principal_id)? {
+        return Err(StoreError::SessionOwnerMismatch);
+    }
+    if let Some(t) = turn_id {
+        let params = [json!(tenant_id), json!(session_id), json!(t), json!({ "turn_id": t })];
+        if !c.query(TURN_STORED_SQL, &params)?.is_empty() {
+            return Err(StoreError::TurnAlreadyStored);
         }
     }
+    Ok(())
 }
 
-impl From<StoreError> for PersistError {
-    fn from(e: StoreError) -> Self {
-        match e {
-            StoreError::TenantIdRequired => Self::TenantIdRequired,
-            other => Self::Failed(other.to_string()),
-        }
-    }
+fn nonblank(s: &Option<String>) -> Option<&str> {
+    s.as_deref().map(str::trim).filter(|s| !s.is_empty())
 }
 
-impl From<GraphError> for PersistError {
-    fn from(e: GraphError) -> Self {
-        match e {
-            GraphError::TenantIdRequired => Self::TenantIdRequired,
-            other => Self::Failed(other.to_string()),
-        }
-    }
+/// A fact needs two different things; the graph cannot hold anything else.
+fn is_fact(triple: &Value) -> bool {
+    let get = |k: &str| triple.get(k).and_then(Value::as_str).unwrap_or("").trim();
+    let (s, o) = (get("subject"), get("object"));
+    !s.is_empty() && !o.is_empty() && (s != o || get("subject_type") != get("object_type"))
 }
 
 #[derive(Debug, Clone, Default)]
@@ -161,16 +167,18 @@ pub fn persist_capture_result<C: PgClient>(
     client: &mut C,
     tenant_id: &str,
     input: &PersistCaptureInput,
-) -> Result<PersistCaptureResult, PersistError> {
+) -> Result<PersistCaptureResult, StoreError> {
     if tenant_id.trim().is_empty() {
-        return Err(PersistError::TenantIdRequired);
+        return Err(StoreError::TenantIdRequired);
     }
+    let session = nonblank(&input.session_id).or(input.topic.as_ref().map(|t| t.session_id.as_str()));
+    let triples: Vec<Value> = input.triples.iter().filter(|t| is_fact(t)).cloned().collect();
 
     with_tenant_tx(client, tenant_id, |c| {
         let mut out = PersistCaptureResult::default();
         let mut semantic_ids: Vec<String> = Vec::new();
         // The turn says when the user asked; compliance.erase judges rows by it (memory_source_time).
-        let turn = input.turn_id.as_deref().map(str::trim).filter(|t| !t.is_empty());
+        let turn = nonblank(&input.turn_id);
         let stamp = |meta: &mut Value| {
             if let Some(t) = turn {
                 if !meta.is_object() {
@@ -180,11 +188,12 @@ pub fn persist_capture_result<C: PgClient>(
             }
         };
         // Recall scopes durable memory by principal across sessions (DESIGN «Recall RPC»).
-        let principal = input
-            .principal_id
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty());
+        let principal = nonblank(&input.principal_id);
+        if let Some(s) = session {
+            c.query(LOCK_SESSION_SQL, &[json!(tenant_id), json!(s)])?;
+            check_turn(c, tenant_id, s, principal, turn)?;
+        }
+        let ongoing = input.topic.as_ref().and_then(|t| t.episodic_item_id.as_deref());
 
         // 1) items first so graph can link item_id
         for raw in &input.items {
@@ -208,13 +217,21 @@ pub fn persist_capture_result<C: PgClient>(
                 }
             }
             let item = StoreItem::from_value(&item_val, None)?;
-            let stored = upsert_item_in_tx(c, tenant_id, &item)?;
+            let replaced = if mt == "episodic" && ongoing == Some(item.id.as_str()) {
+                replace_episodic_in_tx(c, tenant_id, &item)?
+            } else {
+                None
+            };
+            let stored = match replaced {
+                Some(row) => row,
+                None => upsert_item_in_tx(c, tenant_id, &item)?,
+            };
             out.items.push(stored);
         }
 
         // Derive semantic verbalizations from triples if not already supplied
         if semantic_ids.is_empty() {
-            for t in &input.triples {
+            for t in &triples {
                 let id = Uuid::now_v7().to_string();
                 let content = verbalization(t);
                 if content.trim().is_empty() {
@@ -246,7 +263,7 @@ pub fn persist_capture_result<C: PgClient>(
         }
 
         // 2) graph from triples
-        let mut extraction = triples_to_extraction(&input.triples, &semantic_ids);
+        let mut extraction = triples_to_extraction(&triples, &semantic_ids);
         for e in &mut extraction.edges {
             stamp(&mut e.props);
         }
@@ -269,21 +286,13 @@ pub fn persist_capture_result<C: PgClient>(
                     }
                 }
             }
+            topic.topic_title = free_title(c, tenant_id, &topic)?;
             let row = upsert_topic_summary(c, tenant_id, &topic)?;
             out.topic = Some(row);
 
             // 4) Chat History catalog upsert (title/summary from topic)
-            if let Some(sid) = input
-                .session_id
-                .as_deref()
-                .filter(|s| !s.trim().is_empty())
-                .or(Some(topic.session_id.as_str()))
-            {
-                let principal = input
-                    .principal_id
-                    .as_deref()
-                    .filter(|s| !s.trim().is_empty())
-                    .unwrap_or("unknown");
+            if let Some(sid) = session {
+                let principal = principal.unwrap_or(NO_OWNER);
                 let agent = input
                     .agent_name
                     .as_deref()
@@ -310,12 +319,6 @@ pub fn persist_capture_result<C: PgClient>(
         }
 
         // 5) verbatim chat text (owner-scoped; needs session + principal)
-        let session = input
-            .session_id
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .or_else(|| input.topic.as_ref().map(|t| t.session_id.as_str()));
         if let (Some(sid), Some(p)) = (session, principal) {
             if !input.messages.is_empty() {
                 let generated;
@@ -332,7 +335,6 @@ pub fn persist_capture_result<C: PgClient>(
 
         Ok(out)
     })
-    .map_err(PersistError::from)
 }
 
 #[cfg(test)]
@@ -502,7 +504,7 @@ mod tests {
         assert!(!client
             .calls
             .iter()
-            .any(|(sql, _)| sql.contains("memory_chat_messages")));
+            .any(|(sql, _)| sql.contains("INSERT INTO memory_chat_messages")));
     }
 
     #[test]
@@ -510,6 +512,6 @@ mod tests {
         let mut client = RecordingClient::default();
         let err = persist_capture_result(&mut client, "", &PersistCaptureInput::default())
             .unwrap_err();
-        assert_eq!(err, PersistError::TenantIdRequired);
+        assert_eq!(err, StoreError::TenantIdRequired);
     }
 }

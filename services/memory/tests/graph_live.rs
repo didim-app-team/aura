@@ -111,3 +111,45 @@ fn hub_is_capped_by_the_query_and_recall_merges_neighbours() {
     assert_eq!(sources, ["bm25", "graph", "graph", "graph", "graph"], "{:?}", recall.items);
     assert_eq!(recall.graph["state"], json!("used"));
 }
+
+/// Nodes are shared by the tenant, so a walk can reach into any conversation.
+#[test]
+#[ignore]
+fn walk_respects_who_owns_the_conversation() {
+    let (mut c, t) = (pg(), tenant());
+    let c = &mut c;
+    one(
+        c,
+        &t,
+        "INSERT INTO memory_chat_sessions (tenant_id, session_id, principal_id, agent_name, agent_version) \
+         VALUES ($1::uuid, 's1', 'kim', 'a', '1') RETURNING id::text AS id",
+        &[json!(t)],
+    );
+    let (kims, k) = fact(c, &t, "kim", "kiwi of kim");
+    let (lees, l) = fact(c, &t, "lee", "lemon of lee");
+    let (nameless, n) = fact(c, &t, "x", "said without a name in s1");
+    let (strangers, s) = fact(c, &t, "lee", "said by lee in s1");
+    one(
+        c,
+        &t,
+        "UPDATE memory_items SET session_id = 's1', principal_id = CASE WHEN id = $1::uuid THEN NULL ELSE principal_id END \
+         WHERE id IN ($1::uuid, $2::uuid) RETURNING id::text AS id",
+        &[json!(nameless), json!(strangers)],
+    );
+    for from in [&k, &l] {
+        for to in [&n, &s] {
+            edge(c, &t, from, to, "-1 hour", None);
+        }
+    }
+    let mut found = |who: Option<&str>, query: &str| {
+        let r = RecallRequest { tenant_id: &t, session_id: Some("s1"), principal_id: who, query, top_k: 20 };
+        ids(&recall_items(c, &r, None).unwrap().items)
+    };
+    let sorted = |mut v: Vec<String>| {
+        v.sort();
+        v
+    };
+    assert_eq!(found(Some("kim"), "kiwi"), sorted(vec![kims, nameless]), "the owner: not what lee said there");
+    assert_eq!(found(Some("lee"), "lemon"), sorted(vec![lees, strangers]), "someone else: only their own");
+    assert!(found(None, "lemon").is_empty(), "nobody in particular: nothing");
+}

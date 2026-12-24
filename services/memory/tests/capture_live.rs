@@ -1,0 +1,488 @@
+//! The deployed capture program against a real nats-server, a real Postgres and a fake LLM Gateway:
+//! what is kept when something fails, and that nothing is kept twice.
+//!
+//! Ignored by default. Run through `deploy/scripts/smoke-memory-capture-retry.sh`, which creates a
+//! throwaway database; it refuses any database not named `aura_verify*`.
+
+use async_nats::jetstream::{self, consumer::pull, stream};
+use aura_memory::handlers::handle_recall_request;
+use aura_memory::pg_dsn::{database_url, pooler_dsn_from_env};
+use aura_memory::sqlx_client::SqlxClient;
+use aura_memory::store::{with_tenant_tx, PgClient};
+use axum::{extract::State, http::StatusCode, routing::post, Json, Router};
+use futures_util::StreamExt;
+use serde_json::{json, Value};
+use std::path::PathBuf;
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use tokio::net::{TcpListener, TcpStream};
+
+const TASK: &str = "aura.tasks.memory.capture";
+const DURABLE: &str = "aura_memory_capture";
+
+struct Killed(Child);
+impl Drop for Killed {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// What the fake LLM Gateway does. It continues the first topic it is offered unless `new_topic`.
+#[derive(Default)]
+struct Llm {
+    down: AtomicBool,
+    new_topic: AtomicBool,
+    delay_ms: AtomicU64,
+    summaries: AtomicU64,
+    triples: Mutex<Value>,
+}
+
+async fn complete(State(llm): State<Arc<Llm>>, Json(req): Json<Value>) -> Result<Json<Value>, StatusCode> {
+    let of = |i: usize| req["messages"][i]["content"].as_str().unwrap_or("").to_string();
+    let summarize = of(0).contains("요약기");
+    if summarize {
+        llm.summaries.fetch_add(1, Ordering::SeqCst);
+    }
+    tokio::time::sleep(Duration::from_millis(llm.delay_ms.load(Ordering::SeqCst))).await;
+    if llm.down.load(Ordering::SeqCst) {
+        return Err(StatusCode::SERVICE_UNAVAILABLE);
+    }
+    let reply = if summarize {
+        let user = of(1);
+        let (topics, turn) = user.split_once("\n\n이번 턴:\n").unwrap();
+        let topics: Value = serde_json::from_str(topics.trim_start_matches("기존 주제:\n")).unwrap();
+        let known = topics.get(0).filter(|_| !llm.new_topic.load(Ordering::SeqCst));
+        let before = known.and_then(|t| t["summary"].as_str()).unwrap_or("");
+        json!({"topic_id": known.map(|t| t["topic_id"].clone()), "title": "주제", "summary": format!("{before} {turn}")})
+    } else {
+        json!({"triples": *llm.triples.lock().unwrap()})
+    };
+    Ok(Json(json!({"choices": [{"message": {"content": reply.to_string()}}]})))
+}
+
+/// Forwards to the database while `up`; otherwise hangs up, like a database that is restarting.
+async fn proxy(up: Arc<AtomicBool>, to: u16) -> u16 {
+    let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = l.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        while let Ok((mut a, _)) = l.accept().await {
+            if up.load(Ordering::SeqCst) {
+                tokio::spawn(async move {
+                    let mut b = TcpStream::connect(("127.0.0.1", to)).await.unwrap();
+                    let _ = tokio::io::copy_bidirectional(&mut a, &mut b).await;
+                });
+            }
+        }
+    });
+    port
+}
+
+fn free_port() -> u16 {
+    std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
+}
+
+struct T {
+    tenant: String,
+    pg: SqlxClient,
+    js: jetstream::Context,
+    llm: Arc<Llm>,
+    db_up: Arc<AtomicBool>,
+    env: Vec<(&'static str, String)>,
+    worker: Option<Killed>,
+    _nats: Killed,
+    dir: PathBuf,
+}
+impl Drop for T {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+impl T {
+    /// Everything but the worker, so a test can prepare the queue first.
+    async fn new() -> Self {
+        let dsn = pooler_dsn_from_env().unwrap().expect("AURA_DATABASE_* required");
+        assert!(dsn.database.starts_with("aura_verify"), "refusing database {}", dsn.database);
+        let pg = SqlxClient::connect(&database_url(&dsn)).await.unwrap();
+
+        let port = free_port();
+        let dir = std::env::temp_dir().join(format!("aura-capture-{}-{port}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let bin = std::env::var("NATS_SERVER_BIN").unwrap_or_else(|_| "nats-server".into());
+        let nats = Killed(
+            Command::new(bin)
+                .args(["-a", "127.0.0.1", "-js", "-p", &port.to_string(), "-sd"])
+                .arg(&dir)
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .expect("nats-server (NATS_SERVER_BIN)"),
+        );
+        let nats_url = format!("nats://127.0.0.1:{port}");
+        let client = loop {
+            match async_nats::connect(&nats_url).await {
+                Ok(c) => break c,
+                Err(_) => tokio::time::sleep(Duration::from_millis(50)).await,
+            }
+        };
+        let js = jetstream::new(client);
+        for (name, subject, retention) in [
+            ("AURA_TASKS", "aura.tasks.>", stream::RetentionPolicy::WorkQueue),
+            ("AURA_EVENTS", "aura.events.>", stream::RetentionPolicy::Limits),
+            ("AURA_DLQ", "aura.dlq.>", stream::RetentionPolicy::Limits),
+        ] {
+            let subjects = vec![subject.to_string()];
+            js.create_stream(stream::Config { name: name.into(), subjects, retention, ..Default::default() }).await.unwrap();
+        }
+
+        let llm = Arc::new(Llm { triples: Mutex::new(json!([])), ..Default::default() });
+        let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let llm_port = l.local_addr().unwrap().port();
+        let app = Router::new().route("/v1/chat/completions", post(complete)).with_state(llm.clone());
+        tokio::spawn(async move { axum::serve(l, app).await });
+
+        let db_up = Arc::new(AtomicBool::new(true));
+        let env = std::env::var("AURA_DATABASE_PORT").unwrap().parse().unwrap();
+        let db_port = proxy(db_up.clone(), env).await;
+        let env = vec![
+            ("NATS_URL", nats_url),
+            ("STREAM", "AURA_TASKS".into()),
+            ("TASK_SUBJECT", TASK.into()),
+            ("DURABLE", DURABLE.into()),
+            ("RESP_TOPIC", "aura.events.memory.capture.done".into()),
+            ("ERROR_TOPIC", "aura.events.memory.capture.error".into()),
+            ("AURA_LLM_GATEWAY_URL", format!("http://127.0.0.1:{llm_port}")),
+            ("AURA_DATABASE_PORT", db_port.to_string()),
+            ("AURA_TASK_RETRY_S", "1,1,1".into()),
+        ];
+        let tenant = uuid::Uuid::now_v7().to_string();
+        Self { tenant, pg, js, llm, db_up, env, worker: None, _nats: nats, dir }
+    }
+
+    async fn started() -> Self {
+        let mut t = Self::new().await;
+        t.start();
+        t
+    }
+    fn start(&mut self) {
+        let bin = env!("CARGO_BIN_EXE_aura-memory-capture");
+        self.worker = Some(Killed(Command::new(bin).envs(self.env.iter().cloned()).spawn().unwrap()));
+    }
+
+    fn turn(&self, session: &str, who: &str, turn: &str, text: &str) -> Value {
+        json!({"id": format!("capture:{turn}"), "type": "memory.capture", "tenant_id": self.tenant, "payload": {
+            "session_id": session, "principal_id": who, "turn_id": format!("turn:{turn}"), "agent_name": "a",
+            "agent_version": "1.0.0", "recent_turns": [
+                {"role": "user", "content": text}, {"role": "assistant", "content": format!("답: {text}")}]}})
+    }
+    async fn publish(&self, v: &Value) {
+        self.js.publish(TASK, v.to_string().into()).await.unwrap().await.unwrap();
+    }
+    async fn count(&self, stream: &str) -> u64 {
+        self.js.get_stream(stream).await.unwrap().info().await.unwrap().state.messages
+    }
+    /// Until the queue is empty: every message was finished one way or the other.
+    async fn drained(&self) {
+        let start = Instant::now();
+        while self.count("AURA_TASKS").await > 0 {
+            assert!(start.elapsed() < Duration::from_secs(40), "the queue does not drain");
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        // Events are published before the message is settled, but leave a second delivery time to show.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    }
+    async fn send(&self, v: &Value) {
+        self.publish(v).await;
+        self.drained().await;
+    }
+    async fn all(&self, stream: &str) -> Vec<(String, Value)> {
+        let n = self.count(stream).await as usize;
+        let c = self.js.get_stream(stream).await.unwrap().create_consumer(pull::Config::default()).await.unwrap();
+        let mut out = vec![];
+        let mut batch = c.fetch().max_messages(n + 1).expires(Duration::from_millis(500)).messages().await.unwrap();
+        while let Some(Ok(m)) = batch.next().await {
+            out.push((m.subject.to_string(), serde_json::from_slice(&m.payload).unwrap()));
+        }
+        out
+    }
+    fn q(&mut self, sql: &str) -> Vec<Value> {
+        let tenant = self.tenant.clone();
+        with_tenant_tx(&mut self.pg, &tenant, |c| c.query(sql, &[])).unwrap_or_else(|e| panic!("{sql}: {e}"))
+    }
+    fn n(&mut self, what: &str) -> i64 {
+        self.q(&format!("SELECT count(*) AS n FROM {what}"))[0]["n"].as_i64().unwrap()
+    }
+    /// One turn, saved once.
+    fn assert_once(&mut self) {
+        assert_eq!(self.n("memory_chat_messages"), 2, "chat history");
+        assert_eq!(self.n("memory_topic_summaries"), 1, "topics");
+        assert_eq!(self.n("memory_items WHERE memory_type = 'short_term'"), 1, "snapshots");
+        assert_eq!(self.n("memory_items WHERE memory_type = 'episodic'"), 1, "summaries");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a throwaway Postgres and nats-server"]
+async fn a_turn_survives_a_database_outage_and_is_saved_once() {
+    let mut t = T::started().await;
+    t.db_up.store(false, Ordering::SeqCst);
+    let turn = t.turn("s1", "kim", "r1", "제주도에 가고 싶어");
+    t.publish(&turn).await;
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert_eq!(t.count("AURA_TASKS").await, 1, "given up while the database is down");
+    t.db_up.store(true, Ordering::SeqCst);
+    t.drained().await;
+    t.assert_once();
+    assert_eq!(t.count("AURA_DLQ").await, 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a throwaway Postgres and nats-server"]
+async fn after_the_last_try_the_turn_waits_in_the_dlq_and_can_be_replayed() {
+    let mut t = T::started().await;
+    t.db_up.store(false, Ordering::SeqCst);
+    let turn = t.turn("s1", "kim", "r1", "제주도에 가고 싶어");
+    t.send(&turn).await;
+    let dlq = t.all("AURA_DLQ").await;
+    assert_eq!(dlq.len(), 1, "{dlq:?}");
+    let (subject, letter) = &dlq[0];
+    assert_eq!(subject, "aura.dlq.tasks.memory.capture");
+    assert_eq!((&letter["src"], &letter["id"], &letter["path"]), (&json!(TASK), &turn["id"], &json!("term")), "{letter}");
+    assert_eq!((&letter["tries"], &letter["may_have_run"], &letter["payload"]), (&json!(4), &json!(false), &turn), "{letter}");
+    let errors = t.all("AURA_EVENTS").await;
+    assert_eq!(errors.len(), 1, "one error, not one per try: {errors:?}");
+    assert_eq!((&errors[0].1["id"], &errors[0].1["tenant_id"]), (&turn["id"], &turn["tenant_id"]));
+
+    t.db_up.store(true, Ordering::SeqCst);
+    let again = letter["payload"].clone();
+    t.send(&again).await;
+    t.send(&again).await;
+    t.assert_once();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a throwaway Postgres and nats-server"]
+async fn a_malformed_message_ends_at_once() {
+    let t = T::started().await;
+    let started = Instant::now();
+    for bad in [json!("no object"), json!({"payload": {"text": "x"}}), json!({"tenant_id": "no-uuid", "payload": {"text": "x"}}),
+                json!({"tenant_id": t.tenant, "payload": {}})] {
+        t.publish(&bad).await;
+    }
+    t.js.publish(TASK, "{broken".into()).await.unwrap().await.unwrap();
+    t.drained().await;
+    assert!(started.elapsed() < Duration::from_secs(3), "retried: {:?}", started.elapsed());
+    let events = t.all("AURA_EVENTS").await;
+    assert_eq!(events.len(), 5, "{events:?}");
+    assert!(events.iter().all(|(s, _)| s == "aura.events.memory.capture.error"), "{events:?}");
+    assert_eq!(t.count("AURA_DLQ").await, 0, "nobody can repair these");
+}
+
+/// The acknowledgement of a saved turn can get lost, and by then the topic has moved on.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a throwaway Postgres and nats-server"]
+async fn an_old_turn_delivered_again_changes_nothing() {
+    let mut t = T::started().await;
+    let (first, second) = (t.turn("s1", "kim", "r1", "하나"), t.turn("s1", "kim", "r2", "둘"));
+    t.send(&first).await;
+    t.send(&second).await;
+    let state = "(SELECT * FROM memory_topic_summaries) x";
+    let before = t.q(&format!("SELECT * FROM {state}"));
+    let items = t.n("memory_items");
+    let llm = t.llm.summaries.load(Ordering::SeqCst);
+    t.send(&first).await;
+    assert_eq!(t.q(&format!("SELECT * FROM {state}")), before);
+    assert_eq!((t.n("memory_items"), t.n("memory_chat_messages")), (items, 4));
+    assert_eq!(t.llm.summaries.load(Ordering::SeqCst), llm, "no LLM call for a saved turn");
+}
+
+/// Messages must not wait here with their clock running, nor lose it while they are worked on.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a throwaway Postgres and nats-server"]
+async fn work_longer_than_ack_wait_is_done_once() {
+    let mut t = T::new().await;
+    let config = pull::Config {
+        durable_name: Some(DURABLE.into()),
+        filter_subject: TASK.into(),
+        ack_wait: Duration::from_secs(2),
+        max_deliver: 5,
+        max_ack_pending: 32,
+        ..Default::default()
+    };
+    t.js.get_stream("AURA_TASKS").await.unwrap().create_consumer(config).await.unwrap();
+    t.llm.delay_ms.store(1500, Ordering::SeqCst); // twice per turn
+    for i in 0..3 {
+        let turn = t.turn("s1", "kim", &format!("r{i}"), "천천히");
+        t.publish(&turn).await;
+    }
+    t.start();
+    t.drained().await;
+    assert_eq!(t.llm.summaries.load(Ordering::SeqCst), 3, "each turn summarized once");
+    assert_eq!(t.q("SELECT turn_count AS n FROM memory_topic_summaries"), [json!({"n": 3})]);
+    assert_eq!((t.n("memory_items WHERE memory_type = 'short_term'"), t.n("memory_chat_messages")), (3, 6));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a throwaway Postgres and nats-server"]
+async fn an_llm_outage_is_waited_for_and_then_worked_around() {
+    let mut t = T::started().await;
+    t.llm.down.store(true, Ordering::SeqCst);
+    let turn = t.turn("s1", "kim", "r1", "제주도에 가고 싶어");
+    t.send(&turn).await;
+    assert_eq!(t.llm.summaries.load(Ordering::SeqCst), 2, "tried again once");
+    t.assert_once();
+    let done = t.all("AURA_EVENTS").await;
+    assert_eq!(done.last().unwrap().1["payload"]["summarizer"], "fallback", "{done:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a throwaway Postgres and nats-server"]
+async fn a_fact_about_itself_is_skipped_alone() {
+    let mut t = T::started().await;
+    let fact = |s: &str, o: &str| json!({"subject": s, "subject_type": "E", "predicate": "is", "object": o, "object_type": "E"});
+    *t.llm.triples.lock().unwrap() = json!([fact("제주", "섬"), fact("제주", "제주"), fact("한라산", "산")]);
+    let turn = t.turn("s1", "kim", "r1", "제주도");
+    t.send(&turn).await;
+    t.assert_once();
+    let facts = t.q("SELECT content FROM memory_items WHERE memory_type = 'semantic' ORDER BY content COLLATE \"C\" DESC");
+    assert_eq!(facts, [json!({"content": "한라산 is 산"}), json!({"content": "제주 is 섬"})]);
+    assert_eq!((t.n("memory_edges"), t.n("memory_nodes")), (2, 4));
+    // Each subject points at its own fact.
+    let linked = t.n("memory_nodes n JOIN memory_items i ON i.id = n.item_id AND i.content LIKE n.name || ' is %'");
+    assert_eq!(linked, 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a throwaway Postgres and nats-server"]
+async fn a_conversation_belongs_to_the_user_who_started_it() {
+    let mut t = T::started().await;
+    t.send(&t.turn("s1", "kim", "r1", "제주도 여행")).await;
+    let mut nobody = t.turn("s1", "x", "r3", "이름 없음");
+    nobody["payload"].as_object_mut().unwrap().remove("principal_id");
+    t.send(&t.turn("s1", "lee", "r2", "다른 사람")).await;
+    t.send(&nobody).await;
+    t.assert_once();
+    assert_eq!(t.q("SELECT principal_id FROM memory_chat_sessions"), [json!({"principal_id": "kim"})]);
+    assert_eq!(t.count("AURA_DLQ").await, 0);
+
+    let recall = |who: Option<&str>| {
+        let ask = json!({"tenant_id": t.tenant, "session_id": "s1", "principal_id": who, "query": "제주도 여행지"});
+        let (status, body) = tokio::task::block_in_place(|| handle_recall_request(ask.to_string().as_bytes())).unwrap();
+        assert_eq!(status, 200, "{body}");
+        serde_json::from_str::<Value>(&body).unwrap()["payload"]["items"].as_array().unwrap().len()
+    };
+    assert!(recall(Some("kim")) > 0);
+    assert_eq!((recall(Some("lee")), recall(None)), (0, 0));
+}
+
+/// Its text must not come back, not even in the DLQ.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a throwaway Postgres and nats-server"]
+async fn a_turn_of_an_erased_conversation_is_dropped() {
+    let mut t = T::started().await;
+    let tenant = t.tenant.clone();
+    t.q(&format!("INSERT INTO memory_erased_sessions (tenant_id, session_id, request_id, cutoff) \
+        VALUES ('{tenant}', 's1', gen_random_uuid(), now() + interval '1 hour') RETURNING 1 AS x"));
+    let run = uuid::Uuid::now_v7().to_string();
+    t.send(&t.turn("s1", "kim", &run, "지운 이야기")).await;
+    assert_eq!((t.n("memory_items"), t.n("memory_chat_messages"), t.count("AURA_DLQ").await), (0, 0, 0));
+    let events = t.all("AURA_EVENTS").await;
+    assert_eq!((events.len(), &events[0].1["error"]), (1, &json!("session_erased")));
+}
+
+/// Killed in the middle of a turn, with a second worker already running (as in a rollout).
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a throwaway Postgres and nats-server"]
+async fn workers_that_die_or_overlap_lose_and_repeat_nothing() {
+    let mut t = T::new().await;
+    let config = pull::Config {
+        durable_name: Some(DURABLE.into()),
+        filter_subject: TASK.into(),
+        ack_wait: Duration::from_secs(2),
+        max_deliver: 5,
+        ..Default::default()
+    };
+    t.js.get_stream("AURA_TASKS").await.unwrap().create_consumer(config).await.unwrap();
+    t.llm.delay_ms.store(300, Ordering::SeqCst);
+    for i in 0..5 {
+        t.publish(&t.turn("s1", "kim", &format!("r{i}"), &format!("말{i}"))).await;
+    }
+    t.start();
+    let dying = t.worker.take().unwrap();
+    while t.llm.summaries.load(Ordering::SeqCst) == 0 {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    t.start();
+    let _second = t.worker.take();
+    t.start();
+    drop(dying);
+    t.drained().await;
+    // Two turns that start at the same moment may each open a topic; that is not a loss.
+    let said = t.q("SELECT sum(turn_count)::bigint AS n, string_agg(summary_text, ' ') AS s, count(*) AS topics FROM memory_topic_summaries");
+    assert_eq!(said[0]["n"], 5, "{said:?}");
+    for i in 0..5 {
+        assert_eq!(said[0]["s"].as_str().unwrap().matches(&format!("답: 말{i}")).count(), 1, "{said:?}");
+    }
+    assert_eq!(t.n("memory_chat_messages"), 10);
+    assert_eq!(json!(t.n("memory_items WHERE memory_type = 'episodic'")), said[0]["topics"]);
+}
+
+/// Runs without a session are no conversation with each other.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a throwaway Postgres and nats-server"]
+async fn turns_without_a_session_stay_apart() {
+    let mut t = T::started().await;
+    for (who, run) in [("kim", "r1"), ("lee", "r2")] {
+        let mut turn = t.turn("", who, run, "세션 없음");
+        turn["payload"]["session_id"] = Value::Null;
+        t.send(&turn).await;
+    }
+    let owners = t.q("SELECT session_id, principal_id FROM memory_chat_sessions ORDER BY 1");
+    assert_eq!(owners, [json!({"session_id": "turn:r1", "principal_id": "kim"}), json!({"session_id": "turn:r2", "principal_id": "lee"})]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a throwaway Postgres and nats-server"]
+async fn a_topic_that_goes_on_keeps_one_summary() {
+    let mut t = T::started().await;
+    for i in 1..=3 {
+        t.send(&t.turn("s1", "kim", &format!("r{i}"), &format!("이야기{i}"))).await;
+        if i == 1 {
+            // Last touched in an earlier month: the row lives in another partition.
+            t.q("UPDATE memory_items SET created_at = created_at - interval '1 month' WHERE memory_type = 'episodic'");
+        }
+    }
+    let rows = t.q("SELECT i.id = s.episodic_item_id AS linked, i.content = s.summary_text AS same, \
+        i.metadata->>'turn_id' AS turn, i.created_at > now() - interval '1 hour' AS fresh, s.turn_count, \
+        i.content LIKE '%이야기1%이야기2%이야기3%' AS whole FROM memory_items i, memory_topic_summaries s WHERE i.memory_type = 'episodic'");
+    assert_eq!(rows, [json!({"linked": true, "same": true, "turn": "turn:r3", "fresh": true, "turn_count": 3, "whole": true})]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a throwaway Postgres and nats-server"]
+async fn two_topics_may_get_the_same_title() {
+    let mut t = T::started().await;
+    t.llm.new_topic.store(true, Ordering::SeqCst);
+    for i in 1..=3 {
+        t.send(&t.turn("s1", "kim", &format!("r{i}"), "안녕")).await;
+    }
+    let titles = t.q("SELECT topic_title AS t FROM memory_topic_summaries ORDER BY created_at");
+    assert_eq!(titles, [json!({"t": "주제"}), json!({"t": "주제 (2)"}), json!({"t": "주제 (3)"})]);
+}
+
+/// A turn that had to wait is saved after the next one, but was asked before it.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a throwaway Postgres and nats-server"]
+async fn history_is_in_the_order_the_user_asked() {
+    let mut t = T::started().await;
+    let first = uuid::Uuid::now_v7().to_string();
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    let second = uuid::Uuid::now_v7().to_string();
+    t.send(&t.turn("s1", "kim", &second, "둘")).await;
+    t.send(&t.turn("s1", "kim", &first, "하나")).await;
+    let said = t.q("SELECT content AS c FROM memory_chat_messages ORDER BY created_at, idx");
+    assert_eq!(said, ["하나", "답: 하나", "둘", "답: 둘"].map(|c| json!({ "c": c })));
+}

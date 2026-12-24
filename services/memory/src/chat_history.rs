@@ -4,6 +4,10 @@ use crate::store::{PgClient, StoreError};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+/// `principal_id` of a conversation whose first turn named no user. The next user to come owns it.
+pub const NO_OWNER: &str = "unknown";
+
+/// The owner never changes. No row comes back when the conversation is someone else's.
 pub const UPSERT_CHAT_SESSION_SQL: &str = "\
 INSERT INTO memory_chat_sessions (\
   tenant_id, session_id, principal_id, agent_name, agent_version, title, summary, updated_at, hidden_at\
@@ -17,6 +21,7 @@ INSERT INTO memory_chat_sessions (\
   principal_id = EXCLUDED.principal_id, \
   updated_at = now(), \
   hidden_at = NULL \
+WHERE memory_chat_sessions.principal_id IN ('unknown', EXCLUDED.principal_id) \
 RETURNING session_id, title, summary, principal_id, agent_name, agent_version, updated_at";
 
 pub const LIST_CHAT_SESSIONS_SQL: &str = "\
@@ -56,11 +61,12 @@ ORDER BY updated_at DESC \
 LIMIT 20";
 
 /// Verbatim user/assistant text per turn — idempotent on JetStream redelivery.
+/// `created_at` = when the user asked: a turn that had to be retried still sorts before the next one.
 pub const INSERT_CHAT_MESSAGE_SQL: &str = "\
 INSERT INTO memory_chat_messages (\
-  tenant_id, session_id, principal_id, turn_id, idx, role, content, parts\
+  tenant_id, session_id, principal_id, turn_id, idx, role, content, parts, created_at\
 ) VALUES (\
-  $1::uuid, $2, $3, $4, $5::integer, $6, $7, $8::jsonb\
+  $1::uuid, $2, $3, $4, $5::integer, $6, $7, $8::jsonb, memory_source_time($4, now())\
 ) ON CONFLICT (tenant_id, session_id, turn_id, idx) DO NOTHING";
 
 /// Latest N messages in chronological order (owner check via principal_id).
@@ -275,7 +281,16 @@ pub fn upsert_chat_session_pg<C: PgClient>(
     )?;
     rows.into_iter()
         .next()
-        .ok_or_else(|| StoreError::QueryFailed("chat_session_upsert_empty".into()))
+        .ok_or(StoreError::SessionOwnerMismatch)
+}
+
+const SESSION_OWNER_SQL: &str = "\
+SELECT principal_id FROM memory_chat_sessions WHERE session_id = $1 AND principal_id <> 'unknown'";
+
+/// May this user read and continue the conversation? Yes when it is theirs or nobody's yet.
+pub fn may_use_session<C: PgClient>(client: &mut C, session_id: &str, principal_id: Option<&str>) -> Result<bool, StoreError> {
+    let rows = client.query(SESSION_OWNER_SQL, &[json!(session_id)])?;
+    Ok(rows.first().is_none_or(|r| r["principal_id"].as_str() == principal_id))
 }
 
 pub fn list_chat_sessions_pg<C: PgClient>(

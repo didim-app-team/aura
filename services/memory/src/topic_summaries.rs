@@ -5,6 +5,8 @@
 use crate::store::{PgClient, StoreError};
 use serde_json::{json, Value};
 
+/// No row comes back when another turn has changed the topic since this one read it: the summary would
+/// drop that turn. The caller starts over.
 pub const UPSERT_TOPIC_SUMMARY_SQL: &str = "\
 INSERT INTO memory_topic_summaries (\
   topic_id, tenant_id, session_id, topic_title, summary_text, \
@@ -18,16 +20,36 @@ INSERT INTO memory_topic_summaries (\
   turn_count = EXCLUDED.turn_count, \
   last_processed_turn_id = EXCLUDED.last_processed_turn_id, \
   episodic_item_id = COALESCE(EXCLUDED.episodic_item_id, memory_topic_summaries.episodic_item_id), \
-  updated_at = now()\
+  updated_at = now() \
+WHERE memory_topic_summaries.session_id = EXCLUDED.session_id \
+  AND memory_topic_summaries.turn_count = EXCLUDED.turn_count - 1 \
 RETURNING topic_id, session_id, topic_title, turn_count, last_processed_turn_id";
 
 /// While a compliance.erase waits, a turn only continues topics from its own side of the approval.
 pub const LIST_TOPICS_BY_SESSION_SQL: &str = "\
-SELECT topic_id, topic_title, summary_text, turn_count, last_processed_turn_id, updated_at \
+SELECT topic_id, topic_title, summary_text, turn_count, last_processed_turn_id, episodic_item_id, updated_at \
 FROM memory_topic_summaries \
 WHERE session_id = $1 \
 AND memory_same_erase_side($2, last_processed_turn_id, updated_at, $3) \
 ORDER BY updated_at DESC";
+
+const OTHER_TITLES_SQL: &str = "\
+SELECT topic_title FROM memory_topic_summaries \
+WHERE tenant_id = $1::uuid AND session_id = $2 AND topic_id <> $3::uuid";
+
+/// Titles are unique within a conversation: `title`, else `title (2)`, `title (3)`, …
+pub fn free_title<C: PgClient>(client: &mut C, tenant_id: &str, topic: &TopicSummaryRow) -> Result<String, StoreError> {
+    let rows = client.query(OTHER_TITLES_SQL, &[json!(tenant_id), json!(topic.session_id), json!(topic.topic_id)])?;
+    let taken = |t: &str| rows.iter().any(|r| r["topic_title"] == t);
+    let title = &topic.topic_title;
+    let mut free = title.clone();
+    let mut n = 2;
+    while taken(&free) {
+        free = format!("{title} ({n})");
+        n += 1;
+    }
+    Ok(free)
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TopicSummaryRow {
@@ -92,7 +114,7 @@ pub fn upsert_topic_summary<C: PgClient>(
     )?;
     rows.into_iter()
         .next()
-        .ok_or_else(|| StoreError::QueryFailed("topic_upsert_empty".into()))
+        .ok_or_else(|| StoreError::QueryFailed("topic_changed_meanwhile".into()))
 }
 
 #[cfg(test)]
