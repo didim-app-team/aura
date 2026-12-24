@@ -628,6 +628,16 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 
 ---
 
+## 인간 담당자 이관 (Escalation)
+
+설계: [`deploy/docs/human-escalation.md`](deploy/docs/human-escalation.md). 인간 담당자가 함께 서비스를 제공하는 도메인 전용 opt-in(`cfg.escalation`)이며, **인간 담당자의 UI·큐·도구 실행 환경은 Aura 범위 밖**이다(전달은 기존 MCP 경계만 · 마일스톤 미배정).
+
+- [~] **`agent_invoke` 이관 패킷 조립·전달** — 내장 `escalate_to_human` + 핸들러가 `memory_recall`(슬롯 예산 내)·대화 `messages`/입력·연결된 MCP 목록(`tools/list`+유효 정책)·실제 호출 파라미터/리턴값(`maskSecrets`·200 KiB 상한)을 합쳐 `cfg.escalation.target` MCP 호출 · 멱등 키 · `reference_id` 확인 시에만 성립
+- [~] **런 종료·세션 잠금·감사** — `CUSTOM escalation.handed_off` + `aura.events.agent.escalated` → `control_audit` · 즉시 `RUN_FINISHED` · `memory_chat_sessions` 이관 표시 + 후속 `agent.invoke` `409 session_escalated` 차단 · Chat 접수 안내 카드 및 새 대화 분리
+- [~] **선행 결정** — 대상 MCP 입출력 규약 · 세션 재개(`reopen`) 허용 여부 · 긴 대화 원문 참조 방식 · 빌더 노출 범위([목록](deploy/docs/human-escalation.md#6-구현-전에-정할-것))
+
+---
+
 ## Agent 관측 (Phoenix + DeepEval)
 
 설계 기준은 [Agent 관측 · 평가 · 개선](deploy/docs/agent-observability-phoenix.md)이다(§1 #17 · §9.2 · §9.9). 각 단계는 테스트 실패 → 구현 → 통과 순서다.
