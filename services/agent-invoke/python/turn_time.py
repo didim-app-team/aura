@@ -48,14 +48,15 @@ def format_turn_time(now: str, tz: str) -> str:
 
 
 _DAYS = (("어제", -1), ("오늘", 0), ("내일", 1), ("모레", 2), ("글피", 3))
-_WEEKS = (("지난주", -1), ("이번 주", 0), ("다음 주", 1), ("다다음 주", 2))
+# Farthest first: in calendar order the model gave the week after next for "다음 주" (measured, same doc).
+_WEEKS = (("다다음 주", 2), ("다음 주", 1), ("이번 주", 0), ("지난주", -1))
 
 
 def date_table(now: str, tz: str) -> str:
     """One `다음 주 화요일: 2026-12-29` per line, weeks from Monday.
 
-    Models miscount weekdays, so they look the date up instead; wording and one-per-line were
-    measured (agent-inject-contract «현재 시각»).
+    Models miscount weekdays, so they look the date up instead; wording, order and one-per-line
+    were measured (agent-inject-contract «현재 시각»).
     """
     today = date.fromisoformat(format_turn_time(now, tz)[:10])
     monday = today - timedelta(days=today.weekday())

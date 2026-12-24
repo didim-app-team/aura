@@ -17,6 +17,7 @@
     { "asked": "Asia/Seoul", "env": "Europe/Paris", "timezone": "Asia/Seoul" },
     { "asked": null, "env": "nowhere", "timezone": "Asia/Seoul" }
   ],
+  "week_order": ["다다음 주 월요일", "다음 주 월요일", "이번 주 월요일", "지난주 월요일"],
   "tables": [
     { "why": "year end", "now": "2026-12-24T05:00:00.000Z", "timezone": "Asia/Seoul",
       "lines": ["어제: 2026-12-23", "글피: 2026-12-27", "지난주 월요일: 2026-12-14", "이번 주 일요일: 2026-12-27", "다음 주 화요일: 2026-12-29", "다음 주 일요일: 2027-01-03", "다다음 주 월요일: 2027-01-04"] },
