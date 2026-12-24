@@ -135,6 +135,8 @@ function ToolChip({
           </span>
         ) : status === 'error' ? (
           <span>· 오류</span>
+        ) : status === 'stopped' ? (
+          <span className="text-[var(--aura-chat-tertiary)]">· 결과 없음</span>
         ) : null}
         {hasDetail ? (
           <ChevronDown
@@ -300,7 +302,10 @@ export function MessageThread({
             (p) => p.type === 'text' && p.text.length > 0,
           );
           const showTyping =
-            busy && !hasAnyText && m.content.every((p) => p.type === 'text');
+            busy &&
+            m === messages[messages.length - 1] &&
+            !hasAnyText &&
+            m.content.every((p) => p.type === 'text' || p.type === 'notice');
 
           return (
             <article
@@ -355,6 +360,22 @@ export function MessageThread({
                       argsText={p.argsText}
                       result={p.result}
                     />
+                  );
+                }
+                if (p.type === 'notice') {
+                  return (
+                    <p
+                      key={`${m.id}-notice-${i}`}
+                      role={p.tone === 'error' ? 'alert' : 'status'}
+                      className={cn(
+                        'w-full rounded-lg border px-3 py-2 text-left text-xs',
+                        p.tone === 'error'
+                          ? 'border-[var(--aura-chat-danger)] bg-[#FEE2E2] text-[var(--aura-chat-danger)]'
+                          : 'border-[var(--aura-chat-border)] bg-[#F7F7F9] text-[var(--aura-chat-muted)]',
+                      )}
+                    >
+                      {p.text}
+                    </p>
                   );
                 }
                 if (p.type === 'a2ui') {

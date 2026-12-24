@@ -9,6 +9,7 @@ import {
   type RenderedSurface,
   DEFAULT_A2UI_CATALOG,
 } from './a2ui-renderer';
+import { closeRun, toolsUnavailable } from './run-error';
 import { hitlStatus, readToolApproval, type HitlStatus, type ToolApproval } from './tool-approval';
 
 export type AgUiHeaders = {
@@ -41,7 +42,8 @@ export type AgUiContentPart =
       type: 'tool-call';
       toolCallId: string;
       toolName: string;
-      status: 'running' | 'complete' | 'error';
+      /** `stopped`: the run ended before the result came. */
+      status: 'running' | 'complete' | 'error' | 'stopped';
       argsText?: string;
       result?: unknown;
     }
@@ -56,7 +58,18 @@ export type AgUiContentPart =
       tool?: string;
       argsHash?: string;
     }
-  | { type: 'a2ui'; surfaces: RenderedSurface[] };
+  | { type: 'a2ui'; surfaces: RenderedSurface[] }
+  /** Said by the Chat, not by the agent. */
+  | { type: 'notice'; tone: 'info' | 'error'; text: string };
+
+export type AgUiUpdate = {
+  content: AgUiContentPart[];
+  runId: string;
+  lastSeq: number;
+  state: unknown;
+  /** Last update only: an end event · the user stopped it · the stream broke off (the run may go on). */
+  end?: 'event' | 'stopped' | 'broken';
+};
 
 export type AgUiClientOptions = {
   gatewayBase?: string;
@@ -213,7 +226,13 @@ export function applyAgUiEvent(
     const part: AgUiContentPart = { type: 'a2ui', surfaces: list };
     if (idx >= 0) next[idx] = part;
     else next.push(part);
-  } else if (t === 'RUN_FINISHED' || t === 'RUN_ERROR') {
+  } else if (t === 'CUSTOM' && event.name === 'tools.unavailable') {
+    next.push(toolsUnavailable((event.value as { servers?: unknown } | undefined)?.servers));
+  } else if (t === 'RUN_FINISHED') {
+    next = closeRun(next);
+    done = true;
+  } else if (t === 'RUN_ERROR') {
+    next = closeRun(next, event.code, event.message);
     done = true;
   }
 
@@ -251,12 +270,8 @@ export function createAgUiClient(opts: AgUiClientOptions) {
     runId: string,
     afterSeq: number | undefined,
     signal?: AbortSignal,
-  ): AsyncGenerator<{
-    content: AgUiContentPart[];
-    runId: string;
-    lastSeq: number;
-    state: unknown;
-  }> {
+    shown: AgUiContentPart[] = [],
+  ): AsyncGenerator<AgUiUpdate> {
     const sseQs =
       afterSeq != null ? `?after_seq=${encodeURIComponent(String(afterSeq))}` : '';
     const sseRes = await fetchImpl(joinUrl(base, `/v1/runs/${runId}/events${sseQs}`), {
@@ -273,14 +288,17 @@ export function createAgUiClient(opts: AgUiClientOptions) {
     const reader = sseRes.body.getReader();
     const decoder = new TextDecoder();
     let buf = '';
-    let content: AgUiContentPart[] = [];
-    let surfaces = new Map<string, RenderedSurface>();
+    let content = shown;
+    let surfaces = new Map(
+      shown.flatMap((p) => (p.type === 'a2ui' ? p.surfaces : [])).map((s) => [s.surfaceId, s]),
+    );
     let state: unknown = null;
     let lastSeq = afterSeq ?? 0;
 
     try {
       while (true) {
-        const { done, value } = await reader.read();
+        // A cut connection rejects; to the user that is the same as a stream that just ends.
+        const { done, value } = await reader.read().catch(() => ({ done: true, value: undefined }));
         if (done) break;
         buf += decoder.decode(value, { stream: true });
         const parts = buf.split(/\n\n/);
@@ -293,7 +311,7 @@ export function createAgUiClient(opts: AgUiClientOptions) {
             content = out.content;
             surfaces = out.surfaces;
             state = out.state;
-            yield { content, runId, lastSeq, state };
+            yield { content, runId, lastSeq, state, ...(out.done ? { end: 'event' as const } : {}) };
             if (out.done) return;
           }
         }
@@ -301,18 +319,16 @@ export function createAgUiClient(opts: AgUiClientOptions) {
     } finally {
       reader.releaseLock();
     }
+    const stopped = signal?.aborted;
+    content = closeRun(content, stopped ? 'cancelled' : 'stream_broken');
+    yield { content, runId, lastSeq, state, end: stopped ? 'stopped' : 'broken' };
   }
 
   return {
     async *run(
       req: AgUiInvokeRequest,
       signal?: AbortSignal,
-    ): AsyncGenerator<{
-      content: AgUiContentPart[];
-      runId: string;
-      lastSeq: number;
-      state: unknown;
-    }> {
+    ): AsyncGenerator<AgUiUpdate> {
       const invokeRes = await fetchImpl(joinUrl(base, '/v1/agent/invoke'), {
         method: 'POST',
         headers: {
@@ -348,18 +364,14 @@ export function createAgUiClient(opts: AgUiClientOptions) {
       yield* readSse(runId, undefined, signal);
     },
 
-    /** Re-subscribe an existing run — GET /events only (no invoke). */
+    /** Re-subscribe an existing run — GET /events only (no invoke). `shown`: the content up to `afterSeq`. */
     async *subscribeRun(
       runId: string,
       afterSeq?: number,
       signal?: AbortSignal,
-    ): AsyncGenerator<{
-      content: AgUiContentPart[];
-      runId: string;
-      lastSeq: number;
-      state: unknown;
-    }> {
-      yield* readSse(runId, afterSeq, signal);
+      shown?: AgUiContentPart[],
+    ): AsyncGenerator<AgUiUpdate> {
+      yield* readSse(runId, afterSeq, signal, shown);
     },
 
     cancel(runId: string) {
