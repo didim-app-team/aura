@@ -15,7 +15,12 @@ if (!bin) {
 
 const nats = require('nats');
 const connect = (o) => nats.connect({ ...o, reconnectTimeWait: 50, reconnectJitter: 0, reconnectJitterTLS: 0 });
-require.cache[require.resolve('nats')].exports = { ...nats, connect };
+// services/control may have its own copy of the client.
+for (const from of [__dirname, `${__dirname}/../control`]) {
+  const file = require.resolve('nats', { paths: [from] });
+  require(file);
+  require.cache[file].exports = { ...nats, connect };
+}
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const text = (m) => Buffer.from(m.data).toString();
