@@ -77,6 +77,15 @@ async function main() {
   assert.deepStrictEqual(mcpReply({ ok: true, tools }), { ok: true, tools });
   assert.strictEqual(mcpReply('text'), 'text');
 
+  // An answer to an approval request is not told as an error (shared cases with Python).
+  const declined = require('../testdata/not_approved.json');
+  const { toolOutputForModel } = require('./tool-frames');
+  for (const c of declined.cases) {
+    const [told, data] = toolOutputForModel(declined.tool, c.out).split('\n');
+    assert.strictEqual(told, c.told);
+    assert.deepStrictEqual(JSON.parse(data), c.out);
+  }
+
   console.log('tool-frames.selftest: PASS');
 }
 

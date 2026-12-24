@@ -301,6 +301,20 @@ def mcp_call_failure(err: Exception) -> dict[str, Any]:
     return {"ok": False, "error": "tool_call_failed"}
 
 
+def _not_approved(tool: str, out: dict[str, Any]) -> str:
+    """The user's answer to an approval request (hitl-approval.md §4.3), not a fault: told as an error, the model
+    apologises for a failure or answers from memory. Wording was measured; Node parity: notApproved."""
+    declined = out["error"] == "rejected_by_human"
+    what = "they declined it" if declined else "none came in time"
+    why = "they declined it" if declined else "it was not approved in time"
+    more = ". If they left a comment, act on it" if declined and out.get("comment") else ", and that they can ask again"
+    return (
+        f'TOOL CALL NOT RUN: "{tool}" needs the user\'s approval and {what}, so there is no result and nothing changed. '
+        f"Start your answer by telling the user that it was not done because {why}{more}. "
+        "This is not an error. Do not answer the request from memory and do not make up data."
+    )
+
+
 def tool_output_for_model(tool: str, out: Any) -> str:
     """Tool output as the model reads it. A failure starts with a sentence: small models read {"ok": false} as data."""
     if isinstance(out, str):
@@ -308,6 +322,8 @@ def tool_output_for_model(tool: str, out: Any) -> str:
     text = json.dumps(out)
     if not isinstance(out, dict) or out.get("ok") is not False:
         return text
+    if out.get("error") in ("rejected_by_human", "hitl_timeout"):
+        return f"{_not_approved(tool, out)}\n{text}"
     unsure = (
         "It may still have been carried out, so tell the user to check before trying again. "
         if out.get("error") == "tool_timeout"
