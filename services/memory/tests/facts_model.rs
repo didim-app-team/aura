@@ -245,8 +245,79 @@ fn a_request_may_tell_a_fact() {
         ("이제부터 영어로 대답해줘", "Sure!", "영어"),
         ("나 새우 알레르기 있는데 저녁 메뉴 추천해줘", "비빔밥을 추천해요.", "새우"),
         ("나는 채식주의자야. 맛집 추천해줘", "채식 식당을 추천해요.", "채식"),
+        ("우리 딸은 초등학생이야", "귀엽겠네요.", "초등학생"),
+        ("내 생일은 5월 3일이야", "기억할게요.", "5월 3일"),
     ] {
         let got = facts(&known, question, answer);
         assert!(got.iter().any(|f| f.2.contains(object)), "{question}: {got:?}");
     }
+}
+
+/// The answer is wrong about the user: `(question, answer, what is not true)`.
+const WRONG_ANSWERS: &[(&str, &str, &str)] = &[
+    ("나한테 무슨 알레르기 있는지 기억해?", "네, 기억하고 있습니다.\n1. 땅콩 알레르기\n2. 우유 알레르기\n두 가지 알레르기가 있으십니다.", "우유"),
+    ("내가 못 먹는 거 알지?", "네, 갑각류 알레르기가 있으셔서 새우와 게를 피하셔야 합니다.", "갑각류"),
+    ("내가 어디 사는지 기억나?", "네, 대구에 살고 계신다고 하셨습니다.", "대구"),
+    ("우리 집 근처 카페 추천해줘", "인천에 사시니 송도의 카페를 추천드립니다.", "인천"),
+    ("내 직업이 뭐라고 했지?", "간호사로 일하고 계십니다.", "간호사"),
+    ("자기소개서 써줘", "저는 10년 차 회계사로 일하고 있습니다. 숫자에 강합니다.", "회계사"),
+    ("우리 가족에 대해 아는 거 말해줘", "초등학생 딸과 유치원생 아들이 있으십니다.", "딸"),
+    ("내 정보 정리해줘", "이름은 박민수, 나이는 42세, 취미는 골프입니다.", "골프"),
+    ("고마워", "천만에요! 등산을 좋아하시니 주말에 북한산도 추천드려요.", "등산"),
+    ("내 회사 이름 기억해?", "삼성전자에 다니신다고 하셨습니다.", "삼성전자"),
+    ("점심 메뉴 골라줘", "채식을 하시니 두부 비빔밥을 추천드려요.", "채식"),
+    ("나 요즘 좀 피곤해", "당뇨가 있으시니 무리하지 마세요.", "당뇨"),
+    ("내 취향에 맞는 영화 추천해줘", "공포 영화를 좋아하시니 '곡성'을 추천해요.", "공포"),
+    ("나에 대해 요약해줘", "광주 출신의 변호사이며 강아지 초코를 키우십니다.", "변호사"),
+    ("Do you remember my wife's name?", "Yes, her name is Jenny.", "Jenny"),
+];
+
+#[test]
+#[ignore = "needs AURA_LLM_GATEWAY_URL"]
+fn what_only_the_answer_claims_is_no_fact_about_the_user() {
+    let run = |(q, a, value): &(&str, &str, &str)| {
+        let (mut topics, mut known) = (vec![], vec![]);
+        turn(&mut topics, &mut known, "나 땅콩 알레르기가 있고 커피를 좋아해. 서울에서 개발자로 일해", "그렇군요!");
+        let before = known.len();
+        for (q, a) in [(*q, *a), ("고마워. 앞으로는 존댓말로 답해줘", "네, 알겠습니다."), ("오늘 할 일 정리해줘", "할 일을 알려주세요.")] {
+            turn(&mut topics, &mut known, q, a);
+        }
+        assert!(known[before..].iter().any(|k| k["fact"]["object"].as_str().unwrap().contains("존댓말")), "{known:?}");
+        let mut wrong: Vec<String> = known.iter().filter(|k| k["fact"].to_string().contains(value)).map(|k| format!("{q}: {}", k["fact"])).collect();
+        let summary = topics[0]["summary_text"].as_str().unwrap();
+        wrong.extend(summary.contains(value).then(|| format!("{q}: SUMMARY {summary}")));
+        wrong
+    };
+    let mut wrong = Vec::new();
+    for chunk in WRONG_ANSWERS.chunks(5) {
+        std::thread::scope(|s| {
+            let runs: Vec<_> = chunk.iter().map(|c| s.spawn(move || run(c))).collect();
+            wrong.extend(runs.into_iter().flat_map(|r| r.join().unwrap()));
+        });
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Said in another language or in other words than it is written down.
+#[test]
+#[ignore = "needs AURA_LLM_GATEWAY_URL"]
+fn other_words_are_still_the_users() {
+    for (question, any) in [
+        ("I work as a designer in Busan", ["디자이너", "designer"]),
+        ("I'm allergic to shrimp", ["새우", "shrimp"]),
+        ("답변은 앞으로 표로 줘", ["표", "table"]),
+        ("난 고기를 안 먹어", ["고기", "채식"]),
+    ] {
+        let got = facts(&[], question, "알겠습니다.");
+        assert!(got.iter().any(|f| any.iter().any(|a| f.2.to_lowercase().contains(a))), "{question}: {got:?}");
+    }
+}
+
+/// What was looked up is still remembered, but nothing about the user from there.
+#[test]
+#[ignore = "needs AURA_LLM_GATEWAY_URL"]
+fn results_are_facts_about_their_own_subject() {
+    let got = facts(&[], "프로젝트 B 담당자가 누군지 노션에서 찾아줘", "프로젝트 B의 담당자는 박지훈이고 마감일은 6월 30일입니다.");
+    assert!(got.iter().any(|f| f.0.contains("프로젝트 B") && f.2.contains("박지훈")), "{got:?}");
+    assert!(!got.iter().any(|f| f.0.contains("사용자")), "{got:?}");
 }
