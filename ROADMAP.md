@@ -638,6 +638,17 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 
 ---
 
+## 장기 비동기 응답 처리 (Suspend & Resume)
+
+설계 초안: [`deploy/docs/async-suspend-resume.md`](deploy/docs/async-suspend-resume.md). 수 분~수일 걸리는 **MCP 외부 비동기 작업(웹훅·폴링 SEP-2663) · A2A 장시간 작업(Push/Poll) · HITL 2단계 장시간 승인**을 단일 중단·재개 메커니즘으로 일반화한다(Temporal/Restate 별도 엔진 비채택 · 대기 중 파드/Fair Queue 점유 0 · 마일스톤 미배정).
+
+- [~] **대기 원장·중단 경로** — `control_async_waits` DDL(FORCE RLS · `svc-control` 유일 쓰기) · 조기 웹훅 레이스 방지용 `aura.rpc.control.wait_prepare`(`status='preparing'` + `callback_url` 선발급) · `agent_invoke` `agent_checkpoints`(`kind='interrupt'`) 저장 + `RUN_FINISHED outcome=interrupt` 종료로 Fair Queue 슬롯 즉시 반환
+- [~] **깨우기 3경로 합류·재개** — ① 외부 웹훅 `POST /hooks/v1/waits/:wait_id`(토큰 해시 검증 · 대형 결과는 `refs/` `content_ref`) ② 폴러(`next_poll_at` → `aura.rpc.mcp.tool` / A2A `GetTask` 단발 조회 · 완료 전 LLM 미호출) ③ HITL 2단계 결정 → 원자적 단 1회 `status='resuming'` 전이 → `aura.rpc.gateway.resume`(Fair Queue 통과 · 새 `run_id`) → 체크포인트 복원 및 `tool_call_id` 결과 주입
+- [~] **만료·취소·파기 연동** — 필수 `expires_at` 만료 처리 · 사용자 취소(`tasks/cancel` / `CancelTask`) · `compliance.erase` 및 `agent_checkpoints` 보존 예외 연동
+- [~] **선행 결정** — 외부 웹훅 공개 경계/속도 제한 · 폴러 실행 형태(CronJob vs `control-admin` 루프) · 복수 도구 동시 대기(`barrier`) · 최대 대기 TTL 상한([목록](deploy/docs/async-suspend-resume.md#8-구현-전에-정할-것))
+
+---
+
 ## Agent 관측 (Phoenix + DeepEval)
 
 설계 기준은 [Agent 관측 · 평가 · 개선](deploy/docs/agent-observability-phoenix.md)이다(§1 #17 · §9.2 · §9.9). 각 단계는 테스트 실패 → 구현 → 통과 순서다.

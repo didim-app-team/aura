@@ -118,6 +118,7 @@ This file provides guidance to AI coding assistants (Claude Code, Codex, Gemini,
 | `deploy/k8s/cloudflared/` | lab **opt-in** Cloudflare Tunnel (`aura-cloudflared` · remotely-managed token · origin=`aura-admin-ui` · **ns `aura`**) | `deploy/k8s/cloudflared/` |
 | `deploy/docs/hitl-approval.md` | 도구 실행 승인(HITL) 거버넌스 — 정책 `control_tool_policies`(조임만 · 미등록=`auto` · 조회 실패=거부) · `agent_invoke` 1차/`mcp_invoke` 2차 게이트 · Gateway Ed25519 승인 증명 · `aura.events.agent.hitl.*` → `control_audit` · 단계(in-process → interrupt·resume → `REASONING_*`) | `deploy/docs/` |
 | `deploy/docs/human-escalation.md` | 인간 담당자 이관 **설계**(미구현 · 서비스형 에이전트 `cfg.escalation` opt-in · recall/대화 이력/MCP 목록/호출 인자·리턴값 패킷 → 외부 MCP · 런 종료·세션 잠금 · 인간 UI 비범위) | `deploy/docs/` |
+| `deploy/docs/async-suspend-resume.md` | 장기 비동기 작업 **중단·재개 설계 초안**(미구현 · MCP 웹훅/폴링 SEP-2663 · A2A Push/Poll · HITL 2단계를 단일 `control_async_waits`+`agent_checkpoints` interrupt·resume으로 일반화) | `deploy/docs/` |
 | `deploy/docs/agent-a2a.md` | 제3자 **A2A v1.0** 에이전트 어댑터 (`aura:a2a` · `agent_invoke` 경계 · 이벤트→AG-UI · sub_agents) | `deploy/docs/` |
 | `services/agent-invoke/` | `agent_invoke` DESIGN + `nodejs/` · `python/` · testdata · checkpoints · archive | `services/agent-invoke/` |
 | `services/hitl/` | 도구 승인 공용 코드 (JCS 해시 · 정책 조회 · Ed25519 증명 검증 · 이벤트) — `approval.js`·`hitl_approval.py`, agent/mcp archive에 복사 | `services/hitl/` |
