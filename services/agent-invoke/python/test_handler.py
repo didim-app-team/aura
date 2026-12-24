@@ -94,7 +94,7 @@ async def test_mcp_tool_gets_server_runtime_and_principal(fixtures):
             return {"runtime": "python" if req["name"] == "weather" else "nodejs"}
         return {"runtime": "python", "cfg": {}}
 
-    async def mcp_tool(req):
+    async def mcp_tool(req, _meta=None):
         sent.append(req)
         return {"ok": True}
 
@@ -293,7 +293,7 @@ async def test_main_request_json_roundtrip(fixtures):
     async def publish_stream(_run_id, _frame):
         return None
 
-    async def mcp_tool(_req):
+    async def mcp_tool(_req, _meta=None):
         return {"ok": True}
 
     # Inject deps so main() does not open a live NATS connection in unit tests.
@@ -625,7 +625,7 @@ async def test_spans_agent_and_tool_under_caller_traceparent(fixtures):
     assert tool.attributes["openinference.span.kind"] == "TOOL"
     assert tool.attributes["aura.mcp.tool"] == "now"
     assert agent.status == tool.status == "ok" and agent.ended and tool.ended
-    assert sent == [{"traceparent": tool.traceparent()}]
+    assert sent == [{"traceparent": tool.traceparent(), "timeout_s": 27.0}]
     assert tracer.flushes == 1
 
     # Default turn: its Gateway requests carry the agent span's traceparent; still no LLM span here.
@@ -673,8 +673,9 @@ async def test_agent_span_error_and_untraced_pass_through(fixtures):
     async def boom(_task, _deps):
         raise ValueError("boom")
 
-    with pytest.raises(ValueError):
-        await invoke_once(fixtures["valid"], {"resolve": resolve, "run_turn": boom, "tracer": tracer})
+    out = await invoke_once(fixtures["valid"], {"resolve": resolve, "run_turn": boom, "tracer": tracer})
+    # "boom" happens to look like a code; test_run_errors.py covers real messages.
+    assert out == {"type": "agent.invoke.error", "ok": False, "error": "boom"}
     assert tracer.spans[0].status == "error:boom" and tracer.spans[0].ended
 
     tracer = _RecTracer()
@@ -692,7 +693,7 @@ async def test_agent_span_error_and_untraced_pass_through(fixtures):
 
     await invoke_once(fixtures["valid"], {"resolve": resolve, "mcp_tool": mcp_tool, "run_turn": run_turn,
                                           "traceparent": CALLER_TP})
-    assert sent == [{"traceparent": CALLER_TP}]
+    assert sent == [{"traceparent": CALLER_TP, "timeout_s": 27.0}]
 
 
 @pytest.mark.asyncio
@@ -708,7 +709,7 @@ async def test_main_reads_traceparent_header(fixtures):
     async def publish_stream(_run_id, _frame):
         return None
 
-    async def mcp_tool(_req):
+    async def mcp_tool(_req, _meta=None):
         return {"ok": True}
 
     await main(req, {"resolve": resolve, "publish_stream": publish_stream, "mcp_tool": mcp_tool,

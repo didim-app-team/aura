@@ -24,6 +24,8 @@ from langchain_core.messages import (
 from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, ChatResult
 from pydantic import Field, PrivateAttr
 
+from run_errors import LlmError, llm_error_code
+
 
 def _run_coro_sync(coro: Awaitable[Any]) -> Any:
     """LangChain create_agent uses sync invoke → needs sync _generate."""
@@ -307,9 +309,24 @@ class GatewayChatModel(BaseChatModel):
             req["route_pin"] = self._route_pin
         return req
 
-    def _reply(self, res: Any) -> tuple[str, list[dict[str, Any]]]:
-        """Final Gateway body → (content, tool_calls); remembers the aura-auto route tier."""
+    async def _call(self, req: dict[str, Any], streamed: Callable[[], bool] = lambda: False) -> Any:
+        import httpx
+
+        try:
+            return await self._client.chat_completions(req)
+        except (httpx.HTTPError, OSError) as err:
+            code = "llm_stream_interrupted" if streamed() else "llm_unavailable"
+            raise LlmError(code, f"{type(err).__name__}: {err}") from err
+
+    def _reply(self, res: Any, streamed: bool = False) -> tuple[str, list[dict[str, Any]]]:
+        """Final Gateway body → (content, tool_calls); remembers the aura-auto route tier.
+        Anything that is not an answer is an error, never an empty answer."""
         body = res.get("body") if isinstance(res, dict) else None
+        status = res.get("status") if isinstance(res, dict) else None
+        error = body.get("error") if isinstance(body, dict) else None
+        if isinstance(status, int) and not 200 <= status < 300:
+            aura = body.get("aura") if isinstance(body, dict) else None
+            raise LlmError(llm_error_code(status, error), {"status": status, "error": error, "aura": aura})
         if (
             self.model_name == AUTO_MODEL
             and isinstance(body, dict)
@@ -323,7 +340,10 @@ class GatewayChatModel(BaseChatModel):
             choices = body.get("choices")
             if isinstance(choices, list) and choices and isinstance(choices[0], dict):
                 choice = choices[0]
-        msg = choice.get("message") if isinstance(choice.get("message"), dict) else {}
+        msg = choice.get("message")
+        if not isinstance(msg, dict):
+            code = "llm_stream_interrupted" if streamed else "llm_invalid_response"
+            raise LlmError(code, {"status": status, "error": error})
         content = msg.get("content") if isinstance(msg.get("content"), str) else ""
         return content, _parse_tool_calls(msg.get("tool_calls"))
 
@@ -334,7 +354,7 @@ class GatewayChatModel(BaseChatModel):
         run_manager: Any = None,
         **kwargs: Any,
     ) -> ChatResult:
-        res = await self._client.chat_completions(self._build_request(messages))
+        res = await self._call(self._build_request(messages))
         content, tool_calls = self._reply(res)
         ai = AIMessage(content=content, tool_calls=tool_calls)
         return ChatResult(generations=[ChatGeneration(message=ai)])
@@ -352,9 +372,9 @@ class GatewayChatModel(BaseChatModel):
         done = object()
         queue: asyncio.Queue[Any] = asyncio.Queue()
         req = {**self._build_request(messages), "stream": True, "on_delta": queue.put_nowait}
-        task = asyncio.ensure_future(self._client.chat_completions(req))
-        task.add_done_callback(lambda _t: queue.put_nowait(done))
         streamed = ""
+        task = asyncio.ensure_future(self._call(req, lambda: bool(streamed)))
+        task.add_done_callback(lambda _t: queue.put_nowait(done))
         try:
             while True:
                 item = await queue.get()
@@ -365,7 +385,7 @@ class GatewayChatModel(BaseChatModel):
         finally:
             if not task.done():
                 task.cancel()
-        content, tool_calls = self._reply(task.result())
+        content, tool_calls = self._reply(task.result(), bool(streamed))
         if not streamed and content:
             yield ChatGenerationChunk(message=AIMessageChunk(content=content))
         if tool_calls:

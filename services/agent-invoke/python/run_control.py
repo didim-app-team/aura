@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from typing import Any
+from typing import Any, Callable
 
 
 def build_control_subject(run_id: str) -> str:
@@ -17,6 +17,7 @@ class RunControl:
 
     def __init__(self) -> None:
         self.cancelled = False
+        self._on_cancel: list[Callable[[], Any]] = []
         self.tool_results: dict[str, Any] = {}
         self.a2ui_actions: list[dict[str, Any]] = []
         self._hitl: dict[str, asyncio.Future[dict[str, Any]]] = {}
@@ -36,6 +37,9 @@ class RunControl:
                     if not fut.done():
                         fut.set_exception(asyncio.CancelledError())
                 bucket.clear()
+            for fn in self._on_cancel:
+                fn()
+            self._on_cancel.clear()
             return "cancel"
         if t == "hitl.resume":
             interrupt_id = str(msg.get("interrupt_id") or "")
@@ -66,6 +70,13 @@ class RunControl:
                     break
             return "a2ui.action"
         return "ignored"
+
+    def on_cancel(self, fn: Callable[[], Any]) -> None:
+        """Call `fn` once, on cancel (at once if that already happened)."""
+        if self.cancelled:
+            fn()
+        else:
+            self._on_cancel.append(fn)
 
     async def wait_hitl(
         self,

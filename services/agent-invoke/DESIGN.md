@@ -18,12 +18,13 @@ MCP: [`../mcp-invoke/DESIGN.md`](../mcp-invoke/DESIGN.md).
 | 역할 | 턴 실행: resolve → recall → **`createAgent` turn** → mcp; 스트림; **control 구독**; done/error; checkpoints |
 | topic | `aura.tasks.agent.invoke` → `aura.events.agent.invoke.done` / `aura.events.agent.invoke.error` (**task-bridge**) |
 | 스트림 | `aura.stream.<run_id>` = **AG-UI + `seq`** (`ag-ui-emit` / `ag_ui_emit`; 레거시 `token`/`tool.*` 호출은 변환) |
-| 제어 | 턴 중 exact `aura.control.<run_id>` 구독 — `cancel` / `hitl.resume` / `tool_result` / `a2ui.action` · 턴 종료 시 abort로 구독 해지 (메시지 없이도 pump 종료 — 없으면 응답 미반환) |
+| 제어 | 턴 중 exact `aura.control.<run_id>` 구독 — `cancel` / `hitl.resume` / `tool_result` / `a2ui.action` · 턴 종료 시 abort로 구독 해지 (메시지 없이도 pump 종료 — 없으면 응답 미반환) · `cancel`은 진행 중인 LLM 호출을 끊고, 그 뒤에는 도구를 실행하지 않으며, 런은 항상 `RUN_ERROR code=cancelled`로 끝난다. **이미 보낸 도구 호출은 되돌리지 못한다** — Node/Python 동일 |
+| 실패 표시 | LLM 오류(비-2xx · 답이 없는 200 · 끊긴 스트림 · 연결 실패)는 빈 답이 아니라 `RUN_ERROR`다. 스트림에는 `message`=`code`(`llm_unavailable` · `llm_rate_limited` · `llm_budget_exceeded` · `llm_request_rejected` · `llm_stream_interrupted` · `llm_invalid_response` · `agent_step_limit` · `cancelled` · 모르는 오류=`agent_failed`)만 싣고 원문은 파드 로그에만 남긴다. 실패한 턴은 capture하지 않는다 — `run-errors.js` = `run_errors.py` |
 | 메모리 | 턴 전 `aura.rpc.memory.recall`(`session_id` · `principal` · `query`=입력 텍스트) → 슬롯 패킹 주입 · 턴 끝 `aura.tasks.memory.capture` publish(`principal_id`·`agent_name`·`agent_version` 포함 — 채팅 기록 재개 대상 — recall이 사용자 단위로 세션을 넘어 회상) · capture 실패는 턴을 실패시키지 않음 — Node/Python 동일 |
 | 대화 이력 | task `messages`(또는 `input.messages`)의 user/assistant 텍스트 → **최근 12개 · 합계 6000자 · 메시지당 2000자** → LLM에 `이력 + 현재 입력`. 끝의 현재 입력과 같은 user 메시지는 제외. Node 스트림은 입력 메시지 수만큼 건너뛰고 새 AI 메시지만 토큰으로 낸다 — Node/Python 동일 |
 | 도구 프레임 | MCP 호출마다 `tool.started`(`tool_call_id`·`args`)와 `tool.finished`(같은 `tool_call_id`·`result`=MCP 출력 JSON **최대 4000자**·실패 시 `error`) → AG-UI `TOOL_CALL_START`/`ARGS`/`END`/`RESULT`가 같은 `toolCallId`로 짝지어진다. id 없는 프레임은 열린 호출에 붙인다 — Node(`tool-frames.js`)/Python(`run_turn.tool_call_frames`) 동일 |
 | 토큰 스트리밍 | `stream`이면 LangGraph `streamMode: ['messages','values']` — 모델 토큰마다 `token` 프레임(AI 청크만 · 도구 출력·중첩 그래프 제외), 최종 답은 마지막 `values`. 채팅 모델(`GatewayChatModel`)은 `_streamResponseChunks`(js)/`_astream`(py)에서 LLM Gateway `stream: true` SSE 조각을 청크로 낸다. Gateway가 JSON으로 답하면 답 전체를 한 번 낸다 — Node/Python 동일 |
-| MCP 호출 | 핸들러가 `principal` 주입 + `kind=mcp` resolve로 서버 `runtime`을 붙임 (rpc-bridge가 `runtime`으로 Function 선택 · 없으면 nodejs) — Node/Python 동일 |
+| MCP 호출 | 핸들러가 `principal` 주입 + `kind=mcp` resolve로 서버 `runtime`을 붙임 (rpc-bridge가 `runtime`으로 Function 선택 · 없으면 nodejs) · 대기 **27초**(rpc-bridge의 25초보다 길게 · 다른 RPC는 5초), 턴 시작 후 115초까지만 — 남은 시간이 1초 미만이면 보내지 않고 `run_time_exceeded` · 실패는 `{ok:false,error}`로 통일하고 모델에는 `TOOL CALL FAILED: …` 문장을 앞에 붙여 준다(번들 에이전트는 `{ok:false,error}`를 직접 받는다) — Node/Python 동일 |
 | 실행 계급 | **async** · scale-to-zero via task-bridge/KEDA |
 | runtime | `source_meta.runtime` 권위 · 메시지 스탬프 · Function 재검증 |
 | Functions | `aura-agent-invoke` (nodejs) · `aura-agent-invoke-py` (python) |
@@ -55,10 +56,10 @@ resolve `cfg` 최상위. `runtime` 키는 금지. user overlay는 기존 1-depth
 | 키 | 형태 | 규칙 |
 |----|------|------|
 | (`input.attachments`) | content_ref 메타 | 이번 턴 사용자 메시지에 본문·이미지로 붙인다([`chat-attachments.md`](../../deploy/docs/chat-attachments.md) "에이전트 읽기") |
-| `system_prompt` | string | 없으면 `You are an Aura agent.` · 뒤에 `[Tools]`·`[Notes from other conversations]`·`[This conversation so far]` 블록이 붙는다([`agent-inject-contract.md`](../../deploy/docs/agent-inject-contract.md) "시스템 프롬프트 조립") |
+| `system_prompt` | string | 없으면 `You are an Aura agent.` · 뒤에 `[Tools]`·`[Unavailable tools]`·`[Notes from other conversations]`·`[This conversation so far]` 블록이 붙는다([`agent-inject-contract.md`](../../deploy/docs/agent-inject-contract.md) "시스템 프롬프트 조립") |
 | `model` | string | 없으면 `aura-default`. LLM은 Gateway client만. `aura-auto`면 Gateway 휴리스틱 라우팅 + 턴 간 `X-Aura-Route-Pin` 재전달(하향 금지) |
 | `tools` | `{ server, version, name }[]` | 이 목록만 MCP 바인딩. 키 없음=레거시 범용 `mcp_tool`(input.tool). `[]`=툴 없음 |
-| `tools[]` (서버 단위) | `{ server, version }` (`name` 없음) | 턴 시작에 `aura.rpc.mcp.tool` `action=list`로 그 서버의 툴 전부로 펼친다(Chat 빌더 형식). list 실패한 서버는 툴 0개(턴은 진행) |
+| `tools[]` (서버 단위) | `{ server, version }` (`name` 없음) | 턴 시작에 `aura.rpc.mcp.tool` `action=list`로 그 서버의 툴 전부로 펼친다(Chat 빌더 형식). 목록은 서버별로 동시에 받는다. 실패한 서버는 툴 0개로 턴을 진행하되 **알린다** — 모델에는 `[Unavailable tools]` 블록, 사용자에게는 `CUSTOM tools.unavailable {servers}` |
 | `temperature` | number `0..2` | 있으면 Gateway 요청 `temperature`로 전달. 범위 밖·비숫자는 무시(공급자 기본값) |
 | `sub_agents` | `{ name, version, description }[]` | 같은 테넌트 `kind=agent` active 행 참조. 프롬프트·툴 인라인 금지 |
 
@@ -104,6 +105,8 @@ bash deploy/scripts/build-agent-invoke-archive.sh
 bash deploy/scripts/build-agent-invoke-python-archive.sh
 node services/agent-invoke/nodejs/handler.selftest.js
 node services/agent-invoke/nodejs/run-control.selftest.js
+node services/agent-invoke/nodejs/run-errors.selftest.js   # LLM·도구 실패, 중단 (실제 createAgent + 로컬 HTTP)
+(cd services/agent-invoke/python && ../../../.venv/bin/pytest test_run_errors.py -q)
 node services/agent-invoke/nodejs/tool-gate.selftest.js   # 도구 승인 게이트
 bash deploy/scripts/check-hitl-approval.sh
 node services/agent-invoke/nodejs/run-turn-create-agent.selftest.js

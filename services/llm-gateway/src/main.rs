@@ -204,6 +204,8 @@ async fn chat_stream(
                 timing.delta();
                 let _ = delta_tx.send(StreamMsg::Delta(d.to_string()));
             },
+            // The receiver goes away with the caller's connection.
+            &|| tx.is_closed(),
         );
         let _ = tx.send(StreamMsg::Done(out, timing));
     });

@@ -118,6 +118,15 @@ impl OpenAiCompatProvider {
         })
     }
 
+    /// A 200 without an answer in it is an error: it must not be cached, nor shown as an empty answer.
+    fn completion(&self, parsed: &Value, use_model: &str) -> ProviderOutcome {
+        let missing = || (!parsed["choices"][0]["message"].is_object()).then(|| "no message in the reply".to_string());
+        match crate::stream::reply_error(parsed).or_else(missing) {
+            Some(message) => ProviderOutcome::Err { code: "provider_error".into(), message },
+            None => ProviderOutcome::Ok(self.parse_completion(parsed, use_model)),
+        }
+    }
+
     fn parse_completion(&self, parsed: &Value, use_model: &str) -> ProviderResponse {
         let content = parsed
             .pointer("/choices/0/message/content")
@@ -199,7 +208,7 @@ impl ChatProvider for OpenAiCompatProvider {
                 };
             }
         };
-        ProviderOutcome::Ok(self.parse_completion(&parsed, &use_model))
+        self.completion(&parsed, &use_model)
     }
 
     fn complete_stream(
@@ -208,6 +217,7 @@ impl ChatProvider for OpenAiCompatProvider {
         messages: &[Value],
         extras: &Value,
         on_delta: &mut dyn FnMut(&str),
+        gone: &dyn Fn() -> bool,
     ) -> ProviderOutcome {
         use std::io::BufRead;
 
@@ -227,11 +237,13 @@ impl ChatProvider for OpenAiCompatProvider {
                     };
                 }
             };
-            let r = self.parse_completion(&parsed, &use_model);
-            if !r.content.is_empty() {
-                on_delta(&r.content);
+            let out = self.completion(&parsed, &use_model);
+            if let ProviderOutcome::Ok(r) = &out {
+                if !r.content.is_empty() {
+                    on_delta(&r.content);
+                }
             }
-            return ProviderOutcome::Ok(r);
+            return out;
         }
         let mut acc = crate::StreamAccumulator::default();
         for line in std::io::BufReader::new(resp.into_reader()).lines() {
@@ -247,11 +259,18 @@ impl ChatProvider for OpenAiCompatProvider {
             if let Some(piece) = acc.push_line(&line) {
                 on_delta(&piece);
             }
-            if acc.done {
+            if acc.done || acc.error.is_some() {
                 break;
             }
+            if gone() {
+                return ProviderOutcome::Err { code: crate::CALLER_GONE.into(), message: String::new() };
+            }
         }
-        ProviderOutcome::Ok(acc.finish(&self.id, &use_model))
+        let broken = acc.error.take().or_else(|| (!acc.complete()).then(|| "cut off before the end".to_string()));
+        match broken {
+            Some(message) => ProviderOutcome::Err { code: "provider_stream".into(), message },
+            None => ProviderOutcome::Ok(acc.finish(&self.id, &use_model)),
+        }
     }
 }
 

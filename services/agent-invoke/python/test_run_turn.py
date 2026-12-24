@@ -432,12 +432,15 @@ async def test_server_level_envelope_list_and_input_schema():
         return mcp_reply({"type": "mcp.invoke.error", "error": "inputs_required", "inputs": ["notion_api_key"]})
 
     principal = {"id": "p", "tenant_id": "t"}
-    specs = await expand_server_tools(mcp_tool, principal, [{"server": "notion", "version": "1"}])
+    specs, unavailable = await expand_server_tools(mcp_tool, principal, [{"server": "notion", "version": "1"}])
+    assert unavailable == []
     assert specs == [{"server": "notion", "version": "1", "name": "API-post-search", "schema": schema}]
 
     tool = _bind_mcp_lc(mcp_tool, principal, None, "r", False, specs[0])
     assert tool.args == schema["properties"]
-    out = json.loads(await tool.ainvoke({"query": "x"}))
+    told, _, reply = (await tool.ainvoke({"query": "x"})).partition("\n")
+    assert told.startswith("TOOL CALL FAILED")
+    out = json.loads(reply)
     assert out == {"ok": False, "error": "inputs_required", "inputs": ["notion_api_key"]}
 
 
@@ -658,7 +661,8 @@ async def test_tools_overlay_id_propagates_to_list_and_call():
         return {"ok": True, "result": "done"}
 
     principal = {"id": "u1", "tenant_id": "t1"}
-    specs = await expand_server_tools(mcp_tool, principal, [{"server": "notion", "version": "1.0.0", "overlay_id": "ov-123"}])
+    specs, unavailable = await expand_server_tools(mcp_tool, principal, [{"server": "notion", "version": "1.0.0", "overlay_id": "ov-123"}])
+    assert unavailable == []
     assert calls[0]["action"] == "list"
     assert calls[0]["overlay_id"] == "ov-123"
     assert specs[0]["overlay_id"] == "ov-123"
