@@ -187,6 +187,15 @@ pub trait Summarizer {
     fn triples(&self, tenant_id: &str, summary: &str, turn: &str, known: &[Value]) -> Result<Vec<Value>, SummarizerError>;
 }
 
+/// The list `key` of a reply. The model also writes the bare list, mostly `[]` for nothing.
+fn reply_list(content: &str, key: &str) -> Option<Vec<Value>> {
+    let list = content.find('[')?;
+    if content.find('{').is_none_or(|object| list < object) {
+        return serde_json::from_str(content.get(list..=content.rfind(']')?)?).ok();
+    }
+    extract_json_object(content)?.get(key)?.as_array().cloned()
+}
+
 /// First `{…}` object in a model reply (tolerates prose or code fences around it).
 pub fn extract_json_object(content: &str) -> Option<Value> {
     let start = content.find('{')?;
@@ -346,11 +355,10 @@ fn kind_of(t: &Value, k: &str) -> String {
 /// A change that is told but not [`stated`] clearly ("부산으로 이사했는데 맛집 추천해줘") is only a new fact
 /// beside the old one. Dropped: what is [`only_asked`] about, and what `known` already says.
 pub fn parse_changes_reply(content: &str, question: &str, known: &[Value]) -> Option<Vec<Value>> {
-    let v = extract_json_object(content)?;
     let mut seen = std::collections::HashSet::new();
     let mut unclear = Vec::new();
     let mut out = Vec::new();
-    for t in v.get("changes")?.as_array()? {
+    for t in &reply_list(content, "changes")? {
         let new = || {
             let no = t.get("no")?.as_u64()? as usize;
             let old = known.get(no.checked_sub(1)?)?;
@@ -396,9 +404,9 @@ pub fn with_facts(known: &[Value], facts: &[Value]) -> Vec<Value> {
 /// Dropped: the assistant itself as subject ([`is_self_subject`]), a particle as predicate, and what
 /// `known` already says.
 pub fn parse_triples_reply(content: &str, known: &[Value]) -> Option<Vec<Value>> {
-    let v = extract_json_object(content)?;
+    let list = reply_list(content, "triples")?;
     let known_words: Vec<String> = known.iter().map(|k| words(&k["fact"])).collect();
-    let triples = v.get("triples")?.as_array()?.iter().filter_map(|t| {
+    let triples = list.iter().filter_map(|t| {
         Some(json!({
             "subject": text_of(t, "subject")?,
             "subject_type": kind_of(t, "subject_type"),
@@ -803,6 +811,20 @@ mod tests {
             ("고마워, 정리해줘", "우유"),
         ] {
             assert!(!only_asked(question, object), "{question}");
+        }
+    }
+
+    /// gemma-4-12b-it answers `[]` when there is nothing.
+    #[test]
+    fn a_bare_list_is_a_reply() {
+        for empty in ["[]", "```json\n[]\n```", " [ ] ", "{\"triples\": [], \"changes\": []}"] {
+            assert_eq!(parse_triples_reply(empty, &[]).unwrap(), [] as [Value; 0], "{empty}");
+            assert_eq!(parse_changes_reply(empty, "q", &[]).unwrap(), [] as [Value; 0], "{empty}");
+        }
+        let bare = "[{\"subject\": \"프로젝트 B\", \"predicate\": \"담당자\", \"object\": \"박지훈\"}]";
+        assert_eq!(short(&parse_triples_reply(bare, &[]).unwrap()), ["프로젝트 B|담당자|박지훈 null"]);
+        for unread in ["", "없습니다", "][", "{\"triples\": [", "{\"triples\": \"[]\"}", "{\"facts\": 1}"] {
+            assert!(parse_triples_reply(unread, &[]).is_none(), "{unread}");
         }
     }
 

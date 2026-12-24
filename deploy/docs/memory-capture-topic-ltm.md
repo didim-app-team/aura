@@ -51,7 +51,7 @@ agent_invoke (턴 종료)
 - 전송: `POST $AURA_LLM_GATEWAY_URL/v1/chat/completions` · `x-aura-tenant-id`=테넌트(쿼터·budget·billing 귀속) · model=`AURA_MEMORY_SUMMARY_MODEL`(기본 `aura-auto`) + `x-aura-route-pin: simple` · `temperature 0` · 호출당 타임아웃 20s.
 - **TX 밖**에서 먼저 호출하고 결과만 `persist_capture_result` 단일 TX로 쓴다.
 - 이미 저장한 `turn_id`면 LLM을 부르지 않고 noop(재전달 비용 0).
-- **폴백(장애):** `AURA_LLM_GATEWAY_URL` 미설정 · 4xx(408·429 제외) · JSON 파싱 실패, 그리고 **한 번 더 시도해도** 연결 실패·타임아웃·5xx·429 → 결정적 라우팅/요약(lab/offline 규칙)으로 대신해 persist는 막지 않는다. 폴백도 입력은 턴 전사 · 제목은 **질문**에서 만든다. Triple 실패만 나면 규칙 추출로 대신한다. 결과 envelope `summarizer: "llm" | "fallback"`.
+- **폴백(장애):** `AURA_LLM_GATEWAY_URL` 미설정 · 4xx(408·429 제외) · JSON 파싱 실패, 그리고 **한 번 더 시도해도** 연결 실패·타임아웃·5xx·429 → 결정적 라우팅/요약(lab/offline 규칙)으로 대신해 persist는 막지 않는다. 폴백도 입력은 턴 전사 · 제목은 **질문**에서 만든다. **사실은 규칙으로 대신 뽑지 않는다** — 요약에는 답변 내용이 섞여 있어 에이전트의 말이 사용자의 사실이 될 수 있다. 한 호출만 실패하면 다른 호출의 사실은 저장한다(규칙 추출은 LLM이 설정되지 않은 lab/offline에서만). 모델이 빈 결과를 `[]`로만 답해도 정상으로 읽는다. 결과 envelope `summarizer: "llm" | "fallback"`.
 
 ## 실패 · 재시도 · 중복 방지
 

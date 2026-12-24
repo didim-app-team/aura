@@ -354,6 +354,7 @@ async fn an_llm_outage_is_waited_for_and_then_worked_around() {
     t.assert_once();
     let done = t.all("AURA_EVENTS").await;
     assert_eq!(done.last().unwrap().1["payload"]["summarizer"], "fallback", "{done:?}");
+    assert!(t.facts(false).is_empty(), "nobody has read the turn: no facts by rule from it");
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -516,22 +516,22 @@ fn llm_or_fallback<T>(answer: Result<T, SummarizerError>, wait_for_llm: bool) ->
 }
 
 /// Facts about the user come from the user's words alone, the others also from the answer.
+/// An answer that cannot be read means no facts; what the other call found is kept.
 fn facts_of_turn(
     s: &dyn Summarizer,
     tenant_id: &str,
     summary: &str,
     transcript: &TurnTranscript,
     known: &[Value],
-) -> Result<Vec<Value>, SummarizerError> {
+    wait_for_llm: bool,
+) -> Result<Vec<Value>, CaptureError> {
     let question = transcript.question.trim();
-    let told = if question.is_empty() { Ok(vec![]) } else { s.user_facts(tenant_id, question, known) };
-    let unread = matches!(told, Err(SummarizerError::BadResponse));
-    let mut out = if unread { vec![] } else { told? };
-    let known = with_facts(known, &out);
-    match s.triples(tenant_id, summary, &transcript.prompt_text(), &known) {
-        Err(SummarizerError::BadResponse) if !unread => {}
-        others => out.extend(others?),
+    let mut out = vec![];
+    if !question.is_empty() {
+        out = llm_or_fallback(s.user_facts(tenant_id, question, known), wait_for_llm)?.unwrap_or_default();
     }
+    let others = s.triples(tenant_id, summary, &transcript.prompt_text(), &with_facts(known, &out));
+    out.extend(llm_or_fallback(others, wait_for_llm)?.unwrap_or_default());
     Ok(out)
 }
 
@@ -583,23 +583,19 @@ pub fn plan_capture_turn_used(
     let mut triples = match triples_override {
         Some(t) => t,
         None => {
-            let from_llm = match (used, summarizer) {
-                (SummarizerUsed::Llm, Some(s)) => llm_or_fallback(
-                    facts_of_turn(s, tenant_id, &topic.summary_text, transcript, known_facts),
-                    wait_for_llm,
-                )?,
-                _ => None,
+            // Rules read the summary, and with it the answer: only where there is no LLM at all.
+            let found = match (used, summarizer) {
+                (_, None) => extract_triples(&topic.summary_text, &topic.topic_id, session_id),
+                (SummarizerUsed::Fallback, _) => vec![],
+                (SummarizerUsed::Llm, Some(s)) => {
+                    facts_of_turn(s, tenant_id, &topic.summary_text, transcript, known_facts, wait_for_llm)?
+                }
             };
-            match from_llm {
-                Some(ts) => ts
-                    .into_iter()
-                    .map(|mut t| {
-                        t["metadata"] = json!({"topic_id": topic.topic_id, "session_id": session_id});
-                        t
-                    })
-                    .collect(),
-                None => extract_triples(&topic.summary_text, &topic.topic_id, session_id),
-            }
+            let stamp = |mut t: Value| {
+                t["metadata"] = json!({"topic_id": topic.topic_id, "session_id": session_id});
+                t
+            };
+            found.into_iter().map(stamp).collect()
         }
     };
     // A change that only the answer tells is not one, and its new object is not a fact either.
@@ -891,8 +887,12 @@ mod tests {
             *self.seen.borrow_mut() = transcript.to_string();
             self.reply.clone()
         }
-        fn user_facts(&self, _t: &str, _q: &str, _k: &[Value]) -> Result<Vec<Value>, SummarizerError> {
-            Ok(vec![])
+        fn user_facts(&self, _t: &str, q: &str, _k: &[Value]) -> Result<Vec<Value>, SummarizerError> {
+            match q {
+                "나 서울 살아" => Ok(vec![json!({"subject": "사용자", "predicate": "거주지", "object": "서울"})]),
+                "못 읽음" => Err(SummarizerError::BadResponse),
+                _ => Ok(vec![]),
+            }
         }
         fn triples(&self, _t: &str, _s: &str, _turn: &str, _k: &[Value]) -> Result<Vec<Value>, SummarizerError> {
             self.triples.clone()
@@ -905,6 +905,28 @@ mod tests {
             answer: "맑고 최고 3도입니다.".into(),
             notes: vec![],
         }
+    }
+
+    /// The summary says what the answer said: no facts by rule from it when a reply cannot be read.
+    #[test]
+    fn unread_facts_are_no_facts() {
+        let facts = |question: &str, others: SummarizerError, wait: bool| {
+            let s = FakeSummarizer {
+                reply: Ok(LlmSummary { topic_id: None, title: "알레르기".into(), summary: "[Person:사용자] -HAS-> [Thing:우유 알레르기]".into() }),
+                triples: Err(others),
+                calls: Cell::new(0),
+                seen: Default::default(),
+            };
+            let t = Tt { question: question.into(), ..turn() };
+            plan_capture_turn_used("t", &t, "s", Some("r"), &[], None, &[], Some(&s), wait).map(|(p, _)| p.triples)
+        };
+        let http = || SummarizerError::Http("timeout".into());
+        assert!(facts("못 읽음", SummarizerError::BadResponse, true).unwrap().is_empty());
+        // What the other call found is kept.
+        for (others, wait) in [(SummarizerError::BadResponse, true), (http(), false)] {
+            assert_eq!(facts("나 서울 살아", others, wait).unwrap()[0]["object"], json!("서울"));
+        }
+        assert!(matches!(facts("나 서울 살아", http(), true), Err(CaptureError::LlmUnavailable(_))), "try again later");
     }
 
     #[test]
@@ -943,7 +965,7 @@ mod tests {
         assert_eq!(used, SummarizerUsed::Fallback);
         assert_eq!(plan.topic.topic_title, "오늘 서울 날씨");
         assert_eq!(plan.topic.summary_text, "오늘 서울 날씨\n맑고 최고 3도입니다.");
-        assert!(!plan.triples.is_empty(), "rule-based triples still produced");
+        assert!(plan.triples.is_empty(), "no facts by rule from what the answer says");
     }
 
     #[test]
