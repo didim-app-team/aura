@@ -46,12 +46,13 @@ function formatTurnTime(now, timezone) {
 }
 
 const DAYS = [['어제', -1], ['오늘', 0], ['내일', 1], ['모레', 2], ['글피', 3]];
-const WEEKS = [['지난주', -1], ['이번 주', 0], ['다음 주', 1], ['다다음 주', 2]];
+// Farthest first: in calendar order the model gave the week after next for "다음 주" (measured, same doc).
+const WEEKS = [['다다음 주', 2], ['다음 주', 1], ['이번 주', 0], ['지난주', -1]];
 const WEEKDAYS = '월화수목금토일';
 
 /**
  * One `다음 주 화요일: 2026-12-29` per line, weeks from Monday. Models miscount weekdays, so they look
- * the date up instead; wording and one-per-line were measured (agent-inject-contract «현재 시각»).
+ * the date up instead; wording, order and one-per-line were measured (agent-inject-contract «현재 시각»).
  */
 function dateTable(now, timezone) {
   const today = Date.parse(formatTurnTime(now, timezone).slice(0, 10)); // the local date, as UTC midnight

@@ -24,13 +24,14 @@ async function main() {
   for (const c of fixture.tables) {
     const rows = dateTable(c.now, c.timezone).split('\n');
     assert.strictEqual(rows.length, 5 + 4 * 7);
+    assert.deepStrictEqual([5, 12, 19, 26].map((i) => rows[i].split(':')[0]), fixture.week_order);
     for (const line of c.lines) assert.ok(rows.includes(line), `${c.why}: ${line}`);
   }
 
   // Last block, after memory.
   const p = composeSystemPrompt('x', ['a'], { notes: 'old note' }, { now: fixture.now, timezone: 'Asia/Seoul' });
   assert.ok(p.includes('old note\n\n[Current time]\n2026-12-25 (Friday) 00:42, Asia/Seoul (UTC+09:00)\n어제: 2026-12-24\n오늘: 2026-12-25\n'));
-  assert.ok(p.includes('\n다다음 주 일요일: 2027-01-10\nUse this for'));
+  assert.ok(p.includes('\n지난주 일요일: 2026-12-20\nUse this for'));
   assert.ok(p.endsWith('Never guess the date.'));
 
   // Handler → system prompt, for the agent and its sub-agent alike.

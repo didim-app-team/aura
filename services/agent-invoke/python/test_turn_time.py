@@ -30,13 +30,14 @@ def test_shared_cases(case, monkeypatch):
 def test_date_table(case):
     rows = date_table(case["now"], case["timezone"]).split("\n")
     assert len(rows) == 5 + 4 * 7
+    assert [rows[i].split(":")[0] for i in (5, 12, 19, 26)] == FIXTURE["week_order"]
     assert [line for line in case["lines"] if line not in rows] == []
 
 
 def test_block_is_last_after_memory():
     p = compose_system_prompt("x", ["a"], {"notes": "old note"}, now=NOW, timezone="Asia/Seoul")
     assert "old note\n\n[Current time]\n2026-12-25 (Friday) 00:42, Asia/Seoul (UTC+09:00)\n어제: 2026-12-24\n오늘: 2026-12-25\n" in p
-    assert "\n다다음 주 일요일: 2027-01-10\nUse this for" in p
+    assert "\n지난주 일요일: 2026-12-20\nUse this for" in p
     assert p.endswith("Never guess the date.")
 
 
