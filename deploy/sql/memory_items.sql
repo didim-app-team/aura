@@ -57,6 +57,8 @@ CREATE TABLE IF NOT EXISTS memory_items_episodic PARTITION OF memory_items
 
 CREATE INDEX IF NOT EXISTS idx_memory_items_scope
   ON memory_items (tenant_id, memory_type, session_id, created_at DESC);
+-- A user's facts: every capture looks up whether a fact is known (services/memory/src/facts.rs).
+CREATE INDEX IF NOT EXISTS idx_memory_items_facts ON memory_items_semantic (tenant_id, principal_id);
 CREATE INDEX IF NOT EXISTS idx_memory_items_tsv ON memory_items USING GIN (content_tsv);
 CREATE INDEX IF NOT EXISTS idx_memory_items_metadata ON memory_items USING GIN (metadata);
 

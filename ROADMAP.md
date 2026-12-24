@@ -27,7 +27,7 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 내부 공개 전:
 
 - [~] **메모리 저장 실패 때 재시도** — **구현 완료 · 배포 전** · 일시 오류는 간격을 두고 다시, 끝내 실패하면 `AURA_DLQ` · 다시 처리해도 한 번만 저장 · 잘못된 사실 하나는 그것만 건너뜀 — [`memory-capture-topic-ltm.md`](deploy/docs/memory-capture-topic-ltm.md) · `smoke-memory-capture-retry.sh`
-- [~] **옛 기억 교체** — 이어진 주제의 요약은 한 행으로 갱신(완료) · 같은 사실이 반복 저장되고, 바뀐 사실이 옛것을 닫지 않음(consolidate 퇴역 뒤 대신하는 코드 없음)
+- [~] **옛 기억 교체** — **구현 완료 · 배포 전** · 이어진 주제의 요약은 한 행으로 갱신 · 같은 사실은 사용자별로 한 번만 저장 · 바뀐 사실은 확실할 때만 옛것을 닫음 — [`memory-capture-topic-ltm.md`](deploy/docs/memory-capture-topic-ltm.md) «사실 합치기 · 교체» · 이미 쌓인 중복 정리는 별도
 - [x] **LLM 오류 표시** — 랩 적용 전 · LLM 오류(중간에 끊긴 스트림 포함)를 실행 오류로 끝내고 Chat이 안내 문장으로 표시 · LLM Gateway가 끊긴 답을 캐시하지 않음
 - [x] **도구를 못 불러왔을 때** — 랩 적용 전 · 못 불러온 도구 서버를 모델과 사용자에게 알림 · 실패한 도구 호출을 모델에 문장으로 전달
 - [x] **실행 중단** — 랩 적용 전 · 중단하면 진행 중인 LLM 호출을 끊고 그 뒤 도구를 실행하지 않음(Node·Python) · 이미 보낸 도구 호출은 되돌리지 못함

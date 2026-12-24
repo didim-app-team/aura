@@ -532,6 +532,7 @@ CREATE TABLE memory_items (
 
 CREATE INDEX idx_memory_items_scope
   ON memory_items (tenant_id, memory_type, session_id, created_at DESC);
+CREATE INDEX idx_memory_items_facts ON memory_items_semantic (tenant_id, principal_id);  -- 같은 사실 찾기
 CREATE INDEX idx_memory_items_tsv ON memory_items USING GIN (content_tsv);
 CREATE INDEX idx_memory_items_metadata ON memory_items USING GIN (metadata);
 
@@ -670,7 +671,7 @@ Agent는 **이 recall 응답 `items[]`만** 메모리 컨텍스트에 넣는다.
 |------|--------|---------|----------------|
 | `short_term` items | LIST + **월 RANGE** | **14일** | **파티션 DROP** (DELETE+VACUUM 비선호). 내구 HNSW **미사용** |
 | `episodic` items (+embeds) | LIST + **월 RANGE** | **24개월**(핫) | 콜드: `aura.tasks.memory.archive` → Object Storage **Parquet** 적재·검증 → **DROP**. recall은 행 나이 24개월에서 제외. Soft `valid_until`만으로 방치 금지 |
-| `long_term` / `semantic` | LIST (시간 RANGE는 연 단위 선택) | 장기 | `valid_until` + consolidate supersede; 대량 폐기는 배치 |
+| `long_term` / `semantic` | LIST (시간 RANGE는 연 단위 선택) | 장기 | `valid_until` + `supersedes_id`(capture); 대량 폐기는 배치 |
 | `memory_audit` | **월 RANGE** | **12개월** | 오래된 월 파티션 **DROP** |
 | `memory_embeddings` | LIST(`model_key`) | 활성 모델 | 모델 폐기 DETACH/DROP; 에피소딕 월을 아카이브할 때 그 행의 임베딩도 같은 트랜잭션에서 삭제 |
 
