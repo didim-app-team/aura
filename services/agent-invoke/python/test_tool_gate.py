@@ -44,7 +44,7 @@ class Turn:
                 return {"runtime": "python", "cfg": {"tools": kw.get("tools")}}
             if kw.get("resolve_error"):
                 raise TimeoutError("timeout")
-            return {"runtime": "python", "tool_policies": kw.get("policies")}
+            return kw.get("resolved") or {"runtime": "python", "tool_policies": kw.get("policies")}
 
         async def mcp_tool(r, _meta=None):
             self.sent.append(r)
@@ -112,6 +112,44 @@ async def test_off_and_shadow_never_block():
     assert t.reply == {"sent": True}
     assert [e["payload"]["enforce"] for e in t.events] == ["shadow"]
     assert t.value("hitl.request") is None
+
+
+@pytest.mark.asyncio
+async def test_shadow_reports_whatever_on_refuses():
+    tight = {"policies": ok({}), "tools": [{**SPEC, "approval_required": "*"}], "stream": False}
+    for kw, reason in [
+        ({"policies": {"status": "unavailable"}}, "approval_policy_unavailable"),
+        ({"resolve_error": True}, "approval_policy_unavailable"),
+        ({"resolved": {"type": "control.resolve.error", "error": "not_found"}}, "not_found"),
+        ({"policies": ok({"send": {"mode": "deny"}})}, "tool_denied_by_policy"),
+        ({"policies": REQUIRED, "stream": False}, "approval_required_noninteractive"),
+        (tight, "approval_required_noninteractive"),
+        ({"policies": REQUIRED, "args": {"to": "x" * MAX_ARGS_BYTES}}, "approval_args_too_large"),
+        ({"policies": REQUIRED, "args": {"n": 2**53 + 1}}, "approval_args_invalid"),
+    ]:
+        t = await Turn(**kw).go()
+        assert (t.reply["error"], t.sent) == (reason, []), kw
+        t = await Turn(enforce="shadow", **kw).go()
+        assert (t.reply, len(t.sent), len(t.events)) == ({"sent": True}, 1, 1), kw
+        payload = t.events[0]["payload"]
+        assert (payload["reason"], payload["enforce"], payload["tool"]) == (reason, "shadow", "send")
+        # mcp_invoke judges the call too and reports it under the same id, so one record is kept.
+        assert t.sent[0]["hitl_event_id"] == t.events[0]["id"]
+
+
+@pytest.mark.asyncio
+async def test_shadow_reports_a_refused_list_and_owns_the_event_id():
+    # The call after the list has the same failure: two events, one each.
+    t = await Turn(enforce="shadow", resolve_error=True, via_list=True).go()
+    assert len(t.listed["tools"]) == 2
+    assert [(e["payload"]["reason"], e["payload"]["tool"]) for e in t.events] == [
+        ("approval_policy_unavailable", "*"),
+        ("approval_policy_unavailable", "send"),
+    ]
+    t = await Turn(enforce="shadow", policies=ok({}), req={"hitl_event_id": "forged"}).go()
+    assert t.events == [] and len(t.sent[0]["hitl_event_id"]) == 36
+    t = await Turn(policies=ok({}), req={"hitl_event_id": "forged"}).go()
+    assert "hitl_event_id" not in t.sent[0]
 
 
 @pytest.mark.asyncio

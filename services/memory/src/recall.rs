@@ -1,6 +1,7 @@
 //! Live recall: session short_term block + principal-scoped BM25 and vector search over
 //! episodic/long_term/semantic, plus their 1–2 hop graph neighbours, merged by rank (RRF).
 
+use crate::chat_history::may_use_session;
 use crate::embed::{clip, halfvec_literal, ActivePin, Embedder, GatewayEmbedder};
 use crate::graph_walk::{graph_candidates, GRAPH_RRF_WEIGHT};
 use crate::sqlx_client::OpenClient;
@@ -23,7 +24,8 @@ const VECTOR_LIMIT: i64 = 50;
 /// The caller waits at most 5 s for the whole recall. Without a vector it still gets BM25.
 const EMBED_TIMEOUT: Duration = Duration::from_secs(1);
 
-/// Session-scoped recent short_term block (no query filter · RLS via tenant GUC).
+/// Session-scoped recent short_term block (no query filter · RLS via tenant GUC). A session scope never
+/// includes rows of another user, here and below.
 /// Hot window = `ttl::SHORT_TERM_HOT_DAYS`: the monthly partition is dropped only 14 days after the
 /// month ends, so rows up to ~45 days old still exist and must be filtered here.
 const RECALL_SHORT_TERM_SQL: &str = r#"
@@ -37,11 +39,12 @@ SELECT id::text AS id,
    AND valid_until IS NULL
    AND created_at > now() - interval '14 days'
    AND session_id = $1
+   AND (principal_id IS NULL OR principal_id = $3)
  ORDER BY created_at DESC
  LIMIT $2
 "#;
 
-/// BM25-ish (`ts_rank_cd`) over durable types, scoped to the principal (any session) or the session.
+/// BM25-ish (`ts_rank_cd`) over durable types: the principal's (any session) and the session's nameless.
 /// `episodic` ends at `ttl::EPISODIC_HOT_MONTHS` by the row's own age: what the agent remembers must
 /// not depend on whether the archive job has already run.
 const RECALL_BM25_SQL: &str = r#"
@@ -58,7 +61,7 @@ SELECT i.id::text AS id,
    AND i.content_tsv @@ q.tsq
    AND (
          ($2::text IS NOT NULL AND i.principal_id = $2)
-      OR ($3::text IS NOT NULL AND i.session_id = $3)
+      OR ($3::text IS NOT NULL AND i.session_id = $3 AND i.principal_id IS NULL)
        )
  ORDER BY ts_rank_cd(i.content_tsv, q.tsq) DESC, i.created_at DESC
  LIMIT $4
@@ -71,7 +74,7 @@ SELECT set_config('hnsw.iterative_scan', 'relaxed_order', true), \
 
 /// Nearest vectors of the active model within the same scope as BM25. All filters are inside the
 /// query, so the index scan goes on until it has enough rows of this user. An id can have several
-/// `episodic` rows (a topic that went on); its vector belongs to the newest.
+/// `episodic` rows (from older versions of capture); its vector belongs to the newest.
 /// `dims` must be a literal: it is part of the index expression.
 fn vector_sql(dims: usize) -> String {
     format!(
@@ -85,7 +88,7 @@ SELECT i.id::text AS id, i.memory_type::text AS memory_type, i.content, i.sessio
    AND (i.memory_type <> 'episodic' OR i.created_at > now() - interval '24 months')
    AND (
          ($4::text IS NOT NULL AND i.principal_id = $4)
-      OR ($5::text IS NOT NULL AND i.session_id = $5)
+      OR ($5::text IS NOT NULL AND i.session_id = $5 AND i.principal_id IS NULL)
        )
  ORDER BY e.embedding::halfvec({dims}) <=> $1::halfvec({dims})
  LIMIT {VECTOR_LIMIT}
@@ -342,9 +345,14 @@ pub fn recall_items<C: PgClient>(
     let tsq = build_tsquery(req.query);
     let top_k = req.top_k.clamp(1, MAX_TOP_K);
 
-    let (short, bm25) = with_tenant_tx(client, req.tenant_id, |c| {
+    let (session, short, bm25) = with_tenant_tx(client, req.tenant_id, |c| {
+        // Someone else's conversation is no scope; the user's own memory still is.
+        let session = match session {
+            Some(s) if may_use_session(c, s, principal)? => Some(s),
+            _ => None,
+        };
         let short = match session {
-            Some(s) => c.query(RECALL_SHORT_TERM_SQL, &[json!(s), json!(SHORT_TERM_LIMIT)])?,
+            Some(s) => c.query(RECALL_SHORT_TERM_SQL, &[json!(s), json!(SHORT_TERM_LIMIT), json!(principal)])?,
             None => vec![],
         };
         let bm25 = match &tsq {
@@ -354,8 +362,9 @@ pub fn recall_items<C: PgClient>(
             )?,
             None => vec![],
         };
-        Ok((short, bm25))
+        Ok((session, short, bm25))
     })?;
+    let req = &RecallRequest { session_id: session, ..*req };
 
     let pin = ActivePin::from_env();
     let (vector, state) = match embedder.map(|e| query_vector(req, &pin, e)) {

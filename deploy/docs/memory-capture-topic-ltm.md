@@ -39,7 +39,7 @@ agent_invoke (턴 종료)
 | 호출 | 요청 | 응답(JSON) |
 |------|------|-----------|
 | Summarize (route + incremental) | 기존 topic 후보(`topic_id`·제목·요약 — 12개 이하면 전부, 넘으면 앞 8개(`TOPIC_CANDIDATE_TOP_N`) · 임베딩 Top-N은 topic 임베딩 도입 후) + 턴 전사 | `{topic_id: <후보 id \| null>, title, summary}` — 후보에 없는 id는 신규로 취급 · summary는 이전 요약+이번 턴을 **800자 이내로 재압축** · 사용자 요청·사용자 사실/선호·실제 얻은 결과만 |
-| Triple extract | 갱신된 summary | `{triples:[{subject,subject_type,predicate,object,object_type}]}` 최대 8 · 엔티티 이름 정규화 · 에이전트 자신이 주어인 트리플 금지 |
+| Triple extract | 갱신된 summary + 이번 턴 전사 + 사용자의 유효한 사실(번호 · 최대 40개 · 질문과 단어가 겹치는 것 먼저) | `{triples:[{subject,subject_type,predicate,object,object_type,replaces:[번호]}]}` 최대 8 · 빈 목록이면 저장할 사실 없음 · 엔티티 이름 정규화 · 에이전트 자신이 주어인 트리플 금지 |
 
 **에이전트 자기 진술 제외.** 에이전트가 자기 능력·권한·접근·한계에 대해 한 말, 거절·사과·안내, 오류 이유는 기억하지 않는다. 한 턴의 주장일 뿐 사용자에 관한 사실이 아니고, 다음 턴에 주입되면 실제로 붙은 툴보다 우선해 버린다. 처리되지 않은 요청은 무엇을 요청했는지만 적고 `(미처리)`를 붙인다(이유 없이). 랩 실측: "접근 권한 없음" 실패 턴에서 기존 프롬프트는 에이전트 주어 트리플 3개를 만들었고, 새 프롬프트는 0개.
 - 프롬프트: `SUMMARIZE_SYSTEM`·`TRIPLES_SYSTEM`에 위 규칙.
@@ -48,8 +48,54 @@ agent_invoke (턴 종료)
 
 - 전송: `POST $AURA_LLM_GATEWAY_URL/v1/chat/completions` · `x-aura-tenant-id`=테넌트(쿼터·budget·billing 귀속) · model=`AURA_MEMORY_SUMMARY_MODEL`(기본 `aura-auto`) + `x-aura-route-pin: simple` · `temperature 0` · 호출당 타임아웃 20s.
 - **TX 밖**에서 먼저 호출하고 결과만 `persist_capture_result` 단일 TX로 쓴다.
-- 이미 처리한 `turn_id`면 LLM을 부르지 않고 noop(재전달 비용 0).
-- **폴백(장애):** `AURA_LLM_GATEWAY_URL` 미설정 · HTTP 오류 · 타임아웃 · JSON 파싱 실패 → 결정적 라우팅/요약(lab/offline 규칙)으로 대신해 persist는 막지 않는다. 폴백도 입력은 턴 전사 · 제목은 **질문**에서 만든다. Triple 실패만 나면 규칙 추출로 대신한다. 결과 envelope `summarizer: "llm" | "fallback"`.
+- 이미 저장한 `turn_id`면 LLM을 부르지 않고 noop(재전달 비용 0).
+- **폴백(장애):** `AURA_LLM_GATEWAY_URL` 미설정 · 4xx(408·429 제외) · JSON 파싱 실패, 그리고 **한 번 더 시도해도** 연결 실패·타임아웃·5xx·429 → 결정적 라우팅/요약(lab/offline 규칙)으로 대신해 persist는 막지 않는다. 폴백도 입력은 턴 전사 · 제목은 **질문**에서 만든다. Triple 실패만 나면 규칙 추출로 대신한다. 결과 envelope `summarizer: "llm" | "fallback"`.
+
+## 실패 · 재시도 · 중복 방지
+
+JetStream은 같은 메시지를 두 번 줄 수 있으므로 **메시지는 한 번 이상, 저장은 한 번**이 원칙이다. 워커는 `crates/aura-js-worker`.
+
+| 실패 | 처리 |
+|------|------|
+| 일시 오류 — DB 연결·잠금·없는 테이블, 핸들러 패닉 | 10초 · 60초 · 300초 뒤 다시(모두 4번 · `AURA_TASK_RETRY_S`) → 그래도 실패하면 `AURA_DLQ` |
+| LLM 연결 실패·타임아웃·5xx·429 | 한 번만 다시 시도하고, 또 실패하면 위 폴백으로 저장(대화 원문이 요약 품질보다 중요) |
+| DB가 데이터를 거절(SQLSTATE 22·23) | 다시 해도 같으므로 바로 `AURA_DLQ` |
+| 형식 오류(JSON·`tenant_id`·본문 없음) · 대화 소유자가 다름 · 이미 파기한 대화(`session_erased`) | 바로 종료하고 오류 이벤트만 남긴다. **DLQ에 넣지 않는다**(고칠 수 없거나, 보관하면 안 되는 내용) |
+
+- DLQ subject는 `aura.dlq.tasks.memory.capture`, `may_have_run`은 항상 `false` — 다시 넣어도 중복되지 않는다([`dlq-replay.md`](dlq-replay.md)).
+- 오류 이벤트는 포기할 때 한 번만 낸다. `id`·`tenant_id`·`error`만 담고 대화 내용은 담지 않는다.
+- **한 번에 한 건만** 받아 온다. 미리 받아 두면 기다리는 동안 `AckWait`가 지나 다시 전달된다. 처리 중에는 `AckWait`의 1/3마다 연장하고, 5분을 넘기면 멈춘 것으로 보고 프로세스를 끝낸다(다른 파드가 이어받음).
+- **저장 여부는 턴으로 판단한다.** `persist_capture_result`가 대화 단위 잠금을 잡고 그 `turn_id`의 행이 있는지 본다. topic의 마지막 턴만 보면, 다음 턴이 저장된 뒤 다시 전달된 옛 턴을 못 알아본다. `turn_id`와 `id`가 모두 없으면 본문 해시를 쓴다.
+- 요약하는 사이 다른 턴이 같은 topic을 바꿨으면(`turn_count` 비교) 덮어쓰지 않고 처음부터 다시 한다.
+- 재시도하는 동안 다음 턴이 먼저 저장될 수 있다. 대화 기록은 저장한 시각이 아니라 **요청한 시각** 순으로 보인다.
+- `session_id`가 없는 실행은 각각 별도의 대화(`session_id` = `turn_id`)로 저장한다.
+
+검증: `bash deploy/scripts/smoke-memory-capture-retry.sh`(로컬 nats-server·PostgreSQL·PgBouncer · 클러스터 불필요).
+
+## 사실 합치기 · 교체
+
+트리플은 누적 요약에서 뽑으므로 같은 사실이 턴마다 다시 나온다. 구현 `services/memory/src/facts.rs`, 판단은 `persist_capture_result`의 같은 TX 안에서 사용자 단위 잠금을 잡고 한다.
+
+**범위.** 같은 테넌트의 같은 사용자(`principal_id`) — 대화가 달라도 합친다. 사용자가 없는 실행은 그 대화 안에서만. 다른 사용자의 사실은 합치지도 닫지도 않는다.
+
+**같은 사실 = 한 행.** `주어 관계 목적어` 문장이 대소문자·공백만 빼고 같으면 같은 사실이다(엔티티 유형은 LLM이 매번 다르게 붙이므로 보지 않음). 이미 있으면 item·node·edge를 새로 만들지 않고 다시 임베딩하지도 않는다. 뜻만 비슷한 문장은 합치지 않는다 — 대신 알려진 사실을 LLM에 보여 같은 표현을 쓰게 한다.
+
+**바뀐 사실은 확실할 때만 닫는다.** 다음을 **모두** 만족할 때 옛 사실에 `valid_until`을 넣고, 새 사실의 `supersedes_id`로 잇는다. 그 사실의 edge도 닫는다.
+
+| 조건 | 이유 |
+|------|------|
+| LLM이 `replaces`로 그 사실을 지목 | 주어·관계가 같아도 둘 다 참일 수 있다(좋아하는 것이 늘어남) |
+| 주어와 관계가 같고 목적어가 다름 | LLM이 다른 사실을 잘못 지목하는 경우를 막음 |
+| 새 목적어를 **사용자가 이번 턴에** 말함 | 답변이나 요약에서 나온 추측으로 닫지 않음 |
+| 옛 사실이 이번 턴보다 먼저 말한 것 | 재시도로 늦게 처리된 옛 턴이 새 사실을 닫지 않음 |
+
+하나라도 아니면 둘 다 유효하게 둔다. **놓치는 편이 잘못 닫는 것보다 낫다**(예: "부산"이라고 말했는데 LLM이 "부산광역시"로 적으면 닫지 않음).
+
+- 닫힌 사실이 요약에서 다시 나오면 저장하지 않는다. 사용자가 되돌아간 경우(서울 → 부산 → 서울)는 위 조건으로 지금 사실을 닫을 때만 새 행으로 저장한다.
+- 닫힌 행은 지우지 않는다. recall·임베딩·그래프 탐색에서만 빠지고, 파기 대상에는 그대로 들어간다.
+- `compliance.erase` 승인 뒤 유예 중에는 승인 전 사실과 합치지 않는다(`memory_same_erase_side`) — 합치면 새로 말한 사실까지 지워진다.
+- item `metadata.fact` = `{subject,predicate,object}`. 이 값이 없는 옛 행은 같은 사실이 다시 나올 때 채워지며, 그 전에는 닫히지 않는다.
+- 이미 중복 저장된 행을 한꺼번에 정리하지 않는다. 다만 옛 사실을 닫을 때는 같은 문장의 복사본을 모두 닫는다.
 
 ## 요청 시 재요약 (세션 제목·요약)
 
@@ -62,9 +108,11 @@ agent_invoke (턴 종료)
 | `memory_type` | 의미 | SoR |
 |---------------|------|-----|
 | `short_term` | 세션 활성 topic **스냅샷** (원문 턴 금지 · embed 금지) | `memory_items` |
-| `episodic` | topic **누적 서사**; `metadata.topic_id` 필수 | `memory_items` |
+| `episodic` | topic **누적 서사**; `metadata.topic_id` 필수 · topic당 **한 행**(이어지면 내용과 `created_at`을 갱신) | `memory_items` |
 | `long_term` | 주제 무관 **원자 사실** | `memory_items` |
 | `semantic` | **정본 = nodes/edges**; item은 그래프 파생 verbalization | nodes/edges + 선택 item |
+
+**트리플:** 주어와 목적어가 같거나 한쪽이 비면 그 트리플만 건너뛴다. **제목**은 대화 안에서 겹치지 않게 ` (2)`를 붙인다.
 
 `memory_topic_summaries` = 라우팅/커서 SoR (5번째 `memory_type` 아님 · inject 직접 소스 아님).
 
@@ -102,6 +150,7 @@ API: `persist_capture_result` — topic UPSERT + items + graph MERGE 동일 TX.
 ```bash
 bash deploy/scripts/check-memory-capture.sh
 bash deploy/scripts/check-memory-topic-ltm.sh
+bash deploy/scripts/smoke-memory-capture-retry.sh   # 로컬 PostgreSQL·PgBouncer·nats-server 필요
 cargo test -p aura-memory --lib
 ```
 
@@ -109,6 +158,6 @@ cargo test -p aura-memory --lib
 
 ## 관련 경로
 
-- `services/memory/src/{capture,summarizer,persist,topic_summaries,store,graph,embed}.rs`
+- `services/memory/src/{capture,summarizer,persist,facts,topic_summaries,store,graph,embed}.rs`
 - `deploy/sql/memory_topic_summaries.sql`
 - `deploy/k8s/memory-capture/` · batch CronJobs (consolidate 제외)

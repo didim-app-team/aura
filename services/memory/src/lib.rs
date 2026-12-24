@@ -14,6 +14,7 @@ pub mod capture;
 pub mod chat_history;
 pub mod chat_http;
 pub mod embed;
+pub mod facts;
 pub mod graph;
 pub mod graph_walk;
 pub mod handlers;

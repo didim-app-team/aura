@@ -28,6 +28,7 @@ DDL: [`../sql/memory_nodes_edges.sql`](../sql/memory_nodes_edges.sql).
 | `UPSERT_NODE_SQL` | `INSERT … ON CONFLICT (tenant_id, entity_type, name) DO UPDATE` |
 | `INSERT_EDGE_SQL` | directed edge + `valid_from`/`valid_until` |
 | `EXPIRE_EDGE_SQL` | `valid_until = now()` — 핫 partial(`valid_until IS NULL`)에서 제외 |
+| `EXPIRE_FACT_EDGE_SQL` | 닫힌 사실이 그 대화에 남긴 edge를 만료 — [`memory-capture-topic-ltm.md`](memory-capture-topic-ltm.md) «사실 합치기 · 교체» |
 
 GUC: `withTenantTx` → `set_config('app.tenant_id', $1, true)`.
 

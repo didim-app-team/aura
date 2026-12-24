@@ -101,6 +101,40 @@ const resolvedPart = (r) => r.frames.find((f) => f.name === 'hitl.resolved');
   assert.strictEqual(r.events[0].payload.enforce, 'shadow');
   assert.ok(!r.frames.some((f) => f.name === 'hitl.request'));
 
+  // Whatever `on` refuses is reported with the same reason, once, and still runs.
+  const big = { to: 'x'.repeat(MAX_ARGS_BYTES) };
+  const failing = async () => { throw new Error('timeout'); };
+  for (const [over, reason] of [
+    [{ policies: { status: 'unavailable' } }, 'approval_policy_unavailable'],
+    [{ resolveMcp: failing }, 'approval_policy_unavailable'],
+    [{ resolveMcp: async () => ({ type: 'control.resolve.error', error: 'not_found' }) }, 'not_found'],
+    [{ policies: ok({ send: { mode: 'deny' } }) }, 'tool_denied_by_policy'],
+    [{ policies: required, stream: false }, 'approval_required_noninteractive'],
+    [{ policies: ok({}), tools: [{ ...spec, approval_required: '*' }], stream: false }, 'approval_required_noninteractive'],
+    [{ policies: required, args: big }, 'approval_args_too_large'],
+  ]) {
+    r = await turn({ enforce: 'on', ...over });
+    assert.deepStrictEqual([r.reply.error, r.sent.length], [reason, 0]);
+    r = await turn({ enforce: 'shadow', ...over });
+    assert.deepStrictEqual([r.reply, r.sent.length, r.events.length], [{ sent: true }, 1, 1], reason);
+    const { payload, id } = r.events[0];
+    assert.deepStrictEqual([payload.reason, payload.enforce, payload.tool], [reason, 'shadow', 'send']);
+    // mcp_invoke judges the call too and reports it under the same id, so one record is kept.
+    assert.strictEqual(r.sent[0].hitl_event_id, id);
+  }
+  // A list that `on` refuses is a record as well: the agent would have no tools.
+  r = await turn({ enforce: 'on', resolveMcp: failing, viaList: 'only' });
+  assert.strictEqual(r.reply.list.error, 'approval_policy_unavailable');
+  r = await turn({ enforce: 'shadow', resolveMcp: failing, viaList: 'only' });
+  assert.strictEqual(r.reply.list.tools.length, 2);
+  assert.deepStrictEqual(r.events.map((e) => [e.payload.reason, e.payload.tool]), [['approval_policy_unavailable', '*']]);
+  // Nothing to report, but mcp_invoke may still find something. A bundle cannot choose the id.
+  r = await turn({ enforce: 'shadow', policies: ok({}), viaList: true, req: { hitl_event_id: 'forged' } });
+  assert.strictEqual(r.events.length, 0);
+  assert.match(r.sent[1].hitl_event_id, /^[0-9a-f-]{36}$/);
+  r = await turn({ policies: ok({}), req: { hitl_event_id: 'forged' } });
+  assert.ok(!('hitl_event_id' in r.sent[0]));
+
   r = await turn({ policies: ok({}) });
   assert.deepStrictEqual(r.reply, { sent: true });
   r = await turn({ policies: ok({ '*': { mode: 'deny' } }) });
@@ -206,6 +240,9 @@ async function timing() {
   g = build({ startedAt: Date.now() - 119000, minWaitMs: undefined });
   assert.strictEqual((await g.go()).error, 'hitl_timeout');
   assert.strictEqual(g.events.length, 0);
+  g = build({ enforce: 'shadow', startedAt: Date.now() - 119000, minWaitMs: undefined });
+  assert.strictEqual(await g.go(), 'ran');
+  assert.deepStrictEqual(g.events.map((e) => e.payload.reason), ['hitl_timeout']);
   // Cancel ends the turn.
   g = build({ graceMs: 5000 });
   const p = g.go();

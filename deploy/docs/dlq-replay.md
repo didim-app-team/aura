@@ -23,7 +23,7 @@
 
 ## Envelope (path ① Term)
 
-task-bridge([`nats-task-bridge.md`](nats-task-bridge.md) «실패 분류»)와 스모크가 `aura.dlq.>`에 넣는 JSON. subject는 원본의 `aura.` 뒤를 붙인 `aura.dlq.tasks.agent.invoke` · `aura.dlq.tasks.mcp.invoke`:
+task-bridge([`nats-task-bridge.md`](nats-task-bridge.md) «실패 분류»), `memory_capture`([`memory-capture-topic-ltm.md`](memory-capture-topic-ltm.md) «실패 · 재시도 · 중복 방지»), 스모크가 `aura.dlq.>`에 넣는 JSON. subject는 원본의 `aura.` 뒤를 붙인 `aura.dlq.tasks.agent.invoke` · `aura.dlq.tasks.mcp.invoke` · `aura.dlq.tasks.memory.capture`:
 
 | 필드 | 필수 | 의미 |
 |------|------|------|
@@ -33,7 +33,7 @@ task-bridge([`nats-task-bridge.md`](nats-task-bridge.md) «실패 분류»)와 �
 | `tries` | 권장 | 마지막 delivery 횟수 |
 | `path` | 권장 | `"term"` |
 | `error` | 선택 | 마지막 오류 요약(시크릿 금지) — task-bridge: `task_outcome_unknown` · `task_not_started` · `function_not_allowed` |
-| `may_have_run` | task-bridge | **`true` = 이미 실행됐을 수 있음**(도구가 또 실행될 수 있음) · `false` = 시작되지 않은 것이 확실함 |
+| `may_have_run` | task-bridge · capture(항상 `false`) | **`true` = 이미 실행됐을 수 있음**(도구가 또 실행될 수 있음) · `false` = 시작되지 않은 것이 확실함 |
 | `detail` · `attempts` | task-bridge | 원인 상세 · 이 delivery에서 Function을 부른 횟수 |
 
 예시:

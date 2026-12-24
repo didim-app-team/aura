@@ -59,6 +59,16 @@ fn rt_block_on<T>(fut: impl Future<Output = T>) -> T {
     }
 }
 
+/// SQLSTATE 22 (bad value) and 23 (constraint) say no to the data. Everything else, a unique value that
+/// another transaction took first included, may go well the next time.
+fn pg_error(e: sqlx::Error) -> StoreError {
+    let refused = e
+        .as_database_error()
+        .and_then(|d| d.code())
+        .is_some_and(|c| (c.starts_with("22") || c.starts_with("23")) && c != "23505");
+    if refused { StoreError::DataRejected(e.to_string()) } else { StoreError::QueryFailed(e.to_string()) }
+}
+
 fn bind_query<'q>(
     mut q: sqlx::query::Query<'q, Postgres, sqlx::postgres::PgArguments>,
     params: &'q [Value],
@@ -165,11 +175,11 @@ impl PgClient for SqlxClient {
                     .pool
                     .acquire()
                     .await
-                    .map_err(|e| StoreError::QueryFailed(e.to_string()))?;
+                    .map_err(pg_error)?;
                 sqlx::query("BEGIN")
                     .execute(&mut *conn)
                     .await
-                    .map_err(|e| StoreError::QueryFailed(e.to_string()))?;
+                    .map_err(pg_error)?;
                 self.conn = Some(conn);
                 return Ok(vec![]);
             }
@@ -181,7 +191,7 @@ impl PgClient for SqlxClient {
                 sqlx::query(trimmed)
                     .execute(&mut *conn)
                     .await
-                    .map_err(|e| StoreError::QueryFailed(e.to_string()))?;
+                    .map_err(pg_error)?;
                 return Ok(vec![]);
             }
 
@@ -190,13 +200,13 @@ impl PgClient for SqlxClient {
                 let rows = q
                     .fetch_all(&mut **conn)
                     .await
-                    .map_err(|e| StoreError::QueryFailed(e.to_string()))?;
+                    .map_err(pg_error)?;
                 rows.iter().map(row_to_json).collect()
             } else {
                 let rows = q
                     .fetch_all(&self.pool)
                     .await
-                    .map_err(|e| StoreError::QueryFailed(e.to_string()))?;
+                    .map_err(pg_error)?;
                 rows.iter().map(row_to_json).collect()
             }
         })

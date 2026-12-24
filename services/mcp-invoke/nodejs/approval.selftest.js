@@ -75,11 +75,20 @@ call.jti = createJtiCache();
 
   r = await call({ enforce: 'off' });
   assert.deepStrictEqual([r.error, r.ran, r.events.length], [null, 1, 0]);
-  // shadow reports callers that would be refused, except those agent_invoke already reported.
+  // shadow reports every call that would be refused, also one that claims to come from a run.
   r = await call({ enforce: 'shadow' });
   assert.deepStrictEqual([r.error, r.ran, r.events[0].payload.enforce], [null, 1, 'shadow']);
-  r = await call({ enforce: 'shadow', req: { run_id: 'run-1' } });
-  assert.deepStrictEqual([r.error, r.ran, r.events.length], [null, 1, 0]);
+  r = await call({ enforce: 'shadow', req: { run_id: 'run-1' }, tool_policies: { status: 'unavailable' } });
+  assert.deepStrictEqual([r.error, r.ran, r.events.length], [null, 1, 1]);
+  assert.deepStrictEqual([r.events[0].payload.run_id, r.events[0].payload.reason], ['run-1', 'approval_policy_unavailable']);
+  // The id of agent_invoke's own report: the stream and the audit table keep one of the two.
+  const id = '019b0000-0000-7000-8000-000000000001';
+  r = await call({ enforce: 'shadow', req: { run_id: 'run-1', hitl_event_id: id } });
+  assert.strictEqual(r.events[0].id, id);
+  r = await call({ enforce: 'shadow', req: { hitl_event_id: 'not an id' } });
+  assert.match(r.events[0].id, /^[0-9a-f-]{36}$/);
+  r = await call({ req: { hitl_event_id: id } });
+  assert.notStrictEqual(r.events[0].id, id, 'nobody can hide a refusal behind another event');
   console.log('mcp-invoke approval.selftest: PASS');
 })().catch((err) => {
   console.error(err);

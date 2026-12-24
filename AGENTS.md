@@ -65,6 +65,7 @@ This file provides guidance to AI coding assistants (Claude Code, Codex, Gemini,
 | `deploy/k8s/memory-embed-job/` | 최신 벡터가 없는 메모리 행을 채우는 **CronJob** (`aura/memory-batch` · 매시 · ns `aura`) | `deploy/k8s/memory-embed-job/` |
 | `deploy/docs/memory-capture-topic-ltm.md` | capture topic LTM (summarize→triple→persist) · 4유형 재정의 · consolidate 흡수 | `deploy/docs/` |
 | `deploy/scripts/smoke-memory-capture-ltm-e2e.sh` | lab live: JetStream capture → topic/items/graph PG 검증 | `deploy/scripts/` |
+| `deploy/scripts/smoke-memory-capture-retry.sh` | capture 실패→재시도→DLQ→한 번만 저장 (로컬 nats-server·PostgreSQL·PgBouncer · 클러스터 미사용) | `deploy/scripts/` |
 | `deploy/sql/memory_topic_summaries.sql` | 세션 topic 라우팅/커서 SoR DDL+RLS | `deploy/sql/` |
 | `deploy/sql/agent_db_role.sql` · `deploy/scripts/ensure-agent-checkpoint-dsn.sh` | agent-invoke 전용 DB 계정 `aura_agent`의 권한(`agent_checkpoints` 추가·읽기만) / 역할·비밀번호·`default/aura-agent-pg` ensure — DDL **뒤에** 실행 · 스모크 `smoke-agent-db-role.sh`(로컬 PostgreSQL·PgBouncer · `deploy/dev/agent-db-role/`) — [`agent-checkpoints.md`](deploy/docs/agent-checkpoints.md) | `deploy/` |
 | `deploy/scripts/apply-memory-ddl.sh` | memory_*·`agent_checkpoints` DDL **ensure**(Pooler · 행 보존 · `apply-product.sh`가 호출) · 랩 wipe=`init-memory.sh --yes` | `deploy/scripts/` |

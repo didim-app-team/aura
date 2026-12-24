@@ -77,6 +77,8 @@ Summarizer: [`src/summarizer.rs`](src/summarizer.rs) — 턴 전사(질문+답�
 
 한 프로세스에서 **topic LTM**: load topics → summarize → triple → **`persist_capture_result`**(topic+items+graph 단일 TX) → embed (`short_term` 스킵).  
 정본: [`memory-capture-topic-ltm.md`](../../deploy/docs/memory-capture-topic-ltm.md).  
+같은 사실은 한 행으로, 바뀐 사실은 확실할 때만 닫는다(`src/facts.rs`): 같은 문서 «사실 합치기 · 교체».  
+실패·재시도·DLQ·중복 방지: 같은 문서 «실패 · 재시도 · 중복 방지». consumer는 있으면 그대로 쓴다(없을 때만 `AckWait=60s` · `MaxDeliver=5`로 생성).  
 입력: §8 envelope (`tenant_id` · `payload.session_id` · `text`|`recent_turns`|`messages` · 선택 `turn_id`/`existing_summaries`/`triples`).  
 성공: `type: memory.capture.done` · `payload.{topic,items,triples,graph,embedded,embedding}`(`embedded`=유형별 대상 여부 · `embedding`=실제 결과).  
 금지: capture 파일에 SQL 인라인 · 캡처 이미지에 ttl/archive/object_gc · Fission MQT · 유형 승격 CronJob.
@@ -198,10 +200,11 @@ capture는 `memory_items.metadata.turn_id`와 `memory_edges.props.turn_id`를 �
 |------|------|
 | GUC | `withTenantTx` → `set_config('app.tenant_id', $1, true)` → `SET LOCAL hnsw.iterative_scan=relaxed_order` · `ef_search=40` · `max_scan_tuples=20000` |
 | `short_term` | HNSW 없이 `ORDER BY created_at DESC` · **최근 14일만**(파티션 DROP과 별개) · **`session_id` 필수**(없으면 생략 — 세션 밖 short_term 금지) · query 필터 없음 · **tenant WHERE 동일 SQL** · 슬롯 예산 기본 4 |
-| BM25 | `content_tsv @@ to_tsquery('simple', 'a:* \| b:*')` · `ts_rank_cd` 정렬 · `memory_type IN (episodic,long_term,semantic)` · `valid_until IS NULL` · 범위 = **같은 `principal_id`(세션 무관) 또는 같은 `session_id`** — principal 없으면 세션만, 둘 다 없으면 생략 |
+| BM25 | `content_tsv @@ to_tsquery('simple', 'a:* \| b:*')` · `ts_rank_cd` 정렬 · `memory_type IN (episodic,long_term,semantic)` · `valid_until IS NULL` · 범위 = **같은 `principal_id`(세션 무관) 또는 같은 `session_id`의 이름 없는 행** — principal 없으면 세션만, 둘 다 없으면 생략 |
 | query 토큰 | 앱에서 생성(`recall::build_tsquery`): 영숫자 토큰 · 한글 **조사·어미 1회 제거**(`평양냉면을`→`평양냉면`) · 2자 미만·불용어 제거 · **접두 OR** 최대 8개. 사용자 문자열을 tsquery 연산자로 넘기지 않는다 |
 | 정리 | 현재 질문의 반복(`Q`/`Q: Q`/`Session notes Q`) 제외 · 정규화 내용 중복 제거 · 응답 item에 `source`(`short_term`/`bm25`)·`score` |
 | principal | capture가 `principal_id`를 모든 item에 기록(`payload.principal_id` 또는 `principal.id`). recall은 `principal_id` 또는 `principal.id`. 기록 전(principal 없음) 행은 같은 세션에서만 회상 |
+| 대화 소유자 | `session_id` 범위는 그 대화가 본인 것이거나 아직 주인이 없을 때만 쓴다(`may_use_session`). 아니면 세션 범위를 뺀다 · 세션 범위로는 이름 없는 행과 본인 행만 읽는다 |
 | vector | 질문을 Gateway로 임베딩(1초 제한) · 활성 `model_key` · `(embedding::halfvec(N)) <=> q` · 테넌트·사용자·세션 WHERE **동일 SQL**(앱 post-filter 금지) · 유사도 0.45 미만 제외 · 실패 시 BM25만 ([`memory-embedding.md`](../../deploy/docs/memory-embedding.md)) |
 | graph | **walk**(읽기, `graph_walk.rs`) — BM25/vector 시드 → 방어적 1–2홉(visited · per_hop_limit · supernode_degree_cap · 유효 predicate · out+in) · 홉당 쿼리 1회 · 이웃 item은 BM25와 같은 범위 · RRF 분기 weight 0.5 · 실패 시 나머지 유지 ([`memory-graph-traversal.md`](../../deploy/docs/memory-graph-traversal.md) · `GRAPH_*` caps in `lib.rs`) |
 | fuse | RRF `k=60` · BM25+vector(+graph weight 0.5) → short_term 블록 앞 + hybrid 나머지 = `top_k` · `source`=찾은 분기(`bm25+graph` 등) |
@@ -248,6 +251,7 @@ APPLY_MEMORY_DDL_STATIC=1 bash deploy/scripts/apply-memory-ddl.sh
 # lab wipe (destructive)
 bash deploy/scripts/init-memory.sh --yes
 bash deploy/scripts/check-memory-capture.sh
+bash deploy/scripts/smoke-memory-capture-retry.sh   # 로컬 PostgreSQL·PgBouncer·nats-server 필요
 bash deploy/scripts/check-memory-topic-ltm.sh
 bash deploy/scripts/check-memory-recall.sh
 bash deploy/scripts/check-memory-ttl.sh

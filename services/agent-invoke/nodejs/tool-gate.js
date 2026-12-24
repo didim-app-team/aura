@@ -114,31 +114,44 @@ function createToolGate(o) {
    */
   async function run(req, info, resolved, send) {
     if (enforce === 'off') return send(req);
-    if (enforce === 'on') {
-      // Only a decision taken below may put a proof on the request.
-      delete req.approval;
-      if (resolved && resolved.type === 'control.resolve.error') return refuse(String(resolved.error || 'resolve_failed'));
-    }
+    // Only a decision taken below may put a proof on the request.
+    if (enforce === 'on') delete req.approval;
+    delete req.hitl_event_id;
     // mcp_invoke names the call by these in its own refusal event (§6).
     req.run_id = task.run_id;
     req.tool_call_id = info.tool_call_id;
+    const verdict = judge(req, info, resolved);
+    if (enforce === 'shadow') await shadow(req, info, verdict);
+    else if (verdict.error) return refuse(verdict.error);
     if (req.action === 'list') return list(req, resolved, send);
+    return enforce === 'on' && verdict.ask ? ask(req, info, verdict, send) : send(req);
+  }
 
-    const policy = policyFor(resolved, req.tool);
+  /**
+   * What `on` does with a call: `error` refuses it, `ask` asks a person, neither runs it. `shadow` reports
+   * the same verdict, so a refusal that is added here is seen before it blocks anybody.
+   */
+  function judge(req, info, resolved) {
+    if (resolved && resolved.type === 'control.resolve.error') return { error: String(resolved.error || 'resolve_failed') };
+    const isList = req.action === 'list';
+    const policy = policyFor(resolved, isList ? '*' : req.tool);
+    if (!policy) return { error: 'approval_policy_unavailable' };
+    if (isList) return {};
     const wanted = Boolean(info.approval_required) || tightened(o.cfgTools, req);
-    const mode = policy && policy.mode === 'auto' && wanted ? 'required' : policy && policy.mode;
-    if (enforce === 'shadow') {
-      if (mode && mode !== 'auto') await shadow(req, info, policy, mode);
-      return send(req);
-    }
-    if (!policy) return refuse('approval_policy_unavailable');
-    if (mode === 'deny') return refuse('tool_denied_by_policy');
-    if (mode === 'auto') return send(req);
-    return ask(req, info, policy, send);
+    const mode = policy.mode === 'auto' && wanted ? 'required' : policy.mode;
+    if (mode === 'deny') return { policy, mode, error: 'tool_denied_by_policy' };
+    if (mode === 'auto') return { policy, mode };
+    const no = (error) => ({ policy, mode, error });
+    if (!interactive()) return no('approval_required_noninteractive');
+    const args = argsOf(req);
+    if (Buffer.byteLength(JSON.stringify(args)) > MAX_ARGS_BYTES) return no('approval_args_too_large');
+    const left = o.startedAt + (o.functionTimeoutMs || FUNCTION_TIMEOUT_MS) - RESERVE_MS - Date.now();
+    const waitMs = Math.min((Number(policy.timeout_s) || 60) * 1000, left);
+    if (waitMs < (o.minWaitMs ?? MIN_WAIT_MS)) return no('hitl_timeout');
+    return { policy, mode, ask: true, args, waitMs };
   }
 
   async function list(req, resolved, send) {
-    if (enforce === 'on' && !policyFor(resolved, '*')) return refuse('approval_policy_unavailable');
     const out = await send(req);
     if (!out || !Array.isArray(out.tools)) return out;
     for (const t of out.tools) if (t && t.name) schemas.set(schemaKey(req, t.name), t.inputSchema);
@@ -153,7 +166,7 @@ function createToolGate(o) {
     server: req.server,
     version: req.version,
     tool: req.tool,
-    risk: policy.risk || 'medium',
+    risk: policy ? policy.risk || 'medium' : undefined,
     agent: info.agent || task.agent,
     args_sha256: hash,
     principal_id: task.principal.id,
@@ -161,22 +174,24 @@ function createToolGate(o) {
 
   const event = (type, detail) => hitlEvent(type, task.principal.tenant_id, detail);
 
-  async function shadow(req, info, policy, mode) {
+  const interactive = () => Boolean(o.stream && o.runControl);
+  const argsOf = (req) => (req.arguments && typeof req.arguments === 'object' ? req.arguments : {});
+
+  async function shadow(req, info, { policy, mode, error, ask: wouldAsk }) {
+    const id = uuidv7();
+    const isList = req.action === 'list';
+    // mcp_invoke judges calls as well. Both report under this id, and only one of the two is kept (§6).
+    if (!isList) req.hitl_event_id = id;
+    if (!error && !wouldAsk) return;
     await sideEffect('shadow event', () => {
-      const detail = describe(req, info, policy, uuidv7(), argsSha256(req.arguments || {}));
-      return o.publishEvent && o.publishEvent(event(EVENT_REQUESTED, { ...detail, mode, enforce, interactive: Boolean(o.stream && o.runControl) }));
+      const detail = describe(req, info, policy, id, isList ? undefined : argsSha256(argsOf(req)));
+      const extra = { mode, enforce, interactive: interactive(), reason: error, ...(isList && { tool: '*' }) };
+      return o.publishEvent && o.publishEvent(hitlEvent(EVENT_REQUESTED, task.principal.tenant_id, { ...detail, ...extra }, id));
     });
   }
 
-  async function ask(req, info, policy, send) {
+  async function ask(req, info, { policy, args, waitMs }, send) {
     const { runControl } = o;
-    if (!o.stream || !runControl) return refuse('approval_required_noninteractive');
-    const args = req.arguments && typeof req.arguments === 'object' ? req.arguments : {};
-    if (Buffer.byteLength(JSON.stringify(args)) > MAX_ARGS_BYTES) return refuse('approval_args_too_large');
-    const left = o.startedAt + (o.functionTimeoutMs || FUNCTION_TIMEOUT_MS) - RESERVE_MS - Date.now();
-    const waitMs = Math.min((Number(policy.timeout_s) || 60) * 1000, left);
-    if (waitMs < (o.minWaitMs ?? MIN_WAIT_MS)) return refuse('hitl_timeout');
-
     const id = uuidv7();
     const detail = describe(req, info, policy, id, argsSha256(args));
     const schema = info.schema || schemas.get(schemaKey(req, req.tool));

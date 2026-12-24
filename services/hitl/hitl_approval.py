@@ -217,10 +217,10 @@ def uuidv7() -> str:
     return f"{h[:8]}-{h[8:12]}-{h[12:16]}-{h[16:20]}-{h[20:]}"
 
 
-def hitl_event(event_type: str, tenant_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+def hitl_event(event_type: str, tenant_id: str, payload: dict[str, Any], event_id: str | None = None) -> dict[str, Any]:
     """Event in the common envelope (ARCHITECTURE §8). Its id makes the audit write idempotent."""
     return {
-        "id": uuidv7(),
+        "id": event_id or uuidv7(),
         "type": event_type,
         "tenant_id": tenant_id,
         "occurred_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),

@@ -26,8 +26,8 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 
 내부 공개 전:
 
-- [~] **메모리 저장 실패 때 재시도** — `memory_capture`가 실패한 메시지도 처리 완료로 표시해 기억과 대화 기록이 남지 않음 · 주어와 목적어가 같은 사실 하나가 턴 전체의 저장을 실패시킴
-- [~] **옛 기억 교체** — 이어진 주제의 요약이 갱신되지 않고 쌓임 · 같은 사실이 반복 저장되고, 바뀐 사실이 옛것을 닫지 않음(consolidate 퇴역 뒤 대신하는 코드 없음)
+- [~] **메모리 저장 실패 때 재시도** — **구현 완료 · 배포 전** · 일시 오류는 간격을 두고 다시, 끝내 실패하면 `AURA_DLQ` · 다시 처리해도 한 번만 저장 · 잘못된 사실 하나는 그것만 건너뜀 — [`memory-capture-topic-ltm.md`](deploy/docs/memory-capture-topic-ltm.md) · `smoke-memory-capture-retry.sh`
+- [~] **옛 기억 교체** — **구현 완료 · 배포 전** · 이어진 주제의 요약은 한 행으로 갱신 · 같은 사실은 사용자별로 한 번만 저장 · 바뀐 사실은 확실할 때만 옛것을 닫음 — [`memory-capture-topic-ltm.md`](deploy/docs/memory-capture-topic-ltm.md) «사실 합치기 · 교체» · 이미 쌓인 중복 정리는 별도
 - [x] **LLM 오류 표시** — 랩 적용 전 · LLM 오류(중간에 끊긴 스트림 포함)를 실행 오류로 끝내고 Chat이 안내 문장으로 표시 · LLM Gateway가 끊긴 답을 캐시하지 않음
 - [x] **도구를 못 불러왔을 때** — 랩 적용 전 · 못 불러온 도구 서버를 모델과 사용자에게 알림 · 실패한 도구 호출을 모델에 문장으로 전달
 - [x] **실행 중단** — 랩 적용 전 · 중단하면 진행 중인 LLM 호출을 끊고 그 뒤 도구를 실행하지 않음(Node·Python) · 이미 보낸 도구 호출은 되돌리지 못함
@@ -35,7 +35,7 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 - [~] **큰 첨부** — LLM Gateway가 Chat 첨부 최대치(5MB × 10개)까지 받음 · 넘으면 413 · 파드 메모리 512Mi · 코드 완료, 랩 배포 전 — [`services/llm-gateway/DESIGN.md`](services/llm-gateway/DESIGN.md)
 - [~] **Admin UI 번들 등록** — 등록할 때 서버가 `sig_uri` 표시를 채워 zip 번들이 실행됨 · 코드 완료, 랩 배포 전 · 실제 서명 검증은 미구현
 - [~] **관리 API 권한 검사 보강** — 코드 완료, 랩 배포 전 — [`chat-self-service.md`](deploy/docs/chat-self-service.md) «경계»
-- [~] **HITL 관찰 기록 보완** — `on`에서 막힐 호출이 `shadow`에서 모두 기록되게 함 · 끝난 뒤 다시 관찰하고 `on`
+- [~] **HITL 관찰 기록 보완** — `on`에서 막힐 호출을 `shadow`에서 이유와 함께 한 번씩 기록 · 코드 완료, 랩 배포 전 · 배포한 뒤 다시 관찰하고 `on` — [`hitl-approval.md`](deploy/docs/hitl-approval.md) «감사»
 - [~] **서비스 로그** — Gateway·auth·rpc-bridge·LLM Gateway 코드 완료(`crates/aura-log`), 랩 배포 전
 - [~] **Gateway 복구·메모리** — NATS에 계속 재연결하고 끊긴 동안 readiness 실패 · 끝난 실행은 300초 뒤 삭제 · 코드 완료, 랩 배포 전 — [`services/gateway/DESIGN.md`](services/gateway/DESIGN.md)
 - [~] **자격 증명 정리 · 장애 알림** — 운영 자격 증명 교체 · `sql-mcp` 전용 계정 · 서비스가 멈췄을 때 알림
