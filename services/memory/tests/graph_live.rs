@@ -77,7 +77,7 @@ fn walk_reads_valid_edges_both_ways_two_hops_in_scope() {
     edge(c, &t, &s, &expired, "-2 hours", Some("-1 hour"));
     edge(c, &t, &s, &later, "1 hour", None);
 
-    let (rows, stats) = graph_candidates(c, &t, Some("kim"), None, &[seed.clone()]).unwrap();
+    let (rows, stats) = graph_candidates(c, &t, Some("kim"), None, std::slice::from_ref(&seed)).unwrap();
     let mut want = vec![a, b, d2];
     want.sort();
     assert_eq!(ids(&rows), want, "{stats:?}");
