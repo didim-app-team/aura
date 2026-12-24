@@ -9,7 +9,7 @@ use crate::persist::{check_turn, persist_capture_result, PersistCaptureInput};
 use crate::sqlx_client::open_pg_client;
 use crate::store::{with_tenant_tx, PgClient, StoreError};
 use crate::summarizer::{
-    after_changes,
+    after_changes, only_asked_about,
     transcript_from_payload, LlmGatewaySummarizer, LlmSummary, Summarizer, SummarizerError, TurnTranscript,
 };
 use crate::topic_summaries::{
@@ -529,7 +529,8 @@ fn changes_and_triples(
         Some(changes) => changes?,
     };
     let known = after_changes(known, &out);
-    out.extend(s.triples(tenant_id, summary, &transcript.prompt_text(), &known)?);
+    let new = s.triples(tenant_id, summary, &transcript.prompt_text(), &known)?;
+    out.extend(new.into_iter().filter(|t| !only_asked_about(&transcript.question, t)));
     Ok(out)
 }
 

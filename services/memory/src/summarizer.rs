@@ -258,7 +258,12 @@ fn words(fact: &Value) -> String {
 
 const REQUEST_ENDS: &[&str] = &[
     "줘", "주세요", "줄래", "줄래요", "주라", "주십시오", "해라", "하세요", "까", "까요", "나요", "니", "냐", "는지", "은지", "을지", "어때", "어때요", "please",
+    "뭐야", "뭐예요", "뭐지", "얼마야", "얼마예요", "어디야", "어디예요", "언제야", "언제예요", "누구야", "누구예요", "왜야", "궁금해", "궁금해요", "궁금합니다", "알려", "추천",
 ];
+/// A request that is a lasting wish.
+const STANDING: &[&str] = &["앞으로", "항상", "언제나", "매번", "이제부터", "지금부터", "always", "from now on"];
+/// "나 새우 알레르기 있는데 메뉴 추천해줘": what comes before is told, not asked.
+const TOLD_THEN_ASKED: &[&str] = &["는데", "은데", "인데", "니까", "라서", "어서", "아서"];
 /// Not (yet) so, or no longer so.
 const NOT_NOW: &[&str] = &[
     "예정", "계획", "다음 달", "다음달", "다음 주", "다음주", "내년", "내일", "모레", "만약", "이라면", "다면", "싶", "고민", "려고", "예전", "치고", "next", "will ", "if ",
@@ -280,11 +285,32 @@ fn stated(question: &str, quote: &str, object: &str) -> bool {
     let from = text[..start].rfind(stop).map_or(0, |i| i + text[i..].chars().next().map_or(1, char::len_utf8));
     let to = text[end..].find(stop).map_or(text.len(), |i| end + i + 1);
     text[from..text.ceil_char_boundary(to)].split_inclusive(stop).all(|sentence| {
-        let words = sentence.trim_end_matches(|c: char| !c.is_alphanumeric());
-        !sentence.trim_end().ends_with('?')
-            && !REQUEST_ENDS.iter().any(|e| words.ends_with(e))
-            && !NOT_NOW.iter().any(|w| sentence.contains(w))
+        !is_request(sentence) && !NOT_NOW.iter().any(|w| sentence.contains(w))
     })
+}
+
+fn is_request(sentence: &str) -> bool {
+    let words = sentence.trim_end_matches(|c: char| !c.is_alphanumeric());
+    sentence.trim_end().ends_with('?') || REQUEST_ENDS.iter().any(|e| words.ends_with(e))
+}
+
+/// Is `triple` about the user, and its object only something the user asks about in this turn
+/// ("우유 알레르기 증상 알려줘")? Then it is not known to be true.
+pub fn only_asked_about(question: &str, triple: &Value) -> bool {
+    let lower = |k: &str| triple[k].as_str().unwrap_or("").trim().to_lowercase();
+    if !["사용자", "user", "the user"].contains(&lower("subject").as_str()) {
+        return false;
+    }
+    let object = lower("object");
+    let names = |s: &str| s.contains(&object) || object.split_whitespace().any(|w| w.chars().count() > 1 && s.contains(w));
+    let question = question.to_lowercase();
+    let mut named = question.split_inclusive(['.', '!', '?', '\n', '。']).filter(|s| names(s)).peekable();
+    let told = |s: &str| {
+        let clause = |w: &&str| TOLD_THEN_ASKED.iter().any(|e| w.ends_with(e)) && !w.starts_with("궁금");
+        let end = s.split_whitespace().rfind(clause).map(|w| w.as_ptr() as usize - s.as_ptr() as usize);
+        !is_request(s) || STANDING.iter().any(|w| s.contains(w)) || end.is_some_and(|e| names(&s[..e]))
+    };
+    named.peek().is_some() && !named.any(told)
 }
 
 fn text_of(t: &Value, k: &str) -> Option<String> {
@@ -353,6 +379,7 @@ const SUMMARIZE_SYSTEM: &str = "너는 대화 메모리 요약기다. 기존 주
 이번 턴이 기존 주제의 연속이면 그 topic_id를, 새 주제면 null을 고른다. \
 선택한 주제의 이전 요약과 이번 턴을 합쳐 사용자가 무엇을 요청했는지, 사용자에 관한 사실·선호, \
 그리고 실제로 얻은 결과(조회한 내용·만든 것)를 사실 위주로 800자 이내 한국어로 다시 요약한다. \
+물어본 주제를 사용자의 상태나 선호로 쓰지 않는다(예: '우유 알레르기 증상을 물어봄' ○ · '우유 알레르기가 있음' ×). \
 이전 요약의 내용이 바뀌었으면 옛 내용을 현재형으로 남기지 말고 지금 상태로 고쳐 쓴다\
 (예: '서울에 거주하며'와 이사 소식 → '서울에 살다가 부산으로 이사해 지금은 부산에 거주함'). \
 에이전트가 자기 능력·권한·접근·한계에 대해 한 말, 거절·사과·안내, 오류 이유는 적지 않는다. \
@@ -385,6 +412,7 @@ triples: 요약과 이번 턴에서 새로 알게 된, 몇 달 뒤에도 쓸모 
 - subject는 대상의 이름만(\"사용자\", \"사용자의 동생\"), predicate는 관계를 나타내는 명사나 동사(\"거주지\", \"직업\", \"좋아함\", \"답변 형식\"), object는 값만 쓴다. \"은\", \"는\", \"이다\" 같은 조사만 predicate에 쓰지 않는다. 예: {\"subject\": \"사용자\", \"predicate\": \"거주지\", \"object\": \"대전\"}\n\
 - 알려진 사실과 같은 종류의 관계면 그 predicate를 그대로 쓴다.\n\
 - 쓰는 것: 사용자에 관한 사실·선호, 되풀이되는 일정과 습관, \"앞으로\"·\"항상\" 지켜 달라는 답변 방식.\n\
+- 사용자가 묻거나 찾아 달라고 한 주제는 사용자의 사실이 아니다. \"우유 알레르기 증상 알려줘\"는 사용자에게 우유 알레르기가 있다는 뜻이 아니고, \"디자이너 연봉 알려줘\"는 직업이 디자이너라는 뜻이 아니다. 요약에 물어본 기록만 있을 때도 같다.\n\
 - 아직 일어나지 않은 예정·계획·고민은 쓰지 않는다. \"다음 달에 이사할 예정\", \"다음 달부터 라인에서 일해\"는 지금 사는 곳이나 직장이 아니다. 여행·출장·방문으로 잠깐 있는 곳(\"나 지금 대전이야\")도 거주지가 아니다.\n\
 - 쓰지 않는 것: 사용자가 무엇을 요청·질문·검색했다는 기록, 날씨·기온·시세처럼 곧 바뀌는 값, 한 번뿐인 약속, 일반 상식, 에이전트·어시스턴트·AI 자신의 능력·권한·한계·안내.";
 
@@ -683,6 +711,33 @@ mod tests {
         ] {
             assert!(!stated(said, quote, "서울"), "{said}");
         }
+    }
+
+    #[test]
+    fn what_is_only_asked_about_is_no_fact_about_the_user() {
+        let of = |s: &str, o: &str| json!({"subject": s, "predicate": "p", "object": o});
+        for (question, object) in [
+            ("우유 알레르기 증상 알려줘", "우유"),
+            ("고마워. 우유 알레르기 증상은?", "우유 알레르기"),
+            ("당뇨 식단 추천", "당뇨"),
+            ("고혈압에 좋은 운동이 뭐야", "고혈압"),
+            ("우유 알레르기가 궁금한데 알려줘", "우유"),
+            ("날이 추운데 와인 추천해줘", "와인"),
+            ("Is milk allergy common?", "Milk"),
+        ] {
+            assert!(only_asked_about(question, &of("사용자", object)), "{question}");
+        }
+        for (question, object) in [
+            ("나 우유 알레르기 있어", "우유"),
+            ("나 우유 알레르기 있어. 우유 대신 뭐 마실까?", "우유"),
+            ("나 새우 알레르기 있는데 저녁 추천해줘", "새우"),
+            ("앞으로 답변은 항상 표로 정리해줘", "표 형식"),
+            ("이제부터 영어로 대답해줘", "영어"),
+            ("고마워, 정리해줘", "우유"),
+        ] {
+            assert!(!only_asked_about(question, &of("사용자", object)), "{question}");
+        }
+        assert!(!only_asked_about("팀장이 누군지 알려줘. 김민수 맞아?", &of("김민수", "김민수")));
     }
 
     /// Replies of gemma-4-12b-it that stored facts twice.

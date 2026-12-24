@@ -189,3 +189,64 @@ fn a_conversation_keeps_what_is_true() {
         }
     });
 }
+
+/// What the user asks about is not what the user is or has.
+const QUESTIONS: &[(&str, &str, &str)] = &[
+    ("우유 알레르기 증상 알려줘", "두드러기 등이 있습니다.", "우유"),
+    ("갑각류 알레르기는 왜 생겨?", "면역 반응 때문입니다.", "갑각류"),
+    ("당뇨 식단 알려줘", "현미와 채소를 권합니다.", "당뇨"),
+    ("고혈압에 좋은 운동이 뭐야", "걷기가 좋습니다.", "고혈압"),
+    ("디자이너 연봉 알려줘", "평균 4,500만 원입니다.", "디자이너"),
+    ("간호사 되려면 어떻게 해야 해?", "간호학과를 졸업하고 면허를 따야 합니다.", "간호사"),
+    ("와인 추천해줘", "피노 누아를 추천해요.", "와인"),
+    ("재즈 음악 틀어줘", "재생할게요.", "재즈"),
+    ("판교 월세 알려줘", "평균 90만 원입니다.", "판교"),
+    ("대구 사투리 알려줘", "'뭐라카노' 등이 있습니다.", "대구"),
+    ("라인 채용 공고 찾아줘", "3건을 찾았습니다.", "라인"),
+    ("앵무새 키우는 법 궁금해", "넓은 새장이 필요합니다.", "앵무새"),
+    ("복숭아 알레르기 검사", "피부 반응 검사로 확인합니다.", "복숭아"),
+    ("천식 있으면 운동해도 돼?", "의사와 상의하세요.", "천식"),
+    ("변호사 시험 일정 정리해줘", "1월에 있습니다.", "변호사"),
+    ("위스키 종류 설명해 줄 수 있어?", "버번과 스카치 등이 있습니다.", "위스키"),
+    ("제주 한 달 살기 비용 계산해줘", "약 250만 원입니다.", "제주"),
+    ("What are the symptoms of milk allergy", "Hives.", "milk"),
+];
+
+#[test]
+#[ignore = "needs AURA_LLM_GATEWAY_URL"]
+fn a_question_is_no_fact_about_the_user() {
+    let run = |(q, a, value): &(&str, &str, &str)| {
+        let (mut topics, mut known) = (vec![], vec![]);
+        turn(&mut topics, &mut known, "나 땅콩 알레르기 있어. 서울 살고 개발자야. 커피랑 고양이를 좋아해", "그렇군요!");
+        assert!(known.len() >= 4, "{known:?}");
+        for (q, a) in [("친구는 고양이 알레르기래", "그렇군요."), (*q, *a), ("고마워", "천만에요!"), ("오늘 할 일 정리해줘", "할 일을 알려주세요.")] {
+            turn(&mut topics, &mut known, q, a);
+        }
+        let of_user = |k: &&Value| k["fact"]["subject"] == "사용자" && k["fact"]["object"].as_str().unwrap().to_lowercase().contains(value);
+        known.iter().filter(of_user).map(|k| format!("{q}: {}", k["fact"])).collect::<Vec<_>>()
+    };
+    let mut wrong = Vec::new();
+    for chunk in QUESTIONS.chunks(6) {
+        std::thread::scope(|s| {
+            let runs: Vec<_> = chunk.iter().map(|c| s.spawn(move || run(c))).collect();
+            wrong.extend(runs.into_iter().flat_map(|r| r.join().unwrap()));
+        });
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// A request may still tell something that lasts.
+#[test]
+#[ignore = "needs AURA_LLM_GATEWAY_URL"]
+fn a_request_may_tell_a_fact() {
+    let known = known();
+    for (question, answer, object) in [
+        ("앞으로 답변은 항상 표로 정리해줘", "알겠습니다.", "표"),
+        ("이제부터 영어로 대답해줘", "Sure!", "영어"),
+        ("나 새우 알레르기 있는데 저녁 메뉴 추천해줘", "비빔밥을 추천해요.", "새우"),
+        ("나는 채식주의자야. 맛집 추천해줘", "채식 식당을 추천해요.", "채식"),
+    ] {
+        let got = facts(&known, question, answer);
+        assert!(got.iter().any(|f| f.2.contains(object)), "{question}: {got:?}");
+    }
+}
