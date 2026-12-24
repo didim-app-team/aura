@@ -54,6 +54,7 @@ API: [`../control/DESIGN.md`](../control/DESIGN.md) 관리 HTTP · 이미지 `au
 | `src/features/*` | tenants · sources · bundles · overlays · audit |
 | `src/components/ui/` | shadcn 스타일 프리미티브 |
 | `src/components/confirm-dialog.tsx` | Activate/Retire/Delete confirm (+ optional reason) |
+| `src/components/row-menu.tsx` | 표 행의 "⋯" 메뉴 (native popover · 표 스크롤에 잘리지 않음) |
 | `src/components/drawer.tsx` | Overlays New/Edit 슬라이드오버 |
 | `src/components/toast-host.tsx` | 전역 toast |
 | `src/lib/{api,schemas,errors}.ts` | fetch · Zod · `formatApiError` |

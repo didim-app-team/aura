@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { CopyableId } from '@/components/copyable-id';
 import { Drawer } from '@/components/drawer';
@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { RowMenu } from '@/components/row-menu';
 import { EgressHostsField } from '@/components/egress-hosts-field';
 import { useAdminApi } from '@/hooks/use-admin-api';
 import {
@@ -34,6 +35,8 @@ type SourceRow = {
   id: string;
   kind: string;
   name: string;
+  /** Name given in the Chat builder; `name` is then a generated slug. */
+  display_name?: string;
   version: string;
   runtime: string;
   status: string;
@@ -55,6 +58,7 @@ export function SourcesPage() {
   const api = useAdminApi();
   const tenantId = useSession((s) => s.tenantId);
   const qc = useQueryClient();
+  const navigate = useNavigate();
   const pushToast = useToast((s) => s.push);
   const [searchParams, setSearchParams] = useSearchParams();
   const [pending, setPending] = useState<PendingAction>(null);
@@ -342,7 +346,7 @@ export function SourcesPage() {
             <p className="text-sm text-red-600">Scan results: {formatApiError(scans.error)}</p>
           )}
           <div className="overflow-auto">
-            <table className="w-full text-left text-sm">
+            <table className="w-full text-left text-sm [&_td]:pr-4 [&_th]:pr-4 [&_td:last-child]:pr-0">
               <thead>
                 <tr className="border-b">
                   <th className="py-2">kind</th>
@@ -365,19 +369,22 @@ export function SourcesPage() {
                     )}
                   >
                     <td className="py-2">{s.kind}</td>
-                    <td>
+                    <td className="min-w-48">
                       <button
                         type="button"
                         className="text-left underline-offset-2 hover:underline"
                         onClick={() => setTimeline({ kind: s.kind, name: s.name })}
                       >
-                        {s.name}
+                        {s.display_name || s.name}
                       </button>
+                      {s.display_name && s.display_name !== s.name ? (
+                        <div className="text-xs text-neutral-500">{s.name}</div>
+                      ) : null}
                     </td>
-                    <td>{s.version}</td>
+                    <td className="whitespace-nowrap">{s.version}</td>
                     <td>{s.runtime}</td>
                     <td>{s.status}</td>
-                    <td className="pr-2">
+                    <td>
                       {s.runtime === 'custom' || s.catalog === 'platform' || !scans.data ? (
                         <span className="text-neutral-400">-</span>
                       ) : (
@@ -394,75 +401,63 @@ export function SourcesPage() {
                     <td>
                       <CopyableId value={s.id} />
                     </td>
-                    <td className="space-x-2 text-right">
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        type="button"
-                        onClick={() => setTimeline({ kind: s.kind, name: s.name })}
-                      >
-                        Timeline
-                      </Button>
-                      {s.runtime !== 'custom' ? (
-                        <Button
-                          id="btn-download-bundle"
-                          size="sm"
-                          variant="outline"
-                          type="button"
-                          disabled={download.isPending}
-                          onClick={() => download.mutate(s.id)}
-                        >
-                          Download
-                        </Button>
-                      ) : null}
-                      <Link
-                        to={`/bundles?from=${encodeURIComponent(s.id)}`}
-                        className={cn(
-                          'inline-flex h-8 items-center rounded-md border border-neutral-300 bg-white px-3 text-xs hover:bg-neutral-50'
+                    <td>
+                      <div className="flex justify-end gap-2">
+                        {s.status === 'pending' && (
+                          <Button
+                            id="btn-activate"
+                            size="sm"
+                            type="button"
+                            onClick={() => setPending({ type: 'activate', source: s })}
+                          >
+                            Activate
+                          </Button>
                         )}
-                        title="Prefill Bundles for a new version"
-                      >
-                        New version
-                      </Link>
-                      <Link
-                        to={`/overlays?source=${encodeURIComponent(s.id)}`}
-                        className={cn(
-                          'inline-flex h-8 items-center rounded-md border border-neutral-300 bg-white px-3 text-xs hover:bg-neutral-50'
-                        )}
-                      >
-                        Overlays
-                      </Link>
-                      {s.status !== 'retired' && (
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          type="button"
-                          disabled={openEgress.isPending}
-                          onClick={() => openEgress.mutate(s)}
+                        <Link
+                          to={`/bundles?from=${encodeURIComponent(s.id)}`}
+                          className="inline-flex h-8 items-center whitespace-nowrap rounded-md border border-neutral-300 bg-white px-3 text-xs hover:bg-neutral-50"
+                          title="Prefill Bundles for a new version"
                         >
-                          Addresses
-                        </Button>
-                      )}
-                      {s.status === 'pending' && (
-                        <Button
-                          id="btn-activate"
-                          size="sm"
-                          type="button"
-                          onClick={() => setPending({ type: 'activate', source: s })}
-                        >
-                          Activate
-                        </Button>
-                      )}
-                      {s.status === 'active' && (
-                        <Button
-                          size="sm"
-                          variant="destructive"
-                          type="button"
-                          onClick={() => setPending({ type: 'retire', source: s })}
-                        >
-                          Retire
-                        </Button>
-                      )}
+                          New version
+                        </Link>
+                        <RowMenu
+                          label={`More actions for ${s.display_name || s.name} ${s.version}`}
+                          items={[
+                            { label: 'Timeline', onSelect: () => setTimeline({ kind: s.kind, name: s.name }) },
+                            ...(s.runtime !== 'custom'
+                              ? [
+                                  {
+                                    label: 'Download',
+                                    disabled: download.isPending,
+                                    onSelect: () => download.mutate(s.id),
+                                  },
+                                ]
+                              : []),
+                            {
+                              label: 'Overlays',
+                              onSelect: () => navigate(`/overlays?source=${encodeURIComponent(s.id)}`),
+                            },
+                            ...(s.status !== 'retired'
+                              ? [
+                                  {
+                                    label: 'Addresses',
+                                    disabled: openEgress.isPending,
+                                    onSelect: () => openEgress.mutate(s),
+                                  },
+                                ]
+                              : []),
+                            ...(s.status === 'active'
+                              ? [
+                                  {
+                                    label: 'Retire',
+                                    danger: true,
+                                    onSelect: () => setPending({ type: 'retire', source: s }),
+                                  },
+                                ]
+                              : []),
+                          ]}
+                        />
+                      </div>
                     </td>
                   </tr>
                 ))}

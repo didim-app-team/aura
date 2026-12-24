@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { NavLink, Outlet } from 'react-router-dom';
+import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import { AuthModal } from '@/components/auth-modal';
 import { ToastHost } from '@/components/toast-host';
 import { Button } from '@/components/ui/button';
@@ -25,6 +25,7 @@ const nav = [
 ];
 
 export function Shell() {
+  const { pathname } = useLocation();
   const bearer = useSession((s) => s.bearer);
   const tenantId = useSession((s) => s.tenantId);
   const setTenantId = useSession((s) => s.setTenantId);
@@ -186,7 +187,7 @@ export function Shell() {
           </nav>
         ) : null}
       </header>
-      <main className="mx-auto max-w-6xl px-4 py-6">
+      <main className={cn('mx-auto px-4 py-6', pathname === '/sources' ? 'max-w-[1400px]' : 'max-w-6xl')}>
         {bearer ? <Outlet /> : null}
       </main>
       {!bearer ? <AuthModal /> : null}

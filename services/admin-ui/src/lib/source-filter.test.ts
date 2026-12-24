@@ -21,6 +21,12 @@ describe('filterSources', () => {
     expect(filterSources(rows, { ...all, name: 'zzz' })).toEqual([]);
   });
 
+  it('finds a source by its display name and by its slug', () => {
+    const built = { kind: 'agent', name: 'agent-4aa5ee4d', display_name: '웹리서치 에이전트', status: 'active' };
+    expect(filterSources([...rows, built], { ...all, name: '웹리서치' })).toEqual([built]);
+    expect(filterSources([...rows, built], { ...all, name: 'agent-4aa5' })).toEqual([built]);
+  });
+
   it('combines with status and kind', () => {
     expect(filterSources(rows, { status: 'active', kind: 'mcp', name: 'notion' })).toEqual([rows[1]]);
   });
