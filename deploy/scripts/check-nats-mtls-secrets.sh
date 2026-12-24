@@ -61,7 +61,11 @@ done
 grep -q '../nats-client-tls/environment' "$ROOT/deploy/k8s/runtime-envs/kustomization.yaml" || fail "runtime-envs must use nats-client-tls/environment"
 if command -v kubectl >/dev/null; then
   names=" $(bash "$CERTS" names | tr '\n' ' ') "
-  kubectl kustomize "$ROOT/deploy/k8s/nats-mtls" >/dev/null || fail "nats-mtls does not render"
+  for v in base nats-mtls nats-mtls-mixed; do
+    out="$(kubectl kustomize "$ROOT/deploy/k8s/$v")" || fail "$v does not render"
+    grep -q 'type: ClusterIP' <<<"$out" || fail "$v: Service nats must be ClusterIP"
+    if grep -qE 'nodePort|NodePort|LoadBalancer|hostPort|hostNetwork|externalIPs' <<<"$out"; then fail "$v must not open NATS outside the cluster"; fi
+  done
   grep -q '/etc/nats/conf/mixed.conf' <<<"$(kubectl kustomize "$ROOT/deploy/k8s/nats-mtls-mixed")" || fail "nats-mtls-mixed must use mixed.conf"
   for k in "$ROOT"/deploy/k8s/*/kustomization.yaml; do
     grep -q '../nats-client-tls/' "$k" || continue

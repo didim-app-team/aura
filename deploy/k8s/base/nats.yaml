@@ -9,18 +9,17 @@ metadata:
     app: nats
     app.kubernetes.io/part-of: aura
 spec:
-  type: NodePort
+  # Inside the cluster only. From a workstation: kubectl -n aura port-forward svc/nats 4222
+  type: ClusterIP
   selector:
     app: nats
   ports:
     - name: client
       port: 4222
       targetPort: 4222
-      nodePort: 30422
     - name: monitor
       port: 8222
       targetPort: 8222
-      nodePort: 30822
 ---
 apiVersion: apps/v1
 kind: StatefulSet

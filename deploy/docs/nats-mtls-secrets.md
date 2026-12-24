@@ -21,8 +21,6 @@
 
 로컬/M0 스모크는 `base/nats.yaml`(plaintext) 유지 가능. **출시·프로덕션**은 overlay `deploy/k8s/nats-mtls/`.
 
-> **구현 상태 (2026-12-23):** 클라이언트 지원·인증서 스크립트·배포 설정까지 있다. **랩에는 적용하지 않아 아직 평문**이다.
-
 ---
 
 ## 클라이언트 연결
@@ -91,17 +89,115 @@ components:
    ```
 
    CronJob은 다음 실행부터 적용된다. `aura-functions`는 `default`의 Fission 풀 파드를 새로 띄워야 한다.
-5. 모두 TLS인지 확인한다. CronJob처럼 잠깐만 붙는 클라이언트는 그 순간의 목록에 없을 수 있으므로 위 이름의 만료일이 모두 있는지도 본다.
+5. 인증서를 쓰지 않는 개발용 스모크가 떠 있으면 지운다. 평문을 막으면 붙지 못하고 계속 재시도한다. 제품은 쓰지 않는다. (`NotFound`는 이미 없다는 뜻이다.)
+
+   ```bash
+   kubectl delete -k deploy/dev/k8s/sync-smoke
+   ```
+
+   ```bash
+   kubectl delete -k deploy/dev/k8s/async-smoke
+   ```
+
+6. 평문에 의존하는 것이 없는지 확인한다. 읽기만 한다. `NOT READY`가 하나라도 있으면 실패하고, 이때는 다음으로 가지 않는다.
 
    ```bash
    bash deploy/scripts/nats-certs.sh status --require-tls
    ```
 
-6. 평문을 막는다(NATS 재시작): `kubectl apply -k deploy/k8s/nats-mtls`. 이때부터 인증서가 없는 `deploy/dev/` 스모크(`aura-rpc-smoke-rr`, async MQT)는 붙지 못한다. NodePort `30422`를 닫는 것은 별도 변경이다.
+   | 확인하는 것 | 놓치지 않으려는 것 |
+   |-------------|--------------------|
+   | 모든 이름의 인증서가 있고 만료되지 않음 | 지금 떠 있지 않은 CronJob |
+   | 지금 평문 접속 0 | 상시 서비스 · 사람이 켜 둔 CLI |
+   | 마지막 인증서를 발급한 뒤 평문으로 붙었다 끊긴 접속 0 | 잠깐 뜨는 Job·스크립트 |
+   | NATS 주소가 있는데 인증서 설정이 없는 워크로드 0 | 0대로 줄어 있는 Deployment |
+   | 인증서보다 먼저 시작한 파드 0 | 재시작을 빠뜨린 파드 |
 
-**되돌리기:** 한 서비스는 `kubectl -n aura delete secret nats-tls.<이름>` 뒤 재시작(서버가 mixed일 때만). 서버를 평문으로 돌리려면 클라이언트 Secret을 먼저 모두 지우고 재시작한 다음 `deploy/k8s/base`를 적용한다.
+   끊긴 접속 기록은 NATS가 재시작하면 지워지고 최근 10,000건까지만 남는다. 매일 도는 CronJob까지 보려면 마지막 인증서를 발급하고 하루 뒤에 확인한다.
+7. 바깥 포트를 닫는다. Service만 바뀌고 **NATS는 재시작하지 않는다.** 먼저 `diff`에 Service만 나오는지 본다(StatefulSet이 나오면 재시작된다).
 
-`install-runtime.sh`는 실행 중인 NATS의 모드(라벨 `aura.swfactory.io/mtls`)를 유지한다. 전환 뒤 `kubectl apply -k deploy/k8s/base`를 직접 실행하면 평문으로 돌아가 인증서가 있는 클라이언트가 끊긴다.
+   ```bash
+   kubectl diff -k deploy/k8s/nats-mtls-mixed
+   ```
+
+   ```bash
+   kubectl apply -k deploy/k8s/nats-mtls-mixed
+   ```
+
+   앞 단계를 기다리지 않아도 되므로 먼저 해도 된다. 8의 매니페스트에도 들어 있어, 건너뛰면 8에서 함께 닫힌다.
+8. 평문을 막는다. **NATS가 재시작한다.**
+
+   ```bash
+   kubectl apply -k deploy/k8s/nats-mtls
+   ```
+
+   ```bash
+   kubectl -n aura rollout status sts/nats --timeout=120s
+   ```
+
+9. 확인한다. 6의 명령이 다시 통과하고, 인증서 없는 접속은 거절되고, 대화 한 번이 끝까지 간다.
+
+   ```bash
+   kubectl -n aura run nats-plain-check --rm -i --restart=Never --image=natsio/nats-box:0.19.0 --command -- nats -s nats://nats.aura.svc.cluster.local:4222 rtt
+   ```
+
+   이 명령은 **실패해야** 정상이다.
+
+### 재시작하는 동안
+
+NATS는 1대라 재시작하면 모든 연결이 끊긴다. 볼륨과 이미지가 그대로면 새 파드가 준비되고 클라이언트가 다시 붙기까지 보통 5초 안팎이다. 새 파드가 뜨지 못하면(설정·인증서 오류) 되돌릴 때까지 계속 끊긴다.
+
+| 대상 | 끊긴 동안 |
+|------|-----------|
+| 새 대화 | Gateway가 503 `nats_unavailable`로 답하고, 다시 붙으면 받는다 |
+| 진행 중인 대화 | 답의 일부가 빠지거나 실패로 끝날 수 있다. `aura.stream.*`은 저장하지 않아 다시 오지 않고, 그 순간의 도구 호출·조회는 실패한다. 이미 실행된 도구는 되돌리지 않는다 |
+| 대기 중인 task·이벤트·DLQ | JetStream 볼륨에 있어 남는다 |
+| CronJob | 그때 돌고 있으면 이벤트 발행이 실패할 수 있다. 매시 20분과 00:00 UTC를 피한다 |
+
+**20초 넘게 끊기면** Node 클라이언트(agent·mcp Function, `aura-control-admin`의 조회용 연결)는 재연결을 포기하고 스스로 돌아오지 않는다. NATS가 돌아온 뒤 다시 띄운다. Function 갱신은 실행 중인 대화를 끊는다.
+
+```bash
+bash deploy/scripts/refresh-functions.sh
+```
+
+```bash
+kubectl -n aura rollout restart deploy/aura-control-admin
+```
+
+### 되돌리기
+
+| 단계 | 방법 | NATS 재시작 |
+|------|------|-------------|
+| 4 인증서 | `kubectl -n aura delete secret nats-tls.<이름>` 뒤 그 서비스 재시작. 서버가 평문도 받을 때만 | 없음 |
+| 5 스모크 | `bash deploy/scripts/apply-split-deploy.sh`. 서버가 평문도 받을 때만 | 없음 |
+| 7 포트 | 다시 열지 않는다. 바깥에서 볼 일이 있으면 아래 port-forward | 없음 |
+| 8 차단 | `kubectl apply -k deploy/k8s/nats-mtls-mixed` — 인증서가 있는 클라이언트는 그대로 두고 평문도 다시 받는다 | 있음 |
+| 3 서버 | 클라이언트 Secret을 모두 지우고 재시작한 다음 `deploy/k8s/base` 적용 | 있음 |
+
+### 다시 적용할 때
+
+- `install-runtime.sh`는 떠 있는 NATS의 모드(라벨 `aura.swfactory.io/mtls`)를 유지한다. NATS가 지워졌어도 서버 인증서 Secret이 있으면 mTLS만 받는 설정으로 띄운다.
+- `apply-product.sh`·`apply-ghcr-pin.sh`는 NATS 서버를 건드리지 않는다.
+- 차단한 뒤 `deploy/k8s/base`나 `nats-mtls-mixed`를 직접 적용하지 않는다. `base`는 평문 서버라 인증서가 있는 클라이언트가 모두 끊기고, `nats-mtls-mixed`는 평문을 다시 받는다.
+
+## 클러스터 밖에서 접속
+
+Service는 `ClusterIP`다. 세 설정(`base`·`nats-mtls-mixed`·`nats-mtls`) 모두 바깥 포트를 열지 않고, `check-nats-mtls-secrets.sh`가 확인한다. 개발에 필요하면 그때만 연결한다. 서버 인증서에 `localhost`가 있어 mTLS로도 붙는다.
+
+```bash
+kubectl -n aura port-forward svc/nats 4222
+```
+
+## 모니터링 포트 8222
+
+인증이 없다. 접속한 클라이언트의 주소와 구독 subject(`run_id` 포함), 스트림·consumer 상태가 보인다. 메시지 내용은 보이지 않고 설정을 바꿀 수도 없다.
+
+| 누가 | 접근 |
+|------|------|
+| KEDA operator (`/jsz`) · kubelet (`/healthz`) | 필요함 |
+| `nats-certs.sh status` | Kubernetes API를 거친다(파드 proxy 권한 필요) |
+| `default`의 파드(테넌트 번들) | `aura-sandbox-egress`가 막는다 |
+| 그 밖의 namespace의 파드 | 막는 정책이 없다. NATS 파드에 KEDA만 허용하는 Ingress NetworkPolicy를 두는 것은 별도 작업이다 |
 
 ---
 
@@ -132,7 +228,7 @@ components:
 bash deploy/scripts/check-nats-mtls-secrets.sh
 node services/nats-tls/nats-tls.selftest.js
 cargo test -p aura-nats -p aura-otel
-bash deploy/scripts/smoke-nats-mtls.sh   # 스크립트 발급 인증서 + 로컬 nats-server(NATS_SERVER_BIN) · 클러스터 불필요
+bash deploy/scripts/smoke-nats-mtls.sh   # 인증서 없으면 거절 · 있으면 접속 · 차단 직전 점검 · 로컬 nats-server(NATS_SERVER_BIN) · 클러스터 불필요
 ```
 
 M3 성공 기준: **시크릿 평문 로그 없음** · resolve/채널은 mTLS 계약 · TTL≤60s + rotate 무효화 게이트 green.
