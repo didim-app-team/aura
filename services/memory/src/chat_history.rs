@@ -520,7 +520,7 @@ mod resummary_tests {
             assert!(c.is_empty(), "whole-session summary has no topic candidates");
             Ok(LlmSummary { topic_id: None, title: "제목".into(), summary: transcript.to_string() })
         }
-        fn changes(&self, _t: &str, _q: &str, _k: &[Value]) -> Result<Vec<Value>, SummarizerError> {
+        fn user_facts(&self, _t: &str, _q: &str, _k: &[Value]) -> Result<Vec<Value>, SummarizerError> {
             unreachable!()
         }
         fn triples(&self, _t: &str, _s: &str, _turn: &str, _k: &[Value]) -> Result<Vec<Value>, SummarizerError> {

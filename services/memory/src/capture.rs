@@ -9,7 +9,7 @@ use crate::persist::{check_turn, persist_capture_result, PersistCaptureInput};
 use crate::sqlx_client::open_pg_client;
 use crate::store::{with_tenant_tx, PgClient, StoreError};
 use crate::summarizer::{
-    after_changes, only_asked_about,
+    with_facts,
     transcript_from_payload, LlmGatewaySummarizer, LlmSummary, Summarizer, SummarizerError, TurnTranscript,
 };
 use crate::topic_summaries::{
@@ -515,22 +515,23 @@ fn llm_or_fallback<T>(answer: Result<T, SummarizerError>, wait_for_llm: bool) ->
     }
 }
 
-/// Changed facts first, then what is new beside them.
-fn changes_and_triples(
+/// Facts about the user come from the user's words alone, the others also from the answer.
+fn facts_of_turn(
     s: &dyn Summarizer,
     tenant_id: &str,
     summary: &str,
     transcript: &TurnTranscript,
     known: &[Value],
 ) -> Result<Vec<Value>, SummarizerError> {
-    let ask = !known.is_empty() && !transcript.question.trim().is_empty();
-    let mut out = match ask.then(|| s.changes(tenant_id, &transcript.question, known)) {
-        None | Some(Err(SummarizerError::BadResponse)) => vec![],
-        Some(changes) => changes?,
-    };
-    let known = after_changes(known, &out);
-    let new = s.triples(tenant_id, summary, &transcript.prompt_text(), &known)?;
-    out.extend(new.into_iter().filter(|t| !only_asked_about(&transcript.question, t)));
+    let question = transcript.question.trim();
+    let told = if question.is_empty() { Ok(vec![]) } else { s.user_facts(tenant_id, question, known) };
+    let unread = matches!(told, Err(SummarizerError::BadResponse));
+    let mut out = if unread { vec![] } else { told? };
+    let known = with_facts(known, &out);
+    match s.triples(tenant_id, summary, &transcript.prompt_text(), &known) {
+        Err(SummarizerError::BadResponse) if !unread => {}
+        others => out.extend(others?),
+    }
     Ok(out)
 }
 
@@ -584,7 +585,7 @@ pub fn plan_capture_turn_used(
         None => {
             let from_llm = match (used, summarizer) {
                 (SummarizerUsed::Llm, Some(s)) => llm_or_fallback(
-                    changes_and_triples(s, tenant_id, &topic.summary_text, transcript, known_facts),
+                    facts_of_turn(s, tenant_id, &topic.summary_text, transcript, known_facts),
                     wait_for_llm,
                 )?,
                 _ => None,
@@ -890,7 +891,7 @@ mod tests {
             *self.seen.borrow_mut() = transcript.to_string();
             self.reply.clone()
         }
-        fn changes(&self, _t: &str, _q: &str, _k: &[Value]) -> Result<Vec<Value>, SummarizerError> {
+        fn user_facts(&self, _t: &str, _q: &str, _k: &[Value]) -> Result<Vec<Value>, SummarizerError> {
             Ok(vec![])
         }
         fn triples(&self, _t: &str, _s: &str, _turn: &str, _k: &[Value]) -> Result<Vec<Value>, SummarizerError> {

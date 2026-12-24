@@ -65,6 +65,7 @@ async fn complete(State(llm): State<Arc<Llm>>, Json(req): Json<Value>) -> Result
         let text = |k: &Value| format!("{} {} {}", k["subject"], k["predicate"], k["object"]).replace('"', "");
         let (changes, triples): (Vec<Value>, Vec<Value>) =
             llm.triples.lock().unwrap().as_array().unwrap().iter().cloned().partition(|t| t["replaces"].is_string());
+        // The user's facts and the others are asked for one after the other; both get the same answer.
         if of(0).contains("\"triples\"") {
             json!({ "triples": triples })
         } else {
