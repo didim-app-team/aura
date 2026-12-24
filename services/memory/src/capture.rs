@@ -4,6 +4,7 @@
 
 use crate::chat_history::{chat_messages_from_turns, ChatTurnMessage};
 use crate::embed::{embed_captured, Embedder, GatewayEmbedder};
+use crate::facts::{known_facts, said_by_user, Scope};
 use crate::persist::{check_turn, persist_capture_result, PersistCaptureInput};
 use crate::sqlx_client::open_pg_client;
 use crate::store::{with_tenant_tx, PgClient, StoreError};
@@ -494,6 +495,7 @@ pub fn plan_capture_turn(
         turn_id,
         existing_summaries,
         triples_override,
+        &[],
         summarizer,
         false,
     )
@@ -521,6 +523,7 @@ pub fn plan_capture_turn_used(
     turn_id: Option<&str>,
     existing_summaries: &[Value],
     triples_override: Option<Vec<Value>>,
+    known_facts: &[Value],
     summarizer: Option<&dyn Summarizer>,
     wait_for_llm: bool,
 ) -> Result<(CapturePlan, SummarizerUsed), CaptureError> {
@@ -556,12 +559,14 @@ pub fn plan_capture_turn_used(
         ),
     };
 
-    let triples = match triples_override {
+    let mut triples = match triples_override {
         Some(t) => t,
         None => {
             let from_llm = match (used, summarizer) {
-                (SummarizerUsed::Llm, Some(s)) => llm_or_fallback(s.triples(tenant_id, &topic.summary_text), wait_for_llm)?
-                    .filter(|t| !t.is_empty()),
+                (SummarizerUsed::Llm, Some(s)) => llm_or_fallback(
+                    s.triples(tenant_id, &topic.summary_text, &transcript.prompt_text(), known_facts),
+                    wait_for_llm,
+                )?,
                 _ => None,
             };
             match from_llm {
@@ -576,6 +581,11 @@ pub fn plan_capture_turn_used(
             }
         }
     };
+    for t in &mut triples {
+        if t.get("replaces").is_some() && !said_by_user(t, &transcript.question) {
+            t["replaces"] = json!([]);
+        }
+    }
     let items = items_from_topic(&topic);
     Ok((
         CapturePlan {
@@ -606,6 +616,7 @@ fn capture_turn<C: PgClient>(
     turn_id: &str,
     existing_summaries: &[Value],
     triples_override: Option<Vec<Value>>,
+    known_facts: &[Value],
     chat: CaptureChatMeta,
     summarizer: Option<&dyn Summarizer>,
     wait_for_llm: bool,
@@ -617,6 +628,7 @@ fn capture_turn<C: PgClient>(
         Some(turn_id),
         existing_summaries,
         triples_override,
+        known_facts,
         summarizer,
         wait_for_llm,
     )?;
@@ -673,20 +685,23 @@ fn capture_turn<C: PgClient>(
     })
 }
 
-/// The conversation's topics, once it is clear that the turn may and must be saved.
+/// The conversation's topics and the user's facts, once it is clear that the turn may and must be saved.
 fn open_turn<C: PgClient>(
     client: &mut C,
     tenant_id: &str,
     session_id: &str,
     principal_id: Option<&str>,
     turn_id: &str,
-) -> Result<Vec<Value>, StoreError> {
+    question: &str,
+) -> Result<(Vec<Value>, Vec<Value>), StoreError> {
     with_tenant_tx(client, tenant_id, |c| {
         check_turn(c, tenant_id, session_id, principal_id, Some(turn_id))?;
-        c.query(
+        let topics = c.query(
             LIST_TOPICS_BY_SESSION_SQL,
             &[json!(session_id), json!(principal_id.unwrap_or("")), json!(turn_id)],
-        )
+        )?;
+        let scope = Scope { tenant_id, principal_id, session_id: Some(session_id) };
+        Ok((topics, known_facts(c, scope, question)?))
     })
 }
 
@@ -726,8 +741,8 @@ pub fn capture_message(raw: &[u8], wait_for_llm: bool) -> Result<(u16, String), 
 
     let principal_id = nonblank(payload.pointer("/principal/id")).or_else(|| nonblank(payload.get("principal_id")));
     let mut client = open_pg_client()?;
-    let stored = open_turn(&mut client, &tenant_id, &session_id, principal_id.as_deref(), &turn_id);
-    let topics = match stored {
+    let stored = open_turn(&mut client, &tenant_id, &session_id, principal_id.as_deref(), &turn_id, &transcript.question);
+    let (topics, facts) = match stored {
         Ok(t) => t,
         Err(StoreError::TurnAlreadyStored) => return Ok(already_stored(&tenant_id)),
         Err(e) => return Err(e.into()),
@@ -761,6 +776,7 @@ pub fn capture_message(raw: &[u8], wait_for_llm: bool) -> Result<(u16, String), 
         &turn_id,
         &existing,
         triples_override,
+        &facts,
         CaptureChatMeta {
             principal_id,
             agent_name,
@@ -856,7 +872,7 @@ mod tests {
             *self.seen.borrow_mut() = transcript.to_string();
             self.reply.clone()
         }
-        fn triples(&self, _t: &str, _s: &str) -> Result<Vec<Value>, SummarizerError> {
+        fn triples(&self, _t: &str, _s: &str, _turn: &str, _k: &[Value]) -> Result<Vec<Value>, SummarizerError> {
             self.triples.clone()
         }
     }
@@ -882,7 +898,7 @@ mod tests {
             seen: Default::default(),
         };
         let (plan, used) =
-            plan_capture_turn_used("tn", &turn(), "s", Some("turn-1"), &existing, None, Some(&f), false).unwrap();
+            plan_capture_turn_used("tn", &turn(), "s", Some("turn-1"), &existing, None, &[], Some(&f), false).unwrap();
         assert_eq!(used, SummarizerUsed::Llm);
         assert!(f.seen.borrow().contains("에이전트: 맑고 최고 3도입니다."), "answer goes to the LLM");
         assert_eq!(plan.topic.topic_id, "t1");
@@ -901,7 +917,7 @@ mod tests {
             calls: Cell::new(0),
             seen: Default::default(),
         };
-        let (plan, used) = plan_capture_turn_used("tn", &turn(), "s", Some("turn-1"), &[], None, Some(&f), false).unwrap();
+        let (plan, used) = plan_capture_turn_used("tn", &turn(), "s", Some("turn-1"), &[], None, &[], Some(&f), false).unwrap();
         assert_eq!(used, SummarizerUsed::Fallback);
         assert_eq!(plan.topic.topic_title, "오늘 서울 날씨");
         assert_eq!(plan.topic.summary_text, "오늘 서울 날씨\n맑고 최고 3도입니다.");
@@ -910,7 +926,7 @@ mod tests {
 
     #[test]
     fn no_summarizer_is_fallback_and_redelivery_skips_llm() {
-        let (_, used) = plan_capture_turn_used("tn", &turn(), "s", Some("turn-1"), &[], None, None, false).unwrap();
+        let (_, used) = plan_capture_turn_used("tn", &turn(), "s", Some("turn-1"), &[], None, &[], None, false).unwrap();
         assert_eq!(used, SummarizerUsed::Fallback);
         let f = FakeSummarizer {
             reply: Err(SummarizerError::BadResponse),
@@ -919,7 +935,7 @@ mod tests {
             seen: Default::default(),
         };
         let existing = vec![json!({"topic_id": "t1", "last_processed_turn_id": "turn-1"})];
-        let err = plan_capture_turn_used("tn", &turn(), "s", Some("turn-1"), &existing, None, Some(&f), false).unwrap_err();
+        let err = plan_capture_turn_used("tn", &turn(), "s", Some("turn-1"), &existing, None, &[], Some(&f), false).unwrap_err();
         assert_eq!(err, CaptureError::TurnAlreadyProcessed);
         assert_eq!(f.calls.get(), 0);
     }

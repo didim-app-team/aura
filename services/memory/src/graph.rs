@@ -32,6 +32,21 @@ SET valid_until = now() \
 WHERE id = $1::uuid AND (valid_until IS NULL OR valid_until > now()) \
 RETURNING id, valid_until";
 
+/// Expires the edge a closed fact left in its conversation.
+const EXPIRE_FACT_EDGE_SQL: &str = "\
+UPDATE memory_edges e SET valid_until = now() FROM memory_nodes s, memory_nodes o \
+WHERE e.tenant_id = $1::uuid AND e.valid_until IS NULL AND e.props ->> 'session_id' = $2 \
+  AND s.id = e.source_node_id AND o.id = e.target_node_id \
+  AND lower(s.name) = lower($3) AND lower(e.relation_type) = lower($4) AND lower(o.name) = lower($5) \
+RETURNING e.id";
+
+/// `fact`: `{subject, predicate, object}` of the item that was closed.
+pub fn expire_fact_edge<C: PgClient>(c: &mut C, tenant_id: &str, session_id: &Value, fact: &Value) -> Result<(), StoreError> {
+    let params = [json!(tenant_id), session_id.clone(), fact["subject"].clone(), fact["predicate"].clone(), fact["object"].clone()];
+    c.query(EXPIRE_FACT_EDGE_SQL, &params)?;
+    Ok(())
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EntitySpec {
     pub entity_type: String,

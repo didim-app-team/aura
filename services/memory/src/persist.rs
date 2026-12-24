@@ -4,6 +4,7 @@
 use crate::chat_history::{
     insert_chat_messages_pg, may_use_session, upsert_chat_session_pg, ChatTurnMessage, UpsertChatSessionPg, NO_OWNER,
 };
+use crate::facts::{close_replaced, fact_parts, find_fact, link_replaced, lock_facts, verbalization, Known, Scope};
 use crate::graph::{write_graph_in_tx, EdgeSpec, EntitySpec, GraphExtraction};
 use crate::store::{replace_episodic_in_tx, upsert_item_in_tx, with_tenant_tx, PgClient, StoreError, StoreItem};
 use crate::topic_summaries::{free_title, upsert_topic_summary, TopicSummaryRow};
@@ -72,22 +73,6 @@ pub struct PersistCaptureResult {
     pub topic: Option<Value>,
     pub items: Vec<Value>,
     pub graph: Value,
-}
-
-fn verbalization(triple: &Value) -> String {
-    let s = triple
-        .get("subject")
-        .and_then(|v| v.as_str())
-        .unwrap_or("");
-    let p = triple
-        .get("predicate")
-        .and_then(|v| v.as_str())
-        .unwrap_or("relates_to");
-    let o = triple
-        .get("object")
-        .and_then(|v| v.as_str())
-        .unwrap_or("");
-    format!("{s} {p} {o}")
 }
 
 fn triples_to_extraction(triples: &[Value], semantic_item_ids: &[String]) -> GraphExtraction {
@@ -172,7 +157,7 @@ pub fn persist_capture_result<C: PgClient>(
         return Err(StoreError::TenantIdRequired);
     }
     let session = nonblank(&input.session_id).or(input.topic.as_ref().map(|t| t.session_id.as_str()));
-    let triples: Vec<Value> = input.triples.iter().filter(|t| is_fact(t)).cloned().collect();
+    let mut triples: Vec<Value> = input.triples.iter().filter(|t| is_fact(t)).cloned().collect();
 
     with_tenant_tx(client, tenant_id, |c| {
         let mut out = PersistCaptureResult::default();
@@ -230,36 +215,44 @@ pub fn persist_capture_result<C: PgClient>(
         }
 
         // Derive semantic verbalizations from triples if not already supplied
-        if semantic_ids.is_empty() {
-            for t in &triples {
-                let id = Uuid::now_v7().to_string();
-                let content = verbalization(t);
-                if content.trim().is_empty() {
-                    continue;
-                }
-                let mut meta = t.get("metadata").cloned().unwrap_or_else(|| json!({}));
-                if let Some(obj) = meta.as_object_mut() {
-                    if let Some(tid) = t.pointer("/metadata/topic_id").and_then(|v| v.as_str()) {
-                        obj.insert("topic_id".into(), json!(tid));
+        if semantic_ids.is_empty() && !triples.is_empty() {
+            let scope = Scope { tenant_id, principal_id: principal, session_id: session };
+            lock_facts(c, scope)?;
+            // Only facts that are not stored yet get an item, nodes and an edge.
+            let mut fresh = Vec::new();
+            for t in triples {
+                let known = find_fact(c, scope, &t, turn)?;
+                let replaced = close_replaced(c, scope, &t, turn)?;
+                let id = match (known, &replaced) {
+                    (Known::Valid(id), _) => id,
+                    (Known::Closed, None) => continue,
+                    _ => {
+                        let mut meta = t.get("metadata").filter(|m| m.is_object()).cloned().unwrap_or_else(|| json!({}));
+                        meta["from_triple"] = json!(true);
+                        meta["fact"] = fact_parts(&t);
+                        stamp(&mut meta);
+                        let item = StoreItem::from_value(
+                            &json!({
+                                "id": Uuid::now_v7().to_string(),
+                                "memory_type": "semantic",
+                                "content": verbalization(&t),
+                                "session_id": input.session_id,
+                                "principal_id": principal,
+                                "metadata": meta,
+                            }),
+                            None,
+                        )?;
+                        out.items.push(upsert_item_in_tx(c, tenant_id, &item)?);
+                        semantic_ids.push(item.id.clone());
+                        fresh.push(t);
+                        item.id
                     }
-                    obj.insert("from_triple".into(), json!(true));
+                };
+                if let Some(old) = replaced {
+                    link_replaced(c, tenant_id, &id, &old)?;
                 }
-                stamp(&mut meta);
-                let item = StoreItem::from_value(
-                    &json!({
-                        "id": id,
-                        "memory_type": "semantic",
-                        "content": content,
-                        "session_id": input.session_id,
-                        "principal_id": principal,
-                        "metadata": meta,
-                    }),
-                    None,
-                )?;
-                semantic_ids.push(item.id.clone());
-                let stored = upsert_item_in_tx(c, tenant_id, &item)?;
-                out.items.push(stored);
             }
+            triples = fresh;
         }
 
         // 2) graph from triples

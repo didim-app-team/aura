@@ -77,6 +77,7 @@ Summarizer: [`src/summarizer.rs`](src/summarizer.rs) — 턴 전사(질문+답�
 
 한 프로세스에서 **topic LTM**: load topics → summarize → triple → **`persist_capture_result`**(topic+items+graph 단일 TX) → embed (`short_term` 스킵).  
 정본: [`memory-capture-topic-ltm.md`](../../deploy/docs/memory-capture-topic-ltm.md).  
+같은 사실은 한 행으로, 바뀐 사실은 확실할 때만 닫는다(`src/facts.rs`): 같은 문서 «사실 합치기 · 교체».  
 실패·재시도·DLQ·중복 방지: 같은 문서 «실패 · 재시도 · 중복 방지». consumer는 있으면 그대로 쓴다(없을 때만 `AckWait=60s` · `MaxDeliver=5`로 생성).  
 입력: §8 envelope (`tenant_id` · `payload.session_id` · `text`|`recent_turns`|`messages` · 선택 `turn_id`/`existing_summaries`/`triples`).  
 성공: `type: memory.capture.done` · `payload.{topic,items,triples,graph,embedded,embedding}`(`embedded`=유형별 대상 여부 · `embedding`=실제 결과).  

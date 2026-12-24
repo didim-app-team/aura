@@ -39,7 +39,7 @@ agent_invoke (턴 종료)
 | 호출 | 요청 | 응답(JSON) |
 |------|------|-----------|
 | Summarize (route + incremental) | 기존 topic 후보(`topic_id`·제목·요약 — 12개 이하면 전부, 넘으면 앞 8개(`TOPIC_CANDIDATE_TOP_N`) · 임베딩 Top-N은 topic 임베딩 도입 후) + 턴 전사 | `{topic_id: <후보 id \| null>, title, summary}` — 후보에 없는 id는 신규로 취급 · summary는 이전 요약+이번 턴을 **800자 이내로 재압축** · 사용자 요청·사용자 사실/선호·실제 얻은 결과만 |
-| Triple extract | 갱신된 summary | `{triples:[{subject,subject_type,predicate,object,object_type}]}` 최대 8 · 엔티티 이름 정규화 · 에이전트 자신이 주어인 트리플 금지 |
+| Triple extract | 갱신된 summary + 이번 턴 전사 + 사용자의 유효한 사실(번호 · 최대 40개 · 질문과 단어가 겹치는 것 먼저) | `{triples:[{subject,subject_type,predicate,object,object_type,replaces:[번호]}]}` 최대 8 · 빈 목록이면 저장할 사실 없음 · 엔티티 이름 정규화 · 에이전트 자신이 주어인 트리플 금지 |
 
 **에이전트 자기 진술 제외.** 에이전트가 자기 능력·권한·접근·한계에 대해 한 말, 거절·사과·안내, 오류 이유는 기억하지 않는다. 한 턴의 주장일 뿐 사용자에 관한 사실이 아니고, 다음 턴에 주입되면 실제로 붙은 툴보다 우선해 버린다. 처리되지 않은 요청은 무엇을 요청했는지만 적고 `(미처리)`를 붙인다(이유 없이). 랩 실측: "접근 권한 없음" 실패 턴에서 기존 프롬프트는 에이전트 주어 트리플 3개를 만들었고, 새 프롬프트는 0개.
 - 프롬프트: `SUMMARIZE_SYSTEM`·`TRIPLES_SYSTEM`에 위 규칙.
@@ -71,6 +71,31 @@ JetStream은 같은 메시지를 두 번 줄 수 있으므로 **메시지는 한
 - `session_id`가 없는 실행은 각각 별도의 대화(`session_id` = `turn_id`)로 저장한다.
 
 검증: `bash deploy/scripts/smoke-memory-capture-retry.sh`(로컬 nats-server·PostgreSQL·PgBouncer · 클러스터 불필요).
+
+## 사실 합치기 · 교체
+
+트리플은 누적 요약에서 뽑으므로 같은 사실이 턴마다 다시 나온다. 구현 `services/memory/src/facts.rs`, 판단은 `persist_capture_result`의 같은 TX 안에서 사용자 단위 잠금을 잡고 한다.
+
+**범위.** 같은 테넌트의 같은 사용자(`principal_id`) — 대화가 달라도 합친다. 사용자가 없는 실행은 그 대화 안에서만. 다른 사용자의 사실은 합치지도 닫지도 않는다.
+
+**같은 사실 = 한 행.** `주어 관계 목적어` 문장이 대소문자·공백만 빼고 같으면 같은 사실이다(엔티티 유형은 LLM이 매번 다르게 붙이므로 보지 않음). 이미 있으면 item·node·edge를 새로 만들지 않고 다시 임베딩하지도 않는다. 뜻만 비슷한 문장은 합치지 않는다 — 대신 알려진 사실을 LLM에 보여 같은 표현을 쓰게 한다.
+
+**바뀐 사실은 확실할 때만 닫는다.** 다음을 **모두** 만족할 때 옛 사실에 `valid_until`을 넣고, 새 사실의 `supersedes_id`로 잇는다. 그 사실의 edge도 닫는다.
+
+| 조건 | 이유 |
+|------|------|
+| LLM이 `replaces`로 그 사실을 지목 | 주어·관계가 같아도 둘 다 참일 수 있다(좋아하는 것이 늘어남) |
+| 주어와 관계가 같고 목적어가 다름 | LLM이 다른 사실을 잘못 지목하는 경우를 막음 |
+| 새 목적어를 **사용자가 이번 턴에** 말함 | 답변이나 요약에서 나온 추측으로 닫지 않음 |
+| 옛 사실이 이번 턴보다 먼저 말한 것 | 재시도로 늦게 처리된 옛 턴이 새 사실을 닫지 않음 |
+
+하나라도 아니면 둘 다 유효하게 둔다. **놓치는 편이 잘못 닫는 것보다 낫다**(예: "부산"이라고 말했는데 LLM이 "부산광역시"로 적으면 닫지 않음).
+
+- 닫힌 사실이 요약에서 다시 나오면 저장하지 않는다. 사용자가 되돌아간 경우(서울 → 부산 → 서울)는 위 조건으로 지금 사실을 닫을 때만 새 행으로 저장한다.
+- 닫힌 행은 지우지 않는다. recall·임베딩·그래프 탐색에서만 빠지고, 파기 대상에는 그대로 들어간다.
+- `compliance.erase` 승인 뒤 유예 중에는 승인 전 사실과 합치지 않는다(`memory_same_erase_side`) — 합치면 새로 말한 사실까지 지워진다.
+- item `metadata.fact` = `{subject,predicate,object}`. 이 값이 없는 옛 행은 같은 사실이 다시 나올 때 채워지며, 그 전에는 닫히지 않는다.
+- 이미 중복 저장된 행을 한꺼번에 정리하지 않는다. 다만 옛 사실을 닫을 때는 같은 문장의 복사본을 모두 닫는다.
 
 ## 요청 시 재요약 (세션 제목·요약)
 
@@ -133,6 +158,6 @@ cargo test -p aura-memory --lib
 
 ## 관련 경로
 
-- `services/memory/src/{capture,summarizer,persist,topic_summaries,store,graph,embed}.rs`
+- `services/memory/src/{capture,summarizer,persist,facts,topic_summaries,store,graph,embed}.rs`
 - `deploy/sql/memory_topic_summaries.sql`
 - `deploy/k8s/memory-capture/` · batch CronJobs (consolidate 제외)

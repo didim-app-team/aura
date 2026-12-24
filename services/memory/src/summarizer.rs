@@ -177,8 +177,9 @@ pub trait Summarizer {
         transcript: &str,
     ) -> Result<LlmSummary, SummarizerError>;
 
-    /// Schema-less SPO triples from a summary.
-    fn triples(&self, tenant_id: &str, summary: &str) -> Result<Vec<Value>, SummarizerError>;
+    /// Schema-less SPO triples from a summary. `known`: `{id, content}` of the user's facts; a triple's
+    /// `replaces` holds the ids of those that `turn` says are no longer true.
+    fn triples(&self, tenant_id: &str, summary: &str, turn: &str, known: &[Value]) -> Result<Vec<Value>, SummarizerError>;
 }
 
 /// First `{…}` object in a model reply (tolerates prose or code fences around it).
@@ -242,7 +243,8 @@ pub fn is_self_subject(subject: &str) -> bool {
 
 /// Validate a triple-extract reply (max [`TRIPLES_MAX`], subject/predicate/object required).
 /// Triples whose subject is the assistant itself ([`is_self_subject`]) are dropped.
-pub fn parse_triples_reply(content: &str) -> Option<Vec<Value>> {
+/// `replaces` counts from 1 in the reply (as in the prompt) and names ids of `known` in the result.
+pub fn parse_triples_reply(content: &str, known: &[Value]) -> Option<Vec<Value>> {
     let v = extract_json_object(content)?;
     let arr = v.get("triples")?.as_array()?;
     let out: Vec<Value> = arr
@@ -254,7 +256,15 @@ pub fn parse_triples_reply(content: &str) -> Option<Vec<Value>> {
             if s.is_empty() || p.is_empty() || o.is_empty() || is_self_subject(s) {
                 return None;
             }
+            let replaces: Vec<&Value> = t
+                .get("replaces")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|n| known.get((n.as_u64()? as usize).checked_sub(1)?)?.get("id"))
+                .collect();
             Some(json!({
+                "replaces": replaces,
                 "subject": s,
                 "subject_type": t.get("subject_type").and_then(|x| x.as_str()).unwrap_or("Entity"),
                 "predicate": p,
@@ -279,8 +289,26 @@ const SUMMARIZE_SYSTEM: &str = "너는 대화 메모리 요약기다. 기존 주
 const TRIPLES_SYSTEM: &str = "너는 지식 그래프 추출기다. 요약에서 오래 유효한 사실만 \
 (주어, 관계, 목적어) 트리플로 최대 8개 뽑는다. 엔티티 이름은 정규화한다(같은 대상은 같은 이름). \
 에이전트·어시스턴트·AI 자신이 주어인 트리플(능력·권한·한계·안내)은 뽑지 않는다. \
+'알려진 사실'에 같은 내용이 있으면 그 주어·관계·목적어 표현을 글자 그대로 쓴다. \
+사용자가 '이번 턴'에서 알려진 사실이 바뀌었거나 틀렸다고 말했을 때만, 새 사실을 옛 사실과 같은 주어·관계로 쓰고 \
+replaces에 옛 사실의 번호를 넣는다(예: 이사, 직장 변경, 정정). 둘 다 참일 수 있거나(예: 좋아하는 것이 하나 늘어남) \
+확실하지 않으면 replaces를 빈 배열로 둔다. \
 반드시 JSON 한 개만 출력: {\"triples\": [{\"subject\": string, \"subject_type\": string, \
-\"predicate\": string, \"object\": string, \"object_type\": string}]}";
+\"predicate\": string, \"object\": string, \"object_type\": string, \"replaces\": number[]}]}";
+
+fn triples_user_prompt(summary: &str, turn: &str, known: &[Value]) -> String {
+    let facts: Vec<String> = known
+        .iter()
+        .enumerate()
+        .map(|(i, f)| format!("{}. {}", i + 1, one_line(f.get("content").and_then(Value::as_str).unwrap_or(""))))
+        .collect();
+    let facts = if facts.is_empty() { "없음".to_string() } else { facts.join("\n") };
+    format!("알려진 사실:\n{facts}\n\n요약:\n{summary}\n\n이번 턴:\n{turn}")
+}
+
+fn one_line(s: &str) -> String {
+    clip(&s.split_whitespace().collect::<Vec<_>>().join(" "), 200)
+}
 
 fn summarize_user_prompt(candidates: &[Value], transcript: &str) -> String {
     let topics: Vec<Value> = candidates
@@ -375,9 +403,9 @@ impl Summarizer for LlmGatewaySummarizer {
         parse_summary_reply(&content, candidates).ok_or(SummarizerError::BadResponse)
     }
 
-    fn triples(&self, tenant_id: &str, summary: &str) -> Result<Vec<Value>, SummarizerError> {
-        let content = self.complete(tenant_id, TRIPLES_SYSTEM, summary)?;
-        parse_triples_reply(&content).ok_or(SummarizerError::BadResponse)
+    fn triples(&self, tenant_id: &str, summary: &str, turn: &str, known: &[Value]) -> Result<Vec<Value>, SummarizerError> {
+        let content = self.complete(tenant_id, TRIPLES_SYSTEM, &triples_user_prompt(summary, turn, known))?;
+        parse_triples_reply(&content, known).ok_or(SummarizerError::BadResponse)
     }
 }
 
@@ -484,10 +512,23 @@ mod tests {
             arr.push(json!({"subject": format!("s{i}"), "predicate": "p", "object": "o"}));
         }
         let content = json!({"triples": arr}).to_string();
-        let out = parse_triples_reply(&content).unwrap();
+        let out = parse_triples_reply(&content, &[]).unwrap();
         assert_eq!(out.len(), TRIPLES_MAX);
         assert_eq!(out[0]["subject"], json!("s0"));
         assert_eq!(out[0]["subject_type"], json!("Entity"));
+    }
+
+    #[test]
+    fn a_reply_names_known_facts_by_their_number() {
+        let known = [json!({"id": "a", "content": "사용자 거주지\n서울"}), json!({"id": "b", "content": "사용자 좋아함 배"})];
+        assert!(triples_user_prompt("요약", "턴", &known).starts_with("알려진 사실:\n1. 사용자 거주지 서울\n2. 사용자 좋아함 배\n\n요약:"));
+        let reply = |n: Value| {
+            let t = json!({"triples": [{"subject": "s", "predicate": "p", "object": "o", "replaces": n}]});
+            parse_triples_reply(&t.to_string(), &known).unwrap()[0]["replaces"].clone()
+        };
+        assert_eq!(reply(json!([2, 1])), json!(["b", "a"]));
+        assert_eq!(reply(json!([0, 3, -1, "1", 1.5])), json!([]));
+        assert_eq!((reply(json!(1)), reply(Value::Null)), (json!([]), json!([])));
     }
 
     #[test]
@@ -500,7 +541,7 @@ mod tests {
             {"subject": "에이전트 빌더", "predicate": "만듦", "object": "노션 에이전트"},
         ]})
         .to_string();
-        let out = parse_triples_reply(&content).unwrap();
+        let out = parse_triples_reply(&content, &[]).unwrap();
         let subjects: Vec<_> = out.iter().map(|t| t["subject"].as_str().unwrap()).collect();
         assert_eq!(subjects, vec!["사용자", "에이전트 빌더"]);
         assert!(is_self_subject("AGENT") && !is_self_subject("노션 에이전트"));

@@ -58,7 +58,13 @@ async fn complete(State(llm): State<Arc<Llm>>, Json(req): Json<Value>) -> Result
         let before = known.and_then(|t| t["summary"].as_str()).unwrap_or("");
         json!({"topic_id": known.map(|t| t["topic_id"].clone()), "title": "주제", "summary": format!("{before} {turn}")})
     } else {
-        json!({"triples": *llm.triples.lock().unwrap()})
+        // Facts are named by their text here; the model names them by their number in the prompt.
+        let (known, mut triples) = (of(1), llm.triples.lock().unwrap().clone());
+        for text in triples.as_array_mut().unwrap().iter_mut().filter_map(|t| t["replaces"].as_array_mut()).flatten() {
+            let line = known.lines().find(|l| l.split_once(". ").is_some_and(|(_, fact)| *text == fact));
+            *text = json!(line.map_or(99, |l| l.split_once('.').unwrap().0.parse::<i64>().unwrap()));
+        }
+        json!({ "triples": triples })
     };
     Ok(Json(json!({"choices": [{"message": {"content": reply.to_string()}}]})))
 }
@@ -342,8 +348,8 @@ async fn an_llm_outage_is_waited_for_and_then_worked_around() {
 #[ignore = "needs a throwaway Postgres and nats-server"]
 async fn a_fact_about_itself_is_skipped_alone() {
     let mut t = T::started().await;
-    let fact = |s: &str, o: &str| json!({"subject": s, "subject_type": "E", "predicate": "is", "object": o, "object_type": "E"});
-    *t.llm.triples.lock().unwrap() = json!([fact("제주", "섬"), fact("제주", "제주"), fact("한라산", "산")]);
+    let is = |s: &str, o: &str| json!({"subject": s, "subject_type": "E", "predicate": "is", "object": o, "object_type": "E"});
+    *t.llm.triples.lock().unwrap() = json!([is("제주", "섬"), is("제주", "제주"), is("한라산", "산")]);
     let turn = t.turn("s1", "kim", "r1", "제주도");
     t.send(&turn).await;
     t.assert_once();
@@ -485,4 +491,149 @@ async fn history_is_in_the_order_the_user_asked() {
     t.send(&t.turn("s1", "kim", &first, "하나")).await;
     let said = t.q("SELECT content AS c FROM memory_chat_messages ORDER BY created_at, idx");
     assert_eq!(said, ["하나", "답: 하나", "둘", "답: 둘"].map(|c| json!({ "c": c })));
+}
+
+fn fact(s: &str, p: &str, o: &str) -> Value {
+    json!({"subject": s, "subject_type": "Person", "predicate": p, "object": o, "object_type": "Thing"})
+}
+fn instead(mut new: Value, old: &str) -> Value {
+    new["replaces"] = json!([old]);
+    new
+}
+
+impl T {
+    /// A turn from which the model takes these facts.
+    async fn learn(&self, session: &str, who: &str, text: &str, facts: Value) {
+        *self.llm.triples.lock().unwrap() = facts;
+        self.send(&self.turn(session, who, &uuid::Uuid::now_v7().to_string(), text)).await;
+    }
+    fn facts(&mut self, closed: bool) -> Vec<String> {
+        let rows = self.q(&format!("SELECT COALESCE(principal_id, '-') || ': ' || content AS f FROM memory_items \
+            WHERE memory_type = 'semantic' AND (valid_until IS NOT NULL) = {closed} ORDER BY created_at, content"));
+        rows.iter().map(|r| r["f"].as_str().unwrap().to_string()).collect()
+    }
+    fn edges(&mut self, closed: bool) -> i64 {
+        self.n(&format!("memory_edges WHERE (valid_until IS NOT NULL) = {closed}"))
+    }
+}
+
+/// The summary of a topic is read again with every turn, so the same facts come back all the time.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a throwaway Postgres and nats-server"]
+async fn the_same_fact_is_kept_once_per_user() {
+    let mut t = T::started().await;
+    t.learn("s1", "kim", "나는 커피 좋아해", json!([fact("사용자", "좋아함", "Coffee")])).await;
+    let first = t.q("SELECT id, updated_at FROM memory_items WHERE memory_type = 'semantic'");
+    t.learn("s1", "kim", "응", json!([fact("사용자", "좋아함", "Coffee")])).await;
+    // Another conversation, other spacing, other letters, another type, twice in one answer.
+    let mut again = fact(" 사용자", "좋아함", "coffee ");
+    again["object_type"] = json!("Drink");
+    t.learn("s2", "kim", "커피", json!([again, again])).await;
+    assert_eq!(t.facts(false), ["kim: 사용자 좋아함 Coffee"]);
+    assert_eq!(t.q("SELECT id, updated_at FROM memory_items WHERE memory_type = 'semantic'"), first, "no new embedding");
+    assert_eq!((t.edges(false), t.n("memory_nodes")), (1, 2));
+
+    t.learn("s3", "lee", "나도", json!([fact("사용자", "좋아함", "Coffee")])).await;
+    assert_eq!(t.facts(false), ["kim: 사용자 좋아함 Coffee", "lee: 사용자 좋아함 Coffee"], "not the same user");
+    assert_eq!(t.edges(false), 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a throwaway Postgres and nats-server"]
+async fn two_conversations_at_once_keep_the_fact_once() {
+    let mut t = T::new().await;
+    *t.llm.triples.lock().unwrap() = json!([fact("사용자", "좋아함", "커피"), fact("사용자", "거주지", "서울")]);
+    for i in 0..6 {
+        t.publish(&t.turn(&format!("s{i}"), "kim", &format!("r{i}"), "커피")).await;
+    }
+    t.start();
+    let _second = t.worker.take();
+    t.start();
+    t.drained().await;
+    assert_eq!(t.n("memory_chat_messages"), 12);
+    assert_eq!((t.facts(false).len(), t.edges(false)), (2, 2));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a throwaway Postgres and nats-server"]
+async fn a_changed_fact_closes_the_old_one() {
+    let mut t = T::started().await;
+    let (seoul, busan) = (fact("사용자", "거주지", "서울"), fact("사용자", "거주지", "부산"));
+    t.learn("s1", "kim", "나는 서울 살아", json!([seoul])).await;
+    t.learn("s9", "lee", "나는 서울 살아", json!([seoul])).await;
+    // In another conversation; the same reply may still name the old one.
+    t.learn("s2", "kim", "부산으로 이사했어", json!([seoul, instead(busan.clone(), "사용자 거주지 서울")])).await;
+    assert_eq!(t.facts(true), ["kim: 사용자 거주지 서울"]);
+    assert_eq!(t.facts(false), ["lee: 사용자 거주지 서울", "kim: 사용자 거주지 부산"]);
+    let link = t.n("memory_items n JOIN memory_items o ON o.id = n.supersedes_id AND o.valid_until IS NOT NULL WHERE n.content LIKE '%부산'");
+    assert_eq!((link, t.edges(true), t.edges(false)), (1, 1, 2));
+
+    // The summary still tells where the user came from.
+    t.learn("s2", "kim", "날씨 어때", json!([seoul, busan])).await;
+    assert_eq!((t.facts(true).len(), t.facts(false).len()), (1, 2), "the old fact came back");
+    // Really back again.
+    t.learn("s2", "kim", "다시 서울로 왔어", json!([instead(seoul, "사용자 거주지 부산")])).await;
+    assert_eq!(t.facts(false), ["lee: 사용자 거주지 서울", "kim: 사용자 거주지 서울"]);
+    assert_eq!((t.facts(true).len(), t.edges(true), t.edges(false)), (2, 2, 2));
+}
+
+/// The model alone does not decide: whatever is not certain stays.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a throwaway Postgres and nats-server"]
+async fn an_uncertain_change_closes_nothing() {
+    let mut t = T::started().await;
+    t.learn("s1", "kim", "사과 좋아하고 서울 살아", json!([fact("사용자", "좋아함", "사과"), fact("사용자", "거주지", "서울")])).await;
+    // Both are true, and the model does not say otherwise.
+    t.learn("s1", "kim", "배도 좋아해", json!([fact("사용자", "좋아함", "배")])).await;
+    // Another relation.
+    t.learn("s1", "kim", "부산에서 일해", json!([instead(fact("사용자", "근무지", "부산"), "사용자 거주지 서울")])).await;
+    // Another subject.
+    t.learn("s1", "kim", "동생은 대구 살아", json!([instead(fact("동생", "거주지", "대구"), "사용자 거주지 서울")])).await;
+    // The user did not say it: only the answer or the summary did.
+    t.learn("s1", "kim", "이사할까", json!([instead(fact("사용자", "거주지", "제주"), "사용자 거주지 서울")])).await;
+    assert_eq!((t.facts(true), t.edges(true)), (vec![], 0));
+    assert_eq!(t.facts(false).len(), 6);
+}
+
+/// A turn that had to wait knows less than what is stored.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a throwaway Postgres and nats-server"]
+async fn a_late_turn_closes_nothing_newer() {
+    let mut t = T::started().await;
+    let late = uuid::Uuid::now_v7().to_string();
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    t.learn("s1", "kim", "부산으로 이사했어", json!([fact("사용자", "거주지", "부산")])).await;
+    *t.llm.triples.lock().unwrap() = json!([instead(fact("사용자", "거주지", "서울"), "사용자 거주지 부산")]);
+    t.send(&t.turn("s1", "kim", &late, "서울 살아")).await;
+    assert!(t.facts(false).contains(&"kim: 사용자 거주지 부산".to_string()));
+    assert_eq!(t.facts(true), Vec::<String>::new());
+}
+
+/// What was said before an approved erasure is going to be erased, what is said after it is kept.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a throwaway Postgres and nats-server"]
+async fn a_waiting_erasure_keeps_the_new_fact_apart() {
+    let mut t = T::started().await;
+    t.learn("s1", "kim", "커피 좋아해", json!([fact("사용자", "좋아함", "커피")])).await;
+    let tenant = t.tenant.clone();
+    t.q(&format!("INSERT INTO compliance_requests (tenant_id, scope, principal_id, subject_hash, status, requested_by, approved_at, execute_after) \
+        VALUES ('{tenant}', 'user', 'kim', 'x', 'approved', 'ops', now(), now() + interval '24 hours') RETURNING 1 AS x"));
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    t.learn("s1", "kim", "커피 좋아해", json!([fact("사용자", "좋아함", "커피")])).await;
+    assert_eq!((t.facts(false).len(), t.edges(false)), (2, 2));
+}
+
+/// Rows of older versions have no `fact` in their metadata and may exist several times.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a throwaway Postgres and nats-server"]
+async fn facts_of_older_versions_are_recognized() {
+    let mut t = T::started().await;
+    t.learn("s1", "kim", "서울 살아", json!([fact("사용자", "거주지", "서울")])).await;
+    t.q("INSERT INTO memory_items (tenant_id, memory_type, principal_id, session_id, content, metadata) \
+         SELECT tenant_id, memory_type, principal_id, session_id, content, metadata FROM memory_items WHERE memory_type = 'semantic' RETURNING id");
+    t.q("UPDATE memory_items SET metadata = metadata - 'fact', created_at = created_at - interval '1 day' WHERE memory_type = 'semantic' RETURNING id");
+    t.learn("s1", "kim", "응", json!([fact("사용자", "거주지", "서울")])).await;
+    assert_eq!((t.facts(false).len(), t.edges(false)), (2, 1), "nothing added, nothing cleaned up");
+    t.learn("s1", "kim", "부산으로 이사했어", json!([instead(fact("사용자", "거주지", "부산"), "사용자 거주지 서울")])).await;
+    assert_eq!(t.facts(false), ["kim: 사용자 거주지 부산"], "all copies are closed");
 }
