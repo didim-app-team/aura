@@ -113,6 +113,29 @@ describe('a run that did not finish', () => {
   });
 });
 
+describe('an answer cut at the output limit', () => {
+  it.each([
+    [false, '답변이 길어 중간에 끝났습니다.'],
+    [true, '도구를 실행하지 않았습니다'],
+  ])('keeps its text and says so, live and in a reopened chat (tool call: %s)', async (tool, notice) => {
+    const event = { type: 'CUSTOM', name: 'answer.truncated', value: { tool_call: tool } };
+    const { content } = await run((res) => res.end(line(TEXT) + line(event) + line({ type: 'RUN_FINISHED' })));
+    const restored = restoredContent('서울은', [
+      { type: 'text', text: '서울은' },
+      { type: 'answer-truncated', toolCall: tool },
+    ]);
+    for (const c of [content, restored]) {
+      expect(shown(c)).toContain('서울은');
+      expect(shown(c)).toContain(notice);
+      expect(c.filter((p) => p.type === 'notice').map((p) => p.type === 'notice' && p.tone)).toEqual(['info']);
+      expect(buildInvokeMessages([{ role: 'assistant', content: c }], 'again')[0]).toEqual({
+        role: 'assistant',
+        content: '서울은',
+      });
+    }
+  });
+});
+
 describe('tools that could not be loaded', () => {
   const EVENT = { type: 'CUSTOM', name: 'tools.unavailable', value: { servers: ['gcalendar', 'gdrive'] } };
 

@@ -143,9 +143,11 @@ function toOpenAiMessages(messages) {
   });
 }
 
+/** Tool calls of a reply; null when the arguments of one are not whole. */
 function parseToolCalls(raw) {
   if (!Array.isArray(raw) || !raw.length) return [];
-  return raw.map((tc, i) => {
+  let whole = true;
+  const calls = raw.map((tc, i) => {
     const fn = tc && tc.function ? tc.function : tc;
     let args = {};
     const rawArgs = fn && fn.arguments;
@@ -153,7 +155,7 @@ function parseToolCalls(raw) {
       try {
         args = JSON.parse(rawArgs || '{}');
       } catch {
-        args = { _raw: rawArgs };
+        whole = false;
       }
     } else if (rawArgs && typeof rawArgs === 'object') {
       args = rawArgs;
@@ -167,6 +169,21 @@ function parseToolCalls(raw) {
       type: 'tool_call',
     };
   });
+  return whole ? calls : null;
+}
+
+/**
+ * Text and tool calls of a reply. One that ended at the output limit carries `finish_reason: 'length'`
+ * (run-turn-create-agent tells the user). None of its tool calls is run: the provider may have closed the
+ * JSON of the cut one itself.
+ */
+function readReply({ message, finish }) {
+  const content = typeof message.content === 'string' ? message.content : '';
+  const calls = parseToolCalls(message.tool_calls);
+  const cut = finish === 'length' || !calls;
+  if (!cut) return { content, toolCalls: calls, metadata: {} };
+  const dropped = Array.isArray(message.tool_calls) && message.tool_calls.length > 0;
+  return { content, toolCalls: [], metadata: { finish_reason: 'length', tool_call_dropped: dropped } };
 }
 
 /**
@@ -193,7 +210,7 @@ class GatewayChatModel extends BaseChatModel {
     this.modelName = f.model || 'aura-default';
     this.transport = f.transport;
     this.boundTools = Array.isArray(f.boundTools) ? f.boundTools : [];
-    this.maxTokens = f.maxTokens != null ? f.maxTokens : 1024;
+    this.maxTokens = f.maxTokens != null ? f.maxTokens : undefined; // the LLM Gateway has the default
     this.temperature =
       typeof f.temperature === 'number' && Number.isFinite(f.temperature)
         ? f.temperature
@@ -241,8 +258,8 @@ class GatewayChatModel extends BaseChatModel {
       tenant_id: this.tenantId,
       model: this.modelName,
       messages: openaiMsgs,
-      max_tokens: this.maxTokens,
     };
+    if (this.maxTokens !== undefined) req.max_tokens = this.maxTokens;
     if (this.temperature !== undefined) {
       req.temperature = this.temperature;
     }
@@ -281,12 +298,13 @@ class GatewayChatModel extends BaseChatModel {
       const error = body && body.error;
       throw new LlmError(llmErrorCode(status, error), { status, error, aura: body && body.aura });
     }
-    const msg = body && Array.isArray(body.choices) && body.choices[0] && body.choices[0].message;
+    const choice = body && Array.isArray(body.choices) && body.choices[0];
+    const msg = choice && choice.message;
     if (!msg || typeof msg !== 'object') {
       throw new LlmError(streamed ? 'llm_stream_interrupted' : 'llm_invalid_response', { status, error: body && body.error });
     }
     this._rememberRoute(body);
-    return msg;
+    return readReply({ message: msg, finish: choice.finish_reason });
   }
 
   _callFailed(err, streamed) {
@@ -302,12 +320,11 @@ class GatewayChatModel extends BaseChatModel {
     } catch (err) {
       throw this._callFailed(err, false);
     }
-    const msg = this._answer(res, false);
-    const content = typeof msg.content === 'string' ? msg.content : '';
-    const toolCalls = parseToolCalls(msg.tool_calls);
+    const { content, toolCalls, metadata } = this._answer(res, false);
     const ai = new AIMessage({
       content,
       tool_calls: toolCalls.length ? toolCalls : undefined,
+      response_metadata: metadata,
     });
     return {
       generations: [{ text: content, message: ai }],
@@ -379,10 +396,8 @@ class GatewayChatModel extends BaseChatModel {
     }
     if (failure) throw this._callFailed(failure, streamed);
 
-    const msg = this._answer(res, streamed);
-    const content = typeof msg.content === 'string' ? msg.content : '';
+    const { content, toolCalls, metadata } = this._answer(res, streamed);
     if (!streamed && content) yield await emit(content);
-    const toolCalls = parseToolCalls(msg.tool_calls);
     if (toolCalls.length) {
       yield await emit('', {
         tool_call_chunks: toolCalls.map((tc, index) => ({
@@ -394,7 +409,8 @@ class GatewayChatModel extends BaseChatModel {
         })),
       });
     }
-    if (!streamed && !content && !toolCalls.length) yield await emit('');
+    const cut = Boolean(metadata.finish_reason);
+    if (cut || (!streamed && !content && !toolCalls.length)) yield await emit('', { response_metadata: metadata });
   }
 }
 

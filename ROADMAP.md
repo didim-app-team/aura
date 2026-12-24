@@ -33,6 +33,7 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 - [x] **실행 중단** — 랩 적용 전 · 중단하면 진행 중인 LLM 호출을 끊고 그 뒤 도구를 실행하지 않음(Node·Python) · 이미 보낸 도구 호출은 되돌리지 못함
 - [x] **도구 응답 대기 시간** — 랩 적용 전 · agent의 도구 대기를 27초로 늘림(rpc-bridge 25초보다 길게) · 다른 RPC는 5초 그대로
 - [~] **큰 첨부** — LLM Gateway가 Chat 첨부 최대치(5MB × 10개)까지 받음 · 넘으면 413 · 파드 메모리 512Mi · 코드 완료, 랩 배포 전 — [`services/llm-gateway/DESIGN.md`](services/llm-gateway/DESIGN.md)
+- [~] **긴 답변 잘림** — 기본 출력 한도를 LLM Gateway 한 곳에서 4096토큰으로 정함(전에는 여러 곳에서 1024) · 한도에 걸리면 Chat이 안내하고 잘린 도구 호출은 실행하지 않음 · 코드 완료, 랩 배포 전 — [`services/llm-gateway/DESIGN.md`](services/llm-gateway/DESIGN.md) «답변 길이»
 - [~] **Admin UI 번들 등록** — 등록할 때 서버가 `sig_uri` 표시를 채워 zip 번들이 실행됨 · 코드 완료, 랩 배포 전 · 실제 서명 검증은 미구현
 - [~] **관리 API 권한 검사 보강** — 코드 완료, 랩 배포 전 — [`chat-self-service.md`](deploy/docs/chat-self-service.md) «경계»
 - [~] **HITL 관찰 기록 보완** — `on`에서 막힐 호출을 `shadow`에서 이유와 함께 한 번씩 기록 · 코드 완료, 랩 배포 전 · 배포한 뒤 다시 관찰하고 `on` — [`hitl-approval.md`](deploy/docs/hitl-approval.md) «감사»

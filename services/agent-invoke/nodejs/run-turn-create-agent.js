@@ -717,6 +717,7 @@ async function createAgentRunTurn(ctx, opts) {
   // Cancel ends the loop at once, also while the model or a tool is being waited for.
   const abort = ctx.runControl && ctx.runControl.signal ? { signal: ctx.runControl.signal } : {};
   let result;
+  let final;
   if (typeof agent.stream === 'function' && stream && publish) {
     // "messages": one chunk per model token → `token` frames as they arrive.
     // "values": full state → final answer text (the input messages are skipped).
@@ -740,6 +741,7 @@ async function createAgentRunTurn(ctx, opts) {
         } else if (mode === 'values') {
           sawState = true;
           const t = extractStreamText(payload, llmMessages.length);
+          final = payload;
           if (t) text = t;
         }
         continue;
@@ -766,6 +768,7 @@ async function createAgentRunTurn(ctx, opts) {
       // LangGraph stream shapes vary; fall back to invoke for final text. Not after a final state:
       // that turn is over with an empty answer, and a second one would run its tools again.
       const out = await agent.invoke({ messages: llmMessages }, abort);
+      final = out;
       text = String(evContent(out) || (out && out.content) || (out && out.text) || '');
       if (text) await publish(ctx.run_id, { type: 'token', text });
       result = { text, mode: 'create_agent_invoke' };
@@ -774,6 +777,7 @@ async function createAgentRunTurn(ctx, opts) {
     }
   } else {
     const out = await agent.invoke({ messages: llmMessages }, abort);
+    final = out;
     const text = String(
       evContent(out) || (out && out.content) || (out && out.text) || '',
     );
@@ -783,12 +787,22 @@ async function createAgentRunTurn(ctx, opts) {
     result = { text, mode: 'create_agent_invoke' };
   }
 
+  const cut = cutAnswer(final);
+  if (cut && stream) await publish(ctx.run_id, { type: 'CUSTOM', name: 'answer.truncated', value: cut });
+
   const toolReq = ctx.input && ctx.input.tool;
   result.toolResult = await invokeMatchedTool(
     matchInputTool(tools, toolReq),
     toolReq || {},
   );
   return result;
+}
+
+/** Whether the last model reply ended at the output limit (llm-gateway-model.js readReply). */
+function cutAnswer(state) {
+  const last = state && Array.isArray(state.messages) && state.messages[state.messages.length - 1];
+  const meta = last && last.response_metadata;
+  return meta && meta.finish_reason === 'length' ? { tool_call: meta.tool_call_dropped === true } : null;
 }
 
 function evContent(out) {

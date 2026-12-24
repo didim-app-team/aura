@@ -8,6 +8,10 @@ use std::env;
 use std::fs;
 use std::time::Duration;
 
+/// Longest answer when the caller sets no `max_tokens` (DESIGN.md «답변 길이»). The only default:
+/// callers leave the field out.
+pub const DEFAULT_MAX_OUTPUT_TOKENS: u64 = 4096;
+
 pub struct ProviderCatalog {
     pub providers: Vec<Box<dyn ChatProvider>>,
     pub tiers: HashMap<String, String>,
@@ -133,12 +137,10 @@ impl OpenAiCompatProvider {
         if let Some(t) = extras.get("temperature").filter(|v| v.is_number()) {
             body["temperature"] = t.clone();
         }
-        if let Some(mt) = extras.get("max_tokens") {
-            body["max_tokens"] = mt.clone();
-        } else if extras.get("tools").is_some() {
-            // Tool loops need headroom (gemma/ollama often truncate below ~256).
-            body["max_tokens"] = json!(1024);
-        }
+        body["max_tokens"] = match extras.get("max_tokens").filter(|v| !v.is_null()) {
+            Some(limit) => limit.clone(),
+            None => json!(DEFAULT_MAX_OUTPUT_TOKENS),
+        };
         ChatBody { messages, rest: body }
     }
 
@@ -457,6 +459,20 @@ mod tests {
             "http://host.orb.internal:11434/v1/chat/completions"
         );
         assert_eq!(p.fixed_model.as_deref(), Some("gemma4:e2b-mlx"));
+    }
+
+    #[test]
+    fn output_limit_is_the_callers_or_the_default() {
+        let p = OpenAiCompatProvider::new("ollama", "http://h/v1", None, None);
+        let msgs = [json!({"role":"user","content":"x"})];
+        for (extras, want) in [
+            (json!({}), DEFAULT_MAX_OUTPUT_TOKENS),
+            (json!({"tools": []}), DEFAULT_MAX_OUTPUT_TOKENS),
+            (json!({"max_tokens": null}), DEFAULT_MAX_OUTPUT_TOKENS),
+            (json!({"max_tokens": 32}), 32),
+        ] {
+            assert_eq!(p.request_body("m", &msgs, &extras, true).rest["max_tokens"], json!(want), "{extras}");
+        }
     }
 
     #[test]

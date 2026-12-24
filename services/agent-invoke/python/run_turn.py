@@ -771,9 +771,21 @@ async def run_agent_turn(ctx: dict[str, Any], opts: dict[str, Any] | None = None
         text = out
     if stream and text and not published:
         await publish(ctx.get("run_id"), {"type": "token", "text": text})
+    cut = _cut_answer(out)
+    if cut and stream:
+        await publish(ctx.get("run_id"), {"type": "CUSTOM", "name": "answer.truncated", "value": cut})
     tool_req = inp.get("tool") if isinstance(inp, dict) else None
     tool_result = await _invoke_matched_tool(match_input_tool(tools, tool_req), tool_req or {})
     return {"text": text, "toolResult": tool_result, "mode": "create_agent_stream" if published else "create_agent_invoke"}
+
+
+def _cut_answer(state: Any) -> dict[str, Any] | None:
+    """Whether the last model reply ended at the output limit (llm_gateway_model._read_reply)."""
+    messages = state.get("messages") if isinstance(state, dict) else None
+    meta = getattr(messages[-1], "response_metadata", None) if isinstance(messages, list) and messages else None
+    if not isinstance(meta, dict) or meta.get("finish_reason") != "length":
+        return None
+    return {"tool_call": meta.get("tool_call_dropped") is True}
 
 
 def _model_token_text(data: Any) -> str:

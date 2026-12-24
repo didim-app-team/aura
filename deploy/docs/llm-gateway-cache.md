@@ -13,7 +13,7 @@
 
 1. Cache key = `sha256(tenant_id + resolved model + messages + tools/tool_choice/max_tokens/temperature)` — **tenant-scoped**.
 2. **Hit** → provider chain 생략 · `BillingStore.record` 생략 · `aura.cache = { hit: true, key, kind: "exact_match" }`.
-3. **Miss** → 기존 Fallback/circuit 경로 · 성공 시 캐시에 저장 · `aura.cache = { hit: false, key, kind: "exact_match" }`.
+3. **Miss** → 기존 Fallback/circuit 경로 · 성공 시 캐시에 저장(한도에서 잘린 답 `finish_reason: length`는 제외) · `aura.cache = { hit: false, key, kind: "exact_match" }`.
 4. Rate limit은 hit/miss 공통(API 남용 축; 공급자 비용 축과 분리).
 
 ---

@@ -222,6 +222,51 @@ async def test_servers_whose_tools_could_not_be_loaded_are_named():
     assert parts[0] == {"type": "tools-unavailable", "servers": ["cal", "drive"]}
 
 
+def truncated(r):
+    return [e["value"] for e in r.events if e["type"] == "CUSTOM" and e["name"] == "answer.truncated"]
+
+
+def cut(finish, **message):
+    return {"object": "chat.completion", "choices": [{"index": 0, "message": {"role": "assistant", **message}, "finish_reason": finish}]}
+
+
+async def test_an_answer_cut_at_the_output_limit_is_kept_and_the_user_is_told():
+    body = cut("length", content="바다는 인")
+    sse = raw(200, "text/event-stream", f"{delta('바다는')}{delta(' 인')}data: {json.dumps(body)}\n\ndata: [DONE]\n\n")
+    for reply in (sse, js(200, body)):
+        async with Gateway(reply) as gw:
+            r = await run(gw)
+        assert r.out["ok"] is True
+        assert "max_tokens" not in gw.calls[0], "the LLM Gateway sets the limit"
+        assert r.types[-1] == "RUN_FINISHED"
+        assert truncated(r) == [{"tool_call": False}]
+        turn = r.captured[0]["payload"]["recent_turns"][1]
+        assert turn["content"] == "바다는 인", "the notice is not part of the answer"
+        assert turn["parts"] == [{"type": "text", "text": "바다는 인"}, {"type": "answer-truncated", "toolCall": False}]
+    async with Gateway(answer("끝.")) as gw:
+        assert truncated(await run(gw)) == []
+
+
+@pytest.mark.parametrize(
+    ("finish", "calls"),
+    [
+        ("length", ['{"to":"a@x","body":"안녕']),
+        # The provider may close the JSON of the cut call itself.
+        ("length", ["{}", '{"to":"a@x"}']),
+        ("tool_calls", ['{"to":"a@x","body":"안녕']),
+    ],
+)
+async def test_a_tool_call_cut_at_the_output_limit_is_not_run(finish, calls):
+    tool_calls = [{"id": "c", "type": "function", "function": {"name": "send_mail", "arguments": a}} for a in calls]
+    async with Gateway(js(200, cut(finish, content="보내겠습니다.", tool_calls=tool_calls))) as gw:
+        r = await run(gw, tools=TOOLS)
+    assert r.out["ok"] is True
+    assert len(gw.calls) == 1
+    assert not [t for t in r.types if t.startswith("TOOL_CALL")]
+    assert truncated(r) == [{"tool_call": True}]
+    assert r.captured[0]["payload"]["recent_turns"][1]["content"] == "보내겠습니다."
+
+
 async def test_tool_lists_are_loaded_side_by_side():
     async def mcp_tool(q, _meta=None):
         await asyncio.sleep(0.2)

@@ -18,6 +18,7 @@
 4. Cache **miss** 이후 · provider 호출 **전**에 검사. spend ≥ `max_budget` → **402** `{ error: "budget_exceeded", cost_usd, max_budget, budget_duration }` · billing 미기록.
 5. `budget` 키 없음 / 파싱 실패 → 하드 캡 없음(기존 동작).
 6. Rate limit **429** `rate_limited` 축과 분리. Cache **hit**는 추가 비용 없음 → budget 검사 생략.
+7. 검사는 호출 전에 하므로 마지막 호출만큼 넘을 수 있다. 호출 하나의 출력 비용은 기본 한도 4096토큰에서 최대 약 $0.12다(실제 쓴 토큰만 기록).
 
 ---
 

@@ -153,7 +153,8 @@ def _to_openai_messages(messages: Sequence[BaseMessage]) -> list[dict[str, Any]]
     return out
 
 
-def _parse_tool_calls(raw: Any) -> list[dict[str, Any]]:
+def _parse_tool_calls(raw: Any) -> list[dict[str, Any]] | None:
+    """Tool calls of a reply; None when the arguments of one are not whole."""
     if not isinstance(raw, list) or not raw:
         return []
     parsed: list[dict[str, Any]] = []
@@ -167,7 +168,7 @@ def _parse_tool_calls(raw: Any) -> list[dict[str, Any]]:
             try:
                 args = json.loads(raw_args or "{}")
             except json.JSONDecodeError:
-                args = {"_raw": raw_args}
+                return None
         elif isinstance(raw_args, dict):
             args = raw_args
         elif isinstance(tc.get("args"), dict):
@@ -183,11 +184,22 @@ def _parse_tool_calls(raw: Any) -> list[dict[str, Any]]:
     return parsed
 
 
+def _read_reply(msg: dict[str, Any], finish: Any) -> tuple[str, list[dict[str, Any]], dict[str, Any]]:
+    """(content, tool_calls, response_metadata) of a reply. One that ended at the output limit carries
+    finish_reason "length" (run_turn tells the user). None of its tool calls is run: the provider may have
+    closed the JSON of the cut one itself."""
+    content = msg.get("content") if isinstance(msg.get("content"), str) else ""
+    calls = _parse_tool_calls(msg.get("tool_calls"))
+    if finish != "length" and calls is not None:
+        return content, calls, {}
+    return content, [], {"finish_reason": "length", "tool_call_dropped": bool(msg.get("tool_calls"))}
+
+
 class GatewayChatModel(BaseChatModel):
     base_url: str
     tenant_id: str
     model_name: str = "aura-default"
-    max_tokens: int = 1024
+    max_tokens: int | None = None  # the LLM Gateway has the default
     temperature: float | None = None
     bound_tools: list[Any] = Field(default_factory=list)
     _aura_gateway: bool = True
@@ -205,7 +217,7 @@ class GatewayChatModel(BaseChatModel):
         transport: Callable[[dict[str, Any]], Any] | None = None,
         route_pin: str | None = None,
         bound_tools: list[Any] | None = None,
-        max_tokens: int = 1024,
+        max_tokens: int | None = None,
         temperature: float | None = None,
         trace: dict[str, Any] | None = None,
         **kwargs: Any,
@@ -279,8 +291,9 @@ class GatewayChatModel(BaseChatModel):
             "tenant_id": self.tenant_id,
             "model": self.model_name,
             "messages": openai_msgs,
-            "max_tokens": self.max_tokens,
         }
+        if self.max_tokens is not None:
+            req["max_tokens"] = self.max_tokens
         if self.temperature is not None:
             req["temperature"] = self.temperature
         for key in ("traceparent", "session_id", "run_id"):
@@ -318,8 +331,8 @@ class GatewayChatModel(BaseChatModel):
             code = "llm_stream_interrupted" if streamed() else "llm_unavailable"
             raise LlmError(code, f"{type(err).__name__}: {err}") from err
 
-    def _reply(self, res: Any, streamed: bool = False) -> tuple[str, list[dict[str, Any]]]:
-        """Final Gateway body → (content, tool_calls); remembers the aura-auto route tier.
+    def _reply(self, res: Any, streamed: bool = False) -> tuple[str, list[dict[str, Any]], dict[str, Any]]:
+        """Final Gateway body → _read_reply; remembers the aura-auto route tier.
         Anything that is not an answer is an error, never an empty answer."""
         body = res.get("body") if isinstance(res, dict) else None
         status = res.get("status") if isinstance(res, dict) else None
@@ -344,8 +357,7 @@ class GatewayChatModel(BaseChatModel):
         if not isinstance(msg, dict):
             code = "llm_stream_interrupted" if streamed else "llm_invalid_response"
             raise LlmError(code, {"status": status, "error": error})
-        content = msg.get("content") if isinstance(msg.get("content"), str) else ""
-        return content, _parse_tool_calls(msg.get("tool_calls"))
+        return _read_reply(msg, choice.get("finish_reason"))
 
     async def _agenerate(
         self,
@@ -355,8 +367,8 @@ class GatewayChatModel(BaseChatModel):
         **kwargs: Any,
     ) -> ChatResult:
         res = await self._call(self._build_request(messages))
-        content, tool_calls = self._reply(res)
-        ai = AIMessage(content=content, tool_calls=tool_calls)
+        content, tool_calls, metadata = self._reply(res)
+        ai = AIMessage(content=content, tool_calls=tool_calls, response_metadata=metadata)
         return ChatResult(generations=[ChatGeneration(message=ai)])
 
     async def _astream(
@@ -385,7 +397,7 @@ class GatewayChatModel(BaseChatModel):
         finally:
             if not task.done():
                 task.cancel()
-        content, tool_calls = self._reply(task.result(), bool(streamed))
+        content, tool_calls, metadata = self._reply(task.result(), bool(streamed))
         if not streamed and content:
             yield ChatGenerationChunk(message=AIMessageChunk(content=content))
         if tool_calls:
@@ -404,8 +416,8 @@ class GatewayChatModel(BaseChatModel):
                     ],
                 )
             )
-        if not streamed and not content and not tool_calls:
-            yield ChatGenerationChunk(message=AIMessageChunk(content=""))
+        if metadata or (not streamed and not content and not tool_calls):
+            yield ChatGenerationChunk(message=AIMessageChunk(content="", response_metadata=metadata))
 
     def invoke(self, input: Any, config: Any = None, **kwargs: Any) -> Any:  # noqa: A003
         # Sync parity with BaseChatModel — create_agent calls this.
@@ -428,7 +440,7 @@ def create_gateway_chat_model(
     model: str = "aura-default",
     transport: Callable[[dict[str, Any]], Any] | None = None,
     route_pin: str | None = None,
-    max_tokens: int = 1024,
+    max_tokens: int | None = None,
     temperature: float | None = None,
     trace: dict[str, Any] | None = None,
 ) -> GatewayChatModel:

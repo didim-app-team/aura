@@ -419,6 +419,8 @@ mod tests {
         assert_eq!(out.len(), 1);
         assert_eq!(out[0]["seq"], 3);
         assert!(is_ag_ui_event(&ev));
+        let cut = json!({"type": "CUSTOM", "name": "answer.truncated", "value": {"tool_call": false}, "seq": 4});
+        assert_eq!(normalize_stream_to_ag_ui(&cut), vec![cut]);
 
         let mut buf = SeqBuffer::new(2);
         buf.push(json!({"type": "RUN_STARTED", "seq": 1}));

@@ -839,3 +839,30 @@ fn budget_duration_window_resets_allowance() {
         2
     );
 }
+
+#[test]
+fn an_answer_cut_at_the_limit_is_passed_on_but_not_reused() {
+    let calls = Arc::new(AtomicU32::new(0));
+    let c = Arc::clone(&calls);
+    let providers: Vec<Box<dyn ChatProvider>> = vec![Box::new(FnProvider {
+        id: "p".into(),
+        f: Box::new(move |model, _msgs, _extras| {
+            c.fetch_add(1, Ordering::SeqCst);
+            let mut r = ProviderResponse::text("x", model, "바다는 인", "p");
+            r.finish_reason = "length".into();
+            r.completion_tokens = 4096;
+            ProviderOutcome::Ok(r)
+        }),
+    })];
+    let billing = BillingStore::default();
+    let cache = ResponseCache::with_default_ttl(Arc::new(|| 1_000_000u64));
+    let body = json!({"model":"m","messages":[{"role":"user","content":"long story"}]});
+    for _ in 0..2 {
+        let res = chat_completions("t", &body, None, &tiers(), &providers, &billing, None, None, Some(&cache), None);
+        assert_eq!(res.body["choices"][0]["finish_reason"], "length");
+        assert_eq!(res.body["choices"][0]["message"]["content"], "바다는 인");
+    }
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+    assert!(cache.is_empty());
+    assert_eq!(billing.usage("t")["completion_tokens"], 8192, "the tokens were still used");
+}
