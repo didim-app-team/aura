@@ -3,7 +3,7 @@
 
 use std::net::TcpListener;
 use std::process::{Child, Command};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU16, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -14,6 +14,18 @@ use serde_json::{json, Value};
 const FILES: usize = 10;
 const IMAGE: usize = (5 * 1024 * 1024usize).div_ceil(3) * 4;
 const PROMPT: &str = "prompt of this test";
+
+/// Not one the system hands out (32768 and up): other tests and every open connection use those. Each test
+/// process starts at its own place.
+fn free_port() -> u16 {
+    static NEXT: AtomicU16 = AtomicU16::new(0);
+    loop {
+        let port = 10_000 + (std::process::id() % 200) as u16 * 100 + NEXT.fetch_add(1, Ordering::SeqCst);
+        if TcpListener::bind(("127.0.0.1", port)).is_ok() {
+            return port;
+        }
+    }
+}
 
 struct Gateway {
     child: Child,
@@ -42,7 +54,7 @@ impl Gateway {
         let base = format!("http://{}/v1", listener.local_addr().unwrap());
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
 
-        let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let port = free_port();
         let dir = std::env::temp_dir().join(format!("aura-llm-gateway-test-{}-{port}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let providers = json!({"providers": [{"name": "fake", "kind": "openai", "baseUrl": base, "model": "m"}]});

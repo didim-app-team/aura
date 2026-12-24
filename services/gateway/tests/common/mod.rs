@@ -3,6 +3,7 @@
 
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicU16, Ordering};
 use std::time::{Duration, Instant};
 
 use async_nats::jetstream;
@@ -29,8 +30,16 @@ impl Drop for Killed {
     }
 }
 
+/// Not one the system hands out (32768 and up): other tests and every open connection use those. Each test
+/// process starts at its own place.
 pub fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
+    static NEXT: AtomicU16 = AtomicU16::new(0);
+    loop {
+        let port = 10_000 + (std::process::id() % 200) as u16 * 100 + NEXT.fetch_add(1, Ordering::SeqCst);
+        if std::net::TcpListener::bind(("127.0.0.1", port)).is_ok() {
+            return port;
+        }
+    }
 }
 
 pub struct Nats {
@@ -61,19 +70,24 @@ impl Nats {
         Self { dir, port, monitor, server: None }
     }
 
+    /// Returns when this very server is ready, JetStream included. A server that found its port taken is
+    /// started again.
     pub async fn up(&mut self) {
         let bin = std::env::var("NATS_SERVER_BIN").unwrap_or_else(|_| "nats-server".into());
-        let log = std::fs::File::create(self.dir.join("nats.log")).unwrap();
-        let child = Command::new(bin)
-            .arg("-c")
-            .arg(self.dir.join("nats.conf"))
-            .stderr(log)
-            .stdout(Stdio::null())
-            .spawn()
-            .expect("nats-server (NATS_SERVER_BIN)");
-        self.server = Some(Killed(child));
-        for _ in 0..100 {
-            if tokio::net::TcpStream::connect(("127.0.0.1", self.port)).await.is_ok() {
+        let health = format!("http://127.0.0.1:{}/healthz", self.monitor);
+        for _ in 0..200 {
+            let running = self.server.as_mut().is_some_and(|s| s.0.try_wait().unwrap().is_none());
+            if !running {
+                let log = std::fs::File::create(self.dir.join("nats.log")).unwrap();
+                let child = Command::new(&bin)
+                    .arg("-c")
+                    .arg(self.dir.join("nats.conf"))
+                    .stderr(log)
+                    .stdout(Stdio::null())
+                    .spawn()
+                    .expect("nats-server (NATS_SERVER_BIN)");
+                self.server = Some(Killed(child));
+            } else if reqwest::get(&health).await.is_ok_and(|r| r.status().is_success()) {
                 return;
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
