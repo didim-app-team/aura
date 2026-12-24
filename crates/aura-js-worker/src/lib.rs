@@ -7,11 +7,16 @@
 //! | [`Outcome::Failed`] with `retry` | delivered again after the next of `retry_delays`; after the last one as below |
 //! | [`Outcome::Failed`] | message to `aura.dlq.*` (deploy/docs/dlq-replay.md), event on ERROR_TOPIC, term |
 //!
+//! On SIGTERM the worker finishes the message it has, takes no other one and returns: during a rollout
+//! the old version must not go on beside the new one.
+//!
 //! JetStream delivers at least once, so the handler must notice a message it has already finished.
 
 use std::env;
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 
 use async_nats::jetstream::{
@@ -23,6 +28,7 @@ use bytes::Bytes;
 use futures_util::StreamExt;
 use serde_json::{json, Value};
 use thiserror::Error;
+use tokio::signal::unix::{signal, SignalKind};
 
 /// One delivery of a message.
 #[derive(Debug, Clone)]
@@ -128,9 +134,16 @@ struct Worker {
     heartbeat: Duration,
 }
 
-/// Connect and work until the process ends. An `Err` is meant to end the process.
+/// Connect and work until SIGTERM. An `Err` is meant to end the process.
 pub async fn run_jetstream_worker(cfg: WorkerConfig, handler: Handler) -> Result<(), WorkerError> {
     let nats = |e: String| WorkerError::Nats(e);
+    let mut term = signal(SignalKind::terminate()).map_err(|e| nats(format!("SIGTERM handler: {e}")))?;
+    let stopping = Arc::new(AtomicBool::new(false));
+    let stop = stopping.clone();
+    tokio::spawn(async move {
+        term.recv().await;
+        stop.store(true, Ordering::SeqCst);
+    });
     let client = aura_nats::connect_from_env(&cfg.nats_url).await.map_err(|e| nats(e.to_string()))?;
     let js = jetstream::new(client.clone());
     let consumer = ensure_consumer(&js, &cfg).await?;
@@ -141,7 +154,7 @@ pub async fn run_jetstream_worker(cfg: WorkerConfig, handler: Handler) -> Result
     let worker = Worker { cfg, handler, client, js, attempts, heartbeat };
 
     let mut failures = 0;
-    loop {
+    while !stopping.load(Ordering::SeqCst) {
         // One at a time: a message that waits here would lose its ack_wait, and an attempt with it.
         let next = async {
             let mut batch = consumer.batch().max_messages(1).expires(PULL_WAIT).messages().await.map_err(|e| e.to_string())?;
@@ -150,8 +163,11 @@ pub async fn run_jetstream_worker(cfg: WorkerConfig, handler: Handler) -> Result
         match tokio::time::timeout(PULL_WAIT * 3, next).await {
             Ok(Ok(msg)) => {
                 failures = 0;
-                if let Some(msg) = msg {
-                    worker.process(msg).await?;
+                match msg {
+                    // Came while the pull was ending: for the next process, at once.
+                    Some(msg) if stopping.load(Ordering::SeqCst) => worker.settle(&msg, AckKind::Nak(None)).await,
+                    Some(msg) => worker.process(msg).await?,
+                    None => {}
                 }
             }
             failed => {
@@ -165,6 +181,8 @@ pub async fn run_jetstream_worker(cfg: WorkerConfig, handler: Handler) -> Result
             }
         }
     }
+    eprintln!("jetstream-worker {}: stopped", worker.cfg.durable);
+    Ok(())
 }
 
 async fn ensure_consumer(js: &jetstream::Context, cfg: &WorkerConfig) -> Result<Consumer<pull::Config>, WorkerError> {

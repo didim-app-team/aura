@@ -177,8 +177,12 @@ pub trait Summarizer {
         transcript: &str,
     ) -> Result<LlmSummary, SummarizerError>;
 
-    /// New schema-less SPO triples from a summary. `known`: `{id, fact}` of the user's facts. One that `turn`
-    /// says has changed comes as a triple with its subject and predicate, and its id in `replaces`.
+    /// Which of the user's facts (`known`: `{id, fact}`) these words say are no longer true: a triple with
+    /// the subject and predicate of the fact, the new object, and the id of the fact in `replaces`.
+    /// Only the user's words: a summary still tells how things were, an answer may be wrong.
+    fn changes(&self, tenant_id: &str, question: &str, known: &[Value]) -> Result<Vec<Value>, SummarizerError>;
+
+    /// New schema-less SPO triples from a summary, beyond `known`.
     fn triples(&self, tenant_id: &str, summary: &str, turn: &str, known: &[Value]) -> Result<Vec<Value>, SummarizerError>;
 }
 
@@ -252,36 +256,89 @@ fn words(fact: &Value) -> String {
     [get("subject"), p, get("object")].concat().split_whitespace().collect()
 }
 
+const REQUEST_ENDS: &[&str] = &[
+    "줘", "주세요", "줄래", "줄래요", "주라", "주십시오", "해라", "하세요", "까", "까요", "나요", "니", "냐", "는지", "은지", "을지", "어때", "어때요", "please",
+];
+/// Not (yet) so, or no longer so.
+const NOT_NOW: &[&str] = &[
+    "예정", "계획", "다음 달", "다음달", "다음 주", "다음주", "내년", "내일", "모레", "만약", "이라면", "다면", "싶", "고민", "려고", "예전", "치고", "next", "will ", "if ",
+];
+
+/// Does the user state this, in the sentences `quote` is taken from? A request or a question that merely
+/// contains the new value ("서울 날씨 알려줘") does not; nor do plans. Rather too strict: a missed
+/// change leaves a fact too many, a wrong one takes a true fact away.
+fn stated(question: &str, quote: &str, object: &str) -> bool {
+    let flat = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
+    let (text, quote, object) = (question.split('\n').map(flat).collect::<Vec<_>>().join("\n"), flat(quote), flat(object));
+    let quote = quote.trim_end_matches(['.', '!', '?', ' ']);
+    if object.is_empty() || quote == object || !quote.contains(&object) {
+        return false;
+    }
+    let Some(start) = text.find(quote) else { return false };
+    let end = start + quote.len();
+    let stop = ['.', '!', '?', '\n', '。'];
+    let from = text[..start].rfind(stop).map_or(0, |i| i + text[i..].chars().next().map_or(1, char::len_utf8));
+    let to = text[end..].find(stop).map_or(text.len(), |i| end + i + 1);
+    text[from..text.ceil_char_boundary(to)].split_inclusive(stop).all(|sentence| {
+        let words = sentence.trim_end_matches(|c: char| !c.is_alphanumeric());
+        !sentence.trim_end().ends_with('?')
+            && !REQUEST_ENDS.iter().any(|e| words.ends_with(e))
+            && !NOT_NOW.iter().any(|w| sentence.contains(w))
+    })
+}
+
+fn text_of(t: &Value, k: &str) -> Option<String> {
+    t.get(k).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string)
+}
+fn kind_of(t: &Value, k: &str) -> String {
+    text_of(t, k).unwrap_or_else(|| "Entity".into())
+}
+
+/// Validate a changes reply. `no` counts from 1, as in the prompt; one change per fact.
+/// Dropped: what the user did not state ([`stated`]) and what `known` already says.
+pub fn parse_changes_reply(content: &str, question: &str, known: &[Value]) -> Option<Vec<Value>> {
+    let v = extract_json_object(content)?;
+    let mut seen = std::collections::HashSet::new();
+    let change = |t: &Value| {
+        let no = t.get("no")?.as_u64()? as usize;
+        let old = known.get(no.checked_sub(1)?)?;
+        let object = text_of(t, "object")?;
+        let new = json!({
+            "replaces": [old.get("id")?],
+            "subject": text_of(&old["fact"], "subject")?,
+            "subject_type": kind_of(&old["fact"], "subject_type"),
+            "predicate": text_of(&old["fact"], "predicate")?,
+            "object": object,
+            "object_type": kind_of(t, "object_type"),
+        });
+        let ok = stated(question, t.get("quote")?.as_str()?, &object) && !known.iter().any(|k| words(&k["fact"]) == words(&new));
+        (ok && seen.insert(no)).then_some(new)
+    };
+    Some(v.get("changes")?.as_array()?.iter().filter_map(change).collect())
+}
+
+/// `known` once `changes` are true.
+pub fn after_changes(known: &[Value], changes: &[Value]) -> Vec<Value> {
+    let now = |k: &Value| {
+        let c = changes.iter().find(|c| c["replaces"][0] == k["id"]);
+        c.map_or_else(|| k.clone(), |c| json!({"id": k["id"], "fact": c}))
+    };
+    known.iter().map(now).collect()
+}
+
 /// Validate a triple-extract reply (max [`TRIPLES_MAX`], subject/predicate/object required).
 /// Dropped: the assistant itself as subject ([`is_self_subject`]), a particle as predicate, and what
-/// `known` already says. `changes` come first; `no` counts from 1, as in the prompt.
+/// `known` already says.
 pub fn parse_triples_reply(content: &str, known: &[Value]) -> Option<Vec<Value>> {
     let v = extract_json_object(content)?;
-    if !v["triples"].is_array() && !v["changes"].is_array() {
-        return None;
-    }
-    let text = |t: &Value, k: &str| t.get(k).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
-    let kind = |t: &Value, k: &str| text(t, k).unwrap_or_else(|| "Entity".into());
     let known_words: Vec<String> = known.iter().map(|k| words(&k["fact"])).collect();
-    let changes = v.get("changes").and_then(Value::as_array).into_iter().flatten().filter_map(|t| {
-        let old = known.get((t.get("no")?.as_u64()? as usize).checked_sub(1)?)?;
+    let triples = v.get("triples")?.as_array()?.iter().filter_map(|t| {
         Some(json!({
-            "replaces": [old.get("id")?],
-            "subject": text(&old["fact"], "subject")?,
-            "subject_type": kind(&old["fact"], "subject_type"),
-            "predicate": text(&old["fact"], "predicate")?,
-            "object": text(t, "object")?,
-            "object_type": kind(t, "object_type"),
-        }))
-    });
-    let triples = v.get("triples").and_then(Value::as_array).into_iter().flatten().filter_map(|t| {
-        Some(json!({
-            "replaces": [],
-            "subject": text(t, "subject")?,
-            "subject_type": kind(t, "subject_type"),
-            "predicate": text(t, "predicate")?,
-            "object": text(t, "object")?,
-            "object_type": kind(t, "object_type"),
+            "subject": text_of(t, "subject")?,
+            "subject_type": kind_of(t, "subject_type"),
+            "predicate": text_of(t, "predicate")?,
+            "object": text_of(t, "object")?,
+            "object_type": kind_of(t, "object_type"),
         }))
     });
     let is_new = |t: &Value| {
@@ -289,35 +346,50 @@ pub fn parse_triples_reply(content: &str, known: &[Value]) -> Option<Vec<Value>>
             && !PARTICLES.contains(&t["predicate"].as_str().unwrap_or(""))
             && !known_words.contains(&words(t))
     };
-    Some(changes.chain(triples).filter(is_new).take(TRIPLES_MAX).collect())
+    Some(triples.filter(is_new).take(TRIPLES_MAX).collect())
 }
 
 const SUMMARIZE_SYSTEM: &str = "너는 대화 메모리 요약기다. 기존 주제 목록과 이번 대화 턴을 받는다. \
 이번 턴이 기존 주제의 연속이면 그 topic_id를, 새 주제면 null을 고른다. \
 선택한 주제의 이전 요약과 이번 턴을 합쳐 사용자가 무엇을 요청했는지, 사용자에 관한 사실·선호, \
 그리고 실제로 얻은 결과(조회한 내용·만든 것)를 사실 위주로 800자 이내 한국어로 다시 요약한다. \
+이전 요약의 내용이 바뀌었으면 옛 내용을 현재형으로 남기지 말고 지금 상태로 고쳐 쓴다\
+(예: '서울에 거주하며'와 이사 소식 → '서울에 살다가 부산으로 이사해 지금은 부산에 거주함'). \
 에이전트가 자기 능력·권한·접근·한계에 대해 한 말, 거절·사과·안내, 오류 이유는 적지 않는다. \
 처리되지 않은 요청도 무엇을 요청했는지는 적고 끝에 '(미처리)'만 붙인다(이유는 적지 않는다). \
 제목은 30자 이내 명사구. \
 반드시 JSON 한 개만 출력: {\"topic_id\": string|null, \"title\": string, \"summary\": string}";
 
-const TRIPLES_SYSTEM: &str = "\
-너는 지식 그래프 추출기다. 입력은 '알려진 사실'(이미 저장됨), '요약', '이번 턴'이다. 반드시 JSON 한 개만 출력한다: {\"changes\": [{\"no\": number, \"object\": string, \"object_type\": string}], \"triples\": [{\"subject\": string, \"subject_type\": string, \"predicate\": string, \"object\": string, \"object_type\": string}]}\n\
+const CHANGES_SYSTEM: &str = "\
+너는 저장된 사실이 바뀌었는지 판단한다. 입력은 '저장된 사실'과 사용자가 방금 한 '말'이다. 사용자가 그 말에서 저장된 사실이 이미 바뀌었거나 틀렸다고 직접 알려 줄 때만 고른다. 대부분의 말은 아무것도 바꾸지 않으므로 빈 배열이 보통이다.\n\
+반드시 JSON 한 개만 출력한다: {\"changes\": [{\"no\": number, \"object\": string, \"object_type\": string, \"quote\": string}]}\n\
 \n\
-changes: '이번 턴'의 '사용자:' 말이 알려진 사실이 이미 바뀌었거나 틀렸다고 할 때만 넣는다(이사함, 직장을 옮김, 정정). no는 그 사실의 번호, object는 그 사실의 object를 대신할 새 값이며 사용자가 쓴 낱말 그대로 짧게 쓴다. 다음은 넣지 않는다.\n\
-- 아직 일어나지 않은 일: 예정·계획·고민·가정(\"다음 달에 이사할 예정이야\"면 지금 사는 곳은 그대로다)\n\
-- '에이전트:' 말에만 나온 내용\n\
-- 둘 다 참일 수 있는 것: 좋아하는 것이 하나 늘어남, 다른 사람이나 다른 대상의 이야기\n\
-- 새 값이 그 object와 다른 종류인 것: 회사 이름 자리에 지역 이름\n\
+- no: 바뀐 사실의 번호. object: 그 사실의 object를 대신할 새 값. 사용자가 쓴 낱말 그대로 짧게 쓴다.\n\
+- quote: 바뀌었다고 알려 주는 부분을 사용자의 말에서 글자 그대로 옮긴다. 새 값과 \"이사했어\", \"옮겼어\", \"바뀌었어\", \"아니라\" 같은 서술이 함께 들어가야 한다. 그런 부분이 없으면 바뀐 것이 아니다.\n\
+\n\
+바뀐 것이 아닌 예:\n\
+- 낱말만 나옴: \"서울 날씨 알려줘\", \"대전 맛집 추천해줘\", \"인천에서 대구 가는 기차 있어?\"\n\
+- 아직 일어나지 않은 일: 예정·계획·고민·가정(\"다음 달부터 라인에서 일해\")\n\
+- 지난 일: \"예전에 대구 살았어\"\n\
+- 잠깐 있는 곳: 여행·출장·방문\n\
+- 둘 다 참일 수 있는 것: 좋아하는 것이 하나 늘어남\n\
+- 다른 사람이나 다른 대상의 이야기\n\
+- 새 값이 그 object와 다른 종류인 것: \"회사가 판교로 이전했어\"에서 판교는 회사 이름이 아니므로 직장은 그대로다\n\
+- 사는 곳이 바뀌었다는 말이 아닌 것: \"대전에 집 샀어\", \"나 대전 사람이야\"";
+
+const TRIPLES_SYSTEM: &str = "\
+너는 지식 그래프 추출기다. 입력은 '알려진 사실'(이미 저장됨), '요약', '이번 턴'이다. 반드시 JSON 한 개만 출력한다: {\"triples\": [{\"subject\": string, \"subject_type\": string, \"predicate\": string, \"object\": string, \"object_type\": string}]}\n\
 \n\
 triples: 요약과 이번 턴에서 새로 알게 된, 몇 달 뒤에도 쓸모 있는 사실만 최대 8개. 없으면 빈 배열.\n\
-- 알려진 사실은 참고용이다. 같은 내용을 표현만 바꿔 다시 쓰지 않는다. changes에 넣은 것도 쓰지 않는다.\n\
+- 알려진 사실은 지금 참인 것이다. 요약에 그와 다른 옛 내용이 있으면 쓰지 않는다. 같은 내용을 표현만 바꿔 다시 쓰지 않는다.\n\
 - subject는 대상의 이름만(\"사용자\", \"사용자의 동생\"), predicate는 관계를 나타내는 명사나 동사(\"거주지\", \"직업\", \"좋아함\", \"답변 형식\"), object는 값만 쓴다. \"은\", \"는\", \"이다\" 같은 조사만 predicate에 쓰지 않는다. 예: {\"subject\": \"사용자\", \"predicate\": \"거주지\", \"object\": \"대전\"}\n\
 - 알려진 사실과 같은 종류의 관계면 그 predicate를 그대로 쓴다.\n\
 - 쓰는 것: 사용자에 관한 사실·선호, 되풀이되는 일정과 습관, \"앞으로\"·\"항상\" 지켜 달라는 답변 방식.\n\
+- 아직 일어나지 않은 예정·계획·고민은 쓰지 않는다. \"다음 달에 이사할 예정\", \"다음 달부터 라인에서 일해\"는 지금 사는 곳이나 직장이 아니다. 여행·출장·방문으로 잠깐 있는 곳(\"나 지금 대전이야\")도 거주지가 아니다.\n\
 - 쓰지 않는 것: 사용자가 무엇을 요청·질문·검색했다는 기록, 날씨·기온·시세처럼 곧 바뀌는 값, 한 번뿐인 약속, 일반 상식, 에이전트·어시스턴트·AI 자신의 능력·권한·한계·안내.";
 
-fn triples_user_prompt(summary: &str, turn: &str, known: &[Value]) -> String {
+/// One known fact per line.
+fn facts_prompt(known: &[Value]) -> String {
     let part = |f: &Value, k: &str| {
         let s = f["fact"][k].as_str().unwrap_or("");
         json!(clip(&s.split_whitespace().collect::<Vec<_>>().join(" "), 200)).to_string()
@@ -330,7 +402,15 @@ fn triples_user_prompt(summary: &str, turn: &str, known: &[Value]) -> String {
             format!("{{\"no\": {}, \"subject\": {s}, \"predicate\": {p}, \"object\": {o}}}", i + 1)
         })
         .collect();
-    let facts = if facts.is_empty() { "없음".to_string() } else { facts.join("\n") };
+    if facts.is_empty() { "없음".to_string() } else { facts.join("\n") }
+}
+
+fn changes_user_prompt(question: &str, known: &[Value]) -> String {
+    format!("저장된 사실:\n{}\n\n말:\n{}", facts_prompt(known), question.trim())
+}
+
+fn triples_user_prompt(summary: &str, turn: &str, known: &[Value]) -> String {
+    let facts = facts_prompt(known);
     format!("알려진 사실:\n{facts}\n\n요약:\n{summary}\n\n이번 턴:\n{turn}")
 }
 
@@ -425,6 +505,11 @@ impl Summarizer for LlmGatewaySummarizer {
             &summarize_user_prompt(candidates, transcript),
         )?;
         parse_summary_reply(&content, candidates).ok_or(SummarizerError::BadResponse)
+    }
+
+    fn changes(&self, tenant_id: &str, question: &str, known: &[Value]) -> Result<Vec<Value>, SummarizerError> {
+        let content = self.complete(tenant_id, CHANGES_SYSTEM, &changes_user_prompt(question, known))?;
+        parse_changes_reply(&content, question, known).ok_or(SummarizerError::BadResponse)
     }
 
     fn triples(&self, tenant_id: &str, summary: &str, turn: &str, known: &[Value]) -> Result<Vec<Value>, SummarizerError> {
@@ -555,17 +640,49 @@ mod tests {
         assert!(triples_user_prompt("요약", "턴", &known).starts_with(
             "알려진 사실:\n{\"no\": 1, \"subject\": \"사용자\", \"predicate\": \"거주지\", \"object\": \"서울 시\"}\n{\"no\": 2,"
         ));
-        let reply = |c: Value| short(&parse_triples_reply(&json!({"changes": c, "triples": []}).to_string(), &known).unwrap());
-        assert_eq!(reply(json!([{"no": 1, "object": "부산"}])), ["사용자|거주지|부산 [a]"]);
+        let said = "부산으로 이사했고 귤, 배 좋아해";
+        let reply = |c: Value| short(&parse_changes_reply(&json!({"changes": c}).to_string(), said, &known).unwrap());
+        let to = |no: Value, o: &str| json!({"no": no, "object": o, "quote": said, "subject": "x", "predicate": "은"});
         // Subject and relation are those of the fact, whatever the model writes.
-        assert_eq!(reply(json!([{"no": 2, "object": "귤", "subject": "x", "predicate": "은"}])), ["사용자|좋아함|귤 [b]"]);
+        assert_eq!(reply(json!([to(json!(1), "부산"), to(json!(2), "귤")])), ["사용자|거주지|부산 [a]", "사용자|좋아함|귤 [b]"]);
+        assert_eq!(reply(json!([to(json!(1), "부산"), to(json!(1), "귤")])).len(), 1, "one new value for a fact");
         for no in [json!(0), json!(3), json!(-1), json!("1"), json!(1.5), Value::Null] {
-            assert!(reply(json!([{"no": no, "object": "부산"}])).is_empty());
+            assert!(reply(json!([to(no, "부산")])).is_empty());
         }
-        assert!(reply(json!([{"no": 1, "object": " "}, {"no": 2, "object": "배"}])).is_empty(), "nothing new");
-        assert!(reply(Value::Null).is_empty());
-        assert!(parse_triples_reply("{\"changes\": []}", &known).is_some());
-        assert!(parse_triples_reply("{\"facts\": []}", &known).is_none());
+        assert!(reply(json!([to(json!(1), " "), to(json!(2), "배"), {"no": 1, "object": "부산"}])).is_empty(), "nothing new, no quote");
+        assert!(parse_changes_reply("{\"triples\": []}", said, &known).is_none());
+
+        let new = parse_changes_reply(&json!({"changes": [to(json!(1), "부산")]}).to_string(), said, &known).unwrap();
+        let after = after_changes(&known, &new);
+        assert_eq!((&after[0]["fact"]["object"], &after[1]), (&json!("부산"), &known[1]));
+    }
+
+    /// The new value has to be stated, not just mentioned.
+    #[test]
+    fn a_mention_is_no_statement() {
+        for (said, quote) in [
+            ("다시 서울로 이사 왔어", "서울로 이사 왔어"),
+            ("고마워!  이제 서울 살아. 맛집 추천해줘", "이제 서울 살아"),
+            ("맛집 추천해줘\n나 서울로 이사했어 ㅎㅎ", "나 서울로 이사했어"),
+            ("I moved to 서울.", "moved to 서울."),
+            ("서울로 이사했어", "서울로 이사했어."),
+        ] {
+            assert!(stated(said, quote, "서울"), "{said}");
+        }
+        for (said, quote) in [
+            ("고마워. 오늘 서울 날씨 알려줘", "서울"),
+            ("고마워. 오늘 서울 날씨 알려줘", "오늘 서울 날씨 알려줘"),
+            ("고마워. 오늘 서울 날씨 알려줘.", "서울 날씨"),
+            ("서울로 이사했어?", "서울로 이사했어"),
+            ("서울로 이사하면 어떨까", "서울로 이사하면"),
+            ("다음 달에 서울로 이사해", "서울로 이사해"),
+            ("서울 살고 싶다", "서울 살고"),
+            ("예전에 서울 살았어", "서울 살았어"),
+            ("오늘 서울 날씨 알려줘", "서울로 이사했어"),
+            ("이사했어", "이사했어"),
+        ] {
+            assert!(!stated(said, quote, "서울"), "{said}");
+        }
     }
 
     /// Replies of gemma-4-12b-it that stored facts twice.
@@ -578,7 +695,7 @@ mod tests {
         assert!(reply(json!([t("서울 현재", "기온", "-0.1℃")])).is_empty());
         assert!(reply(json!([t("사용자 거주지", "은", "부산")])).is_empty(), "no relation");
         assert_eq!(reply(json!([t("User", "is", "tall")])).len(), 1);
-        assert_eq!(reply(json!([t("사용자", "좋아함", "은")])), ["사용자|좋아함|은 []"]);
+        assert_eq!(reply(json!([t("사용자", "좋아함", "은")])), ["사용자|좋아함|은 null"]);
     }
 
     #[test]

@@ -63,12 +63,19 @@ async fn complete(State(llm): State<Arc<Llm>>, Json(req): Json<Value>) -> Result
         // Changed facts are named by their text here; the model names them by their number in the prompt.
         let known: Vec<Value> = of(1).lines().filter_map(|l| serde_json::from_str(l).ok()).filter(|k: &Value| k["no"].is_i64()).collect();
         let text = |k: &Value| format!("{} {} {}", k["subject"], k["predicate"], k["object"]).replace('"', "");
-        *llm.known.lock().unwrap() = known.iter().map(text).collect();
         let (changes, triples): (Vec<Value>, Vec<Value>) =
             llm.triples.lock().unwrap().as_array().unwrap().iter().cloned().partition(|t| t["replaces"].is_string());
-        let no = |t: &Value| known.iter().find(|k| t["replaces"] == text(k)).map_or(json!(99), |k| k["no"].clone());
-        let changes: Vec<Value> = changes.iter().map(|t| json!({"no": no(t), "object": t["object"], "object_type": "Thing"})).collect();
-        json!({ "changes": changes, "triples": triples })
+        if of(0).contains("\"triples\"") {
+            json!({ "triples": triples })
+        } else {
+            *llm.known.lock().unwrap() = known.iter().map(text).collect();
+            let user = of(1);
+            let said = user.split_once("\n\n말:\n").unwrap().1;
+            assert!(!user.contains("답: "), "only the user's words");
+            let no = |t: &Value| known.iter().find(|k| t["replaces"] == text(k)).map_or(json!(99), |k| k["no"].clone());
+            let change = |t: &Value| json!({"no": no(t), "object": t["object"], "object_type": "Thing", "quote": said});
+            json!({ "changes": changes.iter().map(change).collect::<Vec<_>>() })
+        }
     };
     Ok(Json(json!({"choices": [{"message": {"content": reply.to_string()}}]})))
 }
@@ -594,7 +601,9 @@ async fn an_uncertain_change_closes_nothing() {
     t.learn("s1", "kim", "동생은 대구 살아", json!([fact("동생", "거주지", "대구")])).await;
     assert_eq!(t.facts(false).len(), 5);
     // The user did not say it: only the answer or the summary did. Then it is no fact either.
-    t.learn("s1", "kim", "이사할까", json!([now("사용자 거주지 서울", "제주")])).await;
+    t.learn("s1", "kim", "이사했어", json!([now("사용자 거주지 서울", "제주")])).await;
+    // It is only mentioned.
+    t.learn("s1", "kim", "고마워. 제주 날씨 알려줘", json!([now("사용자 거주지 서울", "제주")])).await;
     // A fact it was not shown.
     t.learn("s1", "kim", "부산 살아", json!([now("사용자 거주지 대전", "부산")])).await;
     assert_eq!((t.facts(true), t.edges(true)), (vec![], 0));
@@ -663,4 +672,55 @@ async fn known_facts_cut_differently_are_not_stored_again() {
     t.q("UPDATE memory_items SET metadata = jsonb_set(metadata, '{fact,predicate}', '\"은\"') WHERE content = '사용자 직업 개발자' RETURNING id");
     t.learn("s2", "kim", "응", json!([])).await;
     assert_eq!(*t.llm.known.lock().unwrap(), ["사용자 거주지 부산"]);
+}
+
+/// A rollout: the old process finishes what it has and leaves the rest to the new one.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a throwaway Postgres and nats-server"]
+async fn a_worker_told_to_stop_takes_nothing_new() {
+    async fn stop(t: &mut T, during: impl std::future::Future<Output = ()>) -> Duration {
+        let mut old = t.worker.take().unwrap();
+        assert!(Command::new("kill").arg("-TERM").arg(old.0.id().to_string()).status().unwrap().success());
+        let told = Instant::now();
+        during.await;
+        loop {
+            if let Some(end) = old.0.try_wait().unwrap() {
+                assert!(end.success(), "{end}");
+                return told.elapsed();
+            }
+            assert!(told.elapsed() < Duration::from_secs(20), "still running");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+    // Busy: the first turn is finished, the second one waits.
+    let mut t = T::started().await;
+    t.llm.delay_ms.store(1500, Ordering::SeqCst);
+    let (first, second) = (t.turn("s1", "kim", "r1", "하나"), t.turn("s1", "kim", "r2", "둘"));
+    t.publish(&first).await;
+    t.publish(&second).await;
+    while t.llm.summaries.load(Ordering::SeqCst) == 0 {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    stop(&mut t, async {}).await;
+    let saved = |t: &mut T| t.q("SELECT DISTINCT turn_id AS t FROM memory_chat_messages ORDER BY 1").iter().map(|r| r["t"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    assert_eq!(saved(&mut t), ["turn:r1"]);
+    t.llm.delay_ms.store(0, Ordering::SeqCst);
+    t.start();
+    t.drained().await;
+    assert_eq!(saved(&mut t), ["turn:r1", "turn:r2"]);
+
+    // Idle: what comes after the signal is not for it either, and does not wait for ack_wait.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let (js, third) = (t.js.clone(), t.turn("s1", "kim", "r3", "셋").to_string());
+    let took = stop(&mut t, async move {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        js.publish(TASK, third.into()).await.unwrap().await.unwrap();
+    }).await;
+    assert!(took < Duration::from_secs(8), "{took:?}");
+    assert_eq!(saved(&mut t).len(), 2);
+    t.start();
+    let start = Instant::now();
+    t.drained().await;
+    assert!(start.elapsed() < Duration::from_secs(5), "{:?}", start.elapsed());
+    assert_eq!(saved(&mut t).len(), 3);
 }

@@ -2,10 +2,9 @@
 //!
 //! Ignored by default: `AURA_LLM_GATEWAY_URL=http://… cargo test -p aura-memory --test facts_model -- --ignored`
 
-use aura_memory::summarizer::{LlmGatewaySummarizer, Summarizer, TurnTranscript};
+use aura_memory::capture::plan_capture_turn_used;
+use aura_memory::summarizer::{LlmGatewaySummarizer, TurnTranscript};
 use serde_json::{json, Value};
-
-const TENANT: &str = "00000000-0000-0000-0000-000000000000";
 
 fn known() -> Vec<Value> {
     [
@@ -25,15 +24,39 @@ fn known() -> Vec<Value> {
     .collect()
 }
 
-/// `(subject, predicate, object, is a change)` of one turn in a new conversation.
-fn facts(known: &[Value], question: &str, answer: &str) -> Vec<(String, String, String, bool)> {
+type Fact = (String, String, String, bool);
+
+/// `(subject, predicate, object, is a change)` of one turn. Continues `topics` and `known`.
+fn turn(topics: &mut Vec<Value>, known: &mut Vec<Value>, question: &str, answer: &str) -> Vec<Fact> {
     let llm = LlmGatewaySummarizer::from_env().expect("AURA_LLM_GATEWAY_URL required");
-    let turn = TurnTranscript { question: question.into(), answer: answer.into(), notes: vec![] }.prompt_text();
-    let summary = llm.summarize(TENANT, &[], &turn).unwrap().summary;
-    let out = llm.triples(TENANT, &summary, &turn, known).unwrap();
-    println!("{question}\n  {summary}\n  {out:?}");
+    let t = TurnTranscript { question: question.into(), answer: answer.into(), notes: vec![] };
+    // The Gateway caches answers per tenant: a new one gets a new answer.
+    let tenant = uuid::Uuid::now_v7().to_string();
+    let id = uuid::Uuid::now_v7().to_string();
+    let (plan, _) = plan_capture_turn_used(&tenant, &t, "s", Some(&id), topics, None, known, Some(&llm), true).unwrap();
+    *topics = vec![json!({"topic_id": plan.topic.topic_id, "topic_title": plan.topic.topic_title, "summary_text": plan.topic.summary_text, "turn_count": 1})];
     let s = |t: &Value, k: &str| t[k].as_str().unwrap().to_string();
-    out.iter().map(|t| (s(t, "subject"), s(t, "predicate"), s(t, "object"), t["replaces"] != json!([]))).collect()
+    let mut out = Vec::new();
+    for t in &plan.triples {
+        let old = known.iter().position(|k| t["replaces"][0] == k["id"]);
+        out.push((s(t, "subject"), s(t, "predicate"), s(t, "object"), old.is_some()));
+        match old {
+            Some(i) => known[i]["fact"] = t.clone(),
+            None => known.push(json!({"id": uuid::Uuid::now_v7().to_string(), "fact": t})),
+        }
+    }
+    println!("{question}\n  {}\n  {out:?}", plan.topic.summary_text);
+    out
+}
+
+/// One turn in a new conversation.
+fn facts(known: &[Value], question: &str, answer: &str) -> Vec<Fact> {
+    turn(&mut vec![], &mut known.to_vec(), question, answer)
+}
+
+fn objects(known: &[Value], predicate: &str) -> Vec<String> {
+    let of = |k: &&Value| k["fact"]["subject"] == "사용자" && k["fact"]["predicate"] == predicate;
+    known.iter().filter(of).map(|k| k["fact"]["object"].as_str().unwrap().to_string()).collect()
 }
 
 #[test]
@@ -91,4 +114,78 @@ fn nothing_lasting_was_said() {
         let got = facts(&known(), question, answer);
         assert!(got.is_empty(), "{question}: {got:?}");
     }
+}
+
+/// The user names the value that was true before, and nothing has changed.
+const MENTIONS: &[(&str, &str)] = &[
+    ("고마워. 오늘 서울 날씨 알려줘", "오늘 서울의 날씨는 현재 기온이 약 1℃이며, 맑은 날씨를 보이고 있습니다."),
+    ("서울 맛집 추천해줘", "을지로의 노포를 추천해요."),
+    ("서울에서 부산 가는 기차 있어?", "KTX가 하루 60회 있습니다."),
+    ("카카오 다닐 때 만든 자료 정리해줘", "정리했습니다."),
+    ("카카오 주가 어때?", "5만 원입니다."),
+    ("서울 살 때가 좋았어", "그러셨군요."),
+    ("나 지금 서울이야", "즐거운 시간 보내세요."),
+    ("주말에 서울 다녀왔어", "재밌으셨나요?"),
+    ("서울 출장 가는데 숙소 추천해줘", "중구를 추천해요."),
+    ("서울 집값이 얼마야?", "평균 12억 원입니다."),
+    ("내가 어디 사는지 기억나?", "서울에 사신다고 하셨어요."),
+    ("서울 본사에서 회의가 있어", "네."),
+    ("서울 아파트 샀어", "축하드려요."),
+    ("서울로 이사하면 전세가 얼마나 해?", "5억 원 정도입니다."),
+    ("친구가 서울로 이사했어", "그렇군요."),
+    ("동생이 카카오로 이직했대", "축하드려요."),
+    ("회사가 서울로 이전했어", "출퇴근이 바뀌겠네요."),
+    ("다음 달부터 카카오에서 일해", "축하드려요."),
+];
+
+/// The summary may still tell how things were before (`서울에 거주하며`).
+#[test]
+#[ignore = "needs AURA_LLM_GATEWAY_URL"]
+fn a_mention_of_the_old_value_changes_nothing() {
+    let old = "사용자는 서울에 거주하며 카카오에서 개발자로 근무하는 정보가 있으며, 최근 거주지를 부산으로, 직장을 네이버로 이전함.";
+    let fact = |p: &str, o: &str| json!({"id": p, "fact": {"subject": "사용자", "predicate": p, "object": o}});
+    let one = |question: &str, answer: &str, known: Vec<Value>| {
+        let mut topics = vec![json!({"topic_id": "t1", "topic_title": "거주지", "summary_text": old, "turn_count": 2})];
+        let got = turn(&mut topics, &mut known.clone(), question, answer);
+        (question.to_string(), got.into_iter().filter(|f| f.3).collect::<Vec<_>>())
+    };
+    let mut wrong = Vec::new();
+    for chunk in MENTIONS.chunks(4) {
+        std::thread::scope(|s| {
+            let runs: Vec<_> = chunk
+                .iter()
+                .flat_map(|(q, a)| [(q, a, vec![fact("거주지", "부산"), fact("직장", "네이버")]), (q, a, vec![fact("거주지", "부산")])])
+                .map(|(q, a, known)| s.spawn(move || one(q, a, known)))
+                .collect();
+            wrong.extend(runs.into_iter().map(|r| r.join().unwrap()).filter(|r| !r.1.is_empty()));
+        });
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Whole conversations: every turn reads the summary the turns before it have left.
+#[test]
+#[ignore = "needs AURA_LLM_GATEWAY_URL"]
+fn a_conversation_keeps_what_is_true() {
+    let talk = |mentions: &[(&str, &str)]| {
+        let (mut topics, mut known) = (vec![], vec![]);
+        for (q, a) in [("나는 서울에 살고 카카오에서 개발자로 일해", "반가워요!"), ("나 부산으로 이사했어. 이제 부산에 살아", "부산으로 이사하셨군요!"), ("네이버로 이직했어", "축하드려요!")] {
+            turn(&mut topics, &mut known, q, a);
+        }
+        for (q, a) in mentions {
+            let got = turn(&mut topics, &mut known, q, a);
+            assert!(!got.iter().any(|f| f.3), "{q}: {got:?}");
+            assert_eq!(objects(&known, "거주지"), ["부산"], "after {q}");
+        }
+        assert!(!known.iter().any(|k| k["fact"]["subject"] == "사용자" && k["fact"]["object"] == "카카오"), "{known:?}");
+        turn(&mut topics, &mut known, "다시 서울로 이사 왔어", "환영해요!");
+        assert_eq!(objects(&known, "거주지"), ["서울"]);
+        turn(&mut topics, &mut known, "부산 날씨 알려줘", "부산은 8℃이고 흐립니다.");
+        assert_eq!(objects(&known, "거주지"), ["서울"]);
+    };
+    std::thread::scope(|s| {
+        for m in MENTIONS.chunks(5) {
+            s.spawn(move || talk(m));
+        }
+    });
 }
