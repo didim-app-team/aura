@@ -581,11 +581,9 @@ pub fn plan_capture_turn_used(
             }
         }
     };
-    for t in &mut triples {
-        if t.get("replaces").is_some() && !said_by_user(t, &transcript.question) {
-            t["replaces"] = json!([]);
-        }
-    }
+    // A change that only the answer tells is not one, and its new object is not a fact either.
+    let changes = |t: &Value| t["replaces"].as_array().is_some_and(|r| !r.is_empty());
+    triples.retain(|t| !changes(t) || said_by_user(t, &transcript.question));
     let items = items_from_topic(&topic);
     Ok((
         CapturePlan {
@@ -701,7 +699,7 @@ fn open_turn<C: PgClient>(
             &[json!(session_id), json!(principal_id.unwrap_or("")), json!(turn_id)],
         )?;
         let scope = Scope { tenant_id, principal_id, session_id: Some(session_id) };
-        Ok((topics, known_facts(c, scope, question)?))
+        Ok((topics, known_facts(c, scope, question, Some(turn_id))?))
     })
 }
 

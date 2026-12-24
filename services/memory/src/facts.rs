@@ -3,6 +3,7 @@
 
 use crate::graph::expire_fact_edge;
 use crate::store::{PgClient, StoreError};
+use crate::summarizer::PARTICLES;
 use serde_json::{json, Value};
 
 /// How many known facts the LLM sees.
@@ -36,19 +37,24 @@ pub fn verbalization(triple: &Value) -> String {
     format!("{} {} {}", get("subject", ""), get("predicate", "relates_to"), get("object", ""))
 }
 
-/// Valid facts for the prompt, as `{id, content}`: first those that share a word with the question.
-pub fn known_facts<C: PgClient>(c: &mut C, scope: Scope, question: &str) -> Result<Vec<Value>, StoreError> {
+/// Valid facts for the prompt, as `{id, fact}`: first those that share a word with the question.
+/// Rows of older versions without `fact`, and those whose relation is a mere particle, are left out:
+/// the model would cut new facts at the same wrong place. So are those that a waiting compliance.erase is
+/// going to take: said again, they are new.
+pub fn known_facts<C: PgClient>(c: &mut C, scope: Scope, question: &str, turn: Option<&str>) -> Result<Vec<Value>, StoreError> {
     let sql = format!(
-        "SELECT id::text AS id, content FROM (\
-           SELECT DISTINCT ON ({key}) i.id, i.content, i.created_at, \
+        "SELECT id::text AS id, fact FROM (\
+           SELECT DISTINCT ON ({key}) i.id, i.metadata -> 'fact' AS fact, i.created_at, \
              COALESCE(i.content_tsv @@ to_tsquery('simple', $4), false) AS near \
            FROM memory_items i WHERE {SCOPE} AND i.valid_until IS NULL AND i.content NOT LIKE 'Session notes %' \
+             AND i.metadata #>> '{{fact,predicate}}' <> '' AND NOT $5::jsonb ? (i.metadata #>> '{{fact,predicate}}') \
+             AND memory_same_erase_side(COALESCE($2, ''), i.metadata ->> 'turn_id', i.created_at, $6) \
            ORDER BY {key}, i.created_at DESC) f \
          ORDER BY near DESC, created_at DESC LIMIT {KNOWN_FACTS_MAX}",
         key = key("i.content")
     );
     let mut params = scope.params();
-    params.push(json!(crate::recall::build_tsquery(question)));
+    params.extend([json!(crate::recall::build_tsquery(question)), json!(PARTICLES), json!(turn)]);
     c.query(&sql, &params)
 }
 
@@ -71,12 +77,13 @@ pub enum Known {
     Closed,
 }
 
-/// Looks the fact up, and notes its parts on rows of older versions. While a compliance.erase waits,
-/// a fact from the other side of the approval is not this one: it is going to be erased.
+/// Looks the fact up, and notes its parts on rows of older versions. Parts already noted stay: the edge
+/// was stored with them. While a compliance.erase waits, a fact from the other side of the approval is
+/// not this one: it is going to be erased.
 /// `updated_at` stays, so the text is not embedded again.
 pub fn find_fact<C: PgClient>(c: &mut C, scope: Scope, triple: &Value, turn: Option<&str>) -> Result<Known, StoreError> {
     let sql = format!(
-        "UPDATE memory_items i SET metadata = i.metadata || jsonb_build_object('fact', $5::jsonb) \
+        "UPDATE memory_items i SET metadata = jsonb_build_object('fact', $5::jsonb) || i.metadata \
          WHERE {SCOPE} AND {} = {} \
            AND memory_same_erase_side(COALESCE($2, ''), i.metadata ->> 'turn_id', i.created_at, $6) \
          RETURNING i.id::text AS id, i.valid_until IS NULL AS valid",
@@ -94,9 +101,10 @@ pub fn find_fact<C: PgClient>(c: &mut C, scope: Scope, triple: &Value, turn: Opt
     })
 }
 
-/// `metadata.fact` of an item.
+/// `metadata.fact` of an item. With the type, a change continues at the same node of the graph.
 pub fn fact_parts(triple: &Value) -> Value {
-    json!({"subject": triple["subject"], "predicate": triple["predicate"], "object": triple["object"]})
+    let part = |k: &str| triple[k].clone();
+    json!({"subject": part("subject"), "subject_type": part("subject_type"), "predicate": part("predicate"), "object": part("object")})
 }
 
 /// Closes the facts that `triple.replaces` names, with all their copies and edges, where that is

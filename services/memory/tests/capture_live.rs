@@ -38,6 +38,8 @@ struct Llm {
     delay_ms: AtomicU64,
     summaries: AtomicU64,
     triples: Mutex<Value>,
+    /// The known facts it was shown last.
+    known: Mutex<Vec<String>>,
 }
 
 async fn complete(State(llm): State<Arc<Llm>>, Json(req): Json<Value>) -> Result<Json<Value>, StatusCode> {
@@ -58,13 +60,15 @@ async fn complete(State(llm): State<Arc<Llm>>, Json(req): Json<Value>) -> Result
         let before = known.and_then(|t| t["summary"].as_str()).unwrap_or("");
         json!({"topic_id": known.map(|t| t["topic_id"].clone()), "title": "주제", "summary": format!("{before} {turn}")})
     } else {
-        // Facts are named by their text here; the model names them by their number in the prompt.
-        let (known, mut triples) = (of(1), llm.triples.lock().unwrap().clone());
-        for text in triples.as_array_mut().unwrap().iter_mut().filter_map(|t| t["replaces"].as_array_mut()).flatten() {
-            let line = known.lines().find(|l| l.split_once(". ").is_some_and(|(_, fact)| *text == fact));
-            *text = json!(line.map_or(99, |l| l.split_once('.').unwrap().0.parse::<i64>().unwrap()));
-        }
-        json!({ "triples": triples })
+        // Changed facts are named by their text here; the model names them by their number in the prompt.
+        let known: Vec<Value> = of(1).lines().filter_map(|l| serde_json::from_str(l).ok()).filter(|k: &Value| k["no"].is_i64()).collect();
+        let text = |k: &Value| format!("{} {} {}", k["subject"], k["predicate"], k["object"]).replace('"', "");
+        *llm.known.lock().unwrap() = known.iter().map(text).collect();
+        let (changes, triples): (Vec<Value>, Vec<Value>) =
+            llm.triples.lock().unwrap().as_array().unwrap().iter().cloned().partition(|t| t["replaces"].is_string());
+        let no = |t: &Value| known.iter().find(|k| t["replaces"] == text(k)).map_or(json!(99), |k| k["no"].clone());
+        let changes: Vec<Value> = changes.iter().map(|t| json!({"no": no(t), "object": t["object"], "object_type": "Thing"})).collect();
+        json!({ "changes": changes, "triples": triples })
     };
     Ok(Json(json!({"choices": [{"message": {"content": reply.to_string()}}]})))
 }
@@ -496,9 +500,9 @@ async fn history_is_in_the_order_the_user_asked() {
 fn fact(s: &str, p: &str, o: &str) -> Value {
     json!({"subject": s, "subject_type": "Person", "predicate": p, "object": o, "object_type": "Thing"})
 }
-fn instead(mut new: Value, old: &str) -> Value {
-    new["replaces"] = json!([old]);
-    new
+/// The object of the known fact `old` is now this one.
+fn now(old: &str, object: &str) -> Value {
+    json!({"replaces": old, "object": object})
 }
 
 impl T {
@@ -562,7 +566,7 @@ async fn a_changed_fact_closes_the_old_one() {
     t.learn("s1", "kim", "나는 서울 살아", json!([seoul])).await;
     t.learn("s9", "lee", "나는 서울 살아", json!([seoul])).await;
     // In another conversation; the same reply may still name the old one.
-    t.learn("s2", "kim", "부산으로 이사했어", json!([seoul, instead(busan.clone(), "사용자 거주지 서울")])).await;
+    t.learn("s2", "kim", "부산으로 이사했어", json!([seoul, now("사용자 거주지 서울", "부산")])).await;
     assert_eq!(t.facts(true), ["kim: 사용자 거주지 서울"]);
     assert_eq!(t.facts(false), ["lee: 사용자 거주지 서울", "kim: 사용자 거주지 부산"]);
     let link = t.n("memory_items n JOIN memory_items o ON o.id = n.supersedes_id AND o.valid_until IS NOT NULL WHERE n.content LIKE '%부산'");
@@ -572,7 +576,7 @@ async fn a_changed_fact_closes_the_old_one() {
     t.learn("s2", "kim", "날씨 어때", json!([seoul, busan])).await;
     assert_eq!((t.facts(true).len(), t.facts(false).len()), (1, 2), "the old fact came back");
     // Really back again.
-    t.learn("s2", "kim", "다시 서울로 왔어", json!([instead(seoul, "사용자 거주지 부산")])).await;
+    t.learn("s2", "kim", "다시 서울로 왔어", json!([now("사용자 거주지 부산", "서울")])).await;
     assert_eq!(t.facts(false), ["lee: 사용자 거주지 서울", "kim: 사용자 거주지 서울"]);
     assert_eq!((t.facts(true).len(), t.edges(true), t.edges(false)), (2, 2, 2));
 }
@@ -585,14 +589,16 @@ async fn an_uncertain_change_closes_nothing() {
     t.learn("s1", "kim", "사과 좋아하고 서울 살아", json!([fact("사용자", "좋아함", "사과"), fact("사용자", "거주지", "서울")])).await;
     // Both are true, and the model does not say otherwise.
     t.learn("s1", "kim", "배도 좋아해", json!([fact("사용자", "좋아함", "배")])).await;
-    // Another relation.
-    t.learn("s1", "kim", "부산에서 일해", json!([instead(fact("사용자", "근무지", "부산"), "사용자 거주지 서울")])).await;
-    // Another subject.
-    t.learn("s1", "kim", "동생은 대구 살아", json!([instead(fact("동생", "거주지", "대구"), "사용자 거주지 서울")])).await;
-    // The user did not say it: only the answer or the summary did.
-    t.learn("s1", "kim", "이사할까", json!([instead(fact("사용자", "거주지", "제주"), "사용자 거주지 서울")])).await;
+    // Another relation, another subject.
+    t.learn("s1", "kim", "부산에서 일해", json!([fact("사용자", "근무지", "부산")])).await;
+    t.learn("s1", "kim", "동생은 대구 살아", json!([fact("동생", "거주지", "대구")])).await;
+    assert_eq!(t.facts(false).len(), 5);
+    // The user did not say it: only the answer or the summary did. Then it is no fact either.
+    t.learn("s1", "kim", "이사할까", json!([now("사용자 거주지 서울", "제주")])).await;
+    // A fact it was not shown.
+    t.learn("s1", "kim", "부산 살아", json!([now("사용자 거주지 대전", "부산")])).await;
     assert_eq!((t.facts(true), t.edges(true)), (vec![], 0));
-    assert_eq!(t.facts(false).len(), 6);
+    assert_eq!(t.facts(false).len(), 5);
 }
 
 /// A turn that had to wait knows less than what is stored.
@@ -603,7 +609,7 @@ async fn a_late_turn_closes_nothing_newer() {
     let late = uuid::Uuid::now_v7().to_string();
     tokio::time::sleep(Duration::from_millis(20)).await;
     t.learn("s1", "kim", "부산으로 이사했어", json!([fact("사용자", "거주지", "부산")])).await;
-    *t.llm.triples.lock().unwrap() = json!([instead(fact("사용자", "거주지", "서울"), "사용자 거주지 부산")]);
+    *t.llm.triples.lock().unwrap() = json!([now("사용자 거주지 부산", "서울")]);
     t.send(&t.turn("s1", "kim", &late, "서울 살아")).await;
     assert!(t.facts(false).contains(&"kim: 사용자 거주지 부산".to_string()));
     assert_eq!(t.facts(true), Vec::<String>::new());
@@ -634,6 +640,27 @@ async fn facts_of_older_versions_are_recognized() {
     t.q("UPDATE memory_items SET metadata = metadata - 'fact', created_at = created_at - interval '1 day' WHERE memory_type = 'semantic' RETURNING id");
     t.learn("s1", "kim", "응", json!([fact("사용자", "거주지", "서울")])).await;
     assert_eq!((t.facts(false).len(), t.edges(false)), (2, 1), "nothing added, nothing cleaned up");
-    t.learn("s1", "kim", "부산으로 이사했어", json!([instead(fact("사용자", "거주지", "부산"), "사용자 거주지 서울")])).await;
+    t.learn("s1", "kim", "부산으로 이사했어", json!([now("사용자 거주지 서울", "부산")])).await;
     assert_eq!(t.facts(false), ["kim: 사용자 거주지 부산"], "all copies are closed");
+}
+
+/// What gemma-4-12b-it may answer: known facts again, cut at another place.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a throwaway Postgres and nats-server"]
+async fn known_facts_cut_differently_are_not_stored_again() {
+    let mut t = T::started().await;
+    let cut = |s: &str, o: &str| fact(s, "은", o);
+    t.learn("s1", "kim", "나는 서울에 살고 개발자로 일해", json!([fact("사용자", "거주지", "서울"), fact("사용자", "직업", "개발자")])).await;
+    t.learn("s1", "kim", "나 부산으로 이사했어. 이제 부산에 살아",
+        json!([now("사용자 거주지 서울", "부산"), cut("사용자 거주지", "부산"), cut("사용자 직업", "개발자")])).await;
+    t.learn("s2", "kim", "고마워", json!([cut("사용자 거주지", "서울"), cut("사용자 직업", "개발자"), cut("서울 현재 기온", "-0.1℃")])).await;
+    assert_eq!(t.facts(false), ["kim: 사용자 직업 개발자", "kim: 사용자 거주지 부산"]);
+    assert_eq!(t.facts(true), ["kim: 사용자 거주지 서울"]);
+    assert_eq!((t.edges(false), t.edges(true)), (2, 1));
+    assert_eq!(t.n("memory_nodes WHERE name = '사용자'"), 1, "the change continues at the same node");
+
+    // Rows stored that way before are not shown to the model.
+    t.q("UPDATE memory_items SET metadata = jsonb_set(metadata, '{fact,predicate}', '\"은\"') WHERE content = '사용자 직업 개발자' RETURNING id");
+    t.learn("s2", "kim", "응", json!([])).await;
+    assert_eq!(*t.llm.known.lock().unwrap(), ["사용자 거주지 부산"]);
 }

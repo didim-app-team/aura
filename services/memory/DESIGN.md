@@ -253,6 +253,8 @@ bash deploy/scripts/init-memory.sh --yes
 bash deploy/scripts/check-memory-capture.sh
 bash deploy/scripts/smoke-memory-capture-retry.sh   # 로컬 PostgreSQL·PgBouncer·nats-server 필요
 bash deploy/scripts/check-memory-topic-ltm.sh
+# 사실 추출 프롬프트를 실제 모델로 확인 (저장하지 않음)
+AURA_LLM_GATEWAY_URL=http://… cargo test -p aura-memory --test facts_model -- --ignored
 bash deploy/scripts/check-memory-recall.sh
 bash deploy/scripts/check-memory-ttl.sh
 bash deploy/scripts/check-memory-consolidate.sh
