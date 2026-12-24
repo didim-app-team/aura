@@ -155,7 +155,7 @@ pub fn handle_recall_request(raw: &[u8]) -> Result<(u16, String), String> {
     };
     let tenant = params.tenant_id.as_str();
     match crate::recall::recall_items_or_stub(&params.as_request()) {
-        Ok((items, status, vector)) => Ok((
+        Ok((recall, status)) => Ok((
             200,
             json!({
                 "type": "memory.recall.done",
@@ -163,8 +163,9 @@ pub fn handle_recall_request(raw: &[u8]) -> Result<(u16, String), String> {
                 "tenant_id": tenant,
                 "payload": {
                     "mode": "hybrid_rrf",
-                    "items": items,
-                    "vector": vector,
+                    "items": recall.items,
+                    "vector": recall.vector,
+                    "graph": recall.graph,
                     "status": status
                 }
             })

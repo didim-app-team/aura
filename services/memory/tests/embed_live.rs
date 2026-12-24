@@ -36,9 +36,9 @@ fn all(c: &mut SqlxClient, e: &dyn Embedder, t: &str) -> Outcome {
 }
 fn ask(c: &mut SqlxClient, e: &dyn Embedder, t: &str, who: &str, query: &str) -> Vec<Value> {
     let r = RecallRequest { tenant_id: t, session_id: None, principal_id: Some(who), query, top_k: 10 };
-    let (items, state) = recall_items(c, &r, Some(e)).unwrap();
-    assert_eq!(state, "used");
-    items
+    let recall = recall_items(c, &r, Some(e)).unwrap();
+    assert_eq!(recall.vector, "used");
+    recall.items
 }
 
 /// Runs `f` while the "model" is working, then answers with a fixed direction.

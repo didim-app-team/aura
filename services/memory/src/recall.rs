@@ -1,7 +1,8 @@
 //! Live recall: session short_term block + principal-scoped BM25 and vector search over
-//! episodic/long_term/semantic, merged by rank (RRF). Graph walk = follow-up (DESIGN «Recall RPC»).
+//! episodic/long_term/semantic, plus their 1–2 hop graph neighbours, merged by rank (RRF).
 
 use crate::embed::{clip, halfvec_literal, ActivePin, Embedder, GatewayEmbedder};
+use crate::graph_walk::{graph_candidates, GRAPH_RRF_WEIGHT};
 use crate::sqlx_client::OpenClient;
 use crate::store::{with_tenant_tx, PgClient, StoreError};
 use serde_json::{json, Value};
@@ -305,17 +306,38 @@ fn search_vectors<C: PgClient>(
     Ok(rows)
 }
 
-/// Items, and how the vector part went: `used` · `skipped` (nothing to search) · `not_configured` ·
-/// `unavailable`. A vector problem never costs the caller the other results.
+/// What one recall found and how its optional parts went.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Recall {
+    pub items: Vec<Value>,
+    /// `used` · `skipped` (nothing to search) · `not_configured` · `unavailable`.
+    pub vector: &'static str,
+    /// Walk stats + `state` (`used` · `skipped` · `unavailable`).
+    pub graph: Value,
+}
+
+/// Seeds of the graph walk: BM25 and vector hits, first found first.
+fn seed_ids(bm25: &[Value], vector: &[Value]) -> Vec<String> {
+    let mut seen = HashSet::new();
+    bm25.iter()
+        .chain(vector)
+        .filter_map(|r| r.get("id").and_then(Value::as_str))
+        .filter(|id| seen.insert(*id))
+        .map(str::to_string)
+        .collect()
+}
+
+/// A vector or graph problem never costs the caller the other results.
 pub fn recall_items<C: PgClient>(
     client: &mut C,
     req: &RecallRequest<'_>,
     embedder: Option<&dyn Embedder>,
-) -> Result<(Vec<Value>, &'static str), StoreError> {
+) -> Result<Recall, StoreError> {
     let session = nonblank(req.session_id);
     let principal = nonblank(req.principal_id);
+    let skipped = crate::graph_walk::WalkStats::default().to_json("skipped");
     if session.is_none() && principal.is_none() {
-        return Ok((vec![], "skipped"));
+        return Ok(Recall { items: vec![], vector: "skipped", graph: skipped });
     }
     let tsq = build_tsquery(req.query);
     let top_k = req.top_k.clamp(1, MAX_TOP_K);
@@ -351,7 +373,23 @@ pub fn recall_items<C: PgClient>(
             (vec![], "unavailable")
         }
     };
-    Ok((fuse(req.query, short, bm25, vector, top_k), state))
+    let seeds = seed_ids(&bm25, &vector);
+    let (graph, graph_state) = if seeds.is_empty() {
+        (vec![], skipped)
+    } else {
+        match graph_candidates(client, req.tenant_id, principal, session, &seeds) {
+            Ok((rows, stats)) => (rows, stats.to_json("used")),
+            Err(e) => {
+                eprintln!("recall: graph walk failed: {e}");
+                (vec![], crate::graph_walk::WalkStats::default().to_json("unavailable"))
+            }
+        }
+    };
+    Ok(Recall {
+        items: fuse(req.query, short, bm25, vector, graph, top_k),
+        vector: state,
+        graph: graph_state,
+    })
 }
 
 fn item(row: &Value, source: &str, score: f64) -> Value {
@@ -367,9 +405,16 @@ fn item(row: &Value, source: &str, score: f64) -> Value {
     })
 }
 
-/// short_term block first, then BM25 and vector hits by summed reciprocal rank. Query echoes and
-/// repeated content are dropped before ranking, so they do not push the others down.
-fn fuse(query: &str, short: Vec<Value>, bm25: Vec<Value>, vector: Vec<Value>, top_k: usize) -> Vec<Value> {
+/// short_term block first, then BM25, vector and graph hits by summed (weighted) reciprocal rank.
+/// Query echoes and repeated content are dropped before ranking, so they do not push the others down.
+fn fuse(
+    query: &str,
+    short: Vec<Value>,
+    bm25: Vec<Value>,
+    vector: Vec<Value>,
+    graph: Vec<Value>,
+    top_k: usize,
+) -> Vec<Value> {
     let content = |r: &Value| r.get("content").and_then(Value::as_str).unwrap_or("").to_string();
     let distinct = |rows: Vec<Value>, seen: &HashSet<String>| -> Vec<(String, Value)> {
         let mut seen = seen.clone();
@@ -387,16 +432,16 @@ fn fuse(query: &str, short: Vec<Value>, bm25: Vec<Value>, vector: Vec<Value>, to
     let mut out: Vec<Value> = short.iter().enumerate().map(|(i, (_, r))| item(r, "short_term", score(i))).collect();
 
     // Same content = same memory, whichever row each search found first.
-    let mut hits: Vec<(Value, &str, f64)> = Vec::new();
+    let mut hits: Vec<(Value, String, f64)> = Vec::new();
     let mut at: HashMap<String, usize> = HashMap::new();
-    for (source, rows) in [("bm25", bm25), ("vector", vector)] {
+    for (source, weight, rows) in [("bm25", 1.0, bm25), ("vector", 1.0, vector), ("graph", GRAPH_RRF_WEIGHT, graph)] {
         for (rank, (key, row)) in distinct(rows, &seen).into_iter().enumerate() {
             if let Some(&i) = at.get(&key) {
-                hits[i].1 = "bm25+vector";
-                hits[i].2 += score(rank);
+                hits[i].1 = format!("{}+{source}", hits[i].1);
+                hits[i].2 += weight * score(rank);
             } else {
                 at.insert(key, hits.len());
-                hits.push((row, source, score(rank)));
+                hits.push((row, source.to_string(), weight * score(rank)));
             }
         }
     }
@@ -409,14 +454,21 @@ fn fuse(query: &str, short: Vec<Value>, bm25: Vec<Value>, vector: Vec<Value>, to
 /// Live Pooler recall; Lab RecordingClient → empty items (stub status).
 pub fn recall_items_or_stub(
     req: &RecallRequest<'_>,
-) -> Result<(Vec<Value>, &'static str, &'static str), StoreError> {
+) -> Result<(Recall, &'static str), StoreError> {
     let mut client = crate::sqlx_client::open_pg_client()?;
     match &client {
-        OpenClient::Lab(_) => Ok((vec![], "accepted_stub", "skipped")),
+        OpenClient::Lab(_) => Ok((
+            Recall {
+                items: vec![],
+                vector: "skipped",
+                graph: crate::graph_walk::WalkStats::default().to_json("skipped"),
+            },
+            "accepted_stub",
+        )),
         OpenClient::Live(_) => {
             let embedder = GatewayEmbedder::from_env(EMBED_TIMEOUT);
-            let (items, vector) = recall_items(&mut client, req, embedder.as_ref().map(|e| e as &dyn Embedder))?;
-            Ok((items, "accepted", vector))
+            let recall = recall_items(&mut client, req, embedder.as_ref().map(|e| e as &dyn Embedder))?;
+            Ok((recall, "accepted"))
         }
     }
 }
@@ -540,7 +592,7 @@ mod tests {
         assert_eq!(calls_with(&c, "to_tsquery").len(), 1);
 
         let mut c2 = FakeRecall::default();
-        let items = recall_items(&mut c2, &req(None, None, "평양냉면"), None).unwrap().0;
+        let items = recall_items(&mut c2, &req(None, None, "평양냉면"), None).unwrap().items;
         assert!(items.is_empty());
         assert!(calls_with(&c2, "memory_items").is_empty(), "no unscoped read");
     }
@@ -563,7 +615,7 @@ mod tests {
             short: vec![row("a", "short_term", "recent turn")],
             ..Default::default()
         };
-        let items = recall_items(&mut c, &req(Some("s1"), Some("u1"), ""), None).unwrap().0;
+        let items = recall_items(&mut c, &req(Some("s1"), Some("u1"), ""), None).unwrap().items;
         assert_eq!(items.len(), 1);
         assert!(calls_with(&c, "to_tsquery").is_empty());
     }
@@ -583,7 +635,7 @@ mod tests {
             ],
             ..Default::default()
         };
-        let items = recall_items(&mut c, &req(Some("s1"), Some("u1"), q), None).unwrap().0;
+        let items = recall_items(&mut c, &req(Some("s1"), Some("u1"), q), None).unwrap().items;
         let ids: Vec<&str> = items.iter().map(|v| v["id"].as_str().unwrap()).collect();
         assert_eq!(ids, vec!["s-1", "b-1"], "{items:?}");
         assert_eq!(items[0]["source"], json!("short_term"));
@@ -597,7 +649,7 @@ mod tests {
         let mut c = FakeRecall { bm25, ..Default::default() };
         let mut r = req(Some("s1"), Some("u1"), "fact");
         r.top_k = 5;
-        assert_eq!(recall_items(&mut c, &r, None).unwrap().0.len(), 5);
+        assert_eq!(recall_items(&mut c, &r, None).unwrap().items.len(), 5);
     }
 
     #[test]
@@ -633,10 +685,10 @@ mod tests {
     fn stub_path_when_no_pooler_password() {
         let _g = crate::test_env_lock::lock();
         crate::test_env_lock::clear_database_env();
-        let (items, status, _) =
-            recall_items_or_stub(&req(Some("s1"), None, "marker")).expect("stub ok");
-        assert!(items.is_empty());
+        let (recall, status) = recall_items_or_stub(&req(Some("s1"), None, "marker")).expect("stub ok");
+        assert!(recall.items.is_empty());
         assert_eq!(status, "accepted_stub");
+        assert_eq!(recall.graph["state"], json!("skipped"));
     }
 
     struct Emb(bool);
@@ -667,7 +719,8 @@ mod tests {
             ],
             ..Default::default()
         };
-        let (items, state) = recall_items(&mut c, &req(Some("s1"), Some("u1"), "질문 단어"), Some(&Emb(true))).unwrap();
+        let Recall { items, vector: state, .. } =
+            recall_items(&mut c, &req(Some("s1"), Some("u1"), "질문 단어"), Some(&Emb(true))).unwrap();
         assert_eq!((ids(&items), state), (vec!["s", "b2", "b1", "v2"], "used"));
         let sources: Vec<&str> = items.iter().map(|i| i["source"].as_str().unwrap()).collect();
         assert_eq!(sources, ["short_term", "bm25+vector", "bm25", "vector"]);
@@ -680,9 +733,83 @@ mod tests {
     fn vector_problems_keep_the_other_results() {
         for (emb, vector_down) in [(Emb(false), false), (Emb(true), true)] {
             let mut c = FakeRecall { bm25: vec![row("b", "episodic", "x")], vector_down, ..Default::default() };
-            let (items, state) = recall_items(&mut c, &req(None, Some("u1"), "질문"), Some(&emb)).unwrap();
+            let Recall { items, vector: state, .. } = recall_items(&mut c, &req(None, Some("u1"), "질문"), Some(&emb)).unwrap();
             assert_eq!((ids(&items), state), (vec!["b"], "unavailable"));
         }
+    }
+
+    /// Graph rows for the walk SQL; everything else as [`FakeRecall`].
+    struct WithGraph {
+        base: FakeRecall,
+        nodes: Vec<Value>,
+        edges: Vec<Value>,
+        items: Vec<Value>,
+        down: bool,
+    }
+
+    impl PgClient for WithGraph {
+        fn query(&mut self, sql: &str, params: &[Value]) -> Result<Vec<Value>, StoreError> {
+            let graph = sql.contains("memory_nodes") || sql.contains("jsonb_array_elements_text($1::jsonb)");
+            if graph && self.down {
+                return Err(StoreError::QueryFailed("x".into()));
+            }
+            if sql.contains("memory_edges") {
+                return Ok(self.edges.clone());
+            }
+            if sql.contains("memory_nodes") {
+                return Ok(self.nodes.clone());
+            }
+            if graph {
+                return Ok(self.items.clone());
+            }
+            self.base.query(sql, params)
+        }
+    }
+
+    fn with_graph(down: bool) -> WithGraph {
+        WithGraph {
+            base: FakeRecall {
+                bm25: vec![row("b1", "episodic", "seed words"), row("b2", "semantic", "second hit")],
+                ..Default::default()
+            },
+            nodes: vec![json!({"node_id": "n-b1", "item_id": "b1"})],
+            edges: vec![
+                json!({"from_id": "n-b1", "node_id": "n-g", "item_id": "g1"}),
+                json!({"from_id": "n-b1", "node_id": "n-b2", "item_id": "b2"}),
+            ],
+            items: vec![row("g1", "semantic", "graph neighbour"), row("b2", "semantic", "second hit")],
+            down,
+        }
+    }
+
+    #[test]
+    fn graph_neighbours_join_rrf_at_half_weight() {
+        let mut c = with_graph(false);
+        let recall = recall_items(&mut c, &req(Some("s1"), Some("u1"), "seed"), None).unwrap();
+        // b2 is a seed item: it reaches the graph but is not counted twice.
+        assert_eq!(ids(&recall.items), ["b1", "b2", "g1"]);
+        let sources: Vec<&str> = recall.items.iter().map(|i| i["source"].as_str().unwrap()).collect();
+        assert_eq!(sources, ["bm25", "bm25", "graph"]);
+        let g1 = recall.items[2]["score"].as_f64().unwrap();
+        assert!((g1 - GRAPH_RRF_WEIGHT / (RRF_K + 1.0)).abs() < 1e-12, "{g1}");
+        assert_eq!(recall.graph["state"], json!("used"));
+        assert_eq!(recall.graph["seeds"], json!(1));
+    }
+
+    #[test]
+    fn graph_problems_keep_the_other_results() {
+        let mut c = with_graph(true);
+        let recall = recall_items(&mut c, &req(Some("s1"), Some("u1"), "seed"), None).unwrap();
+        assert_eq!(ids(&recall.items), ["b1", "b2"]);
+        assert_eq!(recall.graph["state"], json!("unavailable"));
+    }
+
+    #[test]
+    fn no_hits_no_walk() {
+        let mut c = FakeRecall { short: vec![row("s", "short_term", "recent")], ..Default::default() };
+        let recall = recall_items(&mut c, &req(Some("s1"), Some("u1"), "seed"), None).unwrap();
+        assert!(calls_with(&c, "memory_nodes").is_empty());
+        assert_eq!(recall.graph["state"], json!("skipped"));
     }
 
     #[test]
@@ -690,7 +817,7 @@ mod tests {
         // A failing embedder would show up as "unavailable".
         for r in [req(Some("s1"), None, " "), req(None, None, "질문")] {
             let mut c = FakeRecall::default();
-            assert_eq!(recall_items(&mut c, &r, Some(&Emb(false))).unwrap().1, "skipped");
+            assert_eq!(recall_items(&mut c, &r, Some(&Emb(false))).unwrap().vector, "skipped");
             assert!(calls_with(&c, "memory_embeddings").is_empty());
         }
     }

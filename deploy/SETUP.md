@@ -250,7 +250,7 @@ bash deploy/scripts/smoke-memory-nodes-edges.sh              # live via pooler: 
 |------|-----|
 | DDL | `deploy/sql/memory_nodes_edges.sql` — nodes UNIQUE(tenant,type,name); edges FK→nodes + self-loop CHECK; `idx_memory_edges_out`/`in` partial(`valid_until IS NULL`) |
 | RLS | `FORCE` + `tenant_id::text = current_setting('app.tenant_id', true)` (양 테이블) |
-| 순회 한도·walk | [`docs/memory-graph-traversal.md`](docs/memory-graph-traversal.md) · `services/memory/recall/graph-walk.js` (M4) |
+| 순회 한도·walk | [`docs/memory-graph-traversal.md`](docs/memory-graph-traversal.md) · `services/memory/src/graph_walk.rs` (M4) |
 | 슈퍼노드 픽스처 | [`docs/memory-graph-supernode-fixture.md`](docs/memory-graph-supernode-fixture.md) · `check-memory-graph-supernode.sh` |
 | Non-goals | embeddings · live apply |
 

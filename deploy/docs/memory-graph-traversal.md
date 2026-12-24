@@ -3,7 +3,7 @@
 계약: [ARCHITECTURE.md](../../ARCHITECTURE.md) §1 #15 · **§6.2.4**.  
 일정: [ROADMAP.md](../../ROADMAP.md) M1 (인덱스·수치 고정) · M4 (`svc-memory` recall graph walk **구현**).  
 전제 DDL: [`../sql/memory_nodes_edges.sql`](../sql/memory_nodes_edges.sql) (`idx_memory_edges_out` / `idx_memory_edges_in`).  
-구현: [`../../services/memory/recall/graph-walk.js`](../../services/memory/recall/graph-walk.js) · DESIGN: [`../../services/memory/DESIGN.md`](../../services/memory/DESIGN.md).
+구현: [`../../services/memory/src/graph_walk.rs`](../../services/memory/src/graph_walk.rs) (`GRAPH_LIMITS` · `walk` · `graph_candidates`) → [`recall.rs`](../../services/memory/src/recall.rs) `fuse` · DESIGN: [`../../services/memory/DESIGN.md`](../../services/memory/DESIGN.md).
 
 **이 문서 범위:** 핫 경로 partial 인덱스 · 순회 가드 수치 · M4 walk 알고리즘·게이트.  
 **Non-goals:** embeddings/HNSW · TTL job · RRF 가중치 튜닝 · Soft-delete 이력 btree(선택) · live 클러스터 apply · `WITH RECURSIVE` · **그래프 쓰기**(→ [`memory-graph-write.md`](memory-graph-write.md)).  
@@ -46,16 +46,17 @@ AND (valid_until IS NULL OR valid_until > now())
 | `supernode_degree_cap` | **64** | 허브 노드 fan-out 캡 |
 | `cycle` | **visited** set | 방문한 `node_id` 재확장 금지 |
 
-노드당 확장 한도 = `min(per_hop_limit, supernode_degree_cap)` (`expandLimitForNode`).
+노드당 확장 한도 = `min(per_hop_limit, supernode_degree_cap)` (`WalkLimits::expand_limit_for_node`).
 
 ---
 
 ## 알고리즘 (M4 구현)
 
-1. 시드: BM25/vector hit `item_id` → `memory_nodes` (소수).
-2. depth 1..`max_depth`: frontier마다 **out+in**을 유효 predicate로 조회(핫 인덱스 경로), 노드당 `expandLimitForNode`.
-3. `visited`에 없으면 추가; `max_nodes_total` / `max_edges_total`이면 중단(`stats.truncated`).
-4. 이웃 `item_id`를 recall RRF 후보로 합류(weight 0.5; 시드 item은 후보에서 제외).
+1. 시드: BM25/vector hit `item_id` → `memory_nodes` (소수, `LIMIT max_nodes_total`).
+2. depth 1..`max_depth`: 홉마다 쿼리 **1회** — frontier 노드별 `LATERAL`로 **out+in**을 유효 predicate + 테넌트 가드로 조회. 방향마다 `LIMIT expand_limit_for_node`(핫 인덱스 경로), 노드 합산도 같은 `LIMIT`, 홉 전체는 남은 `max_edges_total`로 `LIMIT`.
+3. `visited`에 없으면 추가; `max_nodes_total` / `max_edges_total`이면 중단, 노드가 확장 한도를 채웠어도 `stats.truncated`.
+4. 이웃 `item_id`를 recall RRF 후보로 합류(weight 0.5; 시드 item은 후보에서 제외). 이웃 item은 BM25와 **같은 범위**(principal/session · `valid_until IS NULL` · episodic 24개월)로만 읽는다 — 노드는 테넌트 공유라 item 범위가 사용자 경계다.
+5. walk 실패는 recall을 실패시키지 않는다(`payload.graph.state=unavailable`, 나머지 결과 유지). 응답 `payload.graph` = `{state, seeds, nodes, edges, depth, truncated}`.
 
 **금지:** `WITH RECURSIVE` 무제한; `target_node_id` 풀스캔; 테넌트 가드 없는 조인; depth>2.
 
@@ -65,10 +66,12 @@ AND (valid_until IS NULL OR valid_until > now())
 
 ```bash
 bash deploy/scripts/check-memory-graph-traversal.sh
-node services/memory/recall/graph-walk.selftest.js
+cargo test -p aura-memory --lib graph_walk
 bash deploy/scripts/check-memory-graph-supernode.sh
 bash deploy/scripts/check-memory-recall.sh
 ```
+
+실 PG(임시 DB + 실제 Pooler): `tests/graph_live.rs` — 유효/만료/미래 엣지 · out+in · 3홉 미도달 · 다른 principal item 제외 · 다른 테넌트 0건 · 허브 120엣지 → 후보 50. `bash deploy/scripts/smoke-memory-lifecycle.sh`가 함께 실행한다.
 
 ---
 

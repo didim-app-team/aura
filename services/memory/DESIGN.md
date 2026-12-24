@@ -203,9 +203,9 @@ capture는 `memory_items.metadata.turn_id`와 `memory_edges.props.turn_id`를 �
 | 정리 | 현재 질문의 반복(`Q`/`Q: Q`/`Session notes Q`) 제외 · 정규화 내용 중복 제거 · 응답 item에 `source`(`short_term`/`bm25`)·`score` |
 | principal | capture가 `principal_id`를 모든 item에 기록(`payload.principal_id` 또는 `principal.id`). recall은 `principal_id` 또는 `principal.id`. 기록 전(principal 없음) 행은 같은 세션에서만 회상 |
 | vector | 질문을 Gateway로 임베딩(1초 제한) · 활성 `model_key` · `(embedding::halfvec(N)) <=> q` · 테넌트·사용자·세션 WHERE **동일 SQL**(앱 post-filter 금지) · 유사도 0.45 미만 제외 · 실패 시 BM25만 ([`memory-embedding.md`](../../deploy/docs/memory-embedding.md)) |
-| graph | **walk**(읽기) — BM25/vector 시드 → 방어적 1–2홉(visited · per_hop_limit · supernode_degree_cap · 유효 predicate · out+in) · RRF 분기 weight 0.5 ([`memory-graph-traversal.md`](../../deploy/docs/memory-graph-traversal.md) · `GRAPH_*` caps in `lib.rs`) |
-| fuse | RRF `k=60` · BM25+vector(+graph weight 0.5) → short_term 블록 앞 + hybrid 나머지 = `top_k` |
-| 구현 상태 | short_term + BM25 + vector + fuse = **live**. graph walk = 후속 |
+| graph | **walk**(읽기, `graph_walk.rs`) — BM25/vector 시드 → 방어적 1–2홉(visited · per_hop_limit · supernode_degree_cap · 유효 predicate · out+in) · 홉당 쿼리 1회 · 이웃 item은 BM25와 같은 범위 · RRF 분기 weight 0.5 · 실패 시 나머지 유지 ([`memory-graph-traversal.md`](../../deploy/docs/memory-graph-traversal.md) · `GRAPH_*` caps in `lib.rs`) |
+| fuse | RRF `k=60` · BM25+vector(+graph weight 0.5) → short_term 블록 앞 + hybrid 나머지 = `top_k` · `source`=찾은 분기(`bm25+graph` 등) |
+| 구현 상태 | short_term + BM25 + vector + graph walk + fuse = **live** · `payload.graph`(`state`·`seeds`·`nodes`·`edges`·`depth`·`truncated`) |
 
 `AURA_DATABASE_HOST`는 `aura-pg-pooler`만(RO pooler OK). Agent는 이 RPC만 사용한다(§1 #9).
 

@@ -35,6 +35,17 @@ grep -q 'GRAPH_SUPERNODE_DEGREE_CAP' "$LIB" || fail "lib must define GRAPH_SUPER
 grep -Eqi 'graph|walk|슈퍼노드|supernode' "$DESIGN" || fail "DESIGN must cover graph walk"
 grep -Eq 'memory-graph-traversal\.md' "$ROADMAP" || fail "ROADMAP must link graph traversal"
 
+WALK="$ROOT/services/memory/src/graph_walk.rs"
+RECALL="$ROOT/services/memory/src/recall.rs"
+[[ -f "$WALK" ]] || fail "missing $WALK"
+grep -q 'graph_candidates' "$RECALL" || fail "recall must merge graph_candidates"
+grep -q 'GRAPH_RRF_WEIGHT: f64 = 0.5' "$WALK" || fail "graph RRF weight must be 0.5"
+grep -q 'WITH RECURSIVE' "$WALK" && fail "walk must not use WITH RECURSIVE"
+if grep -rn 'graph-walk\.js\|graph-walk\.selftest\.js' "$DOC" "$DESIGN" "$ROOT/deploy/SETUP.md" >/dev/null; then
+  fail "docs must not link the removed graph-walk.js"
+fi
+
+(cd "$ROOT" && cargo test -p aura-memory --lib graph_walk --offline) || fail "graph walk rust tests failed"
 (cd "$ROOT" && cargo test -p aura-memory --lib supernode --offline) || fail "graph/supernode rust tests failed"
 
 ok "graph traversal indexes + Rust walk caps"

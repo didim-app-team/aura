@@ -46,5 +46,5 @@ kill -0 "$GW" 2>/dev/null || fail "LLM Gateway did not start (port $GW_PORT in u
 
 echo "== live tests =="
 (cd "$ROOT" && AURA_ADMIN_URL="http://localhost:$ADMIN_PORT" AURA_LLM_GATEWAY_URL="http://localhost:$GW_PORT" \
-  cargo test --no-fail-fast -p aura-memory -p aura-compliance-erase --test lifecycle_live --test archive_live --test embed_live --test erase_live -- --ignored --test-threads=1)
+  cargo test --no-fail-fast -p aura-memory -p aura-compliance-erase --test lifecycle_live --test archive_live --test embed_live --test graph_live --test erase_live -- --ignored --test-threads=1)
 echo "smoke-memory-lifecycle: PASS"
