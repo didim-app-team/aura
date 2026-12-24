@@ -32,9 +32,23 @@
 |--------|------|------|
 | `POST` | `/rpc` (· `/`) | `aura.rpc.gateway.quota` · body `{op,tenant_id}` → peek/reset · rpc-bridge 전용 |
 | `POST` | `/v1/agent/invoke` | quota → `run_id` → publish → **202** / **429** / **503** `quota_unavailable`(KV 장애 · `retry_after_ms`) |
-| `GET` | `/v1/runs/:run_id/events` | SSE · AG-UI 하향 · `?after_seq=` replay |
+| `GET` | `/v1/runs/:run_id/events` | SSE · AG-UI 하향 · `?after_seq=` replay · 정리된 실행은 **404** `run_not_found` |
 | `GET` | `/v1/runs/:run_id/ws` | WebSocket · AG-UI 양방향 |
 | `POST` | `/v1/runs/:run_id/control` | 업링크(SSE 클라이언트) → `aura.control` |
+| `GET` | `/readyz` | readiness · NATS에 연결돼 있을 때만 200, 아니면 503 `nats_unavailable` |
+| `GET` | `/healthz` | liveness · 프로세스가 응답하면 200(NATS와 무관) |
+
+**NATS 연결:** 시작할 때 NATS가 없어도 뜨고, 연결될 때까지 계속 시도한다. 끊긴 뒤에도 같다. 그동안 invoke는 **503** `nats_unavailable`(`retry_after_ms`)이다. URL이나 TLS 파일이 잘못된 경우만 시작을 멈춘다. 끊긴 동안 지나간 스트림 프레임은 Core라서 다시 오지 않는다.
+
+**실행 정리(`src/run_hub.rs`):**
+
+| 언제 | 처리 |
+|------|------|
+| 종료 프레임을 받음 | 구독을 바로 닫고, **300초**(`AURA_RUN_KEEP_SECS`) 동안 다시 읽을 수 있게 둔 뒤 버퍼와 소유 기록을 지운다 |
+| 마지막 프레임 뒤 900초(`RUN_EXPIRY_MS`) 동안 아무것도 오지 않음 | `RUN_ERROR`(`code: run_lost`)를 붙여 끝내고 quota 자리를 비운다. 그 뒤는 위와 같다 |
+| task publish 실패 | 바로 지운다 |
+
+버퍼 크기 상한은 없다. 끝난 실행이 300초 안에 많이 쌓이면 파드 메모리 상한(256Mi)에 닿을 수 있다.
 
 ---
 
@@ -44,12 +58,14 @@
 |------|------|
 | `src/lib.rs` | submit/SSE/WS/control · authorize · release |
 | `src/ag_ui.rs` | AG-UI pass-through · `stamp_missing_seqs` · SeqBuffer · RunAgentInput normalize · 레거시 번역 · uplink |
+| `src/run_hub.rs` | `RunHubs` — 실행별 프레임 버퍼 · 구독 · 끝난 실행 정리 |
 | `src/rate_limit.rs` | TenantRateLimiter · 실행 만료 · 해제 재시도 · InflightReleaseOnce · SseCancelRelease |
 | `src/quota_kv.rs` | 카운터 저장소 — `JetStreamKv`(운영) · `MemoryKv`(테스트) |
 | `src/run_trace.rs` | `RunSpans` — 런 루트 스팬 `agent.run`(호출자 `traceparent` 자식 · 없으면 새 트레이스) · task NATS 헤더 `traceparent` · done/error 이벤트에서 종료·송신(`aura.otel.traces`) · 미종료 최대 4096·1시간 — [`agent-observability-phoenix.md`](../../deploy/docs/agent-observability-phoenix.md) §2.1 |
 | `src/main.rs` | axum · pump · NATS pub control |
 | `src/parity_tests.rs` | UUIDv7 · 인가 · AG-UI 번역 · control · 429 |
 | `tests/quota_kv.rs` | 실제 nats-server로 재시작·동시 요청·만료·장애 (`smoke-gateway-quota-kv.sh`) |
+| `tests/recovery.rs` | 실제 nats-server로 늦은 시작·재연결·실행 정리·로그 (`smoke-gateway-recovery.sh`) |
 
 ---
 
@@ -78,6 +94,7 @@ bash deploy/scripts/check-gateway-fair-queue.sh
 bash deploy/scripts/check-gateway-quota-rpc.sh
 bash deploy/scripts/check-gateway-inflight-release.sh
 bash deploy/scripts/smoke-gateway-quota-kv.sh   # nats-server 필요 (NATS_SERVER_BIN)
+bash deploy/scripts/smoke-gateway-recovery.sh   # 위와 같음 · rpc-bridge·auth 로그 포함
 SMOKE_GATEWAY_AGENT_INVOKE_STATIC=1 bash deploy/scripts/smoke-gateway-agent-invoke.sh
 bash deploy/scripts/smoke-gateway-agent-invoke.sh
 SMOKE_GATEWAY_AFTER_SEQ_STATIC=1 bash deploy/scripts/smoke-gateway-after-seq.sh

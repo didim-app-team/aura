@@ -142,7 +142,7 @@ async function main() {
     AURA_HITL_SIGNING_KEY: privateKey.export({ type: 'pkcs8', format: 'pem' }),
   });
   const base = `http://127.0.0.1:${port}`;
-  await until('gateway', async () => (await fetch(`${base}/healthz`)).ok);
+  await until('gateway', async () => (await fetch(`${base}/readyz`)).ok);
 
   // The headers always claim to be the owner: only the token may count.
   const as = (principal) => ({

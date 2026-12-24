@@ -36,6 +36,7 @@ struct AppState {
 
 #[tokio::main]
 async fn main() {
+    aura_log::init();
     // No fallback: with a known key anybody can sign a login.
     let hmac_secret = env::var("AURA_HMAC_SECRET")
         .ok()
@@ -104,7 +105,7 @@ fn pooler_dsn_from_env() -> Result<String, String> {
 }
 
 fn auth_status(err: &AuthError) -> StatusCode {
-    match err {
+    let status = match err {
         AuthError::InvalidCredentials | AuthError::EmptyField(_) | AuthError::Forbidden => {
             StatusCode::UNAUTHORIZED
         }
@@ -114,7 +115,11 @@ fn auth_status(err: &AuthError) -> StatusCode {
         AuthError::HashFailed | AuthError::TokenFailed | AuthError::Store(_) => {
             StatusCode::INTERNAL_SERVER_ERROR
         }
+    };
+    if status.is_server_error() {
+        tracing::error!("request failed: {err}");
     }
+    status
 }
 
 fn err_json(err: &AuthError) -> Value {

@@ -50,9 +50,10 @@ spec:
                   name: aura-hitl-signing
                   key: AURA_HITL_SIGNING_KEY
                   optional: true
+          # No traffic without NATS, but no restart either: the connection comes back by itself.
           readinessProbe:
             httpGet:
-              path: /healthz
+              path: /readyz
               port: http
             initialDelaySeconds: 1
             periodSeconds: 5

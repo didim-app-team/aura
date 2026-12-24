@@ -22,6 +22,7 @@ This file provides guidance to AI coding assistants (Claude Code, Codex, Gemini,
 | `.github/workflows/tests.yml` · `.github/actions/test-deps/` | Node selftest · Python pytest · UI vitest+빌드 · `check-*.sh` · 모든 PR (클러스터·시크릿 불필요) | `.github/` |
 | `deploy/scripts/run-tests.sh` | 위 테스트를 로컬에서도 실행 (`node`·`python`·`checks`·`rust-checks` · 파일 이름으로 찾음) | `deploy/scripts/` |
 | `deploy/scripts/check-syntax.sh` | 테스트가 없는 파일까지 문법 검사 — 셸·JS·Python(없는 이름 사용 포함 · `services/ops/backup` 등) · `pipefail`에서 가끔 잘못 실패하는 `\| grep -q`·`\| head` 금지 | `deploy/scripts/` |
+| `deploy/scripts/smoke-gateway-recovery.sh` | Gateway 재연결·실행 정리와 서비스 로그를 로컬 nats-server에서 확인(클러스터 미사용) | `deploy/scripts/` |
 | `deploy/scripts/smoke-source-access.sh` | 관리 API 권한 검사(ops·소유자·다른 사용자)를 임시 PostgreSQL에서 확인(클러스터 미사용) | `deploy/scripts/` |
 | `deploy/scripts/refresh-functions.sh` · `apply-runtime-envs.sh` | Package·Environment를 바꾼 뒤 Function 갱신 + 응답 확인 (실행 중 작업은 끊김) — [`fission-poolmgr-leak-mitigation.md`](deploy/docs/fission-poolmgr-leak-mitigation.md) «Function 갱신» | `deploy/scripts/` |
 | `deploy/scripts/smoke-tool-result.sh` | SSE에서 도구 결과가 오류면 실패 — Gateway 스모크들이 파드에 복사해 사용 | `deploy/scripts/` |
@@ -106,6 +107,7 @@ This file provides guidance to AI coding assistants (Claude Code, Codex, Gemini,
 | `deploy/sql/control_user_secrets.sql` | 번들 입력값 — 개인 시크릿 메타 `control_user_secrets` + 오버레이 하위 항목 `user_meta_items`(구 `control_input_bindings` 대체 · 제거 · 값은 K8s만 · FORCE RLS) | `deploy/sql/` |
 | `deploy/sql/memory_chat_sessions.sql` | Chat History 카탈로그 DDL | `deploy/sql/` |
 | `crates/aura-s3` | 배치용 최소 S3 클라이언트 (SigV4 · List/Head/Get/Put/Delete) | `crates/` |
+| `crates/aura-log` | Rust 서비스 로그 설정(stdout · 기본 `info`, 라이브러리는 `warn` · `RUST_LOG`) — 새 서비스는 `main` 첫 줄에서 `aura_log::init()` · 토큰·프롬프트·도구 인자는 기록 금지 | `crates/` |
 | `crates/aura-principal` | 공유 `verify_principal` → Principal | `crates/` |
 | `services/auth/` | `aura-auth` 엣지 (local bcrypt · oidc claims exchange · HMAC mint · `Dockerfile`) | `services/auth/` |
 | `deploy/k8s/auth/` | `aura-auth` Deployment+Service (`aura/auth` · ns `aura`) | `deploy/k8s/auth/` |

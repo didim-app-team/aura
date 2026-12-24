@@ -488,50 +488,6 @@ async fn quota_rpc_get_and_reset() {
 }
 
 #[tokio::test]
-async fn nats_connect_retries_then_succeeds() {
-    use std::sync::atomic::{AtomicU32, Ordering};
-    let calls = AtomicU32::new(0);
-    let client = connect_with_retry(
-        NatsConnectPolicy {
-            max_attempts: 3,
-            delay_ms: 1,
-        },
-        || async {
-            let n = calls.fetch_add(1, Ordering::SeqCst) + 1;
-            if n < 3 {
-                Err(format!("fail-{n}"))
-            } else {
-                Ok("nats-ok")
-            }
-        },
-    )
-    .await
-    .expect("retry should succeed");
-    assert_eq!(client, "nats-ok");
-    assert_eq!(calls.load(Ordering::SeqCst), 3);
-}
-
-#[tokio::test]
-async fn nats_connect_exhausts_attempts() {
-    use std::sync::atomic::{AtomicU32, Ordering};
-    let calls = AtomicU32::new(0);
-    let err = connect_with_retry(
-        NatsConnectPolicy {
-            max_attempts: 2,
-            delay_ms: 1,
-        },
-        || async {
-            calls.fetch_add(1, Ordering::SeqCst);
-            Err::<(), String>("down".into())
-        },
-    )
-    .await
-    .expect_err("should fail after max attempts");
-    assert_eq!(err, "down");
-    assert_eq!(calls.load(Ordering::SeqCst), 2);
-}
-
-#[tokio::test]
 async fn unreachable_quota_store_answers_503_and_publishes_nothing() {
     let lim = TenantRateLimiter::new(JetStreamKv::new(None), Limits::default(), Arc::new(|| 1));
     let (st, body) = handle_submit_http(

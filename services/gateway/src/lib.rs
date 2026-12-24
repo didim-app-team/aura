@@ -5,6 +5,7 @@ mod approval;
 mod authn;
 mod quota_kv;
 mod rate_limit;
+mod run_hub;
 mod run_trace;
 
 pub use ag_ui::*;
@@ -12,6 +13,7 @@ pub use approval::*;
 pub use authn::Authn;
 pub use quota_kv::*;
 pub use rate_limit::*;
+pub use run_hub::*;
 pub use run_trace::RunSpans;
 
 use serde_json::{json, Value};
@@ -156,6 +158,18 @@ impl RunRegistry {
             },
         );
         Ok(())
+    }
+
+    pub fn remove(&self, run_id: &str) {
+        self.runs.lock().unwrap().remove(run_id);
+    }
+
+    pub fn len(&self) -> usize {
+        self.runs.lock().unwrap().len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
     }
 
     /// Call for every event before it reaches the user.
@@ -425,6 +439,7 @@ pub async fn submit_agent_invoke_with_runtime(
         None => ("nodejs", None),
     };
     if !matches!(runtime, "nodejs" | "python" | "custom") {
+        registry.remove(&run_id);
         rate_limiter.release(&principal.tenant_id, &run_id).await;
         return Err(GatewayError::bad(
             &format!("unsupported_runtime:{runtime}"),
@@ -451,6 +466,7 @@ pub async fn submit_agent_invoke_with_runtime(
     }
 
     if let Err(e) = publish_task(TASK_AGENT_INVOKE.to_string(), task) {
+        registry.remove(&run_id);
         rate_limiter.release(&principal.tenant_id, &run_id).await;
         return Err(GatewayError::bad(&e, 500));
     }
@@ -714,42 +730,4 @@ pub async fn release_inflight_from_event(
         return (true, false);
     }
     rate_limiter.release(tenant_id, run_id).await
-}
-
-/// Startup NATS connect policy — pods may race NATS after sandbox/node restart.
-#[derive(Debug, Clone, Copy)]
-pub struct NatsConnectPolicy {
-    pub max_attempts: u32,
-    pub delay_ms: u64,
-}
-
-impl Default for NatsConnectPolicy {
-    fn default() -> Self {
-        Self {
-            max_attempts: 30,
-            delay_ms: 500,
-        }
-    }
-}
-
-/// Call `connect` up to `policy.max_attempts`, sleeping between failures.
-pub async fn connect_with_retry<T, E, F, Fut>(
-    policy: NatsConnectPolicy,
-    mut connect: F,
-) -> Result<T, E>
-where
-    F: FnMut() -> Fut,
-    Fut: std::future::Future<Output = Result<T, E>>,
-{
-    let mut attempt = 0u32;
-    loop {
-        attempt += 1;
-        match connect().await {
-            Ok(v) => return Ok(v),
-            Err(e) if attempt >= policy.max_attempts.max(1) => return Err(e),
-            Err(_) => {
-                tokio::time::sleep(std::time::Duration::from_millis(policy.delay_ms)).await;
-            }
-        }
-    }
 }
