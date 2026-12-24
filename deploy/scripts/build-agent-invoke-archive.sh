@@ -20,7 +20,7 @@ cp "$SRC/ag-ui-emit.js" "$STAGE/" 2>/dev/null || true
 cp "$SRC/tool-frames.js" "$SRC/run-errors.js" "$STAGE/"
 cp "$SRC/transcript-parts.js" "$STAGE/"
 cp "$SRC/attachments.js" "$STAGE/"
-cp "$SRC/tool-gate.js" "$STAGE/"
+cp "$SRC/tool-gate.js" "$SRC/turn-time.js" "$STAGE/"
 cp "$ROOT/services/hitl/approval.js" "$STAGE/hitl-approval.js"
 cp "$SRC/a2a-client.js" "$STAGE/"
 cp "$ROOT/services/secrets-resolver/resolve-secrets.js" "$STAGE/"

@@ -194,6 +194,22 @@ describe('ag-ui-client', () => {
     expect(fetchImpl).toHaveBeenCalled();
   });
 
+  it('tells the Gateway the browser time zone, next to other forwardedProps', async () => {
+    const bodies: { forwardedProps?: unknown }[] = [];
+    const fetchImpl = vi.fn(async (url: string, init?: RequestInit) => {
+      if (!url.endsWith('/invoke')) return new Response('data: {"type":"RUN_FINISHED","seq":1}\n\n', { status: 200 });
+      bodies.push(JSON.parse(String(init?.body)));
+      return new Response('{"run_id":"r"}', { status: 202 });
+    }) as unknown as typeof fetch;
+    const c = createAgUiClient({ headers: { tenantId: 't', principalId: 'p' }, fetchImpl });
+    const req = { agent: 'a', version: '1', text: 'x', sessionId: 's' };
+    for await (const _ of c.run(req)) void _;
+    for await (const _ of c.run({ ...req, forwardedProps: { reasoning: 'high' } })) void _;
+    const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    expect(timezone).toBeTruthy();
+    expect(bodies.map((b) => b.forwardedProps)).toEqual([{ timezone }, { timezone, reasoning: 'high' }]);
+  });
+
   it('sends the login token on every Gateway call, and none without a session', async () => {
     const seen: [string, Record<string, string>][] = [];
     const fetchImpl = vi.fn(async (url: string, init?: RequestInit) => {

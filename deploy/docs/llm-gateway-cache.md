@@ -14,7 +14,8 @@
 1. Cache key = `sha256(tenant_id + resolved model + messages + tools/tool_choice/max_tokens/temperature)` — **tenant-scoped**.
 2. **Hit** → provider chain 생략 · `BillingStore.record` 생략 · `aura.cache = { hit: true, key, kind: "exact_match" }`.
 3. **Miss** → 기존 Fallback/circuit 경로 · 성공 시 캐시에 저장(한도에서 잘린 답 `finish_reason: length`는 제외) · `aura.cache = { hit: false, key, kind: "exact_match" }`.
-4. Rate limit은 hit/miss 공통(API 남용 축; 공급자 비용 축과 분리).
+4. 에이전트 호출은 시스템 프롬프트에 분 단위 현재 시각이 있어, 같은 질문도 같은 분 안에서만 hit한다([`agent-inject-contract.md`](agent-inject-contract.md) «현재 시각»).
+5. Rate limit은 hit/miss 공통(API 남용 축; 공급자 비용 축과 분리).
 
 ---
 

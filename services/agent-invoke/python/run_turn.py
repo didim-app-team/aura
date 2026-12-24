@@ -12,6 +12,7 @@ from typing import Any, Awaitable, Callable
 
 from a2a_client import a2a_run_turn, is_a2a_entrypoint
 from tool_gate import RunCancelled, tightened
+from turn_time import date_table, format_turn_time
 
 MAX_AGENT_DEPTH = 2
 # Conversation history sent to the LLM (DESIGN «대화 이력» · parity with nodejs).
@@ -154,12 +155,21 @@ async def expand_server_tools(mcp_tool, principal, allowlist):
 PROMPT_TOOL_NAMES_MAX = 30
 
 
-def compose_system_prompt(base_prompt: Any, tool_names: Any, memory: Any, has_history: bool = False, unavailable: Any = None) -> str:
-    """cfg prompt + [Tools] awareness + memory (parity with Node composeSystemPrompt).
+def compose_system_prompt(
+    base_prompt: Any,
+    tool_names: Any,
+    memory: Any,
+    has_history: bool = False,
+    unavailable: Any = None,
+    now: str | None = None,
+    timezone: str | None = None,
+) -> str:
+    """cfg prompt + [Tools] awareness + memory + [Current time] (parity with Node composeSystemPrompt).
 
     memory = {"conversation", "notes"} or a plain string (= notes, legacy). Notes from other
     conversations are lowest priority and never limit tools; this conversation's earlier turns are
     added only without chat history (history already carries them). The current conversation wins.
+    now/timezone = turn_time() (no `now` = no time block).
     """
     parts = [base_prompt if isinstance(base_prompt, str) and base_prompt else "You are an Aura agent."]
     names = [n for n in (tool_names or []) if isinstance(n, str) and n]
@@ -195,6 +205,12 @@ def compose_system_prompt(base_prompt: Any, tool_names: Any, memory: Any, has_hi
         parts.append(
             "[This conversation so far]\nEarlier turns of the current conversation (summarized). "
             "This is the context the user is talking about now.\n" + conversation
+        )
+    # Last: it changes every minute, so everything before it stays reusable for the provider's prefix cache.
+    if now and timezone:
+        parts.append(
+            f"[Current time]\n{format_turn_time(now, timezone)}\n{date_table(now, timezone)}\n"
+            'Use this for "today", "tomorrow", "this week" and the like, and give times to tools with this UTC offset, not Z. Never guess the date.'
         )
     return "\n\n".join(parts)
 
@@ -616,6 +632,8 @@ def sub_agent_tools(ctx: dict[str, Any], stack: list[str], depth: int, opts: dic
                 "secrets_ref": resolved.get("secrets_ref"),
                 "memory_text": ctx.get("memory_text") or "",
                 "memory": ctx.get("memory"),
+                "now": ctx.get("now"),
+                "timezone": ctx.get("timezone"),
                 "stream": ctx.get("stream"),
                 "publish_stream": ctx.get("publish_stream"),
                 "mcp_tool": ctx.get("mcp_tool"),
@@ -694,6 +712,8 @@ async def run_agent_turn(ctx: dict[str, Any], opts: dict[str, Any] | None = None
         ctx.get("memory") or ctx.get("memory_text") or "",
         has_history=len(prior) > 0,
         unavailable=unavailable,
+        now=ctx.get("now"),
+        timezone=ctx.get("timezone"),
     )
 
     chat_model = o.get("chat_model", ctx.get("chat_model"))

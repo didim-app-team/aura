@@ -19,6 +19,7 @@ const { resolveAgentRunTurn } = require('./bundle-turn');
 const { isA2aEntrypoint, a2aRunTurn } = require('./a2a-client');
 const { RunControl, pumpControl } = require('./run-control');
 const { createToolGate } = require('./tool-gate');
+const { turnTime } = require('./turn-time');
 const fs = require('fs');
 const path = require('path');
 
@@ -639,6 +640,7 @@ async function runInvoke(task, deps) {
         packed,
         memoryText,
         memory,
+        ...turnTime(task),
         history: historyMessages(
           (Array.isArray(task.messages) && task.messages) ||
             (task.input && Array.isArray(task.input.messages) && task.input.messages) ||
