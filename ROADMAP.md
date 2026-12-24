@@ -26,22 +26,22 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 
 내부 공개 전:
 
-- [~] **메모리 저장 실패 때 재시도** — **구현 완료 · 배포 전** · 일시 오류는 간격을 두고 다시, 끝내 실패하면 `AURA_DLQ` · 다시 처리해도 한 번만 저장 · 잘못된 사실 하나는 그것만 건너뜀 — [`memory-capture-topic-ltm.md`](deploy/docs/memory-capture-topic-ltm.md) · `smoke-memory-capture-retry.sh`
-- [~] **옛 기억 교체** — **구현 완료 · 배포 전** · 이어진 주제의 요약은 한 행으로 갱신 · 같은 사실은 사용자별로 한 번만 저장 · 바뀐 사실은 확실할 때만 옛것을 닫음 — [`memory-capture-topic-ltm.md`](deploy/docs/memory-capture-topic-ltm.md) «사실 합치기 · 교체» · 이미 쌓인 중복 정리는 별도
-- [x] **LLM 오류 표시** — 랩 적용 전 · LLM 오류(중간에 끊긴 스트림 포함)를 실행 오류로 끝내고 Chat이 안내 문장으로 표시 · LLM Gateway가 끊긴 답을 캐시하지 않음
-- [x] **도구를 못 불러왔을 때** — 랩 적용 전 · 못 불러온 도구 서버를 모델과 사용자에게 알림 · 실패한 도구 호출을 모델에 문장으로 전달
-- [x] **실행 중단** — 랩 적용 전 · 중단하면 진행 중인 LLM 호출을 끊고 그 뒤 도구를 실행하지 않음(Node·Python) · 이미 보낸 도구 호출은 되돌리지 못함
-- [x] **도구 응답 대기 시간** — 랩 적용 전 · agent의 도구 대기를 27초로 늘림(rpc-bridge 25초보다 길게) · 다른 RPC는 5초 그대로
-- [~] **큰 첨부** — LLM Gateway가 Chat 첨부 최대치(5MB × 10개)까지 받음 · 넘으면 413 · 파드 메모리 512Mi · 코드 완료, 랩 배포 전 — [`services/llm-gateway/DESIGN.md`](services/llm-gateway/DESIGN.md)
-- [~] **긴 답변 잘림** — 기본 출력 한도를 LLM Gateway 한 곳에서 4096토큰으로 정함(전에는 여러 곳에서 1024) · 한도에 걸리면 Chat이 안내하고 잘린 도구 호출은 실행하지 않음 · 코드 완료, 랩 배포 전 — [`services/llm-gateway/DESIGN.md`](services/llm-gateway/DESIGN.md) «답변 길이»
-- [~] **Admin UI 번들 등록** — 등록할 때 서버가 `sig_uri` 표시를 채워 zip 번들이 실행됨 · 코드 완료, 랩 배포 전 · 실제 서명 검증은 미구현
-- [~] **관리 API 권한 검사 보강** — 코드 완료, 랩 배포 전 — [`chat-self-service.md`](deploy/docs/chat-self-service.md) «경계»
-- [~] **HITL 관찰 기록 보완** — `on`에서 막힐 호출을 `shadow`에서 이유와 함께 한 번씩 기록 · 코드 완료, 랩 배포 전 · 배포한 뒤 다시 관찰하고 `on` — [`hitl-approval.md`](deploy/docs/hitl-approval.md) «감사»
-- [~] **서비스 로그** — Gateway·auth·rpc-bridge·LLM Gateway 코드 완료(`crates/aura-log`), 랩 배포 전
-- [~] **Gateway 복구·메모리** — NATS에 계속 재연결하고 끊긴 동안 readiness 실패 · 끝난 실행은 300초 뒤 삭제 · 코드 완료, 랩 배포 전 — [`services/gateway/DESIGN.md`](services/gateway/DESIGN.md)
+- [x] **메모리 저장 실패 때 재시도** — **랩 적용(2026-12-24)** · 일시 오류는 간격을 두고 다시, 끝내 실패하면 `AURA_DLQ` · 다시 처리해도 한 번만 저장 · 잘못된 사실 하나는 그것만 건너뜀 — [`memory-capture-topic-ltm.md`](deploy/docs/memory-capture-topic-ltm.md) · `smoke-memory-capture-retry.sh`
+- [x] **옛 기억 교체** — **랩 적용(2026-12-24)** · 이어진 주제의 요약은 한 행으로 갱신 · 같은 사실은 사용자별로 한 번만 저장 · 바뀐 사실은 확실할 때만 옛것을 닫음 — [`memory-capture-topic-ltm.md`](deploy/docs/memory-capture-topic-ltm.md) «사실 합치기 · 교체» · 이미 쌓인 중복 정리는 별도
+- [x] **LLM 오류 표시** — **랩 적용(2026-12-24)** · LLM 오류(중간에 끊긴 스트림 포함)를 실행 오류로 끝내고 Chat이 안내 문장으로 표시 · LLM Gateway가 끊긴 답을 캐시하지 않음
+- [x] **도구를 못 불러왔을 때** — **랩 적용(2026-12-24)** · 못 불러온 도구 서버를 모델과 사용자에게 알림 · 실패한 도구 호출을 모델에 문장으로 전달
+- [x] **실행 중단** — **랩 적용(2026-12-24)** · 중단하면 진행 중인 LLM 호출을 끊고 그 뒤 도구를 실행하지 않음(Node·Python) · 이미 보낸 도구 호출은 되돌리지 못함
+- [x] **도구 응답 대기 시간** — **랩 적용(2026-12-24)** · agent의 도구 대기를 27초로 늘림(rpc-bridge 25초보다 길게) · 다른 RPC는 5초 그대로
+- [x] **큰 첨부** — **랩 적용(2026-12-24)** · LLM Gateway가 Chat 첨부 최대치(5MB × 10개)까지 받음 · 넘으면 413 · 파드 메모리 512Mi — [`services/llm-gateway/DESIGN.md`](services/llm-gateway/DESIGN.md)
+- [x] **긴 답변 잘림** — **랩 적용(2026-12-24)** · 기본 출력 한도를 LLM Gateway 한 곳에서 4096토큰으로 정함(전에는 여러 곳에서 1024) · 한도에 걸리면 Chat이 안내하고 잘린 도구 호출은 실행하지 않음 — [`services/llm-gateway/DESIGN.md`](services/llm-gateway/DESIGN.md) «답변 길이»
+- [x] **Admin UI 번들 등록** — **랩 적용(2026-12-24)** · 등록할 때 서버가 `sig_uri` 표시를 채워 zip 번들이 실행됨 · 실제 서명 검증은 «외부 공개» 참조
+- [x] **관리 API 권한 검사 보강** — **랩 적용(2026-12-24)** · [`chat-self-service.md`](deploy/docs/chat-self-service.md) «경계»
+- [x] **HITL 관찰 기록 보완** — **랩 적용(2026-12-24)** · `on`에서 막힐 호출을 `shadow`에서 이유와 함께 한 번씩 기록 · 관찰한 뒤 `on`으로 전환함 — [`hitl-approval.md`](deploy/docs/hitl-approval.md) «감사»
+- [x] **서비스 로그** — **랩 적용(2026-12-24)** · Gateway·auth·rpc-bridge·LLM Gateway(`crates/aura-log`)
+- [x] **Gateway 복구·메모리** — **랩 적용(2026-12-24)** · NATS에 계속 재연결하고 끊긴 동안 readiness 실패 · 끝난 실행은 300초 뒤 삭제 — [`services/gateway/DESIGN.md`](services/gateway/DESIGN.md)
 - [~] **자격 증명 정리 · 장애 알림** — 운영 자격 증명 교체 · `sql-mcp` 전용 계정 · 서비스가 멈췄을 때 알림
 - [x] **NATS 접속 제한** — **랩 적용(2026-12-24)** · 인증서가 있는 클라이언트만 암호화해서 접속 · 클러스터 밖 포트 없음 — [`nats-mtls-secrets.md`](deploy/docs/nats-mtls-secrets.md)
-- [~] **NATS 장기 끊김 복구** — Node·Python 클라이언트가 재연결을 포기하지 않음 · 끊긴 동안의 요청은 5초 안에 실패하고 나중에 실행되지 않음 · 코드 완료, 랩 배포 전 — [`services/nats-tls/DESIGN.md`](services/nats-tls/DESIGN.md) · **담당: 민경**
+- [x] **NATS 장기 끊김 복구** — **랩 적용(2026-12-24)** · Node·Python 클라이언트가 재연결을 포기하지 않음 · 끊긴 동안의 요청은 5초 안에 실패하고 나중에 실행되지 않음 — [`services/nats-tls/DESIGN.md`](services/nats-tls/DESIGN.md)
 
 쓰면서 고칠 것:
 
@@ -65,6 +65,7 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 **외부 공개(추후)**
 
 - [~] **입력 시크릿 토큰 분리 (외부 공개 전 필수)** — 번들이 없는 별도 서비스만 입력 시크릿을 읽고, 호출에 필요한 값만 전달 · 설계 완료 · 구현 보류. **직원 누구나 번들을 올리게 하거나 외부에서 만든 번들을 쓰면 그 전에 끝낸다** · 그때까지 번들은 정해진 사람만 올린다 · **담당: 민경**
+- [ ] **번들 서명 검증** — 지금은 등록할 때 `sig_uri` 표시만 채우고 서명을 확인하지 않음
 - [~] **NPU 67번 서버에 새로 설치** — 개발 서버와 분리된 외부용 환경 · 시점과 외부 공개 전 요건은 미정
 
 ---
@@ -602,7 +603,7 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 
 설계 기준은 [도구 실행 승인](deploy/docs/hitl-approval.md)이다(§1 #22 · §9.8). 각 단계는 테스트 실패 → 구현 → 통과 순서이며, `AURA_HITL_ENFORCE=off` 기본이라 병합해도 기존 동작은 바뀌지 않는다.
 
-**담당: 민경 · 1단계 «랩 적용» 진행 중(2026-12-23)** — factory 티켓을 만들지 않는다. 2·3단계는 1단계를 써 본 뒤 시작 여부와 담당을 정한다.
+**담당: 민경 · 1단계 완료 · 랩은 `on`(2026-12-24)** — factory 티켓을 만들지 않는다. 2·3단계는 1단계를 써 본 뒤 시작 여부와 담당을 정한다.
 
 ### 1단계 — 강제 게이트 (in-process 대기)
 
@@ -616,7 +617,7 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 8. [x] **Chat 승인 카드·빌더 배지/토글** — `HitlForm` 확장 · 재연결 409 처리 · History `hitl` 조각.
 9. [x] **게이트** — `check-hitl-approval.sh` · `smoke-hitl-approval-e2e.sh`(로컬 전 구간: 승인·편집·거부·타임아웃·차단·우회 · Node/Python).
 10. [x] **Gateway 토큰 인증** — `AURA_AUTHN_BYPASS` 기본 off · Chat이 로그인 토큰 전송 · 비밀값 이름 `AURA_HMAC_SECRET`로 통일([`chat-authn-edge.md`](deploy/docs/chat-authn-edge.md)).
-11. [ ] **랩 적용** — 배포 → `AURA_HMAC_SECRET`을 저장소 기본값에서 교체(2026-12-23 완료 · Secret `aura-hmac`) → 정책 등록 → `shadow` 관측 → `on`.
+11. [x] **랩 적용(2026-12-24)** — 배포 → `AURA_HMAC_SECRET`을 저장소 기본값에서 교체(2026-12-23 완료 · Secret `aura-hmac`) → 정책 등록 → `shadow` 관측 → `on`.
 
 ### 2단계 — 장시간 승인 · 승인자 분리
 
