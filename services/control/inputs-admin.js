@@ -245,24 +245,29 @@ async function createMySecret(client, store, tenantId, principalId, body) {
 
   const id = crypto.randomUUID();
   const k8sName = personalSecretName(tenantId, principalId, id);
-  await store.upsert({
-    name: k8sName,
-    data: { value: body.value },
-    merge: false,
-    labels: {
-      [SCOPE_LABEL]: 'personal',
-      [TENANT_LABEL]: tenantId,
-      [PRINCIPAL_LABEL]: principalHash(tenantId, principalId),
-    },
-  });
+  // Row first, value second: stopping in between leaves a row its owner can see, never a value nobody can find.
   try {
-    const row = await withTenantTx(client, tenantId, async (c) => {
-      const ins = await c.query(
+    await withTenantTx(client, tenantId, (c) =>
+      c.query(
         `INSERT INTO control_user_secrets (id, tenant_id, principal_id, name, description, k8s_name)
-         VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6)
-         RETURNING id::text AS id, name, description, created_at, updated_at`,
+         VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6)`,
         [id, tenantId, principalId, name, description, k8sName]
-      );
+      )
+    );
+  } catch (err) {
+    if (err && err.code === '23505') return bad(409, 'secret_name_taken');
+    throw err;
+  }
+  try {
+    return await withTenantTx(client, tenantId, async (c) => {
+      const cur = await loadMySecret(c, tenantId, principalId, id);
+      if (!cur) return bad(404, 'secret_not_found');
+      await store.upsert({
+        name: k8sName,
+        data: { value: body.value },
+        merge: false,
+        labels: personalLabels(tenantId, principalId),
+      });
       await insertAudit(c, {
         tenantId,
         actor: principalId,
@@ -270,14 +275,34 @@ async function createMySecret(client, store, tenantId, principalId, body) {
         resourceType: 'control_user_secrets',
         resourceId: id,
       });
-      return ins.rows[0];
+      const { k8s_name: _k8sName, ...secret } = cur;
+      return { status: 201, body: { secret: { ...secret, used_by: [] } } };
     });
-    return { status: 201, body: { secret: { ...row, used_by: [] } } };
   } catch (err) {
-    await store.remove(k8sName).catch(() => {});
-    if (err && err.code === '23505') return bad(409, 'secret_name_taken');
+    // The value may have been stored despite the error. If it cannot be removed, the row stays with it.
+    await withTenantTx(client, tenantId, async (c) => {
+      if (!(await loadMySecret(c, tenantId, principalId, id))) return;
+      await store.remove(k8sName);
+      await deleteSecretRow(c, tenantId, principalId, id);
+    }).catch(() => {});
     throw err;
   }
+}
+
+function personalLabels(tenantId, principalId) {
+  return {
+    [SCOPE_LABEL]: 'personal',
+    [TENANT_LABEL]: tenantId,
+    [PRINCIPAL_LABEL]: principalHash(tenantId, principalId),
+  };
+}
+
+async function deleteSecretRow(c, tenantId, principalId, id) {
+  await c.query(
+    `DELETE FROM control_user_secrets
+      WHERE tenant_id = $1::uuid AND principal_id = $2 AND id = $3::uuid`,
+    [tenantId, principalId, id]
+  );
 }
 
 /** Locked: a value written while compliance.erase deletes the row would be left behind in K8s. */
@@ -309,7 +334,12 @@ async function updateMySecret(client, store, tenantId, principalId, id, body) {
       const cur = await loadMySecret(c, tenantId, principalId, id);
       if (!cur) return bad(404, 'secret_not_found');
       if (b.value !== undefined) {
-        await store.upsert({ name: cur.k8s_name, data: { value: b.value }, merge: false });
+        await store.upsert({
+          name: cur.k8s_name,
+          data: { value: b.value },
+          merge: false,
+          labels: personalLabels(tenantId, principalId),
+        });
       }
       const upd = await c.query(
         `UPDATE control_user_secrets
@@ -345,9 +375,9 @@ async function updateMySecret(client, store, tenantId, principalId, id, body) {
 async function deleteMySecret(client, store, tenantId, principalId, id, force) {
   if (!store) return bad(501, 'secrets_store_unavailable');
   if (!requirePrincipal(principalId)) return bad(400, 'principal_required');
-  const out = await withTenantTx(client, tenantId, async (c) => {
+  return withTenantTx(client, tenantId, async (c) => {
     const cur = await loadMySecret(c, tenantId, principalId, id);
-    if (!cur) return { res: bad(404, 'secret_not_found') };
+    if (!cur) return bad(404, 'secret_not_found');
     const used = await c.query(
       `SELECT i.user_secret_id::text AS user_secret_id,
               i.overlay_id::text AS overlay_id,
@@ -363,8 +393,10 @@ async function deleteMySecret(client, store, tenantId, principalId, id, force) {
     );
     const usedBy = used.rows || [];
     if (usedBy.length && !force) {
-      return { res: bad(409, 'secret_in_use', { used_by: usedBy }) };
+      return bad(409, 'secret_in_use', { used_by: usedBy });
     }
+    // Value first: if this fails the row stays, so the owner can delete again.
+    await store.remove(cur.k8s_name);
     if (usedBy.length) {
       await c.query(
         `DELETE FROM user_meta_items
@@ -372,11 +404,7 @@ async function deleteMySecret(client, store, tenantId, principalId, id, force) {
         [tenantId, id]
       );
     }
-    await c.query(
-      `DELETE FROM control_user_secrets
-        WHERE tenant_id = $1::uuid AND principal_id = $2 AND id = $3::uuid`,
-      [tenantId, principalId, id]
-    );
+    await deleteSecretRow(c, tenantId, principalId, id);
     await insertAudit(c, {
       tenantId,
       actor: principalId,
@@ -384,10 +412,8 @@ async function deleteMySecret(client, store, tenantId, principalId, id, force) {
       resourceType: 'control_user_secrets',
       resourceId: id,
     });
-    return { res: { status: 200, body: { deleted: true, unbound: usedBy } }, k8sName: cur.k8s_name };
+    return { status: 200, body: { deleted: true, unbound: usedBy } };
   });
-  if (out.k8sName) await store.remove(out.k8sName);
-  return out.res;
 }
 
 // ─── Personal overlay items (/v1/me/inputs/{source_id}) — keyed by source_meta.id ─
