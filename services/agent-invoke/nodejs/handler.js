@@ -10,7 +10,9 @@
  */
 
 const { createAgentRunTurn, historyMessages } = require('./run-turn-create-agent');
-const { mcpReply, toolCallFrames } = require('./tool-frames');
+const { mcpCallFailure, mcpReply, toolCallFrames } = require('./tool-frames');
+const { MCP_TIMEOUT_MS } = require('./nats-deps');
+const { logRunError, runErrorCode } = require('./run-errors');
 const { createCheckpointStore } = require('./checkpoints');
 const { createTranscriptCollector } = require('./transcript-parts');
 const { resolveAgentRunTurn } = require('./bundle-turn');
@@ -20,6 +22,9 @@ const { createToolGate } = require('./tool-gate');
 const fs = require('fs');
 const path = require('path');
 
+/** functionTimeout of aura-agent-invoke, less what the run needs to say how it ended. */
+const TOOL_DEADLINE_MS = 115000;
+const MIN_TOOL_MS = 1000;
 const SHORT_TERM_ITEM_CAP = 4;
 /** Cluster default when Function CRD has no env (parity with NATS_URL default). */
 const DEFAULT_LLM_GATEWAY_URL =
@@ -275,7 +280,7 @@ function runAttributes(task) {
 
 /** One TOOL span per MCP call; its traceparent rides the NATS request to mcp_invoke. */
 async function tracedTool(d, task, req, call) {
-  if (!d.tracer) return d.traceparent ? call({ traceparent: d.traceparent }) : call();
+  if (!d.tracer) return call(d.traceparent ? { traceparent: d.traceparent } : {});
   const span = d.tracer.startSpan(`tool ${req.tool || req.action || 'mcp'}`, {
     parent: d.traceparent,
     kind: SPAN_KIND_CLIENT,
@@ -575,10 +580,21 @@ async function runInvoke(task, deps) {
                 /* keep default runtime · the gate refuses when it is on */
               }
             }
-            // Unwrap the mcp-invoke envelope once for list expansion, tool results and frames.
-            return gate.run(r, info || {}, rs, async (x) =>
-              mcpReply(await tracedTool(d, task, x, (meta) => (meta ? mcpTool(x, meta) : mcpTool(x)))),
-            );
+            return gate.run(r, info || {}, rs, async (x) => {
+              // Looking up the tool and asking for approval take time: look again right before it runs.
+              if (runControl) runControl.raiseIfCancelled();
+              const left = startedAt + TOOL_DEADLINE_MS - Date.now();
+              if (left < MIN_TOOL_MS) return { ok: false, error: 'run_time_exceeded' };
+              const timeoutMs = Math.min(MCP_TIMEOUT_MS, left);
+              try {
+                // Unwrap the mcp-invoke envelope once for list expansion, tool results and frames.
+                return mcpReply(await tracedTool(d, task, x, (meta) => mcpTool(x, { ...meta, timeoutMs })));
+              } catch (err) {
+                if (runControl) runControl.raiseIfCancelled();
+                console.warn(`agent-invoke: ${x.server} ${x.tool || x.action}: ${String((err && err.message) || err)}`);
+                return mcpCallFailure(err);
+              }
+            });
           }
         : mcpTool;
 
@@ -643,14 +659,15 @@ async function runInvoke(task, deps) {
         a2aFetch: d.a2aFetch,
       });
       if (runControl) runControl.raiseIfCancelled();
-    } catch (turnErr) {
-      if (stream) {
-        await publishStream(task.run_id, {
-          type: 'error',
-          message: String(turnErr && turnErr.message),
-          code: turnErr && turnErr.code,
-        });
-      }
+    } catch (err) {
+      // Whatever the abort surfaced as, the reason is the cancel.
+      const turnErr =
+        runControl && runControl.cancelled
+          ? Object.assign(new Error('cancelled'), { code: 'cancelled', status: 499 })
+          : err;
+      const code = runErrorCode(turnErr);
+      if (code !== 'cancelled') logRunError(task.run_id, turnErr);
+      if (stream) await publishStream(task.run_id, { type: 'error', message: code, code });
       throw turnErr;
     }
 

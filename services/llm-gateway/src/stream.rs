@@ -15,9 +15,27 @@ pub struct StreamAccumulator {
     completion_tokens: u64,
     /// `data: [DONE]` seen.
     pub done: bool,
+    /// The provider reported an error inside the stream (its status was already 200).
+    pub error: Option<String>,
+}
+
+/// The error in a provider reply that came with status 200: `{"error": …}`, or vLLM's `{"object": "error"}`.
+pub(crate) fn reply_error(v: &Value) -> Option<String> {
+    let e = match v.get("error").filter(|e| !e.is_null()) {
+        Some(e) => e,
+        None if v["object"] == "error" => v,
+        None => return None,
+    };
+    let text = e.as_str().or_else(|| e["message"].as_str()).map_or_else(|| e.to_string(), str::to_string);
+    Some(text.chars().take(240).collect())
 }
 
 impl StreamAccumulator {
+    /// Whether the provider said that its answer is over. Without it the connection was cut.
+    pub fn complete(&self) -> bool {
+        self.done || self.finish_reason.is_some()
+    }
+
     /// Feed one SSE line. Returns the content delta it carried, if any.
     pub fn push_line(&mut self, line: &str) -> Option<String> {
         let data = line.trim_end_matches('\r').strip_prefix("data:")?.trim_start();
@@ -26,6 +44,10 @@ impl StreamAccumulator {
             return None;
         }
         let chunk: Value = serde_json::from_str(data).ok()?;
+        if let Some(e) = reply_error(&chunk) {
+            self.error = Some(e);
+            return None;
+        }
         if self.id.is_none() {
             self.id = chunk.get("id").and_then(Value::as_str).map(str::to_string);
         }

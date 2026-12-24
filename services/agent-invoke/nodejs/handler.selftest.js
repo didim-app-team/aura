@@ -686,7 +686,7 @@ async function main() {
     assert.strictEqual(tool.attributes['aura.mcp.tool'], 'echo');
     assert.strictEqual(tool.attributes['aura.tenant_id'], tenant);
     assert.ok(agent.ended && tool.ended);
-    assert.deepStrictEqual(mcpMeta, [{ traceparent: tool.traceparent() }]);
+    assert.deepStrictEqual(mcpMeta, [{ traceparent: tool.traceparent(), timeoutMs: 27000 }]);
     assert.strictEqual(turnCtx.traceparent, agent.traceparent());
     assert.strictEqual(flushes, 1);
 

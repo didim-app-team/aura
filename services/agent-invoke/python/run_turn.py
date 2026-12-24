@@ -5,10 +5,13 @@ cfg.system_prompt / tools allowlist / sub_agents. Injectable create_agent.
 
 from __future__ import annotations
 
+import asyncio
+import json
+import sys
 from typing import Any, Awaitable, Callable
 
 from a2a_client import a2a_run_turn, is_a2a_entrypoint
-from tool_gate import tightened
+from tool_gate import RunCancelled, tightened
 
 MAX_AGENT_DEPTH = 2
 # Conversation history sent to the LLM (DESIGN «대화 이력» · parity with nodejs).
@@ -98,16 +101,14 @@ def _server_only(spec: Any) -> bool:
 async def expand_server_tools(mcp_tool, principal, allowlist):
     """cfg.tools may name a whole MCP server ({server, version} without name):
     expand it to one entry per tool via aura.rpc.mcp.tool action=list.
-    A server whose list fails contributes no tools (the turn still runs)."""
+    A server whose list fails contributes no tools and is named in the second value (the turn still runs)."""
     if not isinstance(allowlist, list) or not any(_server_only(s) for s in allowlist):
-        return allowlist
-    out: list[Any] = []
-    for spec in allowlist:
+        return allowlist, []
+    failed: set[str] = set()
+
+    async def expand(spec: Any) -> list[Any]:
         if not _server_only(spec):
-            out.append(spec)
-            continue
-        if not callable(mcp_tool):
-            continue
+            return [spec]
         overlay_id = spec.get("overlay_id") if isinstance(spec.get("overlay_id"), str) and spec["overlay_id"] else None
         try:
             list_req: dict[str, Any] = {
@@ -119,13 +120,17 @@ async def expand_server_tools(mcp_tool, principal, allowlist):
             if overlay_id:
                 list_req["overlay_id"] = overlay_id
             listed = await mcp_tool(list_req)
+        except RunCancelled:
+            raise
         except Exception:
-            continue
-        if not isinstance(listed, dict) or listed.get("ok") is False:
-            continue
-        tools = listed.get("tools")
+            listed = None
+        tools = listed.get("tools") if isinstance(listed, dict) and listed.get("ok") is not False else None
         if not isinstance(tools, list):
-            continue
+            why = (listed.get("error") if isinstance(listed, dict) else None) or "no answer"
+            print(f"agent-invoke: tools of {spec['server']}@{spec['version']} not loaded: {why}", file=sys.stderr, flush=True)
+            failed.add(spec["server"])
+            return []
+        out: list[Any] = []
         for t in tools:
             if not isinstance(t, dict) or not isinstance(t.get("name"), str) or not t["name"]:
                 continue
@@ -137,13 +142,19 @@ async def expand_server_tools(mcp_tool, principal, allowlist):
             if _json_object_schema(t.get("inputSchema")):
                 entry["schema"] = t["inputSchema"]
             out.append(entry)
-    return out
+        return out
+
+    # Side by side: one slow server must not use up the time of the others.
+    expanded = await asyncio.gather(*(expand(s) for s in allowlist))
+    # In cfg order, whichever answered first.
+    names = [s["server"] for s in allowlist if isinstance(s, dict) and s.get("server") in failed]
+    return [e for part in expanded for e in part], list(dict.fromkeys(names))
 
 
 PROMPT_TOOL_NAMES_MAX = 30
 
 
-def compose_system_prompt(base_prompt: Any, tool_names: Any, memory: Any, has_history: bool = False) -> str:
+def compose_system_prompt(base_prompt: Any, tool_names: Any, memory: Any, has_history: bool = False, unavailable: Any = None) -> str:
     """cfg prompt + [Tools] awareness + memory (parity with Node composeSystemPrompt).
 
     memory = {"conversation", "notes"} or a plain string (= notes, legacy). Notes from other
@@ -160,6 +171,12 @@ def compose_system_prompt(base_prompt: Any, tool_names: Any, memory: Any, has_hi
             "Always use them to look up or change the user's data before answering. "
             'Never answer that you have "no access" or "no permission" to something these tools cover. '
             "If a tool call fails, report its error as is."
+        )
+    if unavailable:
+        parts.append(
+            f"[Unavailable tools]\nThe tools of these servers could not be loaded for this answer: {', '.join(unavailable)}.\n"
+            "You cannot use them now. If the request needs them, tell the user plainly that they are unavailable right now. "
+            "Never guess or make up what they would have returned, and never say that such an action was done."
         )
     m = memory if isinstance(memory, dict) else {"notes": memory}
     notes = str(m.get("notes")) if m.get("notes") else ""
@@ -223,27 +240,67 @@ def tool_result_content(out: Any) -> str:
 def mcp_reply(out: Any) -> Any:
     """aura.rpc.mcp.tool reply → what the agent works with (parity with Node mcpReply).
 
-    mcp-invoke answers `mcp.invoke.done {payload}` or `mcp.invoke.error {error, inputs?}`.
-    done → payload · error → {ok: False, error, inputs?} · anything else unchanged.
+    mcp-invoke answers `mcp.tool.done {tools|result}` (RPC), `mcp.invoke.done {payload}` or
+    `*.error {error, inputs?}`; without an answer from it, the reply is the bridge's or the Fission router's.
+    done → payload · any failure → {ok: False, error, inputs?, result?} · anything else unchanged.
+    A tool may also fail inside a successful reply: result.ok is False, or MCP's own result.isError.
     """
     if not isinstance(out, dict):
         return out
+    if not out.get("type") and isinstance(out.get("component"), str) and isinstance(out.get("reason"), str):
+        return {"ok": False, "error": "tool_unavailable"}
     body = out.get("payload") if isinstance(out.get("payload"), dict) else None
+    result = (body or out).get("result")
+    result = result if isinstance(result, dict) else None
+    result_failed = result is not None and (result.get("ok") is False or result.get("isError") is True)
     failed = (
-        out.get("type") == "mcp.invoke.error"
+        str(out.get("type") or "").endswith(".error")
         or out.get("ok") is False
         or (body is not None and body.get("ok") is False and body.get("error"))
+        or result_failed
     )
     if failed:
-        src = out if out.get("error") else (body or out)
-        reply: dict[str, Any] = {"ok": False, "error": str(src.get("error") or "tool_error")}
+        error = next((o["error"] for o in (out, body, result) if o and o.get("error")), "tool_error")
+        reply: dict[str, Any] = {
+            "ok": False,
+            "error": error if isinstance(error, str) else json.dumps(error, ensure_ascii=False, default=str),
+        }
         inputs = out.get("inputs") or (body or {}).get("inputs")
         if isinstance(inputs, list):
             reply["inputs"] = inputs
+        if result_failed:
+            reply["result"] = result
         return reply
     if out.get("type") == "mcp.invoke.done" and body is not None:
         return body
     return out
+
+
+def mcp_call_failure(err: Exception) -> dict[str, Any]:
+    """No reply at all: the same shape as a refused call, so that the run goes on and the model hears of it."""
+    if isinstance(err, TimeoutError):  # nats.errors.TimeoutError is one
+        return {"ok": False, "error": "tool_timeout"}
+    if type(err).__name__ == "NoRespondersError":
+        return {"ok": False, "error": "tool_unavailable"}
+    return {"ok": False, "error": "tool_call_failed"}
+
+
+def tool_output_for_model(tool: str, out: Any) -> str:
+    """Tool output as the model reads it. A failure starts with a sentence: small models read {"ok": false} as data."""
+    if isinstance(out, str):
+        return out
+    text = json.dumps(out)
+    if not isinstance(out, dict) or out.get("ok") is not False:
+        return text
+    unsure = (
+        "It may still have been carried out, so tell the user to check before trying again. "
+        if out.get("error") == "tool_timeout"
+        else ""
+    )
+    return (
+        f'TOOL CALL FAILED: "{tool}" returned an error ({out.get("error") or "tool_error"}), not a result. {unsure}'
+        f"Tell the user that it failed and why. Do not say it worked, and do not make up its data.\n{text}"
+    )
 
 
 def _json_object_schema(s: Any) -> dict[str, Any] | None:
@@ -387,7 +444,7 @@ def _bind_mcp_lc(mcp_tool, principal, publish, run_id, stream, spec):
             out = {"ok": False, "error": "mcp_tool_required"}
         if stream and publish:
             await publish(run_id, finished(out))
-        return out if isinstance(out, str) else __import__("json").dumps(out)
+        return tool_output_for_model(tool_name, out)
 
     return StructuredTool.from_function(
         coroutine=_run,
@@ -609,11 +666,13 @@ async def run_agent_turn(ctx: dict[str, Any], opts: dict[str, Any] | None = None
         return await raw_mcp({**req, "_gate": info})
 
     mcp_tool = gated_mcp if callable(raw_mcp) else raw_mcp
-    allowlist = await expand_server_tools(
+    allowlist, unavailable = await expand_server_tools(
         mcp_tool,
         ctx.get("principal"),
         cfg.get("tools") if isinstance(cfg.get("tools"), list) else None,
     )
+    if unavailable and stream:
+        await publish(ctx.get("run_id"), {"type": "CUSTOM", "name": "tools.unavailable", "value": {"servers": unavailable}})
     create_agent_injected = "create_agent" in o or "create_agent" in ctx
     create_agent = o.get("create_agent", ctx.get("create_agent"))
     if create_agent is None:
@@ -634,6 +693,7 @@ async def run_agent_turn(ctx: dict[str, Any], opts: dict[str, Any] | None = None
         [n for n in (_tool_name(t) for t in tools) if n],
         ctx.get("memory") or ctx.get("memory_text") or "",
         has_history=len(prior) > 0,
+        unavailable=unavailable,
     )
 
     chat_model = o.get("chat_model", ctx.get("chat_model"))

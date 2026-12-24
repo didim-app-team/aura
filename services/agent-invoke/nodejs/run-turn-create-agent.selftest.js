@@ -466,8 +466,10 @@ async function main() {
   const asOpenAi = convertToOpenAITool(notionTools[0]);
   assert.deepStrictEqual(asOpenAi.function.parameters.required, ['query']);
   assert.strictEqual(asOpenAi.function.parameters.properties.query.type, 'string');
-  // Tool call failure reaches the model as {ok:false,error,inputs} (not an opaque envelope).
-  const callOut = JSON.parse(await notionTools[0].invoke({ query: 'x' }));
+  // Tool call failure reaches the model as a sentence and {ok:false,error,inputs} (not an opaque envelope).
+  const told = await notionTools[0].invoke({ query: 'x' });
+  assert.match(told, /^TOOL CALL FAILED/);
+  const callOut = JSON.parse(told.split('\n')[1]);
   assert.deepStrictEqual(callOut, { ok: false, error: 'inputs_required', inputs: ['notion_api_key'] });
   // Input that fails the MCP's inputSchema is rejected before the call (LangChain). The rejection
   // must say *what* is wrong so the model can fix its next call — a bare "did not match expected

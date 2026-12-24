@@ -422,7 +422,7 @@ fn three_calls(status: u16, stream: bool) -> (u16, u32) {
     for _ in 0..3 {
         let out = if stream {
             chat_completions_stream(
-                "t", &body, None, &tiers(), &providers, &billing, None, Some(&cb), None, None, &mut |_| {},
+                "t", &body, None, &tiers(), &providers, &billing, None, Some(&cb), None, None, &mut |_| {}, &|| false,
             )
         } else {
             chat_completions("t", &body, None, &tiers(), &providers, &billing, None, Some(&cb), None, None)

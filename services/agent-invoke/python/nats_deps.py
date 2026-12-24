@@ -10,6 +10,9 @@ from typing import Any, Awaitable, Callable
 
 _deps: dict[str, Any] | None = None
 
+# Longer than aura-nats-rpc-bridge waits for the Function (25s), so that its answer still arrives.
+MCP_TIMEOUT_S = 27.0
+
 
 def _tls_options() -> dict[str, Any]:
     here = Path(__file__).resolve().parent
@@ -47,13 +50,16 @@ async def create_nats_deps(
     nc = await connector(url, **_tls_options())
 
     async def request_json(
-        subject: str, payload: dict[str, Any] | None, traceparent: str | None = None
+        subject: str,
+        payload: dict[str, Any] | None,
+        traceparent: str | None = None,
+        timeout_s: float = request_timeout_s,
     ) -> dict[str, Any]:
         extra = {"headers": {"traceparent": traceparent}} if traceparent else {}
         msg = await nc.request(
             subject,
             json.dumps(payload or {}).encode("utf-8"),
-            timeout=request_timeout_s,
+            timeout=timeout_s,
             **extra,
         )
         return json.loads(msg.data.decode("utf-8"))
@@ -65,8 +71,9 @@ async def create_nats_deps(
         return await request_json("aura.rpc.memory.recall", req)
 
     async def mcp_tool(req: dict[str, Any], meta: dict[str, Any] | None = None) -> dict[str, Any]:
-        """`meta["traceparent"]` → NATS header (rpc-bridge relays it to mcp_invoke)."""
-        return await request_json("aura.rpc.mcp.tool", req, (meta or {}).get("traceparent"))
+        """`meta["traceparent"]` → NATS header (rpc-bridge relays it to mcp_invoke) · `meta["timeout_s"]`."""
+        m = meta or {}
+        return await request_json("aura.rpc.mcp.tool", req, m.get("traceparent"), m.get("timeout_s", MCP_TIMEOUT_S))
 
     async def publish_spans(subject: str, payload: bytes, headers: dict[str, str]) -> None:
         """Span export (aura_otel_trace.Tracer publish): Core, fire-and-forget."""

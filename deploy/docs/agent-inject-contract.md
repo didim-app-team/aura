@@ -81,11 +81,12 @@ recall 기본과 동일. Agent는 이 상한을 넘긴 items를 추가로 요청
 
 ## 시스템 프롬프트 조립 (구속 · Node `composeSystemPrompt` = Python `compose_system_prompt`)
 
-순서: `cfg.system_prompt`(없으면 `You are an Aura agent.`) → `[Tools]` → `[Notes from other conversations]` → `[This conversation so far]`, 블록 사이 빈 줄. Gateway로는 **평문 문자열**로 보낸다(LangChain 텍스트 블록 배열은 이어 붙임 · `contentText`/`_content_text`).
+순서: `cfg.system_prompt`(없으면 `You are an Aura agent.`) → `[Tools]` → `[Unavailable tools]` → `[Notes from other conversations]` → `[This conversation so far]`, 블록 사이 빈 줄. Gateway로는 **평문 문자열**로 보낸다(LangChain 텍스트 블록 배열은 이어 붙임 · `contentText`/`_content_text`).
 
 | 블록 | 조건 | 내용 |
 |------|------|------|
 | `[Tools]` | 바인딩된 툴이 있을 때(`emit_a2ui` 제외) | 툴 이름(최대 30개, 넘으면 `… (+N)`) · 답하기 전에 **항상** 툴로 사용자 데이터를 조회·변경 · 툴이 다루는 대상에 `"no access"`·`"no permission"`이라고 **절대** 답하지 않음 · 실패하면 툴 오류를 그대로 전함 |
+| `[Unavailable tools]` | 툴 목록을 못 받은 서버가 있을 때 | 서버 이름 · 지금은 쓸 수 없음 · 필요한 요청이면 사용자에게 그렇게 말함 · 결과를 지어내거나 했다고 말하지 않음 |
 | `[Notes from other conversations]` | 다른 세션의 recall이 있을 때 | 사용자의 다른 예전 대화 메모이며 낡거나 틀릴 수 있고 **현재 대화보다 덜 중요** · 오래가는 사용자 사실·선호에**만** 씀 · **현재 대화와 다르면 현재 대화를 따름** · "저 파일"·"그거" 같은 지시어는 현재 대화를 가리킴 · 사용자가 묻지 않으면 메모의 주제를 꺼내지 않음 · **지금 할 수 있는 일은 연결된 툴이 정하고 메모가 정하지 않음** → 그 뒤에 메모 |
 | `[This conversation so far]` | 이번 세션의 recall이 있고 **대화 이력(`messages`)이 없을 때** | 현재 대화의 앞선 턴 요약 · 사용자가 지금 말하는 맥락 → 그 뒤에 요약. 이력이 오면 같은 턴이 이미 messages에 있으므로 넣지 않는다 |
 

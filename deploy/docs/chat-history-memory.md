@@ -43,6 +43,7 @@ FORCE RLS + `set_config('app.tenant_id', $1, true)`.
 | tool-call | `{type:"tool-call", toolCallId, toolName, argsText, result, status:"complete"\|"error"}` | `TOOL_CALL_START/ARGS/END/RESULT` |
 | a2ui | `{type:"a2ui", messages:[…]}` — **A2UI 메시지 원본 순서 그대로** | `CUSTOM name=a2ui` (`value`) |
 | hitl | `{type:"hitl", interruptId, toolCallId, server, toolName, decision, argsHash}` — 결정만(대기 카드·인자 없음) | `CUSTOM name=hitl.resolved` |
+| tools-unavailable | `{type:"tools-unavailable", servers:[…]}` | `CUSTOM name=tools.unavailable` |
 
 A2UI는 렌더 결과가 아니라 원본 메시지를 저장하고 UI가 라이브와 같은 `applyA2uiMessages`(Chat 카탈로그)로 다시 그린다 → 같은 화면. 카탈로그에서 빠진 컴포넌트는 라이브와 같이 거부 표시. `hitl.request`·`STATE_SNAPSHOT`·`RAW`는 저장하지 않는다.  
 **크기:** `argsText`·`result`는 각 8 KiB(문자)에서 자르고 `truncated:true`. 직렬화한 `parts`가 256 KiB를 넘으면 a2ui·tool 본문을 빼고 `{…, omitted:true}`만 남긴다(텍스트는 `content`에 유지). 큰 조각의 `content_ref`(Object Store) = 후속.  
