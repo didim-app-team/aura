@@ -167,7 +167,6 @@ async function register(name, extra, version = '1') {
     kind: 'mcp', name, version, runtime: 'nodejs', entrypoint: 'main:factory',
     bundle_uri: signed.body.bundle_uri,
     checksum: 'sha256:' + crypto.createHash('sha256').update(bytes).digest('hex'),
-    sig_uri: `${signed.body.bundle_uri}.sig`,
     ...extra,
   });
   assert(created.status === 201, `create ${name} ${created.status} ${JSON.stringify(created.body)}`);

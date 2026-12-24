@@ -28,7 +28,6 @@ const {
   patchMe,
   listMyGroups,
   setSourceVisibility,
-  assertOwnerOrSkip,
   summarizeSourceForList,
 } = require('./self-service');
 const {
@@ -46,6 +45,7 @@ const {
   deleteSourceAclRow,
 } = require('./acl-admin');
 const { isChatUserPath } = require('./principal-hmac');
+const { checkRead, checkChange, checkUserRegistration } = require('./source-access');
 const {
   assertInputCapabilities,
   validateInputs,
@@ -152,6 +152,7 @@ function createAdminHandlers(opts = {}) {
     }
     const actor = auth.actor || 'ops';
     const role = auth.role || 'ops';
+    const isUser = role === 'user';
 
     // HMAC user JWT: bind tenant/principal from claims (client headers are not trusted).
     const headers = { ...(req.headers || {}) };
@@ -163,7 +164,7 @@ function createAdminHandlers(opts = {}) {
     }
     req = { ...req, headers };
 
-    if (role === 'user' && !isChatUserPath(method, path)) {
+    if (isUser && !isChatUserPath(method, path)) {
       return { status: 403, body: { error: 'forbidden' } };
     }
 
@@ -381,9 +382,8 @@ function createAdminHandlers(opts = {}) {
       );
     }
     if (method === 'POST' && path === '/v1/sources') {
-      // Egress is open to every tenant's bundles once registered, so Chat users may not add to it.
       const created = await createSource(client, tenantId, actor, req.body || {}, selfPrincipal, inputSecretsStore, {
-        allowEgress: role !== 'user',
+        isUser,
       });
       return withRegistrationScan(scanDeps, tenantId, created);
     }
@@ -423,7 +423,8 @@ function createAdminHandlers(opts = {}) {
         tenantId,
         selfPrincipal,
         decodeURIComponent(visPut[1]),
-        req.body || {}
+        req.body || {},
+        { isUser }
       );
     }
 
@@ -459,13 +460,16 @@ function createAdminHandlers(opts = {}) {
 
     const sourceGet = path.match(/^\/v1\/sources\/([^/]+)$/);
     if (method === 'GET' && sourceGet) {
-      return getSource(client, tenantId, decodeURIComponent(sourceGet[1]));
+      const sourceId = decodeURIComponent(sourceGet[1]);
+      const denied = isUser && (await checkRead(client, tenantId, selfPrincipal, sourceId));
+      return denied || getSource(client, tenantId, sourceId);
     }
 
     // Overlays before /:kind/:name — otherwise GET .../:uuid/overlays is stolen as versions list.
     const overlaysList = path.match(/^\/v1\/sources\/([^/]+)\/overlays$/);
     if (method === 'GET' && overlaysList) {
-      return listOverlays(client, tenantId, overlaysList[1]);
+      const denied = isUser && (await checkRead(client, tenantId, selfPrincipal, overlaysList[1]));
+      return denied || listOverlays(client, tenantId, overlaysList[1], isUser ? selfPrincipal : null);
     }
     const overlay = path.match(/^\/v1\/sources\/([^/]+)\/overlays\/([^/]+)$/);
     if (overlay) {
@@ -494,17 +498,16 @@ function createAdminHandlers(opts = {}) {
 
     const activate = path.match(/^\/v1\/sources\/([^/]+)\/activate$/);
     if (method === 'POST' && activate) {
-      return activateWithScan(scanDeps, tenantId, actor, decodeURIComponent(activate[1]));
+      const sourceId = decodeURIComponent(activate[1]);
+      const denied =
+        isUser && (await checkChange(client, tenantId, selfPrincipal, sourceId, { isUser, builtInOnly: true }));
+      return denied || activateWithScan(scanDeps, tenantId, actor, sourceId);
     }
     const retire = path.match(/^\/v1\/sources\/([^/]+)\/retire$/);
     if (method === 'POST' && retire) {
-      const gate = await assertOwnerOrSkip(
-        client,
-        tenantId,
-        selfPrincipal,
-        decodeURIComponent(retire[1])
-      );
-      if (!gate.ok) return gate;
+      const denied =
+        selfPrincipal && (await checkChange(client, tenantId, selfPrincipal, retire[1], { isUser }));
+      if (denied) return denied;
       // Self-service (principal) may not force past other people's agents.
       return retireSource(client, tenantId, actor, retire[1], req.body || {}, {
         allowForce: !selfPrincipal,
@@ -512,7 +515,8 @@ function createAdminHandlers(opts = {}) {
     }
     const publish = path.match(/^\/v1\/sources\/([^/]+)\/publish$/);
     if (method === 'POST' && publish) {
-      return publishSource(client, tenantId, actor, publish[1]);
+      const denied = isUser && (await checkChange(client, tenantId, selfPrincipal, publish[1], { isUser }));
+      return denied || publishSource(client, tenantId, actor, publish[1]);
     }
     if (method === 'POST' && path === '/v1/sources/ephemeral/gc') {
       return gcEphemeralSources(client, tenantId, actor, req.body || {});
@@ -752,6 +756,12 @@ async function invokeQuota(quotaRpc, quotaLimiter, op, tenantId) {
   return { status: 400, body: { error: 'quota_op_invalid' } };
 }
 
+/**
+ * `sig_uri` of every code bundle. The runtimes refuse a bundle without a value here; nothing is signed or
+ * verified yet, so the value says so instead of naming a signature (services/object-store/DESIGN.md).
+ */
+const UNSIGNED_BUNDLE_MARK = 'unsigned:admin-registered';
+
 /** Every upload gets its own path below the version; the server picks it. */
 const bundlePrefix = (tenantId, kind, name, version) =>
   `s3://aura-content/tenants/${tenantId}/bundles/${kind}/${name}/${version}/`;
@@ -913,10 +923,14 @@ async function createSource(
   body,
   principalId = null,
   inputSecretsStore = null,
-  { allowEgress = false } = {}
+  { isUser = true } = {}
 ) {
   if (!['agent', 'mcp'].includes(body.kind)) {
     return { status: 400, body: { error: 'kind_invalid' } };
+  }
+  if (isUser) {
+    const denied = checkUserRegistration(body, principalId);
+    if (denied) return denied;
   }
   const runtime = body.runtime || 'nodejs';
   if (!['nodejs', 'python', 'custom'].includes(runtime)) {
@@ -996,10 +1010,7 @@ async function createSource(
     }
   }
   let egressHosts = null;
-  if (body.egress_hosts != null && !allowEgress) {
-    return { status: 403, body: { error: 'egress_admin_only' } };
-  }
-  if (allowEgress) {
+  if (!isUser) {
     const endpoint = streamableHttp ? config.mcp_endpoint : a2a ? config.a2a_endpoint : null;
     const endpointHost = endpoint ? egressHostOfUrl(endpoint) : null;
     try {
@@ -1011,7 +1022,7 @@ async function createSource(
       return { status: 400, body: { error: err.code, detail: err.detail } };
     }
   }
-  if (body.kind === 'agent' && principalId && !config.owner_principal_id) {
+  if (body.kind === 'agent' && principalId && (isUser || !config.owner_principal_id)) {
     config.owner_principal_id = String(principalId);
   }
   if (body.kind === 'agent' && !config.visibility) {
@@ -1022,6 +1033,7 @@ async function createSource(
   let functionName = body.function || null;
   let bundle_uri = body.bundle_uri;
   let checksum = body.checksum;
+  let sigUri = null;
   if (runtime === 'custom') {
     const fnErr = assertCustomFunction(body.kind, functionName);
     if (fnErr) return { status: 400, body: { error: fnErr } };
@@ -1052,6 +1064,7 @@ async function createSource(
     if (!isIssuedBundleUri(bundle_uri, tenantId, body)) {
       return { status: 400, body: { error: 'bundle_uri_invalid' } };
     }
+    sigUri = UNSIGNED_BUNDLE_MARK;
   }
 
   try {
@@ -1085,7 +1098,7 @@ async function createSource(
           functionName,
           bundle_uri,
           checksum,
-          body.sig_uri || null,
+          sigUri,
           JSON.stringify(config),
           runtime,
           ephemeral,
@@ -1205,6 +1218,7 @@ function stripConfigForList(row) {
 }
 
 async function getSource(client, tenantId, sourceId) {
+  if (!UUID_RE.test(sourceId)) return { status: 404, body: { error: 'source_not_found' } };
   const row = await withTenantTx(client, tenantId, async (c) => {
     const res = await c.query(
       `SELECT id, tenant_id, kind, name, version, entrypoint, function, bundle_uri,
@@ -1665,7 +1679,8 @@ function formatOverlayRow(ov, itemRows) {
   };
 }
 
-async function listOverlays(client, tenantId, sourceId) {
+/** `principalId` set → only that person's own settings. */
+async function listOverlays(client, tenantId, sourceId, principalId = null) {
   const rows = await withTenantTx(client, tenantId, async (c) => {
     const res = await c.query(
       `SELECT id::text AS id, principal_id, visibility, owner_principal,
@@ -1675,7 +1690,7 @@ async function listOverlays(client, tenantId, sourceId) {
         ORDER BY principal_id`,
       [tenantId, sourceId]
     );
-    const ovs = res.rows || [];
+    const ovs = (res.rows || []).filter((o) => !principalId || o.principal_id === principalId);
     if (!ovs.length) return [];
     const ids = ovs.map((o) => o.id);
     const itemsRes = await c.query(

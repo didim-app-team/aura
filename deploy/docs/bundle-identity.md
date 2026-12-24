@@ -85,6 +85,7 @@
 | `version_exists` | 409 | `/v1/bundles/presign` · `/v1/sources` · 이미 있는 버전. 새 버전 번호로 올린다 |
 | `bundle_uri_not_allowed` | 400 | `/v1/bundles/presign` · 경로는 서버가 정한다 |
 | `bundle_uri_invalid` | 400 | `/v1/bundles/presign` · `/v1/sources` · 그 버전에 발급된 형식의 경로가 아님 |
+| `registration_admin_only` | 403 | `/v1/sources` · `/v1/sources/:id/activate` · 일반 사용자는 내장 agent(`aura:createAgent`)만 등록·활성화한다 |
 | `source_in_use` | 409 | `/v1/sources/:id/retire` · active 에이전트가 그 버전을 고정 · body `dependents: [{ id, tenant_id, name, version, display_name }]` (§6) |
 
 ---

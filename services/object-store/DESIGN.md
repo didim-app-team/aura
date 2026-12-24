@@ -21,6 +21,8 @@
 
 digest는 `sha256:` + hex. 비교는 호출한 Function과 activate가 한다. 시크릿·본문은 로그에 남기지 않는다. `sig_uri`가 있다는 사실만 게이트다.
 
+**`sig_uri`는 서명이 아니다.** 번들 서명과 그 검증은 아직 구현되지 않았다. 관리 API가 코드 번들을 등록할 때 `unsigned:admin-registered`를 직접 적고, 요청에 온 `sig_uri`는 쓰지 않는다. 이 값은 «관리자가 관리 API로 등록했다»는 표시일 뿐이고, 누가 만들었는지나 내용이 안전한지는 알려 주지 않는다. 파일이 등록 뒤 바뀌지 않았다는 것은 checksum이 확인한다. 값이 비어 있는 옛 행은 실행되지 않는다. 새 버전으로 다시 등록한다.
+
 ## Pod LRU
 
 기본 `loadBundle`은 이 프로세스의 LRU다. 키는 `source.checksum`. 값은 sha256이 맞은 바이트만. 바이트 상한 `BUNDLE_CACHE_MAX_BYTES` = **33554432** (32MiB). 그보다 큰 객체는 반환만 하고 저장하지 않는다.

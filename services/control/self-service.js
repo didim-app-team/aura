@@ -140,8 +140,9 @@ async function resolveOwner(c, tenantId, sourceId) {
  * @param {string} principalId
  * @param {string} sourceId
  * @param {object} body
+ * @param {{ isUser?: boolean }} [opts] a source without an owner is changed by operators only
  */
-async function setSourceVisibility(client, tenantId, principalId, sourceId, body) {
+async function setSourceVisibility(client, tenantId, principalId, sourceId, body, { isUser = true } = {}) {
   const pid = requirePrincipal(principalId);
   if (pid.error) return pid.error;
   const rawVis =
@@ -182,7 +183,7 @@ async function setSourceVisibility(client, tenantId, principalId, sourceId, body
         throw err;
       }
       const owner = await resolveOwner(c, tenantId, sourceId);
-      if (owner && owner !== pid.value) {
+      if (owner ? owner !== pid.value : isUser) {
         const err = new Error('forbidden');
         err.code = 'FORBIDDEN';
         throw err;
@@ -256,30 +257,6 @@ async function setSourceVisibility(client, tenantId, principalId, sourceId, body
   }
 }
 
-/**
- * Assert principal owns source when principal is present.
- * @returns {Promise<{ok:true}|{status:number,body:object}>}
- */
-async function assertOwnerOrSkip(client, tenantId, principalId, sourceId) {
-  if (!principalId) return { ok: true };
-  const pid = String(principalId).trim();
-  if (!pid) return { ok: true };
-  return withTenantTx(client, tenantId, async (c) => {
-    const src = await c.query(
-      `SELECT id FROM source_meta WHERE tenant_id = $1::uuid AND id = $2::uuid LIMIT 1`,
-      [tenantId, sourceId]
-    );
-    if (!src.rows || !src.rows[0]) {
-      return { status: 404, body: { error: 'source_not_found' } };
-    }
-    const owner = await resolveOwner(c, tenantId, sourceId);
-    if (owner && owner !== pid) {
-      return { status: 403, body: { error: 'forbidden' } };
-    }
-    return { ok: true };
-  });
-}
-
 /** Summarize config fields for list responses (no full config dump). */
 function summarizeSourceForList(row) {
   if (!row || typeof row !== 'object') return row;
@@ -319,7 +296,6 @@ module.exports = {
   patchMe,
   listMyGroups,
   setSourceVisibility,
-  assertOwnerOrSkip,
   resolveOwner,
   summarizeSourceForList,
   requirePrincipal,

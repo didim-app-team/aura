@@ -93,18 +93,16 @@ function isChatUserPath(method, path) {
   if (p === '/v1/favorites' || p.startsWith('/v1/favorites/')) return true;
   if (p === '/v1/feedback' || p.startsWith('/v1/feedback/')) return true;
   if (p === '/v1/attachments/presign' && m === 'POST') return true;
-  if (p === '/v1/bundles/presign' && m === 'POST') return true;
   if (p === '/v1/sources' && (m === 'GET' || m === 'POST')) return true;
-  const sourceOne = p.match(/^\/v1\/sources\/([^/]+)(?:\/(activate|publish|retire|visibility|download|overlays))?$/);
+  const sourceOne = p.match(/^\/v1\/sources\/([^/]+)(?:\/(activate|publish|retire|visibility|overlays))?$/);
   if (sourceOne) {
     const sub = sourceOne[2];
-    if (!sub && (m === 'GET' || m === 'PATCH')) return true;
+    if (!sub && m === 'GET') return true;
     if (sub === 'activate' || sub === 'publish' || sub === 'retire') {
       return m === 'POST';
     }
     if (sub === 'visibility' && m === 'PUT') return true;
-    if (sub === 'download' && m === 'GET') return true;
-    if (sub === 'overlays' && (m === 'GET' || m === 'PUT' || m === 'DELETE')) return true;
+    if (sub === 'overlays' && m === 'GET') return true;
   }
   return false;
 }
