@@ -319,15 +319,17 @@ def _otel_trace():
 
 KIND_SERVER, KIND_CLIENT = 2, 3
 _tracer: Any = None
+_span_nats: dict[str, Any] = {}
 
 
 def _agent_tracer(nats_ready: dict[str, Any]) -> Any:
     """One tracer per pod, publishing over the pod's NATS connection."""
-    global _tracer
+    global _tracer, _span_nats
+    _span_nats = nats_ready  # the connection of this call: an older one may have been closed
     if _tracer is None and callable(nats_ready.get("publish_spans")):
         otel = _otel_trace()
         if otel is not None:
-            _tracer = otel.Tracer(nats_ready["publish_spans"], service="aura-agent-invoke")
+            _tracer = otel.Tracer(lambda *a: _span_nats["publish_spans"](*a), service="aura-agent-invoke")
     return _tracer
 
 
@@ -809,10 +811,17 @@ async def _invoke(task: dict[str, Any], deps: dict[str, Any] | None = None) -> d
         if code != "cancelled":
             log_run_error(task["run_id"], err)
         if stream:
-            await publish(task["run_id"], {"type": "error", "message": code, "code": code})
+            try:
+                await publish(task["run_id"], {"type": "error", "message": code, "code": code})
+            except Exception as exc:  # the answer to the bridge still carries the reason
+                print(f"agent-invoke: run {task['run_id']}: error frame not sent: {exc}", file=sys.stderr, flush=True)
         return {"type": "agent.invoke.error", "ok": False, "error": code}
     finally:
         await _stop_control()
+
+
+def _json_response(out: dict[str, Any]) -> Response:
+    return Response(content=json.dumps(out), media_type="application/json", status_code=200)
 
 
 async def main(request: Request, deps: dict[str, Any] | None = None) -> Response:
@@ -852,6 +861,9 @@ async def main(request: Request, deps: dict[str, Any] | None = None) -> Response
                 d["tracer"] = _agent_tracer(nats_ready)
         except Exception as exc:
             print(f"agent-invoke: NATS unavailable: {exc}", file=sys.stderr, flush=True)
+            if not isinstance(exc, ImportError):
+                # Going on without NATS would run without the agent's settings and answer the user with nothing.
+                return _json_response({"type": "agent.invoke.error", "ok": False, "error": "nats_unavailable"})
     if not callable(d.get("publish_stream")) and callable(d.get("publishStream")):
         d["publish_stream"] = d["publishStream"]
     if not callable(d.get("mcp_tool")) and callable(d.get("mcpTool")):
@@ -871,8 +883,4 @@ async def main(request: Request, deps: dict[str, Any] | None = None) -> Response
         except Exception as exc:
             print(f"agent-invoke: checkpoints unavailable: {exc}", file=sys.stderr, flush=True)
     out = await invoke_once(task, d)
-    return Response(
-        content=json.dumps(out),
-        media_type="application/json",
-        status_code=200,
-    )
+    return _json_response(out)

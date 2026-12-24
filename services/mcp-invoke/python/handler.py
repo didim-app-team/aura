@@ -314,6 +314,10 @@ async def _traced_tool_once(req: dict[str, Any], d: dict[str, Any]) -> dict[str,
         await tracer.flush()
 
 
+def _json_response(out: dict[str, Any]) -> Response:
+    return Response(content=json.dumps(out), media_type="application/json", status_code=200)
+
+
 async def main(request: Request, deps: dict[str, Any] | None = None) -> Response:
     """Fission python-fastapi-env entry — JSON body → invoke_tool_once → JSON Response."""
     try:
@@ -334,9 +338,7 @@ async def main(request: Request, deps: dict[str, Any] | None = None) -> Response
                 d["tracer"] = _mcp_tracer()
         except Exception as exc:
             print(f"mcp-invoke: NATS unavailable: {exc}", file=sys.stderr, flush=True)
+            if not isinstance(exc, ImportError):
+                return _json_response({"type": "mcp.invoke.error", "ok": False, "error": "nats_unavailable"})
     out = await _traced_tool_once(req, d)
-    return Response(
-        content=json.dumps(out),
-        media_type="application/json",
-        status_code=200,
-    )
+    return _json_response(out)

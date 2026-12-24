@@ -112,6 +112,15 @@ const tests = {
     }
   },
 
+  async 'the reason reaches the caller when the error frame cannot be sent'() {
+    const gw = await gateway(json(502, { error: 'all_providers_failed' }));
+    const publishStream = async (_id, e) => {
+      if (e.type === 'RUN_ERROR') throw new Error('nats_unavailable');
+    };
+    assert.strictEqual((await run(gw, { deps: { publishStream } })).err.code, 'llm_unavailable');
+    gw.stop();
+  },
+
   async 'an answer that is not one is an error'() {
     for (const reply of [
       json(200, {}),

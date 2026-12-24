@@ -3,7 +3,7 @@
 /**
  * Live entry for aura-control-admin Deployment.
  * Activate GetObject uses services/object-store (no Pod bundle cache).
- * Phase 2 quota: NATS RR aura.rpc.gateway.quota (optional if NATS down → 501).
+ * Phase 2 quota: NATS RR aura.rpc.gateway.quota (no NATS_URL → 501 · NATS down → 503).
  */
 
 const {
@@ -105,32 +105,35 @@ function buildAuthenticate() {
   };
 }
 
-async function connectNats() {
-  const url = process.env.NATS_URL || '';
-  if (!url.trim()) {
-    return null;
-  }
-  try {
-    const { connect } = require('nats');
-    const { natsTlsOptions } = require('../nats-tls/nats-tls');
-    const nc = await connect({ servers: url, ...natsTlsOptions() });
-    // eslint-disable-next-line no-console
-    console.log('aura-control-admin nats connected', url);
-    return nc;
-  } catch (err) {
-    // eslint-disable-next-line no-console
-    console.warn(
-      'aura-control-admin nats connect failed — quota RPC unavailable:',
-      String(err && err.message ? err.message : err)
-    );
-    return null;
-  }
+/**
+ * NATS for the quota and tool-list requests, or null without NATS_URL. Connects again when needed, so
+ * neither a start without NATS nor an outage needs a restart.
+ */
+function natsRequests(servers = (process.env.NATS_URL || '').trim()) {
+  if (!servers) return null;
+  const { natsOptions, whenConnected, keepOpen } = require('../nats-tls/nats-tls');
+  const shared = keepOpen(async () => {
+    const nc = await require('nats').connect({ servers, ...natsOptions() });
+    console.log('aura-control-admin nats connected', servers);
+    return { nc, ready: whenConnected(nc) };
+  });
+  shared().catch((err) => console.warn('aura-control-admin nats not connected yet:', err.message));
+  return {
+    async request(...args) {
+      const { nc, ready } = await shared();
+      await ready();
+      return nc.request(...args);
+    },
+    async close() {
+      await (await shared()).nc.close();
+    },
+  };
 }
 
 async function main() {
   const pool = buildPool();
   const port = Number(process.env.PORT || 8080);
-  const nc = await connectNats();
+  const nc = natsRequests();
   const quotaRpc = nc ? createQuotaRpc({ nc }) : null;
   const server = createAdminServer({
     client: pool,
@@ -149,10 +152,9 @@ async function main() {
   if (natsUrl) {
     // Own connection and pool: it must outlive a NATS restart and not take the API's connections.
     const { connect } = require('nats');
-    const { natsTlsOptions } = require('../nats-tls/nats-tls');
+    const { natsOptions } = require('../nats-tls/nats-tls');
     runHitlAudit({
-      connect: async () =>
-        connect({ servers: natsUrl, maxReconnectAttempts: -1, ...natsTlsOptions() }),
+      connect: async () => connect({ servers: natsUrl, ...natsOptions() }),
       pool: buildPool(1),
     });
   }
@@ -166,4 +168,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { main, buildPool, buildAuthenticate, connectNats };
+module.exports = { main, buildPool, buildAuthenticate, natsRequests };

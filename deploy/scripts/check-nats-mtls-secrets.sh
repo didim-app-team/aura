@@ -85,10 +85,10 @@ if grep -rnE 'async_nats::connect\(|ConnectOptions::' --include='*.rs' "$ROOT/se
   fail "Rust services must use aura_nats::connect_from_env"
 fi
 for f in agent-invoke/nodejs/nats-deps.js mcp-invoke/nodejs/handler.js control/admin-entrypoint.js; do
-  grep -q 'natsTlsOptions()' "$ROOT/services/$f" || fail "$f must pass natsTlsOptions()"
+  grep -q 'natsOptions()' "$ROOT/services/$f" || fail "$f must pass natsOptions()"
 done
 for f in agent-invoke mcp-invoke; do
-  grep -q '\*\*_tls_options()' "$ROOT/services/$f/python/nats_deps.py" || fail "$f python must pass _tls_options()"
+  grep -q 'connect_nats(' "$ROOT/services/$f/python/nats_deps.py" || fail "$f python must use connect_nats"
   grep -q 'nats-tls.js' "$ROOT/deploy/scripts/build-$f-archive.sh" || fail "$f archive must ship nats-tls.js"
   grep -q 'nats_tls.py' "$ROOT/deploy/scripts/build-$f-python-archive.sh" || fail "$f python archive must ship nats_tls.py"
 done

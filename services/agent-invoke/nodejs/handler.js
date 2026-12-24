@@ -667,7 +667,11 @@ async function runInvoke(task, deps) {
           : err;
       const code = runErrorCode(turnErr);
       if (code !== 'cancelled') logRunError(task.run_id, turnErr);
-      if (stream) await publishStream(task.run_id, { type: 'error', message: code, code });
+      if (stream) {
+        // The answer to the bridge still carries the reason when this cannot be sent.
+        await publishStream(task.run_id, { type: 'error', message: code, code }).catch((e) =>
+          console.error(`agent-invoke: run ${task.run_id}: error frame not sent: ${e.message}`));
+      }
       throw turnErr;
     }
 
@@ -778,12 +782,13 @@ async function runInvoke(task, deps) {
 
 /** One tracer per pod, publishing over the pod's NATS connection. */
 function agentTracer(n) {
+  global.__auraAgentSpans = n; // the connection of this call: an older one may have been closed
   if (!global.__auraAgentTracer && typeof n.publishSpans === 'function') {
     const otel = requireOtelTrace();
     if (otel) {
       global.__auraAgentTracer = otel.createTracer({
         service: 'aura-agent-invoke',
-        publish: (...args) => n.publishSpans(...args),
+        publish: (...args) => global.__auraAgentSpans.publishSpans(...args),
       });
     }
   }
@@ -848,14 +853,11 @@ module.exports = async function (context) {
     const natsUrl =
       process.env.NATS_URL || 'nats://nats.aura.svc.cluster.local:4222';
     try {
-      const { createNatsDeps, createCapturePublisher } = require('./nats-deps');
+      const { sharedNatsDeps, createCapturePublisher } = require('./nats-deps');
       const needRpc =
         !deps.resolve || !deps.mcpTool || !deps.publishStream || !deps.recall;
       if (needRpc) {
-        if (!global.__auraNatsDepsPromise) {
-          global.__auraNatsDepsPromise = createNatsDeps({ servers: natsUrl });
-        }
-        const n = await global.__auraNatsDepsPromise;
+        const n = await sharedNatsDeps(natsUrl)();
         if (!deps.resolve) deps.resolve = (...args) => n.resolve(...args);
         if (!deps.recall) deps.recall = (...args) => n.recall(...args);
         if (!deps.mcpTool) deps.mcpTool = (...args) => n.mcpTool(...args);
@@ -874,9 +876,12 @@ module.exports = async function (context) {
         // Live Function: lazy JetStream capture. Offline tests inject publishCapture.
         deps.publishCapture = createCapturePublisher({ servers: natsUrl });
       }
-    } catch (_) {
-      global.__auraNatsDepsPromise = null;
-      /* optional until NATS packaged in Function archive (BUILD_INSTALL_DEPS=1) */
+    } catch (err) {
+      // Stubs are for a package without `nats` only. With it, a stub would answer the user with nothing.
+      if (err.code !== 'MODULE_NOT_FOUND' && err.message !== 'nats_tls_module_missing') {
+        console.error(`agent-invoke: NATS unavailable: ${err.message}`);
+        return { status: 503, body: JSON.stringify({ error: 'nats_unavailable', type: 'agent.invoke.error' }) };
+      }
     }
   }
   if (!deps.publishCapture) {

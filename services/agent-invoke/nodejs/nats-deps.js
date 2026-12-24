@@ -34,6 +34,7 @@ function buildStreamSubject(runId) {
  */
 async function createNatsDeps(opts) {
   const o = opts || {};
+  const { natsOptions, whenConnected } = requireNatsTls();
   let nc = o.nc;
   if (!nc) {
     const connect =
@@ -45,9 +46,10 @@ async function createNatsDeps(opts) {
       });
     nc = await connect({
       servers: o.servers || process.env.NATS_URL || 'nats://127.0.0.1:4222',
-      ...requireNatsTls().natsTlsOptions(),
+      ...natsOptions(),
     });
   }
+  const ready = whenConnected(nc);
   const sc =
     o.stringCodec ||
     (await (async () => {
@@ -71,6 +73,7 @@ async function createNatsDeps(opts) {
   };
 
   async function requestJson(subject, payload, { traceparent, timeoutMs = timeout } = {}) {
+    await ready();
     const msg = await nc.request(
       subject,
       sc.encode(JSON.stringify(payload || {})),
@@ -96,6 +99,7 @@ async function createNatsDeps(opts) {
       nc.publish(subject, payload, { headers: natsHeaders(headers || {}) });
     },
     async publishStream(runId, frame) {
+      await ready();
       nc.publish(
         buildStreamSubject(runId),
         sc.encode(JSON.stringify(frame || {})),
@@ -128,6 +132,7 @@ async function createNatsDeps(opts) {
       }
     },
     async publishCapture(envelope) {
+      await ready();
       const js = nc.jetstream ? nc.jetstream() : null;
       const payload = sc.encode(JSON.stringify(envelope || {}));
       if (js && typeof js.publish === 'function') {
@@ -138,6 +143,7 @@ async function createNatsDeps(opts) {
     },
     /** Envelope → JetStream, subject = its type. Resolves once stored. */
     async publishEvent(event) {
+      await ready();
       await nc.jetstream().publish(event.type, sc.encode(JSON.stringify(event)), { msgID: event.id }); // one per id
     },
     async close() {
@@ -152,18 +158,21 @@ async function createNatsDeps(opts) {
  */
 function createCapturePublisher(opts) {
   const o = opts || {};
-  let depsPromise = null;
-  async function ensure() {
-    if (!depsPromise) depsPromise = createNatsDeps(o);
-    return depsPromise;
-  }
+  const ensure = requireNatsTls().keepOpen(() => createNatsDeps(o));
   return async function publishCapture(envelope) {
     const deps = await ensure();
     return deps.publishCapture(envelope);
   };
 }
 
+/** The pod's shared connection: `await sharedNatsDeps(url)()`. */
+function sharedNatsDeps(servers) {
+  if (!global.__auraNatsDeps) global.__auraNatsDeps = requireNatsTls().keepOpen(() => createNatsDeps({ servers }));
+  return global.__auraNatsDeps;
+}
+
 module.exports = {
+  sharedNatsDeps,
   MCP_TIMEOUT_MS,
   buildStreamSubject,
   createNatsDeps,
