@@ -50,3 +50,9 @@ async def publish_event(event: dict[str, Any]) -> None:
     """Envelope → JetStream, subject = its type."""
     await get_resolve()
     await _nc.jetstream().publish(event["type"], json.dumps(event).encode("utf-8"))
+
+
+async def publish_spans(subject: str, payload: bytes, headers: dict[str, str]) -> None:
+    """Span export (aura_otel_trace.Tracer publish): Core, fire-and-forget."""
+    await get_resolve()
+    await _nc.publish(subject, payload, headers=headers)

@@ -37,12 +37,13 @@ PRODUCT_IMAGES=(
   aura-memory-batch
   aura-compliance-erase
   aura-auth
+  aura-otlp-ingester
   aura-backup
 )
 
 for img in gateway llm-gateway control-admin control-resolve egress-proxy admin-ui \
   nats-rpc-bridge nats-task-bridge memory-capture memory-recall memory-batch \
-  compliance-erase auth backup; do
+  compliance-erase auth otlp-ingester backup; do
   grep -q "$img" "$DOC" || fail "doc must list $img"
   grep -q "aura-$img\|aura-${img}" "$WF" || fail "workflow must build aura-$img"
 done
@@ -58,6 +59,8 @@ done
 # apply-ghcr-pin must cover auth (and every GHCR product deploy/cron)
 rows="$(ghcr_workload_rows)"
 grep -q '|auth$' <<<"$rows" || fail "ghcr_workload_rows must include auth deploy"
+grep -q '|otlp-ingester$' <<<"$rows" || fail "ghcr_workload_rows must include otlp-ingester deploy"
+grep -q 'services/otlp-ingester/Dockerfile' "$WF" || fail "workflow must build otlp-ingester"
 grep -q 'services/auth/' "$WF" || fail "workflow paths/matrix must cover services/auth"
 
 grep -q 'ghcr.io' "$WF" || fail "workflow must push to ghcr.io"
@@ -108,6 +111,17 @@ do
   grep -q "$GHCR_PULL_SECRET" "$dep" || fail "$(basename "$(dirname "$dep")") must reference ${GHCR_PULL_SECRET}"
   grep -q ':local' "$dep" && fail "$(basename "$(dirname "$dep")") must not use :local after cutover"
 done
+
+# Function archives follow the cluster's node architecture (the committed zip is amd64 = production).
+[[ "$(platform_for_arch amd64)" == linux/amd64 && "$(platform_for_arch x86_64)" == linux/amd64 ]] \
+  || fail "platform_for_arch must map amd64/x86_64 → linux/amd64"
+[[ "$(platform_for_arch arm64)" == linux/arm64 && "$(platform_for_arch aarch64)" == linux/arm64 ]] \
+  || fail "platform_for_arch must map arm64/aarch64 → linux/arm64"
+platform_for_arch riscv64 >/dev/null 2>&1 && fail "platform_for_arch must reject unknown architectures"
+grep -q 'AURA_ARCHIVE_OUT' "$ROOT/deploy/scripts/build-agent-invoke-python-archive.sh" \
+  || fail "python archive build must honor AURA_ARCHIVE_OUT (temp output for non-default platforms)"
+grep -q 'cluster_target_platform' "$ROOT/deploy/scripts/apply-ghcr-pin.sh" \
+  || fail "apply-ghcr-pin must pick the agent-invoke-py archive by node architecture"
 
 ok "ghcr-images policy + workflow + GHCR lab pin"
 echo "check-ghcr-images: PASS"

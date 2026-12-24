@@ -1,0 +1,55 @@
+{
+  "comment": "Shared encoder fixture: Node trace.js and Python aura_otel_trace.py must encode these spans (service aura-test) to exactly otlp-spans.bin; aura-otlp-ingester decodes that file in its tests.",
+  "service": "aura-test",
+  "spans": [
+    {
+      "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
+      "spanId": "00f067aa0ba902b7",
+      "parentSpanId": null,
+      "name": "agent.run",
+      "kind": 2,
+      "startNs": "1766000000123456789",
+      "endNs": "1766000001000000000",
+      "attributes": {
+        "aura.tenant_id": "tenant-a",
+        "aura.session_id": "sess-1",
+        "aura.run_id": "run-1",
+        "session.id": "sess-1",
+        "openinference.span.kind": "AGENT",
+        "aura.agent.name": "helper"
+      },
+      "events": [],
+      "status": { "code": 1 }
+    },
+    {
+      "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
+      "spanId": "b7ad6b7169203331",
+      "parentSpanId": "00f067aa0ba902b7",
+      "name": "llm.chat",
+      "kind": 3,
+      "startNs": "1766000000200000000",
+      "endNs": "1766000000900000000",
+      "attributes": {
+        "aura.tenant_id": "tenant-a",
+        "aura.session_id": "sess-1",
+        "aura.run_id": "run-1",
+        "openinference.span.kind": "LLM",
+        "llm.model_name": "qwen3",
+        "llm.token_count.prompt": 120,
+        "llm.token_count.completion": 34,
+        "llm.ttft_ms": 85,
+        "llm.tpot_ms": 12.5,
+        "aura.llm.cache_hit": false,
+        "llm.engine.kv_cache_usage_ratio": 0.42
+      },
+      "events": [
+        {
+          "timeNs": "1766000000850000000",
+          "name": "exception",
+          "attributes": { "exception.type": "Timeout", "exception.message": "slow 한글" }
+        }
+      ],
+      "status": { "code": 2, "message": "upstream timeout" }
+    }
+  ]
+}

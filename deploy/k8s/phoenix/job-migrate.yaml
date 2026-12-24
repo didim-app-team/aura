@@ -1,0 +1,75 @@
+# Creates/migrates schema phoenix to the pinned revision without starting the UI. Idempotent; the name carries
+# the version so a bump creates a new Job (Jobs are immutable). Finished Jobs are removed after a day.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: aura-phoenix-migrate-23-2-0
+  namespace: aura
+  labels:
+    aura.service: phoenix
+    app.kubernetes.io/part-of: aura
+spec:
+  backoffLimit: 3
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels:
+        aura.service: phoenix-migrate
+    spec:
+      restartPolicy: OnFailure
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+      containers:
+        - name: migrate
+          image: arizephoenix/phoenix:version-23.2.0
+          imagePullPolicy: IfNotPresent
+          args: ["-m", "phoenix.server.main", "db", "migrate"]
+          envFrom:
+            - configMapRef:
+                name: aura-phoenix-env
+          env:
+            - name: PHOENIX_POSTGRES_HOST
+              valueFrom:
+                configMapKeyRef:
+                  name: aura-pg-dsn
+                  key: AURA_DATABASE_HOST
+            - name: PHOENIX_POSTGRES_PORT
+              valueFrom:
+                configMapKeyRef:
+                  name: aura-pg-dsn
+                  key: AURA_DATABASE_PORT
+            - name: PHOENIX_POSTGRES_DB
+              valueFrom:
+                configMapKeyRef:
+                  name: aura-pg-dsn
+                  key: AURA_DATABASE_NAME
+            - name: PHOENIX_POSTGRES_USER
+              valueFrom:
+                configMapKeyRef:
+                  name: aura-pg-dsn
+                  key: AURA_DATABASE_USER
+            - name: PHOENIX_POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: aura-pg-app
+                  key: password
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+          resources:
+            requests:
+              cpu: 50m
+              memory: 256Mi
+            limits:
+              memory: 1Gi
+      volumes:
+        - name: tmp
+          emptyDir: {}

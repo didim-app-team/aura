@@ -650,6 +650,12 @@ async def run_agent_turn(ctx: dict[str, Any], opts: dict[str, Any] | None = None
             transport=ctx.get("llm_transport"),
             route_pin=ctx.get("route_pin") or cfg.get("route_pin"),
             temperature=cfg_temperature(cfg),
+            trace={
+                "traceparent": ctx.get("traceparent"),
+                "session_id": ctx.get("session_id"),
+                "run_id": ctx.get("run_id"),
+                "capture_content": ctx.get("capture_content") is True,
+            },
         )
 
     # Parity with nodejs: offline stub when no injected agent and no Gateway model.

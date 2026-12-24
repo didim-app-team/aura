@@ -126,8 +126,11 @@ This file provides guidance to AI coding assistants (Claude Code, Codex, Gemini,
 | `deploy/scripts/ensure-hitl-signing.sh` | 승인 서명 키 Secret `aura/aura-hitl-signing` + ConfigMap `default/aura-hitl`(플래그·공개키) — Function 적용 **전에** 실행 | `deploy/scripts/` |
 | `deploy/dev/hitl-approval/` | 도구 승인 로컬 전 구간 하네스 (`smoke-hitl-approval-e2e.sh`) | `deploy/dev/` |
 | `services/llm-gateway/` | LLM Gateway 내부 DESIGN + client egress 가드 + Fallback/과금 집계 + **`aura-auto` 휴리스틱 라우터** + **exact-match `ResponseCache`**([`llm-gateway-cache.md`](deploy/docs/llm-gateway-cache.md)) + **하드 $ budget**([`llm-gateway-budget.md`](deploy/docs/llm-gateway-budget.md)) (`aura-llm-gateway`만) | `services/llm-gateway/` |
-| `services/otel/` | OTel attribute 허용 목록 + Function·NATS·PG span 빌더 (**서비스 미배선**) + 자체 `maskSecrets`(`mask.js`) · 원문 opt-in redact · Python 대응(`python/`) · 3언어 공용 fixture(`testdata/attr-policy.json` · Rust=`crates/aura-otel`) | `services/otel/` |
-| `deploy/docs/agent-observability-phoenix.md` | 에이전트 관측·평가 — Phoenix(OTLP 직접 · ops 전용 · 스키마 `phoenix` · 5일) + DeepEval(개발자 PC) · 골든셋 opt-in · 단계 계획 | `deploy/docs/` |
+| `services/otel/` | OTel attribute 허용 목록 + Function·NATS·PG span 빌더 + 자체 `maskSecrets`(`mask.js`) · 원문 opt-in redact · **의존성 없는 tracer·NATS 스팬 exporter**(`trace.js` · Python `aura_otel_trace.py` · Rust=`crates/aura-otel::trace` · `traceparent` 파싱) · Python 대응(`python/`) · 3언어 공용 fixture(`testdata/attr-policy.json` · `otlp-spans.{json,bin}`) — agent/mcp archive에 복사 | `services/otel/` |
+| `services/otlp-ingester/` · `deploy/k8s/otlp-ingester/` | Rust OTLP 인젝터 `aura-otlp-ingester` (NATS Core `aura.otel.traces` queue-group → 상한 채널·더블 버퍼 → 런타임 sqlx 벌크 INSERT로 PG 스키마 `phoenix` · 5일 삭제 · `alembic_version` 검사) + Deployment(ns `aura`) | `services/` · `deploy/k8s/` |
+| `deploy/k8s/phoenix/` · `deploy/scripts/ensure-phoenix-secret.sh` | Phoenix(23.2.0 · ops 전용 읽기 UI · `replicas: 1` · 내장 보존 삭제 OFF) + migrate Job / 인증·DB Secret `aura/aura-phoenix` ensure | `deploy/` |
+| `deploy/dev/otlp-ingester/` | 인젝터 로컬 E2E (`run-live-tests.sh` · 임시 PostgreSQL+PgBouncer+nats-server · Phoenix 적재 비교) | `deploy/dev/` |
+| `deploy/docs/agent-observability-phoenix.md` | 에이전트 관측·평가 — NATS Core(`aura.otel.traces`) → Rust OTLP 인젝터(`aura-otlp-ingester` → PG 스키마 `phoenix` · 5일) + Phoenix(읽기 전용 · 기본 1대 · 내장 보존 삭제 OFF · ops 전용) + DeepEval(개발자 PC) · 골든셋 opt-in · 단계 계획 | `deploy/docs/` |
 | `services/compliance/` | `compliance.erase` 작업자 (Rust · 승인된 요청의 개인정보 파기 + 잔여 집계 · `.done`/`.partial`/`.error`) | `services/compliance/` |
 | `services/control/erasures.js` · `deploy/docs/compliance-erase.md` | 파기 계획·승인·취소 API `/v1/erasures`(ops · 승인 뒤 24시간 유예) · 동작/결과 해석 정본 | `services/control/` · `deploy/docs/` |
 | `deploy/docs/offboarding.md` | 사용자 탈퇴·테넌트 해지 **설계**(미구현 · 마지막에 erase 호출) | `deploy/docs/` |
@@ -156,7 +159,7 @@ This file provides guidance to AI coding assistants (Claude Code, Codex, Gemini,
 - **`deploy/k8s/` = 제품**, **`deploy/dev/` = smoke·로컬 하네스**. 스모크 매니페스트를 `deploy/k8s/`에 두지 않는다. 프로덕션 apply 경로에 `deploy/dev/`·`apply-split-deploy.sh`·`smoke-*.sh`를 넣지 않는다.
 - **Fission Environment는 `deploy/k8s/runtime-envs/` 런타임×계급 공용** (`aura-nodejs-*` · `aura-python-*`; 후속 custom). 서비스별 Environment·서비스별 `*-rr` Deployment를 추가하지 않는다. **제품 Fission Function = agent 2 + MCP 4만.** memory capture/recall · control-resolve · compliance-erase는 ns `aura` Deployment; memory batch는 CronJob([`memory-control-hardcode.md`](deploy/docs/memory-control-hardcode.md) · [`memory-batch-cronjobs.md`](deploy/docs/memory-batch-cronjobs.md)). sync RPC: `aura-nats-rpc-bridge` → recall/resolve는 **Service HTTP**, mcp는 Fission Router(`poolmgr`). agent/mcp async는 `aura-nats-task-bridge` → Router(언어별 MQT 금지).
 - 파일이 새로 생기거나 용도가 바뀌면 위 표를 즉시 갱신한다.
-- 배포 런북은 `deploy/SETUP.md`, Kustomize는 `deploy/k8s/base/`, CI는 [`.github/workflows/rust.yml`](.github/workflows/rust.yml)(cargo test/clippy)·[`.github/workflows/tests.yml`](.github/workflows/tests.yml)(Node·Python·UI·정적 검사)·[`.github/workflows/images.yml`](.github/workflows/images.yml)(GHCR 이미지 14종). **빈 stub을 만들지 않는다** — 실제 절차·매니페스트가 생길 때 작성한다.
+- 배포 런북은 `deploy/SETUP.md`, Kustomize는 `deploy/k8s/base/`, CI는 [`.github/workflows/rust.yml`](.github/workflows/rust.yml)(cargo test/clippy)·[`.github/workflows/tests.yml`](.github/workflows/tests.yml)(Node·Python·UI·정적 검사)·[`.github/workflows/images.yml`](.github/workflows/images.yml)(GHCR 이미지 15종). **빈 stub을 만들지 않는다** — 실제 절차·매니페스트가 생길 때 작성한다.
 
 ## 2. 수행 방법 (How we work in this repo)
 
@@ -193,7 +196,7 @@ M6.2: **live `aura.rpc.gateway.quota`** (control-admin→rpc-bridge→Gateway `/
 **GHCR 이미지:** [`deploy/docs/ghcr-images.md`](deploy/docs/ghcr-images.md) · `check-ghcr-images.sh` · `images.yml` (gateway/llm/bridges/admin/control-resolve/memory-{capture,recall,batch}/compliance-erase · `latest`+`sha-<short>` · **linux/amd64+arm64** · keep 3 · 랩 `:local` 비상).  
 **도구 승인(HITL) 1단계:** [`hitl-approval.md`](deploy/docs/hitl-approval.md) · 구현됨 · 기본 `off` · 랩 미적용 · `check-hitl-approval.sh`.  
 **Lab E2E:** [`lab-e2e-suite.md`](deploy/docs/lab-e2e-suite.md) · `smoke-lab-e2e.sh` (register→inject→AG-UI invoke→`after_seq`).  
-**Agent 관측:** [`agent-observability-phoenix.md`](deploy/docs/agent-observability-phoenix.md) · Phoenix+DeepEval(Opik 대체) · 속성 정책 3언어 패리티 완료 → 다음 `traceparent` 전파. 
+**Agent 관측:** [`agent-observability-phoenix.md`](deploy/docs/agent-observability-phoenix.md) · Phoenix+DeepEval(Opik 대체) · 속성 정책 3언어 패리티 · NATS 스팬 exporter(3언어) · `traceparent` 전파 · Gateway/LLM Gateway/agent/mcp 스팬 · OTLP 인젝터 · Phoenix 매니페스트 · 원문 opt-in(`tenant_meta.capture_content`) 코드 완료(로컬 E2E) → 다음 랩 배포. 
 다음: **미배선 해소**([ROADMAP 「실구현·배선 잔여」](ROADMAP.md#실구현배선-잔여-2026-12-22-코드-대조) · M4 `[ ]`) · async 콜드 p95 · M5 잔여(NATS Account) · Gateway 실행 상태 공유(2대 전제) · k8s GHCR 컷오버 · agent/MCP Function live canary([`ROADMAP.md`](ROADMAP.md)).
 
 요약 계약(목표 · 구현 여부는 위 현황): NATS 삼원화+DLQ+control 업링크; Fair Queue; **AG-UI 풀스택 SoR(`aura.stream`+seq)**; LLM Gateway; 샌드박스/mTLS; PG Pooler+HA; GDPR erase; Warm sync SLA; `svc-memory`; 수명 파티션; iterative_scan; edges 가드. NATS Account는 출시 후.

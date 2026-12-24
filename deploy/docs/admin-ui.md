@@ -97,9 +97,9 @@ Deployment `aura-control-admin` · ns `aura` · replicas≥2.
 
 | 메서드 | 경로 | 용도 |
 |--------|------|------|
-| `GET` | `/v1/tenants` | picker 목록 `{ id, display_name }` (`tenant_meta` ∪ DISTINCT) |
+| `GET` | `/v1/tenants` | picker 목록 `{ id, display_name, capture_content }` (`tenant_meta` ∪ DISTINCT) |
 | `POST` | `/v1/tenants` | create/upsert · body `{ display_name, id? }` · **id 생략 시 서버 UUID 생성** · audit |
-| `PATCH` | `/v1/tenants/{id}` | rename `display_name` · audit |
+| `PATCH` | `/v1/tenants/{id}` | rename `display_name` 또는 `{ capture_content: bool }`(트레이스 원문 기록 opt-in · Tenant 화면 토글 · [`agent-observability-phoenix.md`](agent-observability-phoenix.md) §4) · audit |
 | `GET` | `/v1/quotas/{tenant_id}` | Phase 2 조회 · live `aura.rpc.gateway.quota` · 한도 수정 금지 |
 | `POST` | `/v1/quotas/{tenant_id}/reset` | Phase 2 리셋 · live RR · 한도 수정 금지 |
 | `POST` | `/v1/bundles/presign` | `{ upload_url, upload_path?, bundle_uri, headers }` — 브라우저는 `upload_path`(nginx `/s3/` · [`chat-attachments.md`](chat-attachments.md) "브라우저 업로드 경로") |

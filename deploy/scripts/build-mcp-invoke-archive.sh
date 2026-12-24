@@ -14,6 +14,8 @@ cp "$SRC/bundle-factory.js" "$STAGE/"
 cp "$ROOT/services/hitl/approval.js" "$STAGE/hitl-approval.js"
 cp "$ROOT/services/object-store/get-object.js" "$STAGE/"
 cp "$ROOT/services/nats-tls/nats-tls.js" "$STAGE/"
+# Span exporter (agent-observability-phoenix.md §2): trace.js → attributes.js → mask.js
+cp "$ROOT/services/otel/trace.js" "$ROOT/services/otel/attributes.js" "$ROOT/services/otel/mask.js" "$STAGE/"
 cp "$ROOT/services/object-store/bundle-cache.js" "$STAGE/"
 cp "$ROOT/services/object-store/bundle-zip.js" "$STAGE/"
 # Secret materialize + bundle input selection (bundle-inputs-user-secrets.md §4.2).

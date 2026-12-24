@@ -33,6 +33,14 @@ function requireNatsTls() {
   throw new Error('nats_tls_module_missing');
 }
 
+/** services/otel/trace.js (archive: next to handler.js). Missing → no spans. */
+function requireOtelTrace() {
+  const found = [path.join(__dirname, 'trace.js'), path.join(__dirname, '..', '..', 'otel', 'trace.js')].find((p) =>
+    fs.existsSync(p),
+  );
+  return found ? require(found) : null;
+}
+
 function requireSelectInputs() {
   const candidates = [
     path.join(__dirname, 'select-inputs.js'),
@@ -302,9 +310,42 @@ async function invokeToolOnce(req, deps) {
   };
 }
 
+/**
+ * Span under the caller's traceparent (agent-observability-phoenix.md §2). The TOOL span is the
+ * caller's; this one is the server side of it.
+ */
+async function tracedToolOnce(req, deps) {
+  const d = deps || {};
+  if (!d.tracer) return invokeToolOnce(req, d);
+  const r = req && typeof req === 'object' ? req : {};
+  const span = d.tracer.startSpan('mcp.invoke', {
+    parent: d.traceparent,
+    kind: 2, // SERVER
+    attributes: {
+      'aura.tenant_id': r.principal && r.principal.tenant_id,
+      'openinference.span.kind': 'CHAIN',
+      'aura.mcp.server': r.server,
+      'aura.mcp.version': r.version,
+      'aura.mcp.tool': r.tool,
+    },
+  });
+  try {
+    const out = await invokeToolOnce(req, d);
+    if (out.ok) span.setOk();
+    else span.setError(new Error(String((out.result && out.result.error) || 'tool_failed')));
+    return out;
+  } catch (err) {
+    span.setError(err);
+    throw err;
+  } finally {
+    span.end();
+    d.tracer.flush();
+  }
+}
+
 async function handleTask(req, deps) {
   try {
-    const out = await invokeToolOnce(req, deps);
+    const out = await tracedToolOnce(req, deps);
     const id =
       (req && typeof req.id === 'string' && req.id) ||
       `mcp-${Date.now().toString(36)}`;
@@ -348,7 +389,7 @@ async function handleTask(req, deps) {
 
 async function handleRpc(req, deps) {
   try {
-    const out = await invokeToolOnce(req, deps);
+    const out = await tracedToolOnce(req, deps);
     if (out.action === 'list') {
       return {
         status: 200,
@@ -403,7 +444,7 @@ function isRpcContext(context) {
 function natsReady() {
   if (!global.__auraMcpNats) {
     global.__auraMcpNats = (async () => {
-      const { connect, StringCodec } = require('nats');
+      const { connect, StringCodec, headers } = require('nats');
       const nc = await connect({
         servers: process.env.NATS_URL || 'nats://nats.aura.svc.cluster.local:4222',
         ...requireNatsTls().natsTlsOptions(),
@@ -422,6 +463,12 @@ function natsReady() {
         async publishEvent(event) {
           await nc.jetstream().publish(event.type, sc.encode(JSON.stringify(event)));
         },
+        /** Span export: Core, fire-and-forget. */
+        publishSpans(subject, payload, hdrs) {
+          const h = headers();
+          for (const [k, v] of Object.entries(hdrs || {})) h.set(k, v);
+          nc.publish(subject, payload, { headers: h });
+        },
       };
     })();
     global.__auraMcpNats.catch(() => {
@@ -429,6 +476,23 @@ function natsReady() {
     });
   }
   return global.__auraMcpNats;
+}
+
+/** One tracer per pod; spans go out over the pod's NATS connection. */
+function mcpTracer() {
+  if (!global.__auraMcpTracer) {
+    const otel = requireOtelTrace();
+    if (!otel) return null;
+    global.__auraMcpTracer = otel.createTracer({
+      service: 'aura-mcp-invoke',
+      publish: (...args) => {
+        natsReady()
+          .then((n) => n.publishSpans(...args))
+          .catch(() => {});
+      },
+    });
+  }
+  return global.__auraMcpTracer;
 }
 
 async function resolveHttp(r) {
@@ -473,6 +537,11 @@ module.exports = async function (context) {
     listTools: context && context.listTools,
     publishEvent: context && context.publishEvent,
     fetchImpl: context && context.fetchImpl,
+    tracer: context && context.tracer,
+    traceparent:
+      headerGet(context && context.request && context.request.headers, 'x-aura-traceparent') ||
+      headerGet(context && context.request && context.request.headers, 'traceparent') ||
+      null,
   };
 
   if (!deps.resolve) {
@@ -488,6 +557,7 @@ module.exports = async function (context) {
       return nats.resolve(r);
     };
     if (!deps.publishEvent) deps.publishEvent = async (e) => (await natsReady()).publishEvent(e);
+    if (!deps.tracer) deps.tracer = mcpTracer();
   }
 
   if (isRpcContext(context)) {

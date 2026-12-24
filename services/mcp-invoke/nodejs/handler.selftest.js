@@ -229,6 +229,55 @@ async function main() {
   assert.strictEqual(httpRpc.status, 200);
   assert.strictEqual(JSON.parse(httpRpc.body).type, 'mcp.tool.done');
 
+  // Span under the caller's traceparent (rpc-bridge HTTP header · agent-observability-phoenix.md §2).
+  {
+    const spans = [];
+    let flushes = 0;
+    const tracer = {
+      flush: () => {
+        flushes += 1;
+      },
+      startSpan(name, o = {}) {
+        const s = { name, parent: o.parent, attributes: { ...o.attributes }, status: null, ended: false };
+        s.setOk = () => ((s.status = s.status || 'ok'), s);
+        s.setError = (e) => ((s.status = `error:${e && e.message}`), s);
+        s.end = () => {
+          s.ended = true;
+        };
+        spans.push(s);
+        return s;
+      },
+    };
+    const tp = '00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01';
+    const traced = await handler({
+      request: {
+        body: JSON.stringify(base),
+        headers: {
+          'x-aura-rpc': 'aura.rpc.mcp.tool',
+          traceparent: '00-0af7651916cd43dd8448eb211c80319c-1111111111111111-01',
+          'x-aura-traceparent': tp,
+        },
+      },
+      resolve: deps.resolve,
+      runTool: deps.runTool,
+      tracer,
+    });
+    assert.strictEqual(traced.status, 200);
+    assert.strictEqual(spans.length, 1);
+    assert.strictEqual(spans[0].name, 'mcp.invoke');
+    assert.strictEqual(spans[0].parent, tp);
+    assert.strictEqual(spans[0].attributes['aura.tenant_id'], base.principal.tenant_id);
+    assert.strictEqual(spans[0].attributes['aura.mcp.server'], 'demo-mcp');
+    assert.strictEqual(spans[0].attributes['aura.mcp.tool'], 'echo');
+    assert.strictEqual(spans[0].status, 'ok');
+    assert.ok(spans[0].ended);
+    assert.strictEqual(flushes, 1);
+
+    await handleTask(base, { ...deps, tracer, runTool: async () => ({ ok: false, error: 'nope' }) });
+    assert.strictEqual(spans[1].status, 'error:nope');
+    assert.strictEqual(spans[1].parent, undefined);
+  }
+
   await assert.rejects(
     () =>
       invokeToolOnce(base, {

@@ -1,0 +1,17 @@
+# ClusterIP only: ops reach it with `kubectl -n aura port-forward svc/aura-phoenix 6006`.
+apiVersion: v1
+kind: Service
+metadata:
+  name: aura-phoenix
+  namespace: aura
+  labels:
+    aura.service: phoenix
+    app.kubernetes.io/part-of: aura
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: aura-phoenix
+  ports:
+    - name: http
+      port: 6006
+      targetPort: http

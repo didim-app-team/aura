@@ -16,6 +16,8 @@ CREATE TABLE IF NOT EXISTS tenant_meta (
 );
 
 CREATE INDEX IF NOT EXISTS idx_tenant_meta_display_name ON tenant_meta (display_name);
+-- Prompt/response text on trace spans only when on (deploy/docs/agent-observability-phoenix.md §4).
+ALTER TABLE tenant_meta ADD COLUMN IF NOT EXISTS capture_content BOOLEAN NOT NULL DEFAULT false;
 
 ALTER TABLE tenant_meta ENABLE ROW LEVEL SECURITY;
 ALTER TABLE tenant_meta FORCE ROW LEVEL SECURITY;

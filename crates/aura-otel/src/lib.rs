@@ -8,6 +8,8 @@ use std::collections::HashSet;
 use std::sync::OnceLock;
 use thiserror::Error;
 
+pub mod trace;
+
 pub const MASK: &str = "***";
 pub const MAX_CONTENT_CHARS: usize = 8192;
 

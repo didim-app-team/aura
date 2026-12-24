@@ -12,6 +12,7 @@ path = "src/main.rs"
 
 [dependencies]
 aura-nats = { workspace = true }
+aura-otel = { workspace = true }
 aura-principal = { workspace = true }
 serde = { workspace = true }
 # float_roundtrip: the default parser can be off by one digit, which would change an argument hash.

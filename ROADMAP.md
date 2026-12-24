@@ -14,13 +14,50 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 
 **내부 공개 전에 고칠 것**
 
-- [~] **Gateway 상태 공유** — 요청 제한·inflight를 파드 메모리에서 JetStream KV로 이관(재시작해도 유지 · 유실된 실행은 900초 뒤 자동 해제) — **랩 적용(2026-12-23)**. Gateway는 **1대 유지**: 2대로 늘리려면 실행 정보(`RunRegistry`)·`after_seq` 버퍼(`RunHub`)·승인 대기 상태도 먼저 공유해야 함(미착수 · 필요해지면) — [`gateway-fair-queue.md`](deploy/docs/gateway-fair-queue.md#gateway를-2대로-늘리기-전에) · **담당: 민경 · 배포 대기**
-- [~] **`AURA_DLQ` 적재** — **랩 적용(2026-12-23)** · task-bridge가 답을 받지 못한 agent·mcp task를 `aura.dlq.tasks.*`에 저장한 뒤 Term — [`dlq-replay.md`](deploy/docs/dlq-replay.md) · **담당: 민경**
+- [x] **Gateway 상태 공유** — 요청 제한·inflight를 파드 메모리에서 JetStream KV로 이관(재시작해도 유지 · 유실된 실행은 900초 뒤 자동 해제) — **랩 적용(2026-12-23)**. Gateway는 **1대 유지**: 2대로 늘리려면 실행 정보(`RunRegistry`)·`after_seq` 버퍼(`RunHub`)·승인 대기 상태도 먼저 공유해야 함(미착수 · 필요해지면) — [`gateway-fair-queue.md`](deploy/docs/gateway-fair-queue.md#gateway를-2대로-늘리기-전에)
+- [x] **`AURA_DLQ` 적재** — **랩 적용(2026-12-23)** · task-bridge가 답을 받지 못한 agent·mcp task를 `aura.dlq.tasks.*`에 저장한 뒤 Term — [`dlq-replay.md`](deploy/docs/dlq-replay.md)
 - [x] **CI 확대** — 모든 PR에서 Node·Python·UI 테스트와 `check-*.sh` 실행(`tests.yml` · `run-tests.sh`) · `rust.yml` 경로 제한 제거(2026-12-23)
-- [~] **Node 런타임 버전 고정** — **랩 적용(2026-12-23)** · `node-env`·`node-builder` `1.35` + digest(Node 22.22.3) · `latest`는 CI가 거부(`check-image-pins.sh`) — [`infra-version-pins.md`](deploy/docs/infra-version-pins.md) · **담당: 민경**
-- [~] **긴 실행의 중복 방지** — **랩 적용(2026-12-23)** · 시작되지 않은 것이 확실한 task만 다시 시도하고, 결과를 모르면 실행하지 않고 실패로 알림. 보장 범위 — [`nats-task-bridge.md`](deploy/docs/nats-task-bridge.md) «실패 분류» · **담당: 민경**
-- [~] **에이전트 DB 계정 분리** — agent-invoke가 `agent_checkpoints`만 읽고 쓰는 전용 계정으로 접속 · **담당: 민경 · 진행 중(2026-12-23)**
+- [x] **Node 런타임 버전 고정** — **랩 적용(2026-12-23)** · `node-env`·`node-builder` `1.35` + digest(Node 22.22.3) · `latest`는 CI가 거부(`check-image-pins.sh`) — [`infra-version-pins.md`](deploy/docs/infra-version-pins.md)
+- [x] **긴 실행의 중복 방지** — **랩 적용(2026-12-23)** · 시작되지 않은 것이 확실한 task만 다시 시도하고, 결과를 모르면 실행하지 않고 실패로 알림. 보장 범위 — [`nats-task-bridge.md`](deploy/docs/nats-task-bridge.md) «실패 분류»
+- [x] **에이전트 DB 계정 분리** — **랩 적용(2026-12-23)** · agent-invoke가 `agent_checkpoints`에 추가·읽기만 하는 전용 계정으로 접속 — [`agent-checkpoints.md`](deploy/docs/agent-checkpoints.md#db-계정)
 - [~] **백업 기반** — 암호화 백업·빈 환경 복구 스크립트와 안내서는 구현, 임시 환경에서 복구 확인 · **저장 장소 미정 · 자동 백업은 꺼 둠 · 실제 백업은 아직 없음** — [`backup-restore.md`](deploy/docs/backup-restore.md) · **담당: 민경**
+
+**완료 항목 재확인 (2026-12-23)** — `[x]` 항목을 코드·랩과 대조해 찾은 문제다. 아래 내용이 다른 절의 `[x]`보다 우선한다. **담당: 민경** · 별도 표시가 없으면 착수 전.
+
+내부 공개 전:
+
+- [~] **메모리 저장 실패 때 재시도** — `memory_capture`가 실패한 메시지도 처리 완료로 표시해 기억과 대화 기록이 남지 않음 · 주어와 목적어가 같은 사실 하나가 턴 전체의 저장을 실패시킴
+- [~] **옛 기억 교체** — 이어진 주제의 요약이 갱신되지 않고 쌓임 · 같은 사실이 반복 저장되고, 바뀐 사실이 옛것을 닫지 않음(consolidate 퇴역 뒤 대신하는 코드 없음)
+- [~] **LLM 오류 표시** — agent의 LLM 호출이 HTTP 오류를 빈 답변으로 처리 · Chat이 `RUN_ERROR`를 표시하지 않음 · 스트림 도중 오류도 정상 완료로 처리
+- [~] **도구를 못 불러왔을 때** — 도구 목록 조회가 실패하면 표시 없이 도구 없이 답함 → 사용자와 모델에 알림
+- [~] **실행 중단** — Python은 중단 뒤에도 도구를 실행 · Node·Python 모두 진행 중인 LLM 호출은 멈추지 않음
+- [~] **도구 응답 대기 시간** — agent는 5초, rpc-bridge는 25초라 느린 도구가 실행됐는데도 실패로 보임
+- [~] **큰 첨부** — Chat은 5MB까지 받지만 LLM Gateway 요청 상한이 2MB
+- [~] **Admin UI 번들 등록** — 등록 요청에 `sig_uri`가 없어 활성화한 zip 번들이 실행되지 않음(등록 스크립트는 정상)
+- [~] **관리 API 권한 검사 보강** — 일반 사용자 토큰으로 부를 수 있는 등록·조회 API의 범위와 소유권 검사
+- [~] **HITL 관찰 기록 보완** — `on`에서 막힐 호출이 `shadow`에서 모두 기록되게 함 · 끝난 뒤 다시 관찰하고 `on`
+- [~] **서비스 로그** — Gateway·LLM Gateway·auth·rpc-bridge에 로그 출력 설정이 없어 오류가 남지 않음
+- [~] **Gateway 복구·메모리** — 시작할 때 NATS 연결에 실패하면 다시 연결하지 않으면서 정상으로 표시 · 끝난 실행의 스트림을 지우지 않음
+- [~] **자격 증명 정리 · 장애 알림** — 운영 자격 증명 교체 · `sql-mcp` 전용 계정 · 서비스가 멈췄을 때 알림
+
+쓰면서 고칠 것:
+
+- [~] **서브에이전트** — `cfg.sub_agents`(내부·A2A)가 LangChain 도구로 등록되지 않아 호출되지 않음 · 테스트는 가짜 `createAgent`만 사용
+- [~] **Chat** — 재연결하면 앞부분이 지워짐 · 실행 중 대화 전환 · 빌더의 그룹 공개에 그룹 선택이 없음 · 다시 연 대화의 피드백 · 새 버전에서 사라지는 즐겨찾기
+- [~] **연결되지 않은 Chat 기능** — frontend tool · cfg `reasoning` · `STATE_SNAPSHOT` 발행 · A2UI 입력값 전달과 `Citation` · Python `emit_a2ui`
+- [~] **7일 초안 정리** — CronJob에 테넌트가 비어 있어 아무것도 지우지 않음 · 테넌트 하나만 처리
+- [~] **Admin 설정 반영** — agent Overlay가 실행에 쓰이지 않음 · Secrets 화면의 Secret을 번들 입력에 연결할 수 없음 · agent에서 custom MCP 호출 불가
+- [~] **공정성** — 테넌트당 동시 실행 20개 허용, agent Function의 처리 자리는 전체 약 8개 · 부하 시험 필요
+- [~] **`aura-auto` 라우터** — 공급자에 모델이 지정돼 있으면 고른 모델이 요청에 쓰이지 않음(지금은 모델이 하나라 영향 없음)
+- [~] **DLQ Replay 도구** — 기본 NATS 주소가 존재하지 않는 네임스페이스 · `nats` CLI가 있는 실행 환경 필요
+- [~] **Streamable HTTP(Python) · Gateway WebSocket** — Python은 `fetch`가 연결되지 않음 · WebSocket은 끝난 실행에 연결하면 응답 없음(둘 다 지금 쓰는 곳 없음)
+
+기록 정정:
+
+- control-admin은 Rust로 전환되지 않았다. 랩과 제품 이미지는 Node(`services/control/Dockerfile`)이고 Rust 바이너리는 stub이다.
+- `agent-invoke/rs` · `mcp-invoke/rs`는 저장소에 없다. Function은 Node·Python만 쓴다.
+- 과금은 조회 API(`GET /v1/billing/usage`)만 있고 화면은 없다. Fallback은 구현됐지만 랩의 모델 서버는 하나다.
+- 고위험 테넌트 격리(kata)와 복구 훈련 캘린더는 정책·문서까지다. 아카이브·파기는 실제 제품 데이터로 실행된 적이 없다.
 
 **외부 공개(추후)**
 
@@ -33,6 +70,8 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 
 | 날짜 | 결정 | 근거 |
 |------|------|------|
+| 2026-12-23 | **스팬 exporter = 의존성 없는 Aura tracer (표준 OTel SDK 미사용)** — Node `trace.js`·Python `aura_otel_trace.py`가 OTLP protobuf를 직접 인코딩(Rust는 `opentelemetry-proto`) · 3언어 동일 바이트 fixture · Function 아카이브·테넌트 허용 패키지·번들 정적 분석 규칙 무변경 · Gateway가 런 루트 스팬 `agent.run`(done/error 이벤트에서 종료) · 브리지는 `traceparent`만 중계 | §9.9 · [`agent-observability-phoenix.md`](deploy/docs/agent-observability-phoenix.md) §1·§2.1 |
+| 2026-12-23 | **관측 수집 = Rust OTLP 인젝터 (`aura-otlp-ingester`)** — Phoenix(Python) 메모리 큐 OOM 위험(상한 기본 2만 스팬≈1GiB) 해소 · 컴포넌트 → NATS Core **`aura.otel.traces`** 발행(JetStream 금지 · protobuf 배치 ≤512 KiB · `llm-gateway` `aura-nats` 연결) → 인젝터 queue-group 구독 · 상한 `mpsc`+더블 버퍼 · 런타임 `sqlx::query`+`PgPool`(Pooler) 벌크 INSERT로 `aura-pg` `phoenix` 스키마 적재 · Phoenix는 **읽기 전용 · 기본 1대 · 내장 보존 삭제 비활성(`PHOENIX_DEFAULT_RETENTION_POLICY_DAYS=0`)** · 5일 보존 삭제는 인젝터만 수행 · 핀한 `alembic_version` 불일치 시 적재 중단 · `span_costs` 미계산 · 대상 내부 NPU/K3s | §1 #17 · §3.1 · §9.9 · [`agent-observability-phoenix.md`](deploy/docs/agent-observability-phoenix.md) §5 |
 | 2026-12-23 | **에이전트 관측 = Phoenix + DeepEval (Opik 대체)** — 컴포넌트 → Phoenix **OTLP/HTTP 직접**(Collector 없음 · NATS에는 `traceparent`만) · project=`tenant_id`(`x-project-name`) · **ops 전용** · `aura-pg` 스키마 `phoenix` · 보존 **5일** · 백업 대상 아님(WAL 혼입 감수) · 원문은 **테넌트 opt-in**(골든셋 예외) · 엔진 vLLM/SGLang/ollama · **엔진 스냅샷을 스팬에**(CLEAR 준비) · DeepEval **개발자 PC 먼저** · 속성 정책=`services/otel`·`crates/aura-otel`·Python 3종 fixture 패리티 | §1 #17 · §9.2 · §9.9 · [`agent-observability-phoenix.md`](deploy/docs/agent-observability-phoenix.md) · 아래 «Agent 관측» |
 | 2026-12-21 | **도구 실행 승인(HITL) = 플랫폼 강제** — 정책 `control_tool_policies`(플랫폼·테넌트 · `auto`/`required`/`deny` · 등급 4단계) · 에이전트 cfg는 조임만 · **미등록=`auto`**(명시 등록만 승인) · 조회 실패=거부 · 게이트 1차 `agent_invoke` `bindMcp` + 2차 `mcp_invoke` · 결정 증인=Gateway Ed25519 증명(인자 JCS 해시 결속 · 비밀키 Gateway만) · 거부/타임아웃=도구 결과 · 감사=`aura.events.agent.hitl.*` → `svc-control` consumer → `control_audit`. **대기=1단계 in-process**(`functionTimeout` 120s 내 · 기본 60s) → 2단계 AG-UI interrupt·resume. MCP `annotations`는 표시 힌트만 | §1 #22 · §9.8 · [`hitl-approval.md`](deploy/docs/hitl-approval.md) · 아래 «HITL 거버넌스» |
 | 2026-12-21 | **멀티에이전트 외부 연동 = A2A v1.0 (경계 전용)** — 내부 에이전트끼리는 기존 `sub_agents`(NATS·같은 Function) 유지, 제3자 에이전트만 `agent_invoke` 안 A2A JSON-RPC 클라이언트(`aura:a2a`)로 호출. MCP 대칭(#12)과 같은 모양. 공식 SDK(`a2a-sdk`/`@a2a-js/sdk` 1.0)는 도입하지 않고 최소 JSON-RPC만 직접 구현(Function deps 증가 회피). inbound(Aura를 A2A 서버로 노출)=P3 미결정 | §1 #21 · [`agent-a2a.md`](deploy/docs/agent-a2a.md) |
@@ -459,16 +498,17 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 
 - [x] **임베딩 경로** — LLM Gateway `POST /v1/embeddings` · capture 커밋 뒤 embed · CronJob `aura-memory-embed-cron`이 누락분·기존 행 채움 — [`deploy/docs/memory-embedding.md`](deploy/docs/memory-embedding.md)
 - [x] **recall vector 분기** — 질문 임베딩 + `iterative_scan` · 유사도 하한 0.45 · BM25와 RRF 합류 · 실패 시 BM25만
-- [ ] **체크포인트 live** — agent 배포에 Pooler DSN 주입 · Python writer/resume
+- [x] **체크포인트 live** — agent 배포에 Pooler DSN 주입 · Python writer/resume(`final` 행 · resume `seq` 연결 · Node 패리티) · 랩 Node·Python 행 확인(2026-12-24) · 턴 상태 복원=HITL 2단계
 - [x] **LLM Gateway Circuit Breaker 배선** — 비스트림·스트림 공용 · 연속 장애 5회 → 30초 차단 · 4xx 거절은 제외 — [`services/llm-gateway/DESIGN.md`](services/llm-gateway/DESIGN.md)
-- [ ] **OTel 계측** — 서비스에서 스팬 생성·전파·OTLP 송신 → 아래 «Agent 관측 (Phoenix + DeepEval)» 3~5단계(속성 정책 라이브러리=2단계는 완료)
+- [x] **OTel 계측** — 스팬 생성·전파·NATS 송신 코드 완료(Gateway·LLM Gateway·agent/mcp Node·Python) · 랩 PASS(2026-12-23 · 한 트레이스 끝까지 · Phoenix 조회) · 잔여: DeepEval·골든셋(8~9단계)
 - [x] **NATS mTLS 클라이언트 지원** — Rust·Node·Python 연결이 `NATS_TLS_{CA,CERT,KEY}_FILE`로 mTLS · 없으면 평문 — [`deploy/docs/nats-mtls-secrets.md`](deploy/docs/nats-mtls-secrets.md)
 - [~] **NATS mTLS 적용** — 인증서 스크립트·배포 설정은 구현(`nats-certs.sh` · `nats-client-tls`) · 잔여: 랩에서 평문/TLS 동시 허용 → 서비스별 전환 → 평문 차단 · **담당: 민경 · 진행 중(2026-12-23)**
 - [x] **샌드박스: 권한 축소 + Egress 차단** — `default` 전체 deny-default · 비root/seccomp · 랩 적용(2026-12-23) — [`mcp-bundle-isolation.md`](deploy/docs/mcp-bundle-isolation.md)
-- [~] **샌드박스: 번들 정적 분석** — **코드 완료 · 랩 배포 전 · 경고만** — 등록·활성화 때 검사 · 버전별 결과를 Admin에 표시 · 활성 번들 재검사 — [`bundle-static-scan.md`](deploy/docs/bundle-static-scan.md) · 잔여: 랩 배포 → 활성 번들 검사·오탐 정리 → 명령 실행·`eval`·`/secrets`·코드에 적힌 키를 거부로 전환 · **담당: 민경**
+- [~] **샌드박스: 번들 정적 분석** — **랩 적용(2026-12-23) · 경고만** — 등록·활성화 때 검사 · 버전별 결과를 Admin에 표시 · 활성 번들 재검사 — [`bundle-static-scan.md`](deploy/docs/bundle-static-scan.md) · 검사할 수 있는 활성 번들은 경고 없음 · 잔여: 명령 실행·`eval`·`/secrets`·코드에 적힌 키를 거부로 전환 · **담당: 민경**
 - [x] **샌드박스: 외부 주소 등록 + `aura-egress-proxy`** — Admin에서 버전별 등록 · 등록하면 허용 · 감사 · `smoke-egress-proxy.sh` — [`egress-registration.md`](deploy/docs/egress-registration.md)
 - [x] **외부 주소 강제** — 커넥터 주소 등록 · `enforce` · 직접 443 차단 · 랩 적용(2026-12-23) — [`egress-registration.md`](deploy/docs/egress-registration.md)
 - [ ] **외부 주소 승인 절차** — 지금은 ops가 등록하면 바로 허용
+- [~] **LLM 사용량·비용 한도 저장** — LLM Gateway 메모리에만 있어 재시작하면 0부터 다시 집계 · **지금은 필요 없어 보류(2026-12-23)**
 - [~] **입력 시크릿 토큰 분리** — 외부 공개 전 필수 · 시점과 조건은 「공개 계획」 · **담당: 민경 · 보류**
 - [ ] **`aura.events.control.secrets.rotated`** — 발행·구독(현재 TTL ≤60s로만 갱신)
 - [ ] **`memory_audit` 기록** — svc-memory 쓰기 경로
@@ -594,14 +634,15 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 
 1. [x] **설계 문서** — 계약 §9.9 · 결정 로그 · Opik 대체.
 2. [x] **속성 정책 라이브러리** — Node `services/otel` · Rust `crates/aura-otel` · Python `services/otel/python` · 허용 목록 확장(LLM·엔진·MCP) · 원문 opt-in redact/8192자 절삭 · 검사 순서 통일 · 공용 fixture `services/otel/testdata/attr-policy.json` · Node 마스킹 자체 포함(`services/otel/mask.js`).
-3. [ ] **`traceparent` 전파** — NATS 헤더(Gateway → task/rpc 브리지 → `agent_invoke` → `mcp_invoke`) · LLM Gateway HTTP(`traceparent` · `X-Aura-Session-Id` · `X-Aura-Run-Id`) · 왕복 보존 테스트.
-4. [ ] **exporter 래퍼 + LLM Gateway 스팬** — tenant별 OTLP/HTTP 배치·드롭 · TTFT/TPOT · 엔진 스냅샷 백그라운드 수집(vLLM/SGLang · ollama 생략) · opt-in SoR(`svc-control`)·헤더.
-5. [ ] **`agent_invoke`/`mcp_invoke` 스팬(Node·Python)** — agent·tool 스팬 · LLM 스팬 중복 금지 · 번들이 exporter 설정에 접근 불가.
-6. [ ] **Phoenix 매니페스트** — `deploy/k8s/phoenix/` · 스키마 `phoenix` · 보존 5일(매일 스케줄) · 인증 · ops 전용 · PG 연결 경로 실측 · 랩 스모크.
-7. [ ] **DeepEval 개발자 PC 스위트** — 결정론 단언 → LLM Judge · Capability/Regression 분리 · Judge도 LLM Gateway 경유.
-8. [ ] **골든셋 승격 스크립트** — Phoenix REST로 opt-in 테넌트 실패·👎 트레이스 추출 → DeepEval 픽스처.
+3. [x] **`traceparent` 전파** — NATS 헤더(Gateway → task/rpc 브리지 → `agent_invoke` → `mcp_invoke`) · LLM Gateway HTTP(`traceparent` · `X-Aura-Session-Id` · `X-Aura-Run-Id`) · 왕복 보존 테스트(브리지 HTTP 헤더 · Node/Python NATS 헤더 · LLM 클라이언트).
+4. [x] **NATS 스팬 exporter 래퍼 + LLM Gateway 스팬** — Node `services/otel/trace.js`·Python `aura_otel_trace.py`·Rust `aura-otel::trace`(의존성 없는 OTLP 인코더 · 3언어 동일 바이트 fixture) `aura.otel.traces` 배치 발행(≤64스팬·512 KiB)·드롭 · `llm-gateway` `aura-nats` 연결 · TTFT/TPOT · 엔진 스냅샷 백그라운드 수집(vLLM/SGLang · ollama 생략) · opt-in SoR `tenant_meta.capture_content`(Admin `PATCH /v1/tenants/:id` · 감사) → agent resolve `capture_content` → `agent_invoke`(Node·Python)가 `x-aura-capture-content: true` 송신 · Admin UI Tenant 화면 토글.
+5. [x] **`agent_invoke`/`mcp_invoke` 스팬(Node·Python)** — Gateway 런 루트 스팬 + agent·tool·`mcp.invoke` 스팬 · LLM 스팬 중복 금지 · 번들에 tracer 미전달 · 아카이브에 tracer 파일 포함. **랩 PASS 2026-12-23**(한 트레이스에 5개 스팬 부모 연결 · `x-aura-traceparent`).
+6. [x] **OTLP 인젝터** — `services/otlp-ingester/`(Rust) · NATS Core `aura.otel.traces` queue-group 구독 · 상한 `mpsc`+더블 버퍼 · 런타임 `sqlx::query`+`PgPool` 벌크 INSERT(누적 컬럼 Phoenix 규칙) · 5일 보존 삭제(매시간) · `alembic_version` 검사(불일치 시 적재 중단·복구 시 재개) · `deploy/k8s/otlp-ingester/` · GHCR `aura-otlp-ingester` · Phoenix 적재 결과 비교 픽스처 · 로컬 E2E `deploy/dev/otlp-ingester/run-live-tests.sh` PASS. **랩 PASS 2026-12-23**(GHCR 이미지 배포 · 스팬 적재 · Phoenix 조회).
+7. [x] **Phoenix 매니페스트** — `deploy/k8s/phoenix/`(23.2.0 · migrate Job · 비루트·읽기 전용 FS) · 스키마 `phoenix` · 읽기 전용 `replicas=1` 기본 · `PHOENIX_DEFAULT_RETENTION_POLICY_DAYS=0`(내장 보존 삭제 비활성) · 인증(`ensure-phoenix-secret.sh`) · ops 전용 · PG 연결 경로 실측(transaction PgBouncer OK). **랩 PASS 2026-12-23**(로그인 → 스팬 조회 · `capture_content` 켜면 LLM 스팬에 원문 · 끄면 없음).
+8. [ ] **DeepEval 개발자 PC 스위트** — 결정론 단언 → LLM Judge · Capability/Regression 분리 · Judge도 LLM Gateway 경유.
+9. [ ] **골든셋 승격 스크립트** — Phoenix REST로 opt-in 테넌트 실패·👎 트레이스 추출 → DeepEval 픽스처.
 
-**Non-goals:** Collector · Phoenix 포크 · 테넌트 Phoenix UI · CI LLM Judge(후속) · 무손실 감사.
+**Non-goals:** Collector · 관측 스팬 JetStream 적재 · Phoenix 내장 보존 삭제 · Phoenix 포크 · 테넌트 Phoenix UI · CI LLM Judge(후속) · 무손실 감사 · 인젝터 `span_costs` 계산.
 
 ---
 
@@ -841,7 +882,7 @@ Strangler lab: [`deploy/docs/service-rust-strangler-lab.md`](deploy/docs/service
 - ~~암호화 키 KMS 제품~~ — **M4 고정:** OpenBao Transit (`openbao-transit`); 클라우드 KMS·live apply=`@eric`/M5
 - **온디맨드 memory tool** — 턴 시작 inject(요약 슬롯)만 존재. Agent가 유형별 재질의·item 상세를 tool로 보는 경로 미정. 후보: 플랫폼 내장/서명 MCP → NATS `aura.rpc.memory.recall` 재호출 또는 `memory.get`(예산·원문 덤프 금지는 inject와 동일) · **테넌트 번들/MCP의 PG 직접 SELECT 금지** · `mcp_invoke` PG 금지 유지. 마일스톤 배정=후속(M3.5+/M4 후보)
 - ~~외부 RAG를 플랫폼 엔진으로 내장할지~~ — **고정(2026-11-29):** 외부 RAG=제3자 MCP 다수 옵트인 · 카탈로그 [`external_rags/`](external_rags/) · 계약 [`deploy/docs/external-rag-mcp.md`](deploy/docs/external-rag-mcp.md) · recall 비대체
-- ~~**Opik (LLM Agent 관측)**~~ — **Phoenix로 확정(2026-12-23)** · [`agent-observability-phoenix.md`](deploy/docs/agent-observability-phoenix.md). **잔여 미정:** Phoenix의 PG 연결 경로(transaction Pooler 실측 실패 시 전용 session Pooler) · 테넌트 opt-in 필드 이름·DDL(3단계 착수 시)
+- ~~**Opik (LLM Agent 관측)**~~ — **Phoenix로 확정(2026-12-23)** · [`agent-observability-phoenix.md`](deploy/docs/agent-observability-phoenix.md). **잔여 미정:** 인젝터 채널·배치 수치(랩 실측). opt-in = `tenant_meta.capture_content`(2026-12-23). Phoenix PG 연결 경로는 transaction Pooler로 확정(2026-12-23 실측)
 - **LLM 추론 런타임 KEDA 스케일** — **방향 고정(2026-12-02):** vLLM · SGLang · ollama 등 엔진의 **대기 요청수**(waiting/queued request count · 예: vLLM `num_requests_waiting`)를 KEDA 트리거로 상한 스케일. 노출은 엔진 메트릭/HTTP → KEDA `prometheus` 또는 `metrics-api`(엔진별). **비채택:** CPU-only를 1순위 · JetStream lag로 추론 파드 깨우기. Aura가 가중치 서빙을 제품으로 가져오지는 않음(「범위 밖」) — 랩·인접 추론 Deployment를 둘 때의 **스케일 계약**만 ROADMAP에 고정. 마일스톤·매니페스트·체크=후속 착수 시.
 - **BYO Agent 백엔드 프로토콜** — **방향 고정(2026-12-14):** BYO=업계 표준만(Aura SDK 금지) · 플랫폼 공용 `agent_invoke` 어댑터로 중계(MCP=`mcp_invoke` Streamable HTTP와 대칭·완료). **확정(2026-12-21):** A2A v1.0 JSON-RPC · `aura:a2a` + `cfg.a2a_endpoint`. **미정:** OpenAI-compat 등 추가 채택 · inbound A2A 서버(P3). AG-UI는 Chat↔Gateway 유지(BYO 백엔드 후보 아님). 브리지 직행·sidecar 기본·LLM Gateway 흡수=비채택.
 

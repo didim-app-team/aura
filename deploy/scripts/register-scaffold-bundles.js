@@ -133,6 +133,7 @@ async function registerOne(spec) {
     sig_uri: `${signed.body.bundle_uri}.sig`,
     runtime: spec.runtime,
     config: spec.config || {},
+    egress_hosts: spec.egress_hosts,
   });
   // 409 here means someone registered this version after the lookup: do not call that a success.
   if (created.status >= 400) {
@@ -172,6 +173,7 @@ async function main() {
       version: V,
       runtime: 'nodejs',
       config: { service: 'webkr', display: '10' },
+      egress_hosts: ['openapi.naver.com:443'],
     },
     {
       zip: 'mcp-python.zip',
@@ -180,6 +182,7 @@ async function main() {
       version: V,
       runtime: 'python',
       config: { forecast_days: '1', timezone: 'auto' },
+      egress_hosts: ['api.open-meteo.com:443'],
     },
     {
       zip: 'agent-nodejs.zip',

@@ -133,6 +133,12 @@ class LlmGatewayClient:
         pin = r.get("route_pin")
         if pin is not None and pin != "":
             headers["x-aura-route-pin"] = str(pin)
+        # Trace context for the Gateway's LLM span — headers only (agent-observability-phoenix.md §2).
+        for key, name in (("traceparent", "traceparent"), ("session_id", "x-aura-session-id"), ("run_id", "x-aura-run-id")):
+            if isinstance(r.get(key), str) and r[key]:
+                headers[name] = r[key]
+        if r.get("capture_content") is True:
+            headers["x-aura-capture-content"] = "true"
         path = "/v1/chat/completions"
         on_delta = r.get("on_delta") if r.get("stream") and callable(r.get("on_delta")) else None
         if callable(self._transport):

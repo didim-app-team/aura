@@ -169,7 +169,7 @@ function parseToolCalls(raw) {
 }
 
 /**
- * @param {{ baseUrl: string, tenantId: string, model?: string, transport?: Function, routePin?: string|null, boundTools?: any[], maxTokens?: number, temperature?: number }} fields
+ * @param {{ baseUrl: string, tenantId: string, model?: string, transport?: Function, routePin?: string|null, boundTools?: any[], maxTokens?: number, temperature?: number, trace?: { traceparent?: string|null, sessionId?: string|null, runId?: string|null, captureContent?: boolean } }} fields
  */
 class GatewayChatModel extends BaseChatModel {
   constructor(fields) {
@@ -199,6 +199,7 @@ class GatewayChatModel extends BaseChatModel {
         : undefined;
     this._routePin =
       f.routePin != null && f.routePin !== '' ? String(f.routePin) : null;
+    this.trace = f.trace && typeof f.trace === 'object' ? f.trace : null;
     this._client = createLlmGatewayClient({
       baseUrl: f.baseUrl,
       transport: f.transport,
@@ -222,6 +223,7 @@ class GatewayChatModel extends BaseChatModel {
       boundTools: tools || [],
       maxTokens: this.maxTokens,
       temperature: this.temperature,
+      trace: this.trace,
     });
   }
 
@@ -245,6 +247,12 @@ class GatewayChatModel extends BaseChatModel {
     }
     if (this.modelName === AUTO_MODEL && this._routePin) {
       req.route_pin = this._routePin;
+    }
+    if (this.trace) {
+      req.traceparent = this.trace.traceparent || undefined;
+      req.session_id = this.trace.sessionId || undefined;
+      req.run_id = this.trace.runId || undefined;
+      if (this.trace.captureContent === true) req.capture_content = true;
     }
     return req;
   }

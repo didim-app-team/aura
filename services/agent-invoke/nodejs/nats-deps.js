@@ -59,12 +59,19 @@ async function createNatsDeps(opts) {
       }
     })());
   const timeout = o.requestTimeoutMs || 5000;
+  // eslint-disable-next-line global-require
+  const newHeaders = o.headers || (() => require('nats').headers());
+  const natsHeaders = (map) => {
+    const h = newHeaders();
+    for (const [k, v] of Object.entries(map)) h.set(k, v);
+    return h;
+  };
 
-  async function requestJson(subject, payload) {
+  async function requestJson(subject, payload, traceparent) {
     const msg = await nc.request(
       subject,
       sc.encode(JSON.stringify(payload || {})),
-      { timeout },
+      traceparent ? { timeout, headers: natsHeaders({ traceparent }) } : { timeout },
     );
     return JSON.parse(sc.decode(msg.data));
   }
@@ -77,8 +84,13 @@ async function createNatsDeps(opts) {
     async recall(req) {
       return requestJson('aura.rpc.memory.recall', req);
     },
-    async mcpTool(req) {
-      return requestJson('aura.rpc.mcp.tool', req);
+    /** `meta.traceparent` → NATS header (rpc-bridge relays it to mcp_invoke). */
+    async mcpTool(req, meta) {
+      return requestJson('aura.rpc.mcp.tool', req, meta && meta.traceparent);
+    },
+    /** Span export (services/otel/trace.js publish): Core, fire-and-forget. */
+    publishSpans(subject, payload, headers) {
+      nc.publish(subject, payload, { headers: natsHeaders(headers || {}) });
     },
     async publishStream(runId, frame) {
       nc.publish(

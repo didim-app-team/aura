@@ -5,3 +5,23 @@ resources:
   - deployment.yaml
   - service.yaml
   - providers-configmap.yaml
+components:
+  - ../nats-client-tls/deployment
+# The component's JSON patch replaces volumes/volumeMounts; put the providers file back after it.
+patches:
+  - target:
+      kind: Deployment
+      name: aura-llm-gateway
+    patch: |-
+      - op: add
+        path: /spec/template/spec/volumes/-
+        value:
+          name: llm-providers
+          configMap:
+            name: aura-llm-gateway-providers
+      - op: add
+        path: /spec/template/spec/containers/0/volumeMounts/-
+        value:
+          name: llm-providers
+          mountPath: /etc/aura/llm-providers
+          readOnly: true

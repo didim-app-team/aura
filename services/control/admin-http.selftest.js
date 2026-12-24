@@ -48,7 +48,7 @@ function createMemoryStore() {
               String(a.display_name).localeCompare(String(b.display_name)) ||
               String(a.id).localeCompare(String(b.id))
             )
-            .map((t) => ({ id: t.id, display_name: t.display_name })),
+            .map((t) => ({ id: t.id, display_name: t.display_name, capture_content: !!t.capture_content })),
         };
       }
       if (/INSERT INTO tenant_meta/.test(text)) {
@@ -73,6 +73,12 @@ function createMemoryStore() {
         const row = { id, display_name, created_at: now, updated_at: now };
         tenants.push(row);
         return { rows: [row] };
+      }
+      if (/UPDATE tenant_meta\s+SET capture_content/.test(text)) {
+        const row = tenants.find((t) => t.id === params[0]);
+        if (!row) return { rows: [] };
+        row.capture_content = params[1];
+        return { rows: [{ id: row.id, display_name: row.display_name, capture_content: row.capture_content }] };
       }
       if (/UPDATE tenant_meta/.test(text)) {
         const row = tenants.find((t) => t.id === params[0]);
@@ -668,7 +674,39 @@ async function main() {
   });
   const acme = tenantsNamed.body.tenants.find((t) => t.id === TENANT_A);
   assert.ok(acme && acme.display_name === 'Acme Lab');
+  assert.strictEqual(acme.capture_content, false, 'capture_content defaults off');
   assert.ok(tenantsNamed.body.tenants.some((t) => t.id === TENANT_B));
+
+  // Content capture opt-in (agent-observability-phoenix.md §4): ops PATCH · audited · boolean only.
+  const capOn = await dispatch({
+    method: 'PATCH',
+    path: `/v1/tenants/${TENANT_A}`,
+    authorization: 'Bearer ops-token',
+    body: { capture_content: true, reason: 'golden set' },
+  });
+  assert.strictEqual(capOn.status, 200);
+  assert.strictEqual(capOn.body.tenant.capture_content, true);
+  assert.strictEqual(capOn.body.tenant.display_name, 'Acme Lab', 'display_name untouched');
+  const capAudit = store.audits.find((a) => a.action === 'tenant.capture_content');
+  assert.ok(capAudit, 'capture_content change is audited');
+  assert.deepStrictEqual(capAudit.detail, { capture_content: true });
+  const capListed = await dispatch({ method: 'GET', path: '/v1/tenants', authorization: 'Bearer ops-token' });
+  assert.strictEqual(capListed.body.tenants.find((t) => t.id === TENANT_A).capture_content, true);
+  const capBad = await dispatch({
+    method: 'PATCH',
+    path: `/v1/tenants/${TENANT_A}`,
+    authorization: 'Bearer ops-token',
+    body: { capture_content: 'yes' },
+  });
+  assert.strictEqual(capBad.status, 400);
+  assert.strictEqual(capBad.body.error, 'capture_content_invalid');
+  const capMissing = await dispatch({
+    method: 'PATCH',
+    path: '/v1/tenants/99999999-9999-4999-8999-999999999990',
+    authorization: 'Bearer ops-token',
+    body: { capture_content: true },
+  });
+  assert.strictEqual(capMissing.status, 404);
 
   const noTenant = await dispatch({
     method: 'POST',

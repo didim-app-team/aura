@@ -34,6 +34,15 @@ pub const SELECT_USER_META_ITEMS_SQL: &str = "SELECT i.key, i.value, i.user_secr
           WHERE i.tenant_id = $1::uuid \
             AND i.overlay_id = $2::uuid";
 
+/// Caller tenant's prompt/response capture opt-in (agent-observability-phoenix.md §4).
+pub const SELECT_CAPTURE_CONTENT_SQL: &str =
+    "SELECT capture_content FROM tenant_meta WHERE id = $1::uuid";
+
+/// `kind=agent` done responses carry `capture_content`; a missing row or failed read is `false`.
+pub fn attach_capture_content(done: &mut Value, on: Option<bool>) {
+    done["capture_content"] = json!(on.unwrap_or(false));
+}
+
 /// Namespace holding personal secrets (`aus-*`).
 pub fn user_secrets_namespace() -> String {
     std::env::var("AURA_USER_SECRETS_NAMESPACE")
@@ -77,6 +86,8 @@ pub struct RecordingClient {
     /// (tenant_id, rows) — a tenant that is not listed has none.
     pub policy_rows: Vec<(String, Vec<Value>)>,
     pub policy_error: bool,
+    /// `tenant_meta.capture_content` of the queried tenant (`None` = no row).
+    pub capture_content: Option<bool>,
 }
 
 impl RecordingClient {
@@ -97,6 +108,9 @@ impl PgClient for RecordingClient {
             }
             let hit = self.policy_rows.iter().find(|(t, _)| Some(t.as_str()) == params[0].as_str());
             return Ok(hit.map(|(_, r)| r.clone()).unwrap_or_default());
+        }
+        if sql.contains("FROM tenant_meta") {
+            return Ok(self.capture_content.map(|on| json!({ "capture_content": on })).into_iter().collect());
         }
         if sql.contains("FROM control_source_acl") {
             return Ok(vec![]);
@@ -215,6 +229,15 @@ pub fn resolve_with_pg_client(
         let policies = load_tool_policies(client, get("tenant_id"), get("name"), get("version"))
             .unwrap_or_else(|_| tool_policies::unavailable());
         tool_policies::attach(&mut done, policies);
+    }
+    if req["kind"] == "agent" && done["type"] == "control.resolve.done" {
+        let tenant_id = req["tenant_id"].as_str().unwrap_or("");
+        let on = client
+            .query(SET_TENANT_GUC_SQL, &[json!(tenant_id)])
+            .and_then(|_| client.query(SELECT_CAPTURE_CONTENT_SQL, &[json!(tenant_id)]))
+            .ok()
+            .and_then(|rows| rows.first().and_then(|r| r["capture_content"].as_bool()));
+        attach_capture_content(&mut done, on);
     }
     Ok(done)
 }
@@ -478,6 +501,37 @@ mod tests {
         let done = resolve_with_pg_client(&req, &mut client).unwrap();
         assert_eq!(done["type"], "control.resolve.done");
         assert_eq!(done["tool_policies"], json!({"status": "unavailable"}));
+    }
+
+    #[test]
+    fn agent_resolve_carries_the_caller_tenant_capture_content_opt_in() {
+        let tenant = "11111111-1111-1111-1111-111111111111";
+        let req = json!({
+            "tenant_id": tenant, "kind": "agent", "name": "notion", "version": "1.0.0",
+            "principal": {"id": "user-1", "tenant_id": tenant}
+        });
+        let mut src = fixture_source();
+        src["kind"] = json!("agent");
+
+        let mut on = RecordingClient::with_rows(Some(src.clone()), None);
+        on.capture_content = Some(true);
+        let done = resolve_with_pg_client(&req, &mut on).unwrap();
+        assert_eq!(done["capture_content"], true);
+        let read = on.calls.iter().find(|(sql, _)| sql.contains("FROM tenant_meta")).unwrap();
+        assert_eq!(read.1, vec![json!(tenant)]);
+
+        let mut missing = RecordingClient::with_rows(Some(src), None);
+        let done = resolve_with_pg_client(&req, &mut missing).unwrap();
+        assert_eq!(done["capture_content"], false, "no tenant row → off");
+
+        let mcp = json!({
+            "tenant_id": tenant, "kind": "mcp", "name": "notion", "version": "1.0.0",
+            "principal": {"id": "user-1", "tenant_id": tenant}
+        });
+        let mut m = RecordingClient::with_rows(Some(fixture_source()), None);
+        m.capture_content = Some(true);
+        let done = resolve_with_pg_client(&mcp, &mut m).unwrap();
+        assert!(done.get("capture_content").is_none(), "mcp resolve does not carry it");
     }
 
     #[test]

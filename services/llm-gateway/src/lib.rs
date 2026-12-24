@@ -7,6 +7,7 @@ mod embeddings;
 mod providers;
 mod router;
 mod stream;
+pub mod telemetry;
 
 pub use budget::{
     budget_book_from_providers_json, parse_budget_duration, policy_from_json, BudgetPolicy,

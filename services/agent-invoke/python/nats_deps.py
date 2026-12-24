@@ -46,11 +46,15 @@ async def create_nats_deps(
     connector = connect or nats.connect
     nc = await connector(url, **_tls_options())
 
-    async def request_json(subject: str, payload: dict[str, Any] | None) -> dict[str, Any]:
+    async def request_json(
+        subject: str, payload: dict[str, Any] | None, traceparent: str | None = None
+    ) -> dict[str, Any]:
+        extra = {"headers": {"traceparent": traceparent}} if traceparent else {}
         msg = await nc.request(
             subject,
             json.dumps(payload or {}).encode("utf-8"),
             timeout=request_timeout_s,
+            **extra,
         )
         return json.loads(msg.data.decode("utf-8"))
 
@@ -60,8 +64,13 @@ async def create_nats_deps(
     async def recall(req: dict[str, Any]) -> dict[str, Any]:
         return await request_json("aura.rpc.memory.recall", req)
 
-    async def mcp_tool(req: dict[str, Any]) -> dict[str, Any]:
-        return await request_json("aura.rpc.mcp.tool", req)
+    async def mcp_tool(req: dict[str, Any], meta: dict[str, Any] | None = None) -> dict[str, Any]:
+        """`meta["traceparent"]` → NATS header (rpc-bridge relays it to mcp_invoke)."""
+        return await request_json("aura.rpc.mcp.tool", req, (meta or {}).get("traceparent"))
+
+    async def publish_spans(subject: str, payload: bytes, headers: dict[str, str]) -> None:
+        """Span export (aura_otel_trace.Tracer publish): Core, fire-and-forget."""
+        await nc.publish(subject, payload, headers=headers)
 
     async def publish_stream(run_id: str, frame: dict[str, Any] | None) -> None:
         await nc.publish(
@@ -113,6 +122,7 @@ async def create_nats_deps(
         "subscribe_control": subscribe_control,
         "publish_capture": publish_capture,
         "publish_event": publish_event,
+        "publish_spans": publish_spans,
         "close": close,
     }
 
