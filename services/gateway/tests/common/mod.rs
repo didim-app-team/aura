@@ -113,13 +113,15 @@ impl Nats {
     pub async fn resolver(&self) {
         let client = async_nats::connect(self.url("all")).await.unwrap();
         let mut resolves = client.subscribe("aura.rpc.control.resolve").await.unwrap();
-        client.flush().await.unwrap();
+        let asker = client.clone();
         tokio::spawn(async move {
             while let Some(m) = resolves.next().await {
                 let done = json!({"type": "control.resolve.done", "runtime": "nodejs"}).to_string();
                 client.publish(m.reply.unwrap(), done.into()).await.unwrap();
             }
         });
+        // The server may still be reading the subscription when `subscribe` returns.
+        until("resolver", async || asker.request("aura.rpc.control.resolve", "".into()).await.is_ok()).await;
     }
 }
 
@@ -166,6 +168,13 @@ impl Gateway {
             log,
         };
         until("gateway", async || gateway.get("/healthz").await.is_ok()).await;
+        gateway
+    }
+
+    /// Started and connected to NATS.
+    pub async fn ready(nats: &Nats) -> Self {
+        let gateway = Self::start(nats, &[]).await;
+        until("ready", async || gateway.get("/readyz").await.is_ok_and(|r| r.0 == 200)).await;
         gateway
     }
 
