@@ -220,7 +220,7 @@ async def test_recall_injects_memory_and_turn_publishes_capture(fixtures):
     assert prompt.startswith("Base.")
     # Split by session (no session_id: short_term = this conversation, long_term = other conversations).
     assert "[Notes from other conversations]\n" in prompt and "user likes spicy food" in prompt
-    assert prompt.endswith("[This conversation so far]\nEarlier turns of the current conversation (summarized). "
+    assert prompt.split("\n\n[Current time]\n")[0].endswith("[This conversation so far]\nEarlier turns of the current conversation (summarized). "
                            "This is the context the user is talking about now.\nname is Minkyung")
     assert "dropped" not in prompt
     # Evidence arrives as AG-UI RAW, never as answer text (the Chat UI would render it in the bubble).

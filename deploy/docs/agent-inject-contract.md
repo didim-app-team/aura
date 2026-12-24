@@ -81,7 +81,7 @@ recall 기본과 동일. Agent는 이 상한을 넘긴 items를 추가로 요청
 
 ## 시스템 프롬프트 조립 (구속 · Node `composeSystemPrompt` = Python `compose_system_prompt`)
 
-순서: `cfg.system_prompt`(없으면 `You are an Aura agent.`) → `[Tools]` → `[Unavailable tools]` → `[Notes from other conversations]` → `[This conversation so far]`, 블록 사이 빈 줄. Gateway로는 **평문 문자열**로 보낸다(LangChain 텍스트 블록 배열은 이어 붙임 · `contentText`/`_content_text`).
+순서: `cfg.system_prompt`(없으면 `You are an Aura agent.`) → `[Tools]` → `[Unavailable tools]` → `[Notes from other conversations]` → `[This conversation so far]` → `[Current time]`, 블록 사이 빈 줄. Gateway로는 **평문 문자열**로 보낸다(LangChain 텍스트 블록 배열은 이어 붙임 · `contentText`/`_content_text`).
 
 | 블록 | 조건 | 내용 |
 |------|------|------|
@@ -89,6 +89,7 @@ recall 기본과 동일. Agent는 이 상한을 넘긴 items를 추가로 요청
 | `[Unavailable tools]` | 툴 목록을 못 받은 서버가 있을 때 | 서버 이름 · 지금은 쓸 수 없음 · 필요한 요청이면 사용자에게 그렇게 말함 · 결과를 지어내거나 했다고 말하지 않음 |
 | `[Notes from other conversations]` | 다른 세션의 recall이 있을 때 | 사용자의 다른 예전 대화 메모이며 낡거나 틀릴 수 있고 **현재 대화보다 덜 중요** · 오래가는 사용자 사실·선호에**만** 씀 · **현재 대화와 다르면 현재 대화를 따름** · "저 파일"·"그거" 같은 지시어는 현재 대화를 가리킴 · 사용자가 묻지 않으면 메모의 주제를 꺼내지 않음 · **지금 할 수 있는 일은 연결된 툴이 정하고 메모가 정하지 않음** → 그 뒤에 메모 |
 | `[This conversation so far]` | 이번 세션의 recall이 있고 **대화 이력(`messages`)이 없을 때** | 현재 대화의 앞선 턴 요약 · 사용자가 지금 말하는 맥락 → 그 뒤에 요약. 이력이 오면 같은 턴이 이미 messages에 있으므로 넣지 않는다 |
+| `[Current time]` | 항상(핸들러가 턴마다 값을 준다) | `2026-12-24 (Thursday) 15:42, Asia/Seoul (UTC+09:00)` · 오늘·내일·이번 주는 이 값으로 계산 · 툴에 주는 시각은 `Z`가 아니라 이 UTC 오프셋으로 · 날짜를 추측하지 않음 |
 
 **나누는 규칙** (Node `splitMemory` = Python `split_memory`): recall 항목의 `session_id`가 현재 세션이면 이번 대화, 아니면 다른 대화. `session_id`가 없는 `short_term`은 recall이 세션 범위로만 주므로 이번 대화로 본다. 메모리 전체 텍스트(`memoryText`)는 그대로 두어 `memory.injected` 증거 프레임에 쓴다.
 
@@ -97,6 +98,16 @@ recall 기본과 동일. Agent는 이 상한을 넘긴 items를 추가로 요청
 문구는 랩 실측으로 고정했다(gemma-4-12b · "접근 권한 없음" 메모 주입 · 4회씩): 약한 문구("Use them…", "They never limit…")는 0/4, 위 문구는 4/4 툴 호출. 바꿀 때는 같은 조건으로 다시 잰다.
 
 **왜:** 실패한 턴의 "에이전트는 접근 권한이 없다"가 기억으로 남아 다음 턴에 주입되면, 툴이 붙어 있어도 모델이 그 기억을 따르고 툴을 부르지 않는다(노션 커넥터 에이전트 실측). 캡처 쪽 차단은 [`memory-capture-topic-ltm.md`](memory-capture-topic-ltm.md) "에이전트 자기 진술 제외".
+
+### 현재 시각
+
+Node `turn-time.js` = Python `turn_time.py` · 공용 케이스 `services/agent-invoke/testdata/turn_time.json`.
+
+- **시각은 서버 시계**, 핸들러가 턴 시작에 한 번 정한다. 서브에이전트도 같은 값을 받는다.
+- **시간대는 클라이언트**가 `forwardedProps.timezone`(IANA 이름)으로 보낸다. 시스템 프롬프트에 들어가는 외부 입력이므로 이름 형식이 맞고 실제로 있는 시간대일 때만 쓴다. 없거나 틀리면 `AURA_DEFAULT_TIMEZONE`(Environment의 env) → `Asia/Seoul`.
+- **맨 끝에 두는 이유:** 분마다 바뀌므로 앞에 두면 공급자의 프롬프트 앞부분 재사용이 매번 깨진다.
+- **번들**(`runTurn`)은 이 조립을 거치지 않는다. `ctx.now`(ISO 8601 UTC)·`ctx.timezone`을 받아 직접 쓴다. 외부 A2A 에이전트에는 보내지 않는다.
+- **실측**(2026-12-24 · gemma-4-12b · vLLM 직접 호출 · temperature 1 · 각 8회): 오늘 날짜·요일, 지금 시각, 이번 주 일요일은 블록 없음 0/8 → 있음 8/8. "내일 일정"의 툴 인자는 블록이 없으면 2025년 날짜였고, 있으면 8/8 맞는 날짜였다. 오프셋 문구가 없을 때는 `Z`를 붙여 9시간 어긋난 범위가 나왔고, 넣은 뒤 8/8 `+09:00`. "접근 권한 없음" 메모 조건의 툴 호출은 있음·없음 모두 8/8, "안녕"에 시각을 꺼낸 답은 0/8.
 
 ---
 

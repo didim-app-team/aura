@@ -57,7 +57,7 @@ resolve `cfg` 최상위. `runtime` 키는 금지. user overlay는 기존 1-depth
 | 키 | 형태 | 규칙 |
 |----|------|------|
 | (`input.attachments`) | content_ref 메타 | 이번 턴 사용자 메시지에 본문·이미지로 붙인다([`chat-attachments.md`](../../deploy/docs/chat-attachments.md) "에이전트 읽기") |
-| `system_prompt` | string | 없으면 `You are an Aura agent.` · 뒤에 `[Tools]`·`[Unavailable tools]`·`[Notes from other conversations]`·`[This conversation so far]` 블록이 붙는다([`agent-inject-contract.md`](../../deploy/docs/agent-inject-contract.md) "시스템 프롬프트 조립") |
+| `system_prompt` | string | 없으면 `You are an Aura agent.` · 뒤에 `[Tools]`·`[Unavailable tools]`·`[Notes from other conversations]`·`[This conversation so far]`·`[Current time]` 블록이 붙는다([`agent-inject-contract.md`](../../deploy/docs/agent-inject-contract.md) "시스템 프롬프트 조립") |
 | `model` | string | 없으면 `aura-default`. LLM은 Gateway client만. `aura-auto`면 Gateway 휴리스틱 라우팅 + 턴 간 `X-Aura-Route-Pin` 재전달(하향 금지) |
 | `tools` | `{ server, version, name }[]` | 이 목록만 MCP 바인딩. 키 없음=레거시 범용 `mcp_tool`(input.tool). `[]`=툴 없음 |
 | `tools[]` (서버 단위) | `{ server, version }` (`name` 없음) | 턴 시작에 `aura.rpc.mcp.tool` `action=list`로 그 서버의 툴 전부로 펼친다(Chat 빌더 형식). 목록은 서버별로 동시에 받는다. 실패한 서버는 툴 0개로 턴을 진행하되 **알린다** — 모델에는 `[Unavailable tools]` 블록, 사용자에게는 `CUSTOM tools.unavailable {servers}` |

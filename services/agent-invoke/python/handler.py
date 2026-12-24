@@ -15,6 +15,7 @@ from fastapi import Request, Response
 
 from run_errors import log_run_error, run_error_code
 from tool_gate import FUNCTION_TIMEOUT_S, RunCancelled, ToolGate
+from turn_time import turn_time
 
 # Less what the run needs to say how it ended.
 TOOL_DEADLINE_S = FUNCTION_TIMEOUT_S - 5.0
@@ -690,6 +691,7 @@ async def _invoke(task: dict[str, Any], deps: dict[str, Any] | None = None) -> d
 
         from bundle_turn import open_agent_turn
 
+        clock = turn_time(task)
         bundled = await open_agent_turn(
             resolved if isinstance(resolved, dict) else None,
             d,
@@ -716,6 +718,7 @@ async def _invoke(task: dict[str, Any], deps: dict[str, Any] | None = None) -> d
                     "memory_text": memory_text,
                     "memoryText": memory_text,
                     "memory": memory,
+                    **clock,
                     "history": history,
                 }
             ))
@@ -735,7 +738,7 @@ async def _invoke(task: dict[str, Any], deps: dict[str, Any] | None = None) -> d
         run_turn = d.get("run_turn")
         if callable(run_turn):
             result = await _until_cancelled(control, run_turn(
-                task, {**d, "publish_stream": publish, "run_control": control, "memory_text": memory_text, "memory": memory, "history": history}
+                task, {**d, "publish_stream": publish, "run_control": control, "memory_text": memory_text, "memory": memory, **clock, "history": history}
             ))
             if isinstance(result, dict):
                 result.setdefault("type", "agent.invoke.done")
@@ -784,6 +787,7 @@ async def _invoke(task: dict[str, Any], deps: dict[str, Any] | None = None) -> d
                 "agent_stack": [],
                 "memory_text": memory_text,
                 "memory": memory,
+                **clock,
                 "history": history,
                 "llm_gateway_base_url": resolve_llm_gateway_base_url(d),
                 "llm_transport": d.get("llm_transport"),

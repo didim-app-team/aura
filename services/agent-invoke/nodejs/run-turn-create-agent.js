@@ -11,6 +11,7 @@ const { toolCallFrames, toolOutputForModel } = require('./tool-frames');
 const { userContentWithAttachments } = require('./attachments');
 const { isA2aEntrypoint, a2aRunTurn } = require('./a2a-client');
 const { tightened } = require('./tool-gate');
+const { formatTurnTime } = require('./turn-time');
 
 /** Default attachment reader: object store, caller's tenant refs/ only (lazy — tests inject). */
 function defaultReadRef(tenantId) {
@@ -205,13 +206,14 @@ function bindMcpToolLc(toolFn, mcpTool, principal, publish, runId, stream, spec)
 const PROMPT_TOOL_NAMES_MAX = 30;
 
 /**
- * System prompt = cfg prompt + [Tools] awareness (when tools are bound) + memory (when recalled).
+ * System prompt = cfg prompt + [Tools] awareness (when tools are bound) + memory (when recalled) + [Current time].
  * Memory comes in two parts (agent-inject-contract «주입 우선순위»):
  *  - notes from the user's other conversations — lowest priority, may be stale, never limit tools;
  *  - this conversation's earlier turns — only when no chat history is sent (history already has them).
  * The current conversation always wins over notes ("that file" means the one in this conversation).
  * @param {string|{conversation?: string, notes?: string}} memory — a plain string = notes (legacy)
- * @param {{ hasHistory?: boolean, unavailable?: string[] }} [opts] unavailable = MCP servers without tools this turn
+ * @param {{ hasHistory?: boolean, unavailable?: string[], now?: string, timezone?: string }} [opts]
+ *   unavailable = MCP servers without tools this turn · now/timezone = turnTime() (no `now` = no time block)
  */
 function composeSystemPrompt(basePrompt, toolNames, memory, opts) {
   const parts = [basePrompt || 'You are an Aura agent.'];
@@ -254,6 +256,13 @@ function composeSystemPrompt(basePrompt, toolNames, memory, opts) {
       '[This conversation so far]\nEarlier turns of the current conversation (summarized). ' +
         'This is the context the user is talking about now.\n' +
         conversation,
+    );
+  }
+  // Last: it changes every minute, so everything before it stays reusable for the provider's prefix cache.
+  if (opts && opts.now) {
+    parts.push(
+      `[Current time]\n${formatTurnTime(opts.now, opts.timezone)}\n` +
+        'Use this for "today", "tomorrow", "this week" and the like, and give times to tools with this UTC offset, not Z. Never guess the date.',
     );
   }
   return parts.join('\n\n');
@@ -492,6 +501,8 @@ function subAgentTools(ctx, stack, depth, publish, opts) {
             packed: ctx.packed,
             memoryText: ctx.memoryText,
             memory: ctx.memory,
+            now: ctx.now,
+            timezone: ctx.timezone,
             stream: ctx.stream,
             publishStream: ctx.publishStream,
             mcpTool: ctx.mcpTool,
@@ -677,7 +688,7 @@ async function createAgentRunTurn(ctx, opts) {
     ctx.cfg && ctx.cfg.system_prompt,
     tools.map((t) => t && t.name).filter((n) => n !== 'emit_a2ui'),
     ctx.memory || ctx.memoryText,
-    { hasHistory: history.length > 0, unavailable },
+    { hasHistory: history.length > 0, unavailable, now: ctx.now, timezone: ctx.timezone },
   );
   const userText =
     ctx.input && typeof ctx.input.text === 'string' ? ctx.input.text : '';

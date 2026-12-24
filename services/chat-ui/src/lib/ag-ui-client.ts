@@ -352,7 +352,11 @@ export function createAgUiClient(opts: AgUiClientOptions) {
           ...(req.tools ? { tools: req.tools } : {}),
           ...(req.context ? { context: req.context } : {}),
           ...(req.state ? { state: req.state } : {}),
-          ...(req.forwardedProps ? { forwardedProps: req.forwardedProps } : {}),
+          // The agent tells the model the current time in this zone (the clock is the server's).
+          forwardedProps: {
+            timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+            ...req.forwardedProps,
+          },
         }),
         signal,
       });

@@ -24,7 +24,7 @@ cp "$SRC/a2ui.py" "$STAGE/" 2>/dev/null || true
 cp "$SRC/ag_ui_emit.py" "$STAGE/" 2>/dev/null || true
 cp "$SRC/transcript_parts.py" "$STAGE/"
 cp "$SRC/attachments.py" "$STAGE/"
-cp "$SRC/tool_gate.py" "$SRC/run_errors.py" "$STAGE/"
+cp "$SRC/tool_gate.py" "$SRC/turn_time.py" "$SRC/run_errors.py" "$STAGE/"
 cp "$ROOT/services/hitl/hitl_approval.py" "$STAGE/"
 cp "$SRC/a2a_client.py" "$STAGE/"
 cp "$SRC/checkpoints.py" "$STAGE/"
