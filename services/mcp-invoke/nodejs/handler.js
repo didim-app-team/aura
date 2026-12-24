@@ -61,6 +61,7 @@ function requireHitl() {
 const { setting, enforceMode, publicKeys, createJtiCache, checkCall, hitlEvent } = requireHitl();
 
 const EVENT_DENIED = 'aura.events.mcp.tool.approval_denied';
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const claimJti = createJtiCache();
 
 /**
@@ -78,27 +79,25 @@ async function assertApproved(req, resolved, d) {
     now: Date.now() / 1000,
   });
   if (!error) return;
-  // In shadow nobody is asked, so a call agent_invoke already reported would show up twice.
-  if (enforce === 'on' || !req.run_id) {
-    try {
-      const { server, version, tool, run_id: runId, tool_call_id: toolCallId, principal } = req;
-      if (d.publishEvent) {
-        await d.publishEvent(
-          hitlEvent(EVENT_DENIED, principal.tenant_id, {
-            run_id: runId || null,
-            tool_call_id: toolCallId || null,
-            server,
-            version,
-            tool,
-            principal_id: principal.id,
-            reason: error,
-            enforce,
-          }),
-        );
-      }
-    } catch (e) {
-      console.warn('hitl: approval_denied event failed:', String((e && e.message) || e));
+  try {
+    const { server, version, tool, run_id: runId, tool_call_id: toolCallId, principal } = req;
+    // In shadow agent_invoke may have reported this call already: under its id only one of the two is kept.
+    const id = enforce === 'shadow' && UUID.test(req.hitl_event_id) ? req.hitl_event_id : undefined;
+    if (d.publishEvent) {
+      const detail = {
+        run_id: runId || null,
+        tool_call_id: toolCallId || null,
+        server,
+        version,
+        tool,
+        principal_id: principal.id,
+        reason: error,
+        enforce,
+      };
+      await d.publishEvent(hitlEvent(EVENT_DENIED, principal.tenant_id, detail, id));
     }
+  } catch (e) {
+    console.warn('hitl: approval_denied event failed:', String((e && e.message) || e));
   }
   if (enforce !== 'on') return;
   const err = new Error(error);
@@ -459,9 +458,9 @@ function natsReady() {
           );
           return JSON.parse(sc.decode(msg.data));
         },
-        /** Envelope → JetStream, subject = its type. */
+        /** Envelope → JetStream, subject = its type. The stream keeps one event per id. */
         async publishEvent(event) {
-          await nc.jetstream().publish(event.type, sc.encode(JSON.stringify(event)));
+          await nc.jetstream().publish(event.type, sc.encode(JSON.stringify(event)), { msgID: event.id });
         },
         /** Span export: Core, fire-and-forget. */
         publishSpans(subject, payload, hdrs) {

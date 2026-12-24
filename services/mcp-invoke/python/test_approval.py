@@ -89,4 +89,17 @@ async def test_not_blocked():
     assert await call(enforce="off") == (None, 1, [])
     error, ran, events = await call(enforce="shadow")
     assert (error, ran, events[0]["payload"]["enforce"]) == (None, 1, "shadow")
-    assert await call(enforce="shadow", run_id="run-1") == (None, 1, [])
+    # Also one that claims to come from a run.
+    error, ran, events = await call(enforce="shadow", run_id="run-1", policies={"status": "unavailable"})
+    assert (error, ran, len(events)) == (None, 1, 1)
+    assert (events[0]["payload"]["run_id"], events[0]["payload"]["reason"]) == ("run-1", "approval_policy_unavailable")
+
+
+@pytest.mark.asyncio
+async def test_event_id_of_agent_invoke():
+    # The id of agent_invoke's own report: the stream and the audit table keep one of the two.
+    event_id = "019b0000-0000-7000-8000-000000000001"
+    assert (await call(enforce="shadow", run_id="run-1", hitl_event_id=event_id))[2][0]["id"] == event_id
+    assert len((await call(enforce="shadow", hitl_event_id="not an id"))[2][0]["id"]) == 36
+    # Nobody can hide a refusal behind another event.
+    assert (await call(hitl_event_id=event_id))[2][0]["id"] != event_id
