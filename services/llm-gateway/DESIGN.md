@@ -39,6 +39,19 @@ Egress NP: [`deploy/docs/egress-block-verify.md`](../../deploy/docs/egress-block
 **스트리밍(`stream: true`):** 쿼터·라우트·cache·budget·billing은 위와 같고, 공급자에 `stream: true`(+`stream_options.include_usage`)로 요청해 받은 content 조각을 SSE로 바로 넘긴다 — `data: {"object":"chat.completion.chunk","choices":[{"delta":{"content":…}}]}` 반복 → 마지막에 위와 같은 **완성 `chat.completion` 본문**(tool_calls·usage·aura) 한 번 → `data: [DONE]`. 조각이 하나도 나가기 전에 끝난 경우(에러·cache hit·tool_calls만 있는 답)는 비스트림과 **같은 JSON** 응답이다. Fallback은 **첫 조각 전까지만** — 조각이 나간 뒤 공급자가 끊기면 다음 공급자로 넘기지 않고(한 답에 두 모델 섞임 방지) 마지막 이벤트가 `{"error":"stream_interrupted","status":502}`. 공급자가 200으로 답했어도 스트림 안의 오류(`{"error":…}`), `[DONE]`·`finish_reason` 없이 끊긴 스트림, 답이 없는 JSON은 **실패**다 — 캐시에 넣지 않고 성공으로 과금하지 않는다. 호출자가 연결을 끊으면 공급자 호출도 끝낸다(499 `caller_gone` · Fallback·circuit 집계 없음 · 토큰은 입력 글자 수/4와 받은 조각 수로 어림해 기록). 단, 다음 조각이 올 때 끊으므로 첫 조각 전에는 계속 기다린다. 공급자가 SSE를 안 주면(JSON) 그 content를 조각 하나로 보낸다. 클라이언트는 `stream: true` + `onDelta`(js) / `on_delta`(py)로 받고, 응답 Content-Type이 `text/event-stream`이 아니면 기존 JSON으로 읽는다.  
 예산 초과 → **402** `budget_exceeded`(+ `cost_usd`/`max_budget`/`budget_duration`) · 공급자 미호출. Rate limit은 **429** `rate_limited`.
 
+**요청 크기 (`src/request.rs`):**
+
+| 항목 | 값 | 근거 |
+|------|----|------|
+| chat 본문 | **72 MiB** | Chat 첨부 최대치 10개 × 5 MiB가 base64로 67 MiB, 나머지는 글과 도구 정의 |
+| embeddings 본문 | 2 MiB | 글만 받음 |
+| 동시에 들고 있는 큰 본문(2 MiB 초과) 합계 | **144 MiB** | 가장 큰 요청 2개. 2 MiB 이하는 세지 않고 기다리지도 않음 |
+| 파드 메모리 상한 | **512Mi** | 요청 하나가 본문의 약 2배를 씀(파싱한 값 + 공급자에 보낼 본문) → 약 290 MiB + 여유 |
+
+상한을 넘으면 **413** `request_too_large`(+ `max_bytes`), 20초 안에 자리가 나지 않으면 **503** `overloaded`, 본문이 60초 안에 다 오지 않으면 **408** `request_timeout`, JSON이 아니면 **400** `invalid_json`. 거절할 때도 본문을 끝까지 받아서 버린다 — 먼저 답하면 많은 클라이언트가 연결 끊김으로만 본다. 상한이나 동시 처리량을 바꾸면 파드 메모리도 함께 바꾼다(`tests/large_requests.rs`가 실제 최고 사용량을 매니페스트와 비교).
+
+**로그:** `crates/aura-log`. 실패한 요청과 공급자 호출의 상태·오류 코드만 남긴다. 공급자의 오류 문장은 요청 내용을 인용할 수 있어 남기지 않는다.
+
 ---
 
 ## 콘텐츠 라우팅 (`src/router.rs`)
@@ -65,7 +78,9 @@ Egress NP: [`deploy/docs/egress-block-verify.md`](../../deploy/docs/egress-block
 | `src/budget.rs` | `TenantBudgetBook` · `max_budget`+`budget_duration` · `cost_usd_since` 축 · 402 `budget_exceeded` |
 | `src/providers.rs` | ConfigMap `providers.json` → `OpenAiCompatProvider`(ollama/…) · stub fallback |
 | `src/router.rs` | `aura-auto` 휴리스틱 · pin 하향 금지 |
+| `src/request.rs` | `BodyReader` — 본문 크기 상한 · 큰 본문의 동시 처리량 |
 | `src/main.rs` | axum HTTP · `AURA_LLM_PROVIDERS_FILE` 로드 · `ResponseCache` · `TenantBudgetBook` · `stream: true` SSE 응답 |
+| `tests/large_requests.rs` | 실제 바이너리 — 최대 첨부 · 초과 · 동시 요청의 최고 메모리 · 로그 |
 | `src/parity_tests.rs` | Node selftest 패리티 |
 | `src/telemetry.rs` | LLM 스팬(`llm.chat_completions` · 부모=요청 `traceparent`) · TTFT/TPOT · 엔진 스냅샷 `EngineBook`(provider별 `/metrics` 백그라운드 폴링 · vLLM/SGLang · `AURA_LLM_ENGINE_METRICS_MS` 기본 1000 · 0=끔) · 원문은 `x-aura-capture-content: true`일 때만 — [`agent-observability-phoenix.md`](../../deploy/docs/agent-observability-phoenix.md) §3.1·§3.2. `NATS_URL`이 있으면 백그라운드로 연결해 `aura.otel.traces`로 보낸다(연결 전·실패 시 스팬 없음 · 요청 경로는 막지 않음) |
 | `clients/client.js` / `clients/client.py` | Function egress 가드 · `chatCompletions` / `chat_completions` · `X-Aura-Route-Pin` · 추적 헤더 `traceparent`·`X-Aura-Session-Id`·`X-Aura-Run-Id`(요청 필드 `traceparent`·`session_id`·`run_id`) · 기본 transport=js `fetch` / py `httpx.AsyncClient`(sync http 금지) · `stream`+`onDelta`/`on_delta` SSE 수신(`consumeChatSse`/`consume_chat_sse`) · `client.selftest.js` · `client-stream.selftest.js` · `test_client.py` |

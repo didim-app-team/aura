@@ -144,7 +144,7 @@ async fn gateway_processes_share_and_keep_the_limit() {
     let mut nats = Nats::start().await;
     let client = nats.platform().await;
 
-    let (a, b) = (Gateway::start(&nats, &[]).await, Gateway::start(&nats, &[]).await);
+    let (a, b) = (Gateway::ready(&nats).await, Gateway::ready(&nats).await);
     let calls =
         futures_util::future::join_all((0..26).map(|i| if i % 2 == 0 { &a } else { &b }.invoke("tenant-a"))).await;
     let accepted: Vec<_> = calls.iter().filter(|(st, _)| *st == 202).collect();
@@ -152,7 +152,7 @@ async fn gateway_processes_share_and_keep_the_limit() {
     assert_eq!(b.quota("tenant-a").await["inflight"], 20);
 
     drop(a);
-    let a = Gateway::start(&nats, &[]).await;
+    let a = Gateway::ready(&nats).await;
     let (st, body) = a.invoke("tenant-a").await;
     assert_eq!((st, &body["error"]), (429, &json!("max_inflight_exceeded")));
 

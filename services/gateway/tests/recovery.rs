@@ -194,3 +194,17 @@ async fn finished_and_lost_runs_leave_the_maps() {
     assert_eq!(limiter.peek("t").await.unwrap().inflight, 0);
     assert_eq!(hubs.get("r1").map(|_| ()), None);
 }
+
+/// Tests run in parallel, and another one may hold the port for a moment.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs nats-server"]
+async fn the_test_server_is_up_when_it_says_so() {
+    let mut nats = Nats::stopped();
+    let other = std::net::TcpListener::bind(("127.0.0.1", nats.port)).unwrap();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        drop(other);
+    });
+    nats.up().await;
+    async_nats::connect(nats.url("all")).await.unwrap();
+}

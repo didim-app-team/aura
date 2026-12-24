@@ -54,6 +54,7 @@ describe('a run that did not finish', () => {
     [{ code: 'llm_rate_limited', message: 'llm_rate_limited' }, '요청이 많아'],
     [{ code: 'llm_budget_exceeded' }, '사용 한도'],
     [{ code: 'task_outcome_unknown', message: 'x' }, '이미 처리됐을 수 있으니'],
+    [{ code: 'run_lost', message: 'x' }, '이미 처리됐을 수 있으니'],
     // task-bridge wraps the function's code; older agents send only a message.
     [{ code: 'function_error', message: 'agent_step_limit' }, '너무 많은 단계'],
     [{ message: 'cancelled' }, '중단했습니다'],

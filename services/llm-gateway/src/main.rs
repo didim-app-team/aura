@@ -2,6 +2,7 @@
 //! Function clients stay at services/llm-gateway/clients/client.js · client.py.
 
 use aura_llm_gateway::{
+    BodyReader, Request, MAX_CHAT_BYTES, MAX_EMBEDDINGS_BYTES,
     budget_book_from_providers_json, chat_completions, chat_completions_stream,
     embedding_provider_from_json, embeddings, load_providers_file, BillingStore, ChatResult, CircuitBreaker, EmbeddingProvider, LlmRateLimiter, ProviderCatalog,
     ResponseCache, TenantBudgetBook, DEFAULT_BURST, DEFAULT_CIRCUIT_COOLDOWN_MS, DEFAULT_CIRCUIT_FAILURES,
@@ -9,6 +10,7 @@ use aura_llm_gateway::{
 };
 use aura_llm_gateway::telemetry::{engine_targets, llm_span, EngineBook, RequestCtx, Timing};
 use aura_otel::trace::Exporter;
+use axum::body::Body;
 use axum::extract::State;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -19,6 +21,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 struct AppState {
+    bodies: BodyReader,
     billing: BillingStore,
     catalog: ProviderCatalog,
     rate: LlmRateLimiter,
@@ -36,6 +39,7 @@ struct AppState {
 
 #[tokio::main]
 async fn main() {
+    aura_log::init();
     let path = std::env::var("AURA_LLM_PROVIDERS_FILE")
         .unwrap_or_else(|_| "/etc/aura/llm-providers/providers.json".into());
     let catalog = load_providers_file(&path);
@@ -57,6 +61,7 @@ async fn main() {
     let budget = budget_book_from_providers_json(&providers_raw, now.clone());
 
     let state = Arc::new(AppState {
+        bodies: BodyReader::default(),
         billing: BillingStore::default(),
         catalog,
         rate: LlmRateLimiter::new(DEFAULT_RATE_PER_SEC, DEFAULT_BURST, now.clone()),
@@ -108,11 +113,15 @@ async fn main() {
 async fn embed(
     State(st): State<Arc<AppState>>,
     headers: axum::http::HeaderMap,
-    Json(body): Json<Value>,
+    body: Body,
 ) -> Response {
     let tenant = headers.get("x-aura-tenant-id").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+    let req = match st.bodies.read(&headers, body, MAX_EMBEDDINGS_BYTES).await {
+        Ok(r) => r,
+        Err(refused) => return json_response(refused),
+    };
     let out = tokio::task::spawn_blocking(move || {
-        embeddings(&tenant, &body, st.embeddings.as_ref(), &st.billing, &st.embeddings_rate, &st.budget)
+        embeddings(&tenant, &req.body, st.embeddings.as_ref(), &st.billing, &st.embeddings_rate, &st.budget)
     })
     .await
     .unwrap_or_else(join_error);
@@ -122,7 +131,7 @@ async fn embed(
 async fn chat(
     State(st): State<Arc<AppState>>,
     headers: axum::http::HeaderMap,
-    Json(body): Json<Value>,
+    body: Body,
 ) -> Response {
     let tenant = headers
         .get("x-aura-tenant-id")
@@ -134,17 +143,20 @@ async fn chat(
         .and_then(|v| v.to_str().ok())
         .map(str::to_string);
     let ctx = RequestCtx::from_headers(&headers);
-    let span_req = st.spans.get().map(|_| body.clone());
-    if body.get("stream").and_then(Value::as_bool) == Some(true) {
-        return chat_stream(st, tenant, pin, body, ctx, span_req).await;
+    let req = match st.bodies.read(&headers, body, MAX_CHAT_BYTES).await {
+        Ok(r) => r,
+        Err(refused) => return json_response(refused),
+    };
+    if req.body.get("stream").and_then(Value::as_bool) == Some(true) {
+        return chat_stream(st, tenant, pin, req, ctx).await;
     }
     let timing = Timing::new();
-    let st2 = st.clone();
+    let (st2, req2) = (st.clone(), req.clone());
     // ChatProvider::complete is sync (ureq); keep off the async runtime worker.
     let out = tokio::task::spawn_blocking(move || {
         chat_completions(
             &tenant,
-            &body,
+            &req.body,
             pin.as_deref(),
             &st.catalog.tiers,
             &st.catalog.providers,
@@ -157,12 +169,12 @@ async fn chat(
     })
     .await
     .unwrap_or_else(join_error);
-    record_span(&st2, &ctx, span_req.as_ref(), &out, timing);
+    record_span(&st2, &ctx, &req2.body, &out, timing);
     json_response(out)
 }
 
-fn record_span(st: &AppState, ctx: &RequestCtx, req: Option<&Value>, out: &ChatResult, mut timing: Timing) {
-    let (Some(ex), Some(req)) = (st.spans.get(), req) else { return };
+fn record_span(st: &AppState, ctx: &RequestCtx, req: &Value, out: &ChatResult, mut timing: Timing) {
+    let Some(ex) = st.spans.get() else { return };
     timing.end = Instant::now();
     let engine = out.body["aura"]["provider"].as_str().and_then(|p| st.engines.get(p));
     ex.record(llm_span(ctx, req, out.status, &out.body, &timing, engine.as_ref()));
@@ -180,18 +192,17 @@ async fn chat_stream(
     st: Arc<AppState>,
     tenant: String,
     pin: Option<String>,
-    body: Value,
+    req: Arc<Request>,
     ctx: RequestCtx,
-    span_req: Option<Value>,
 ) -> Response {
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<StreamMsg>();
-    let st_span = st.clone();
+    let (st_span, span_req) = (st.clone(), req.clone());
     tokio::task::spawn_blocking(move || {
         let delta_tx = tx.clone();
         let mut timing = Timing::new();
         let out = chat_completions_stream(
             &tenant,
-            &body,
+            &req.body,
             pin.as_deref(),
             &st.catalog.tiers,
             &st.catalog.providers,
@@ -211,7 +222,7 @@ async fn chat_stream(
     });
     let first = match rx.recv().await {
         Some(StreamMsg::Done(out, timing)) => {
-            record_span(&st_span, &ctx, span_req.as_ref(), &out, timing);
+            record_span(&st_span, &ctx, &span_req.body, &out, timing);
             return json_response(out);
         }
         Some(StreamMsg::Delta(d)) => d,
@@ -227,9 +238,10 @@ async fn chat_stream(
             Some(StreamMsg::Delta(d)) => Some((Ok(delta_event(&d)), Some(rx))),
             Some(StreamMsg::Done(out, timing)) => {
                 let (st_span, ctx, span_req) = &*span_ctx;
-                record_span(st_span, ctx, span_req.as_ref(), &out, timing);
+                record_span(st_span, ctx, &span_req.body, &out, timing);
                 let mut final_body = out.body;
                 if out.status != 200 {
+                    tracing::error!(status = out.status, "answer failed: {}", final_body["error"]);
                     final_body["status"] = json!(out.status);
                 }
                 Some((Ok(format!("data: {final_body}\n\ndata: [DONE]\n\n")), None))
@@ -265,6 +277,9 @@ fn join_error(e: impl std::fmt::Display) -> ChatResult {
 }
 
 fn json_response(out: ChatResult) -> Response {
+    if out.status >= 500 || out.status == 413 {
+        tracing::error!(status = out.status, "request failed: {}", out.body["error"]);
+    }
     (
         axum::http::StatusCode::from_u16(out.status)
             .unwrap_or(axum::http::StatusCode::INTERNAL_SERVER_ERROR),

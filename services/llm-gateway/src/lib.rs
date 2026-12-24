@@ -5,6 +5,7 @@ mod budget;
 mod cache;
 mod embeddings;
 mod providers;
+mod request;
 mod router;
 mod stream;
 pub mod telemetry;
@@ -19,6 +20,7 @@ pub use cache::{
 pub use embeddings::{
     embedding_provider_from_json, embeddings, EmbeddingBackend, EmbeddingProvider, MAX_EMBEDDING_INPUTS,
 };
+pub use request::{BodyReader, Request, MAX_CHAT_BYTES, MAX_EMBEDDINGS_BYTES};
 pub use providers::{load_providers_file, load_providers_json, OpenAiCompatProvider, ProviderCatalog};
 pub use router::*;
 pub use stream::StreamAccumulator;
@@ -449,8 +451,9 @@ fn chat_completions_inner(
             body: json!({"error":"tenant_id_required"}),
         };
     }
+    // Borrowed, here and below: with images it is many megabytes.
     let messages = match body.get("messages") {
-        Some(Value::Array(a)) => a.clone(),
+        Some(Value::Array(a)) => a,
         _ => {
             return ChatResult {
                 status: 400,
@@ -471,7 +474,7 @@ fn chat_completions_inner(
         .get("model")
         .and_then(|v| v.as_str())
         .unwrap_or("aura-default");
-    let route = resolve_route(requested, &messages, pin, Some(tiers));
+    let route = resolve_route(requested, messages, pin, Some(tiers));
     if let Some(err) = &route.error {
         return ChatResult {
             status: 503,
@@ -492,7 +495,7 @@ fn chat_completions_inner(
         requested.to_string()
     };
 
-    let cache_key = exact_match_cache_key(tenant_id, &model, &messages, body);
+    let cache_key = exact_match_cache_key(tenant_id, &model, messages, body);
     if let Some(store) = cache {
         if let Some(mut hit_body) = store.get(&cache_key) {
             if let Some(aura) = hit_body.get_mut("aura") {
@@ -540,11 +543,11 @@ fn chat_completions_inner(
         }
         let mut deltas = 0;
         let outcome = match on_delta.as_mut() {
-            Some(f) => p.complete_stream(&model, &messages, body, &mut |d: &str| {
+            Some(f) => p.complete_stream(&model, messages, body, &mut |d: &str| {
                 deltas += 1;
                 f(d)
             }, gone),
-            None => p.complete(&model, &messages, body),
+            None => p.complete(&model, messages, body),
         };
         match outcome {
             ProviderOutcome::Ok(resp) => {
@@ -627,7 +630,7 @@ fn chat_completions_inner(
             ProviderOutcome::Err { code, .. } if code == CALLER_GONE => {
                 // The provider sends its token counts last, so these are estimates: about one token
                 // per delta. Uncounted, hanging up early would get around the budget.
-                let (prompt_tokens, completion_tokens) = (estimate_prompt_tokens(&messages), deltas);
+                let (prompt_tokens, completion_tokens) = (estimate_prompt_tokens(messages), deltas);
                 billing.record(UsageEntry {
                     tenant_id: tenant_id.into(),
                     prompt_tokens,
@@ -641,6 +644,8 @@ fn chat_completions_inner(
                 return ChatResult { status: 499, body: json!({ "error": CALLER_GONE }) };
             }
             ProviderOutcome::Err { code, message } => {
+                // Not the message: providers quote the request in it.
+                tracing::warn!(provider = pid, error = code, "provider failed");
                 if let Some(cb) = circuit.filter(|_| code != PROVIDER_REJECTED) {
                     cb.record_failure(&pid);
                 }

@@ -1,6 +1,7 @@
 //! ConfigMap `providers.json` → ChatProvider list (ollama/openai/vllm/sglang OpenAI-compat).
 
 use crate::{ChatProvider, ProviderOutcome, ProviderResponse, StubProvider};
+use serde::Serialize;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::env;
@@ -19,6 +20,27 @@ pub struct OpenAiCompatProvider {
     pub fixed_model: Option<String>,
     pub api_key: Option<String>,
     pub timeout_ms: u64,
+}
+
+/// Borrows the messages: with images they are many megabytes.
+#[derive(Serialize)]
+struct ChatBody<'a> {
+    messages: &'a [Value],
+    #[serde(flatten)]
+    rest: Value,
+}
+
+struct Count(usize);
+
+impl std::io::Write for Count {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0 += bytes.len();
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
 }
 
 impl OpenAiCompatProvider {
@@ -57,20 +79,30 @@ impl OpenAiCompatProvider {
     }
 
     /// Err = (HTTP status when the provider answered, message).
-    pub(crate) fn post(&self, path: &str, body: Value) -> Result<ureq::Response, (Option<u16>, String)> {
+    pub(crate) fn post(&self, path: &str, body: &impl Serialize) -> Result<ureq::Response, (Option<u16>, String)> {
         let mut req = ureq::post(&self.endpoint(path))
             .timeout(Duration::from_millis(self.timeout_ms.max(1_000)))
             .set("content-type", "application/json");
         if let Some(key) = self.api_key.as_deref().filter(|k| !k.is_empty()) {
             req = req.set("authorization", &format!("Bearer {key}"));
         }
-        match req.send_json(body) {
+        // Counted first: a growing buffer would take up to three times the size of the images.
+        let mut size = Count(0);
+        serde_json::to_writer(&mut size, body).map_err(|e| (None, e.to_string()))?;
+        let mut bytes = Vec::with_capacity(size.0);
+        serde_json::to_writer(&mut bytes, body).map_err(|e| (None, e.to_string()))?;
+        match req.send_bytes(&bytes) {
             Ok(r) => Ok(r),
             Err(ureq::Error::Status(code, r)) => {
+                // Not the reply: it may quote the request.
+                tracing::warn!(provider = self.id, path, status = code, "provider refused");
                 let detail: String = r.into_string().unwrap_or_default().chars().take(240).collect();
                 Err((Some(code), format!("{code}:{detail}")))
             }
-            Err(e) => Err((None, e.to_string())),
+            Err(e) => {
+                tracing::warn!(provider = self.id, path, "provider not reached: {}", e.kind());
+                Err((None, e.to_string()))
+            }
         }
     }
 }
@@ -83,10 +115,9 @@ impl OpenAiCompatProvider {
             .unwrap_or(model)
     }
 
-    fn request_body(&self, model: &str, messages: &[Value], extras: &Value, stream: bool) -> Value {
+    fn request_body<'a>(&self, model: &str, messages: &'a [Value], extras: &Value, stream: bool) -> ChatBody<'a> {
         let mut body = json!({
             "model": self.use_model(model),
-            "messages": messages,
             "stream": stream,
         });
         if stream {
@@ -108,12 +139,12 @@ impl OpenAiCompatProvider {
             // Tool loops need headroom (gemma/ollama often truncate below ~256).
             body["max_tokens"] = json!(1024);
         }
-        body
+        ChatBody { messages, rest: body }
     }
 
     /// Err = (code, message) for `ProviderOutcome::Err`.
-    fn send(&self, body: Value) -> Result<ureq::Response, (String, String)> {
-        self.post("chat/completions", body).map_err(|(status, message)| {
+    fn send(&self, body: ChatBody) -> Result<ureq::Response, (String, String)> {
+        self.post("chat/completions", &body).map_err(|(status, message)| {
             (error_code(status).into(), message)
         })
     }
@@ -432,11 +463,11 @@ mod tests {
     fn request_body_forwards_numeric_temperature_only() {
         let p = OpenAiCompatProvider::new("ollama", "http://h/v1", None, None);
         let msgs = [json!({"role":"user","content":"x"})];
-        let with = p.request_body("m", &msgs, &json!({"temperature": 0.2}), false);
+        let with = p.request_body("m", &msgs, &json!({"temperature": 0.2}), false).rest;
         assert_eq!(with["temperature"], json!(0.2));
-        let bad = p.request_body("m", &msgs, &json!({"temperature": "hot"}), false);
+        let bad = p.request_body("m", &msgs, &json!({"temperature": "hot"}), false).rest;
         assert!(bad.get("temperature").is_none());
-        let none = p.request_body("m", &msgs, &json!({}), false);
+        let none = p.request_body("m", &msgs, &json!({}), false).rest;
         assert!(none.get("temperature").is_none());
     }
 }
