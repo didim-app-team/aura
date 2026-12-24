@@ -154,15 +154,7 @@ NATS는 1대라 재시작하면 모든 연결이 끊긴다. 볼륨과 이미지�
 | 대기 중인 task·이벤트·DLQ | JetStream 볼륨에 있어 남는다 |
 | CronJob | 그때 돌고 있으면 이벤트 발행이 실패할 수 있다. 매시 20분과 00:00 UTC를 피한다 |
 
-**20초 넘게 끊기면** Node 클라이언트(agent·mcp Function, `aura-control-admin`의 조회용 연결)는 재연결을 포기하고 스스로 돌아오지 않는다. NATS가 돌아온 뒤 다시 띄운다. Function 갱신은 실행 중인 대화를 끊는다.
-
-```bash
-bash deploy/scripts/refresh-functions.sh
-```
-
-```bash
-kubectl -n aura rollout restart deploy/aura-control-admin
-```
+얼마나 오래 끊겨도 NATS가 돌아오면 클라이언트가 스스로 다시 붙는다. 다시 띄울 필요가 없다. 끊긴 동안 agent·mcp Function과 `aura-control-admin`은 요청을 쌓아 두지 않고 5초 안에 `nats_unavailable`로 끝내므로, 도구 호출이 나중에 뒤늦게 실행되지 않는다 — [`services/nats-tls/DESIGN.md`](../../services/nats-tls/DESIGN.md).
 
 ### 되돌리기
 

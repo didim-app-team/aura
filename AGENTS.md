@@ -143,7 +143,7 @@ This file provides guidance to AI coding assistants (Claude Code, Codex, Gemini,
 | `deploy/sql/compliance_erase.sql` · `job_runs.sql` | 파기 요청(유예·상호 배제)·집계 함수·지운 대화에 옛 데이터 재기록 차단 / 작업 이력+이벤트 재발행(TTL·GC·erase 공용) — control DDL **뒤에** 적용 | `deploy/sql/` |
 | `deploy/k8s/compliance-erase/` | `aura.tasks.compliance.erase` **별도 Deployment** (memory 파드 비포함 · durable `aura_compliance_erase` · ns `aura`) | `deploy/k8s/compliance-erase/` |
 | `services/mcp-invoke/` | `mcp_invoke` DESIGN + `nodejs/` · `python/` (async+RPC 공유 tool path · PG 금지) | `services/mcp-invoke/` |
-| `services/nats-tls/` | Node·Python NATS 클라이언트 TLS 옵션(`NATS_TLS_*_FILE`) · Rust=`crates/aura-nats` · 스모크 `deploy/scripts/smoke-nats-mtls.sh`(로컬 nats-server) | `services/nats-tls/` |
+| `services/nats-tls/` | Node·Python NATS 클라이언트 연결: TLS 옵션(`NATS_TLS_*_FILE`) · 끊겼을 때의 재연결과 대기 한도 · Rust=`crates/aura-nats` · 스모크 `deploy/scripts/smoke-nats-mtls.sh`(로컬 nats-server) | `services/nats-tls/` |
 | `services/secrets-resolver/` | `secrets_ref` → map (`k8s:secret/<name>` · Fission mount) · mcp-invoke factory 직전 | `services/secrets-resolver/` |
 | `deploy/k8s/mcp-secrets/` | 랩 `aura-naver-search` Secret placeholder + SA/RBAC (`resourceNames`) | `deploy/k8s/mcp-secrets/` |
 | `deploy/k8s/mcp-input-secrets/` | 번들 입력 시크릿 ns **`aura-mcp-secrets`**(공통+개인) + RBAC (mcp-invoke=전용 리더 SA `aura-mcp-input-reader` 토큰 마운트·get만 · control-admin CRUD · compliance-erase delete만) | `deploy/k8s/mcp-input-secrets/` |

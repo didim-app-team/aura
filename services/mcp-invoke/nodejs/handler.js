@@ -439,18 +439,22 @@ function isRpcContext(context) {
   return false;
 }
 
-/** One connection per pod. A failed connect is not kept: the next call tries again. */
+/** One connection per pod. A failed or closed one is not kept: the next call connects again. */
 function natsReady() {
   if (!global.__auraMcpNats) {
-    global.__auraMcpNats = (async () => {
+    const { natsOptions, whenConnected, keepOpen } = requireNatsTls();
+    global.__auraMcpNats = keepOpen(async () => {
       const { connect, StringCodec, headers } = require('nats');
       const nc = await connect({
         servers: process.env.NATS_URL || 'nats://nats.aura.svc.cluster.local:4222',
-        ...requireNatsTls().natsTlsOptions(),
+        ...natsOptions(),
       });
+      const ready = whenConnected(nc);
       const sc = StringCodec();
       return {
+        nc,
         async resolve(payload) {
+          await ready();
           const msg = await nc.request(
             'aura.rpc.control.resolve',
             sc.encode(JSON.stringify(payload || {})),
@@ -460,6 +464,7 @@ function natsReady() {
         },
         /** Envelope → JetStream, subject = its type. The stream keeps one event per id. */
         async publishEvent(event) {
+          await ready();
           await nc.jetstream().publish(event.type, sc.encode(JSON.stringify(event)), { msgID: event.id });
         },
         /** Span export: Core, fire-and-forget. */
@@ -469,12 +474,9 @@ function natsReady() {
           nc.publish(subject, payload, { headers: h });
         },
       };
-    })();
-    global.__auraMcpNats.catch(() => {
-      global.__auraMcpNats = null;
     });
   }
-  return global.__auraMcpNats;
+  return global.__auraMcpNats();
 }
 
 /** One tracer per pod; spans go out over the pod's NATS connection. */

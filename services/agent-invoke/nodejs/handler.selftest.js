@@ -468,6 +468,8 @@ async function main() {
     rateLimiter: rlQ,
     resolve: async () => ({ type: 'control.resolve.done', cfg: {}, secrets_ref: null }),
     recall: async () => ({ items: [] }),
+    mcpTool: async () => ({ ok: true }),
+    publishStream: async () => {},
   });
   assert.ok(httpPoison.status >= 400 && httpPoison.status < 500);
   assert.strictEqual(JSON.parse(httpPoison.body).type, 'agent.invoke.error');
@@ -708,6 +710,8 @@ async function main() {
       tracer,
       resolve: async () => ({ runtime: 'nodejs', cfg: {}, source: {} }),
       recall: async () => ({ items: [] }),
+      mcpTool: async () => ({ ok: true }),
+      publishStream: async () => {},
       runTurn: async () => ({ text: 'ok' }),
     });
     assert.strictEqual(spans[0].name, 'agent.invoke');

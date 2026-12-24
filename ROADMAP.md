@@ -40,7 +40,8 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 - [~] **서비스 로그** — Gateway·auth·rpc-bridge·LLM Gateway 코드 완료(`crates/aura-log`), 랩 배포 전
 - [~] **Gateway 복구·메모리** — NATS에 계속 재연결하고 끊긴 동안 readiness 실패 · 끝난 실행은 300초 뒤 삭제 · 코드 완료, 랩 배포 전 — [`services/gateway/DESIGN.md`](services/gateway/DESIGN.md)
 - [~] **자격 증명 정리 · 장애 알림** — 운영 자격 증명 교체 · `sql-mcp` 전용 계정 · 서비스가 멈췄을 때 알림
-- [~] **NATS 접속 제한** — 인증서가 있는 클라이언트만 암호화해서 접속 · 클러스터 밖 포트 없음 · 매니페스트와 점검 도구 완료, 적용은 별도 — [`nats-mtls-secrets.md`](deploy/docs/nats-mtls-secrets.md) «전환 순서» · **담당: 민경**
+- [x] **NATS 접속 제한** — **랩 적용(2026-12-24)** · 인증서가 있는 클라이언트만 암호화해서 접속 · 클러스터 밖 포트 없음 — [`nats-mtls-secrets.md`](deploy/docs/nats-mtls-secrets.md)
+- [~] **NATS 장기 끊김 복구** — Node·Python 클라이언트가 재연결을 포기하지 않음 · 끊긴 동안의 요청은 5초 안에 실패하고 나중에 실행되지 않음 · 코드 완료, 랩 배포 전 — [`services/nats-tls/DESIGN.md`](services/nats-tls/DESIGN.md) · **담당: 민경**
 
 쓰면서 고칠 것:
 
@@ -504,7 +505,7 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 - [x] **LLM Gateway Circuit Breaker 배선** — 비스트림·스트림 공용 · 연속 장애 5회 → 30초 차단 · 4xx 거절은 제외 — [`services/llm-gateway/DESIGN.md`](services/llm-gateway/DESIGN.md)
 - [x] **OTel 계측** — 스팬 생성·전파·NATS 송신 코드 완료(Gateway·LLM Gateway·agent/mcp Node·Python) · 랩 PASS(2026-12-23 · 한 트레이스 끝까지 · Phoenix 조회) · 잔여: DeepEval·골든셋(8~9단계)
 - [x] **NATS mTLS 클라이언트 지원** — Rust·Node·Python 연결이 `NATS_TLS_{CA,CERT,KEY}_FILE`로 mTLS · 없으면 평문 — [`deploy/docs/nats-mtls-secrets.md`](deploy/docs/nats-mtls-secrets.md)
-- [~] **NATS mTLS 적용** — 인증서 스크립트·배포 설정·차단 전 점검 구현 · 적용은 «내부 공개 전»의 «NATS 접속 제한» · **담당: 민경**
+- [x] **NATS mTLS 적용** — **랩 적용(2026-12-24)** · 인증서가 있는 클라이언트만 접속 — [`nats-mtls-secrets.md`](deploy/docs/nats-mtls-secrets.md)
 - [x] **샌드박스: 권한 축소 + Egress 차단** — `default` 전체 deny-default · 비root/seccomp · 랩 적용(2026-12-23) — [`mcp-bundle-isolation.md`](deploy/docs/mcp-bundle-isolation.md)
 - [~] **샌드박스: 번들 정적 분석** — **랩 적용(2026-12-23) · 경고만** — 등록·활성화 때 검사 · 버전별 결과를 Admin에 표시 · 활성 번들 재검사 — [`bundle-static-scan.md`](deploy/docs/bundle-static-scan.md) · 검사할 수 있는 활성 번들은 경고 없음 · 잔여: 명령 실행·`eval`·`/secrets`·코드에 적힌 키를 거부로 전환 · **담당: 민경**
 - [x] **샌드박스: 외부 주소 등록 + `aura-egress-proxy`** — Admin에서 버전별 등록 · 등록하면 허용 · 감사 · `smoke-egress-proxy.sh` — [`egress-registration.md`](deploy/docs/egress-registration.md)

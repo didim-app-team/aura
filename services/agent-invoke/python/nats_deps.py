@@ -14,16 +14,16 @@ _deps: dict[str, Any] | None = None
 MCP_TIMEOUT_S = 27.0
 
 
-def _tls_options() -> dict[str, Any]:
+def _nats_tls() -> Any:
     here = Path(__file__).resolve().parent
     for cand in (here, here.parent.parent / "nats-tls"):
         if (cand / "nats_tls.py").exists():
             if str(cand) not in sys.path:
                 sys.path.insert(0, str(cand))
             break
-    from nats_tls import nats_tls_options
+    import nats_tls
 
-    return nats_tls_options()
+    return nats_tls
 
 
 def build_stream_subject(run_id: str) -> str:
@@ -46,8 +46,9 @@ async def create_nats_deps(
     import nats
 
     url = servers or os.environ.get("NATS_URL") or "nats://nats.aura.svc.cluster.local:4222"
-    connector = connect or nats.connect
-    nc = await connector(url, **_tls_options())
+    tls = _nats_tls()
+    nc = await tls.connect_nats(connect or nats.connect, url)
+    ready = tls.when_connected(nc)
 
     async def request_json(
         subject: str,
@@ -56,6 +57,7 @@ async def create_nats_deps(
         timeout_s: float = request_timeout_s,
     ) -> dict[str, Any]:
         extra = {"headers": {"traceparent": traceparent}} if traceparent else {}
+        await ready()
         msg = await nc.request(
             subject,
             json.dumps(payload or {}).encode("utf-8"),
@@ -77,9 +79,11 @@ async def create_nats_deps(
 
     async def publish_spans(subject: str, payload: bytes, headers: dict[str, str]) -> None:
         """Span export (aura_otel_trace.Tracer publish): Core, fire-and-forget."""
-        await nc.publish(subject, payload, headers=headers)
+        if getattr(nc, "is_connected", True):
+            await nc.publish(subject, payload, headers=headers)
 
     async def publish_stream(run_id: str, frame: dict[str, Any] | None) -> None:
+        await ready()
         await nc.publish(
             build_stream_subject(run_id),
             json.dumps(frame or {}).encode("utf-8"),
@@ -103,6 +107,7 @@ async def create_nats_deps(
 
     async def publish_capture(envelope: dict[str, Any] | None) -> None:
         """Turn end → JetStream aura.tasks.memory.capture (memory-capture Deployment)."""
+        await ready()
         payload = json.dumps(envelope or {}).encode("utf-8")
         js = nc.jetstream() if hasattr(nc, "jetstream") else None
         if js is not None:
@@ -112,6 +117,7 @@ async def create_nats_deps(
 
     async def publish_event(event: dict[str, Any]) -> None:
         """Envelope → JetStream, subject = its type. The stream keeps one event per id. Returns once stored."""
+        await ready()
         await nc.jetstream().publish(event["type"], json.dumps(event).encode("utf-8"), headers={"Nats-Msg-Id": event["id"]})
 
     async def close() -> None:
@@ -135,9 +141,9 @@ async def create_nats_deps(
 
 
 async def get_nats_deps() -> dict[str, Any]:
-    """Process-local singleton (Fission specialized pod reuse)."""
+    """Process-local singleton (Fission specialized pod reuse). A closed connection is replaced."""
     global _deps
-    if _deps is not None:
+    if _deps is not None and not _deps["nc"].is_closed:
         return _deps
     _deps = await create_nats_deps()
     return _deps

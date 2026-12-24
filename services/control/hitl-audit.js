@@ -131,7 +131,8 @@ async function runHitlAudit({ connect, pool, retryMs = 30_000 }) {
       const consumer = await nc.jetstream().consumers.get(STREAM, DURABLE);
       console.log('hitl-audit consuming', DURABLE);
       for await (const msg of await consumer.consume({ max_messages: 50 })) await handleMessage(msg, pool);
-      if (nc.isDraining() || nc.isClosed()) return;
+      // Closed by us: done. Closed by an error the client does not retry: start over below.
+      if (nc.isDraining() || (nc.isClosed() && !(await nc.closed()))) return;
     } catch (err) {
       console.error('hitl-audit: stopped, retrying:', String((err && err.message) || err));
     }

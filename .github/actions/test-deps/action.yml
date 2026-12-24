@@ -1,5 +1,5 @@
 name: test-deps
-description: Node, Python and the locked packages the tests need
+description: Node, Python, nats-server and the locked packages the tests need
 runs:
   using: composite
   steps:
@@ -22,3 +22,10 @@ runs:
           npm ci --prefix "$dir" --no-audit --no-fund
         done
         python3 -m pip install --quiet --require-hashes -r requirements.lock
+    # Same version as deploy/k8s/base. The reconnect tests stop and start it.
+    - shell: bash
+      run: |
+        curl -fsSL -o /tmp/nats.tar.gz https://github.com/nats-io/nats-server/releases/download/v2.15.3/nats-server-v2.15.3-linux-amd64.tar.gz
+        echo "32e18c1e78d7ef4f86e483070eef3abb2647c3d4d67e29668077c7ad81da0797  /tmp/nats.tar.gz" | sha256sum -c
+        tar xzf /tmp/nats.tar.gz -C "$RUNNER_TEMP" --strip-components=1
+        echo "NATS_SERVER_BIN=$RUNNER_TEMP/nats-server" >> "$GITHUB_ENV"

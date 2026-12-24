@@ -154,6 +154,16 @@ async def test_gateway_error_ends_the_run_with_an_error(status, error, code):
         assert (plain.out["type"], plain.out["error"]) == ("agent.invoke.error", code)
 
 
+async def test_the_reason_reaches_the_caller_when_the_error_frame_cannot_be_sent():
+    async def publish_stream(_run_id, event):
+        if event["type"] == "RUN_ERROR":
+            raise RuntimeError("nats_unavailable")
+
+    async with Gateway(js(502, {"error": "all_providers_failed"})) as gw:
+        r = await run(gw, publish_stream=publish_stream)
+        assert (r.out["type"], r.out["error"]) == ("agent.invoke.error", "llm_unavailable")
+
+
 @pytest.mark.parametrize("reply", [js(200, {}), js(200, {"error": "x"}), raw(200, "text/html", "<html>")])
 async def test_an_answer_that_is_not_one_is_an_error(reply):
     async with Gateway(reply) as gw:
