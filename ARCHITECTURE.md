@@ -846,7 +846,7 @@ Function은 `aura.rpc.control.resolve` 브리지로 `source_meta`(+`overlay_id` 
 고위험 전용 RuntimeClass/노드풀(M5): [`deploy/docs/high-risk-tenant-nodepool.md`](deploy/docs/high-risk-tenant-nodepool.md) · `check-high-risk-tenant-nodepool.sh`.  
 Egress 차단 검증(오프라인 계산 · 랩 실접속): [`deploy/docs/egress-block-verify.md`](deploy/docs/egress-block-verify.md) · `deploy/k8s/sandbox-egress/`.
 
-> **구현 상태 (2026-12-23):** 권한 축소와 Egress 정책은 랩 `default`에 적용했다. 외부 주소 등록과 `aura-egress-proxy`는 구현했고([`egress-registration.md`](deploy/docs/egress-registration.md)) 랩에서 `enforce`(등록하지 않은 주소 거부)로 돈다. 프록시를 거치지 않는 외부 접속은 NetworkPolicy가 막는다. 번들 정적 분석은 코드 완료·랩 배포 전이고 경고만 한다([`bundle-static-scan.md`](deploy/docs/bundle-static-scan.md)). 잔여 = [ROADMAP 「실구현·배선 잔여」](ROADMAP.md#실구현배선-잔여-2026-12-22-코드-대조).
+> **구현 상태 (2026-12-23):** 권한 축소와 Egress 정책은 랩 `default`에 적용했다. 외부 주소 등록과 `aura-egress-proxy`는 구현했고([`egress-registration.md`](deploy/docs/egress-registration.md)) 랩에서 `enforce`(등록하지 않은 주소 거부)로 돈다. 프록시를 거치지 않는 외부 접속은 NetworkPolicy가 막는다. 번들 정적 분석은 랩에 적용했고 경고만 한다([`bundle-static-scan.md`](deploy/docs/bundle-static-scan.md)). 잔여 = [ROADMAP 「실구현·배선 잔여」](ROADMAP.md#실구현배선-잔여-2026-12-22-코드-대조).
 
 ### 9.2 시크릿 전송 · 캐시
 
@@ -946,7 +946,7 @@ M5 테넌트 하드 $ budget: [`deploy/docs/llm-gateway-budget.md`](deploy/docs/
 
 설계 정본: [`deploy/docs/agent-observability-phoenix.md`](deploy/docs/agent-observability-phoenix.md).
 
-> **구현 상태 (2026-12-23):** 인젝터·exporter(3언어)·전파·스팬·Phoenix 매니페스트는 코드 완료(로컬 PgBouncer+NATS E2E PASS) · 원문 opt-in = `tenant_meta.capture_content`(기본 off · Admin API + Tenant 화면 토글) · 랩 미배포.
+> **구현 상태 (2026-12-23):** 인젝터·exporter(3언어)·전파·스팬·Phoenix 매니페스트는 랩에 적용했다 · 원문 opt-in = `tenant_meta.capture_content`(기본 off · Admin API + Tenant 화면 토글).
 
 ---
 

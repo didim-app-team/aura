@@ -3,7 +3,7 @@
 격리 정책 정본: [`mcp-bundle-isolation.md`](mcp-bundle-isolation.md) §3 · 외부 주소: [`egress-registration.md`](egress-registration.md).
 코드: `services/control/bundle-scan*.js` · 화면: Admin → Sources의 **scan** 열 · DDL: [`control_bundle_scans.sql`](../sql/control_bundle_scans.sql).
 
-**상태 (2026-12-23): 코드 완료 · 랩 배포 전 · 경고만.** 어떤 결과도 활성화를 막지 않는다.
+**상태 (2026-12-23): 랩 적용 · 경고만.** 어떤 결과도 활성화를 막지 않는다.
 
 control-admin이 agent·MCP 번들(Node·Python · 단일 파일·zip)의 코드를 **실행하지 않고 읽어서** 위험한 부분을 찾는다. 실수와 단순한 악성 코드를 알리는 용도다. 결과가 깨끗해도 안전하다는 뜻은 아니다([한계](#한계)).
 
