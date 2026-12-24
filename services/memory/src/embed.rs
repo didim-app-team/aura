@@ -120,8 +120,8 @@ pub fn clip(text: &str) -> String {
     text.chars().take(MAX_INPUT_CHARS).collect()
 }
 
-/// Rows whose current text has no vector of this model. A topic that goes on writes new `episodic`
-/// rows under the same id: only the newest one counts.
+/// Rows whose current text has no vector of this model. An id can have several `episodic` rows from
+/// older versions of capture: only the newest one counts.
 /// A vector's `created_at` is the `updated_at` of the row it was made from, so "current" is an equality:
 /// comparing clocks would miss a change whose transaction began before the embedding and ended after it.
 /// `$2` = only these ids, or NULL for all · `$3` = continue after this id.

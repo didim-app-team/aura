@@ -19,8 +19,12 @@ pub const RESUMMARIZE_MAX_CHARS: usize = 24_000;
 
 #[derive(Debug, Clone, Error, PartialEq, Eq)]
 pub enum SummarizerError {
+    /// No answer, or an answer that may be another one in a moment.
     #[error("summarizer_http:{0}")]
     Http(String),
+    /// The Gateway refuses this call (budget, unknown model, …).
+    #[error("summarizer_refused:{0}")]
+    Refused(u16),
     #[error("summarizer_bad_response")]
     BadResponse,
 }
@@ -334,17 +338,21 @@ impl LlmGatewaySummarizer {
             ],
         });
         let url = format!("{}/v1/chat/completions", self.base_url);
-        let call = || -> Result<Value, String> {
+        let http = |e: String| SummarizerError::Http(e);
+        let call = || -> Result<Value, SummarizerError> {
             ureq::post(&url)
                 .timeout(self.timeout)
                 .set("x-aura-tenant-id", tenant_id)
                 .set("x-aura-route-pin", "simple")
                 .send_json(body.clone())
-                .map_err(|e| e.to_string())?
+                .map_err(|e| match e {
+                    ureq::Error::Status(s, _) if (400..500).contains(&s) && s != 408 && s != 429 => SummarizerError::Refused(s),
+                    e => http(e.to_string()),
+                })?
                 .into_json()
-                .map_err(|e| e.to_string())
+                .map_err(|e| http(e.to_string()))
         };
-        let v = crate::embed::blocking(call).map_err(SummarizerError::Http)?;
+        let v = crate::embed::blocking(call)?;
         v.pointer("/choices/0/message/content")
             .and_then(|c| c.as_str())
             .map(str::to_string)

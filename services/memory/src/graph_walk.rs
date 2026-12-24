@@ -89,7 +89,7 @@ SELECT i.id::text AS id, i.memory_type::text AS memory_type, i.content, i.sessio
    AND (i.memory_type <> 'episodic' OR i.created_at > now() - interval '24 months')
    AND (
          ($2::text IS NOT NULL AND i.principal_id = $2)
-      OR ($3::text IS NOT NULL AND i.session_id = $3)
+      OR ($3::text IS NOT NULL AND i.session_id = $3 AND i.principal_id IS NULL)
        )
  ORDER BY i.created_at DESC
 "#;

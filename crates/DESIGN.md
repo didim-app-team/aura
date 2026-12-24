@@ -18,7 +18,7 @@
 | `aura-otel` | attribute allowlist · `maskSecrets` 패리티 · 상관 ID 필수 |
 | `aura-log` | 서비스 로그 설정 `init()` — stdout · 기본 수준 `info`(라이브러리는 `warn`) · `RUST_LOG`로 교체 |
 | `aura-nats-smoke` | Phase 0 성공 바이너리: Core RR echo + JetStream pull echo · **distroless** 이미지 템플릿 |
-| `aura-js-worker` | memory/compliance JetStream pull 워커 (Node `jetstream-worker.js` 패리티) |
+| `aura-js-worker` | `memory_capture` JetStream pull 워커 — 한 건씩 처리 · 처리 중 연장 · 간격 재시도 · `AURA_DLQ` |
 | `aura-s3` | 배치용 최소 S3 클라이언트(SigV4 · path-style · blocking) — ListObjectsV2 · DeleteObject |
 | `aura-principal` | 공유 `verify_principal` / HMAC mint · AuthN 엣지 계약([`chat-authn-edge.md`](../deploy/docs/chat-authn-edge.md)) · IdP SDK 없음 |
 | `services/auth` (`aura-auth`) | AuthN 엣지 local bcrypt → mint · PG `local_auth_credentials` · ([`services/auth/DESIGN.md`](../services/auth/DESIGN.md)) |

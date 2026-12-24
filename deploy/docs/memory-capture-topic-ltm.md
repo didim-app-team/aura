@@ -48,8 +48,29 @@ agent_invoke (턴 종료)
 
 - 전송: `POST $AURA_LLM_GATEWAY_URL/v1/chat/completions` · `x-aura-tenant-id`=테넌트(쿼터·budget·billing 귀속) · model=`AURA_MEMORY_SUMMARY_MODEL`(기본 `aura-auto`) + `x-aura-route-pin: simple` · `temperature 0` · 호출당 타임아웃 20s.
 - **TX 밖**에서 먼저 호출하고 결과만 `persist_capture_result` 단일 TX로 쓴다.
-- 이미 처리한 `turn_id`면 LLM을 부르지 않고 noop(재전달 비용 0).
-- **폴백(장애):** `AURA_LLM_GATEWAY_URL` 미설정 · HTTP 오류 · 타임아웃 · JSON 파싱 실패 → 결정적 라우팅/요약(lab/offline 규칙)으로 대신해 persist는 막지 않는다. 폴백도 입력은 턴 전사 · 제목은 **질문**에서 만든다. Triple 실패만 나면 규칙 추출로 대신한다. 결과 envelope `summarizer: "llm" | "fallback"`.
+- 이미 저장한 `turn_id`면 LLM을 부르지 않고 noop(재전달 비용 0).
+- **폴백(장애):** `AURA_LLM_GATEWAY_URL` 미설정 · 4xx(408·429 제외) · JSON 파싱 실패, 그리고 **한 번 더 시도해도** 연결 실패·타임아웃·5xx·429 → 결정적 라우팅/요약(lab/offline 규칙)으로 대신해 persist는 막지 않는다. 폴백도 입력은 턴 전사 · 제목은 **질문**에서 만든다. Triple 실패만 나면 규칙 추출로 대신한다. 결과 envelope `summarizer: "llm" | "fallback"`.
+
+## 실패 · 재시도 · 중복 방지
+
+JetStream은 같은 메시지를 두 번 줄 수 있으므로 **메시지는 한 번 이상, 저장은 한 번**이 원칙이다. 워커는 `crates/aura-js-worker`.
+
+| 실패 | 처리 |
+|------|------|
+| 일시 오류 — DB 연결·잠금·없는 테이블, 핸들러 패닉 | 10초 · 60초 · 300초 뒤 다시(모두 4번 · `AURA_TASK_RETRY_S`) → 그래도 실패하면 `AURA_DLQ` |
+| LLM 연결 실패·타임아웃·5xx·429 | 한 번만 다시 시도하고, 또 실패하면 위 폴백으로 저장(대화 원문이 요약 품질보다 중요) |
+| DB가 데이터를 거절(SQLSTATE 22·23) | 다시 해도 같으므로 바로 `AURA_DLQ` |
+| 형식 오류(JSON·`tenant_id`·본문 없음) · 대화 소유자가 다름 · 이미 파기한 대화(`session_erased`) | 바로 종료하고 오류 이벤트만 남긴다. **DLQ에 넣지 않는다**(고칠 수 없거나, 보관하면 안 되는 내용) |
+
+- DLQ subject는 `aura.dlq.tasks.memory.capture`, `may_have_run`은 항상 `false` — 다시 넣어도 중복되지 않는다([`dlq-replay.md`](dlq-replay.md)).
+- 오류 이벤트는 포기할 때 한 번만 낸다. `id`·`tenant_id`·`error`만 담고 대화 내용은 담지 않는다.
+- **한 번에 한 건만** 받아 온다. 미리 받아 두면 기다리는 동안 `AckWait`가 지나 다시 전달된다. 처리 중에는 `AckWait`의 1/3마다 연장하고, 5분을 넘기면 멈춘 것으로 보고 프로세스를 끝낸다(다른 파드가 이어받음).
+- **저장 여부는 턴으로 판단한다.** `persist_capture_result`가 대화 단위 잠금을 잡고 그 `turn_id`의 행이 있는지 본다. topic의 마지막 턴만 보면, 다음 턴이 저장된 뒤 다시 전달된 옛 턴을 못 알아본다. `turn_id`와 `id`가 모두 없으면 본문 해시를 쓴다.
+- 요약하는 사이 다른 턴이 같은 topic을 바꿨으면(`turn_count` 비교) 덮어쓰지 않고 처음부터 다시 한다.
+- 재시도하는 동안 다음 턴이 먼저 저장될 수 있다. 대화 기록은 저장한 시각이 아니라 **요청한 시각** 순으로 보인다.
+- `session_id`가 없는 실행은 각각 별도의 대화(`session_id` = `turn_id`)로 저장한다.
+
+검증: `bash deploy/scripts/smoke-memory-capture-retry.sh`(로컬 nats-server·PostgreSQL·PgBouncer · 클러스터 불필요).
 
 ## 요청 시 재요약 (세션 제목·요약)
 
@@ -62,9 +83,11 @@ agent_invoke (턴 종료)
 | `memory_type` | 의미 | SoR |
 |---------------|------|-----|
 | `short_term` | 세션 활성 topic **스냅샷** (원문 턴 금지 · embed 금지) | `memory_items` |
-| `episodic` | topic **누적 서사**; `metadata.topic_id` 필수 | `memory_items` |
+| `episodic` | topic **누적 서사**; `metadata.topic_id` 필수 · topic당 **한 행**(이어지면 내용과 `created_at`을 갱신) | `memory_items` |
 | `long_term` | 주제 무관 **원자 사실** | `memory_items` |
 | `semantic` | **정본 = nodes/edges**; item은 그래프 파생 verbalization | nodes/edges + 선택 item |
+
+**트리플:** 주어와 목적어가 같거나 한쪽이 비면 그 트리플만 건너뛴다. **제목**은 대화 안에서 겹치지 않게 ` (2)`를 붙인다.
 
 `memory_topic_summaries` = 라우팅/커서 SoR (5번째 `memory_type` 아님 · inject 직접 소스 아님).
 
@@ -102,6 +125,7 @@ API: `persist_capture_result` — topic UPSERT + items + graph MERGE 동일 TX.
 ```bash
 bash deploy/scripts/check-memory-capture.sh
 bash deploy/scripts/check-memory-topic-ltm.sh
+bash deploy/scripts/smoke-memory-capture-retry.sh   # 로컬 PostgreSQL·PgBouncer·nats-server 필요
 cargo test -p aura-memory --lib
 ```
 
