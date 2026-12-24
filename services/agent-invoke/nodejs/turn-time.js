@@ -45,4 +45,22 @@ function formatTurnTime(now, timezone) {
   return `${p.year}-${p.month}-${p.day} (${p.weekday}) ${p.hour}:${p.minute}, ${timezone} (UTC${offset})`;
 }
 
-module.exports = { turnTime, formatTurnTime, DEFAULT_TIMEZONE };
+const DAYS = [['어제', -1], ['오늘', 0], ['내일', 1], ['모레', 2], ['글피', 3]];
+const WEEKS = [['지난주', -1], ['이번 주', 0], ['다음 주', 1], ['다다음 주', 2]];
+const WEEKDAYS = '월화수목금토일';
+
+/**
+ * One `다음 주 화요일: 2026-12-29` per line, weeks from Monday. Models miscount weekdays, so they look
+ * the date up instead; wording and one-per-line were measured (agent-inject-contract «현재 시각»).
+ */
+function dateTable(now, timezone) {
+  const today = Date.parse(formatTurnTime(now, timezone).slice(0, 10)); // the local date, as UTC midnight
+  const day = (n) => new Date(today + n * 86400000).toISOString().slice(0, 10);
+  const monday = -((new Date(today).getUTCDay() + 6) % 7);
+  return [
+    ...DAYS.map(([name, n]) => `${name}: ${day(n)}`),
+    ...WEEKS.flatMap(([name, w]) => [...WEEKDAYS].map((d, i) => `${name} ${d}요일: ${day(monday + 7 * w + i)}`)),
+  ].join('\n');
+}
+
+module.exports = { turnTime, formatTurnTime, dateTable, DEFAULT_TIMEZONE };

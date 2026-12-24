@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import os
 import re
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -45,3 +45,22 @@ def format_turn_time(now: str, tz: str) -> str:
     t = datetime.fromisoformat(now.replace("Z", "+00:00")).astimezone(ZoneInfo(tz))
     offset = t.strftime("%z")
     return f"{t:%Y-%m-%d} ({_WEEKDAYS[t.weekday()]}) {t:%H:%M}, {tz} (UTC{offset[:3]}:{offset[3:5]})"
+
+
+_DAYS = (("어제", -1), ("오늘", 0), ("내일", 1), ("모레", 2), ("글피", 3))
+_WEEKS = (("지난주", -1), ("이번 주", 0), ("다음 주", 1), ("다다음 주", 2))
+
+
+def date_table(now: str, tz: str) -> str:
+    """One `다음 주 화요일: 2026-12-29` per line, weeks from Monday.
+
+    Models miscount weekdays, so they look the date up instead; wording and one-per-line were
+    measured (agent-inject-contract «현재 시각»).
+    """
+    today = date.fromisoformat(format_turn_time(now, tz)[:10])
+    monday = today - timedelta(days=today.weekday())
+    lines = [f"{name}: {today + timedelta(days=n)}" for name, n in _DAYS]
+    lines += [
+        f"{name} {d}요일: {monday + timedelta(days=7 * w + i)}" for name, w in _WEEKS for i, d in enumerate("월화수목금토일")
+    ]
+    return "\n".join(lines)

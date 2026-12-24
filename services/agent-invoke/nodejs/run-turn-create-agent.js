@@ -11,7 +11,7 @@ const { toolCallFrames, toolOutputForModel } = require('./tool-frames');
 const { userContentWithAttachments } = require('./attachments');
 const { isA2aEntrypoint, a2aRunTurn } = require('./a2a-client');
 const { tightened } = require('./tool-gate');
-const { formatTurnTime } = require('./turn-time');
+const { dateTable, formatTurnTime } = require('./turn-time');
 
 /** Default attachment reader: object store, caller's tenant refs/ only (lazy — tests inject). */
 function defaultReadRef(tenantId) {
@@ -261,7 +261,7 @@ function composeSystemPrompt(basePrompt, toolNames, memory, opts) {
   // Last: it changes every minute, so everything before it stays reusable for the provider's prefix cache.
   if (opts && opts.now) {
     parts.push(
-      `[Current time]\n${formatTurnTime(opts.now, opts.timezone)}\n` +
+      `[Current time]\n${formatTurnTime(opts.now, opts.timezone)}\n${dateTable(opts.now, opts.timezone)}\n` +
         'Use this for "today", "tomorrow", "this week" and the like, and give times to tools with this UTC offset, not Z. Never guess the date.',
     );
   }

@@ -9,7 +9,7 @@ import pytest
 
 from handler import invoke_once
 from run_turn import compose_system_prompt
-from turn_time import format_turn_time, turn_time
+from turn_time import date_table, format_turn_time, turn_time
 
 FIXTURE = json.loads((Path(__file__).parent.parent / "testdata" / "turn_time.json").read_text())
 NOW = FIXTURE["now"]
@@ -26,9 +26,17 @@ def test_shared_cases(case, monkeypatch):
         assert format_turn_time(got["now"], got["timezone"]) == case["text"]
 
 
+@pytest.mark.parametrize("case", FIXTURE["tables"], ids=lambda c: c["why"])
+def test_date_table(case):
+    rows = date_table(case["now"], case["timezone"]).split("\n")
+    assert len(rows) == 5 + 4 * 7
+    assert [line for line in case["lines"] if line not in rows] == []
+
+
 def test_block_is_last_after_memory():
     p = compose_system_prompt("x", ["a"], {"notes": "old note"}, now=NOW, timezone="Asia/Seoul")
-    assert "old note\n\n[Current time]\n2026-12-25 (Friday) 00:42, Asia/Seoul (UTC+09:00)\n" in p
+    assert "old note\n\n[Current time]\n2026-12-25 (Friday) 00:42, Asia/Seoul (UTC+09:00)\n어제: 2026-12-24\n오늘: 2026-12-25\n" in p
+    assert "\n다다음 주 일요일: 2027-01-10\nUse this for" in p
     assert p.endswith("Never guess the date.")
 
 

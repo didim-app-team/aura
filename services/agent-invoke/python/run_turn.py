@@ -12,7 +12,7 @@ from typing import Any, Awaitable, Callable
 
 from a2a_client import a2a_run_turn, is_a2a_entrypoint
 from tool_gate import RunCancelled, tightened
-from turn_time import format_turn_time
+from turn_time import date_table, format_turn_time
 
 MAX_AGENT_DEPTH = 2
 # Conversation history sent to the LLM (DESIGN «대화 이력» · parity with nodejs).
@@ -209,7 +209,7 @@ def compose_system_prompt(
     # Last: it changes every minute, so everything before it stays reusable for the provider's prefix cache.
     if now and timezone:
         parts.append(
-            f"[Current time]\n{format_turn_time(now, timezone)}\n"
+            f"[Current time]\n{format_turn_time(now, timezone)}\n{date_table(now, timezone)}\n"
             'Use this for "today", "tomorrow", "this week" and the like, and give times to tools with this UTC offset, not Z. Never guess the date.'
         )
     return "\n\n".join(parts)
