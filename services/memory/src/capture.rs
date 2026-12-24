@@ -9,6 +9,7 @@ use crate::persist::{check_turn, persist_capture_result, PersistCaptureInput};
 use crate::sqlx_client::open_pg_client;
 use crate::store::{with_tenant_tx, PgClient, StoreError};
 use crate::summarizer::{
+    after_changes, only_asked_about,
     transcript_from_payload, LlmGatewaySummarizer, LlmSummary, Summarizer, SummarizerError, TurnTranscript,
 };
 use crate::topic_summaries::{
@@ -514,6 +515,25 @@ fn llm_or_fallback<T>(answer: Result<T, SummarizerError>, wait_for_llm: bool) ->
     }
 }
 
+/// Changed facts first, then what is new beside them.
+fn changes_and_triples(
+    s: &dyn Summarizer,
+    tenant_id: &str,
+    summary: &str,
+    transcript: &TurnTranscript,
+    known: &[Value],
+) -> Result<Vec<Value>, SummarizerError> {
+    let ask = !known.is_empty() && !transcript.question.trim().is_empty();
+    let mut out = match ask.then(|| s.changes(tenant_id, &transcript.question, known)) {
+        None | Some(Err(SummarizerError::BadResponse)) => vec![],
+        Some(changes) => changes?,
+    };
+    let known = after_changes(known, &out);
+    let new = s.triples(tenant_id, summary, &transcript.prompt_text(), &known)?;
+    out.extend(new.into_iter().filter(|t| !only_asked_about(&transcript.question, t)));
+    Ok(out)
+}
+
 /// `wait_for_llm`: an unreachable LLM is an error (try again later) instead of the deterministic route.
 #[allow(clippy::too_many_arguments)]
 pub fn plan_capture_turn_used(
@@ -564,7 +584,7 @@ pub fn plan_capture_turn_used(
         None => {
             let from_llm = match (used, summarizer) {
                 (SummarizerUsed::Llm, Some(s)) => llm_or_fallback(
-                    s.triples(tenant_id, &topic.summary_text, &transcript.prompt_text(), known_facts),
+                    changes_and_triples(s, tenant_id, &topic.summary_text, transcript, known_facts),
                     wait_for_llm,
                 )?,
                 _ => None,
@@ -869,6 +889,9 @@ mod tests {
             self.calls.set(self.calls.get() + 1);
             *self.seen.borrow_mut() = transcript.to_string();
             self.reply.clone()
+        }
+        fn changes(&self, _t: &str, _q: &str, _k: &[Value]) -> Result<Vec<Value>, SummarizerError> {
+            Ok(vec![])
         }
         fn triples(&self, _t: &str, _s: &str, _turn: &str, _k: &[Value]) -> Result<Vec<Value>, SummarizerError> {
             self.triples.clone()
