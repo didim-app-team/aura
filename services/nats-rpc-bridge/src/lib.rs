@@ -353,6 +353,10 @@ where
         }
         Some(fn_name) => match invoke(fn_name.clone(), payload).await {
             Ok(out) => {
+                // The body may hold tool arguments or results: never log it.
+                if out.status >= 500 {
+                    tracing::error!(subject, function = fn_name, status = out.status, "call failed");
+                }
                 let mut body = out.body;
                 if body.is_empty() {
                     body = serde_json::json!({
@@ -366,6 +370,7 @@ where
                 (out.status, body, Some(fn_name))
             }
             Err(err) => {
+                tracing::error!(subject, function = fn_name, "call failed: {err}");
                 let body = serde_json::json!({
                     "ok": false,
                     "error": "fission_invoke_failed",

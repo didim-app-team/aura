@@ -45,6 +45,9 @@ jobs:
       - name: Gateway quota on a real nats-server
         run: cargo test -p aura-gateway --test quota_kv -- --ignored
 
+      - name: Gateway recovery and service logs on a real nats-server
+        run: cargo test -p aura-gateway -p aura-nats-rpc-bridge --test recovery --test logs -- --ignored
+
       - name: cargo clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
 

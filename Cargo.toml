@@ -5,6 +5,7 @@ members = [
   "crates/aura-nats",
   "crates/aura-tenant-tx",
   "crates/aura-otel",
+  "crates/aura-log",
   "crates/aura-principal",
   "crates/aura-nats-smoke",
   "crates/aura-js-worker",
@@ -24,6 +25,7 @@ default-members = [
   "crates/aura-nats",
   "crates/aura-tenant-tx",
   "crates/aura-otel",
+  "crates/aura-log",
   "crates/aura-principal",
   "crates/aura-nats-smoke",
   "crates/aura-js-worker",
@@ -52,6 +54,7 @@ aura-s3 = { path = "crates/aura-s3" }
 aura-memory = { path = "services/memory" }
 aura-tenant-tx = { path = "crates/aura-tenant-tx" }
 aura-otel = { path = "crates/aura-otel" }
+aura-log = { path = "crates/aura-log" }
 aura-principal = { path = "crates/aura-principal" }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
@@ -60,6 +63,7 @@ tokio = { version = "1.43", features = ["macros", "rt-multi-thread", "time", "sy
 async-nats = "0.39"
 bytes = "1.9"
 tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
 uuid = { version = "1.11", features = ["v7", "serde"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }

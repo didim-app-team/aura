@@ -16,6 +16,7 @@
 | `aura-nats` | async-nats 연결 · `connect_from_env`(인증서 env가 있으면 **mTLS** · 일부만 있으면 오류) · Core RR / JetStream pull 헬퍼 |
 | `aura-tenant-tx` | `set_config('app.tenant_id', $1, true)` 전용 · `false`/세션 SET 금지 |
 | `aura-otel` | attribute allowlist · `maskSecrets` 패리티 · 상관 ID 필수 |
+| `aura-log` | 서비스 로그 설정 `init()` — stdout · 기본 수준 `info`(라이브러리는 `warn`) · `RUST_LOG`로 교체 |
 | `aura-nats-smoke` | Phase 0 성공 바이너리: Core RR echo + JetStream pull echo · **distroless** 이미지 템플릿 |
 | `aura-js-worker` | memory/compliance JetStream pull 워커 (Node `jetstream-worker.js` 패리티) |
 | `aura-s3` | 배치용 최소 S3 클라이언트(SigV4 · path-style · blocking) — ListObjectsV2 · DeleteObject |

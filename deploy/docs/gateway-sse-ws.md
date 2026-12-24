@@ -19,7 +19,7 @@
 
 | 채널 | 경로 | 방향 | 비고 |
 |------|------|------|------|
-| SSE | `GET /v1/runs/:run_id/events?after_seq=` | 하향 | `after_seq`로 hub buffer replay |
+| SSE | `GET /v1/runs/:run_id/events?after_seq=` | 하향 | `after_seq`로 hub buffer replay · 끝난 뒤 300초까지, 그 뒤는 404 `run_not_found` |
 | WebSocket | `GET /v1/runs/:run_id/ws` | **양방향** (권장) | 하향=AG-UI JSON · 상향=control |
 | Control POST | `POST /v1/runs/:run_id/control` | 상향 | cancel / HITL / tool_result / a2ui.action |
 

@@ -10,6 +10,7 @@ use aura_nats_rpc_bridge::{
 
 #[tokio::main]
 async fn main() {
+    aura_log::init();
     let nats_url = env::var("NATS_URL").unwrap_or_else(|_| "nats://127.0.0.1:4222".into());
     let router_url =
         env::var("FISSION_ROUTER_URL").unwrap_or_else(|_| DEFAULT_ROUTER_URL.to_string());
@@ -27,7 +28,7 @@ async fn main() {
     let metrics_addr: Option<SocketAddr> = match metrics_raw.parse() {
         Ok(addr) => Some(addr),
         Err(e) => {
-            eprintln!("nats-rpc-bridge: bad METRICS_ADDR {metrics_raw}: {e}");
+            tracing::error!("bad METRICS_ADDR {metrics_raw}: {e}");
             std::process::exit(1);
         }
     };
@@ -42,7 +43,7 @@ async fn main() {
     )
     .await
     {
-        eprintln!("nats-rpc-bridge fatal: {e}");
+        tracing::error!("fatal: {e}");
         std::process::exit(1);
     }
 }

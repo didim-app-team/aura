@@ -11,6 +11,7 @@ name = "aura-auth"
 path = "src/main.rs"
 
 [dependencies]
+aura-log = { workspace = true }
 aura-principal = { workspace = true }
 aura-tenant-tx = { workspace = true }
 serde = { workspace = true }

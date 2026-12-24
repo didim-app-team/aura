@@ -36,8 +36,8 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 - [~] **Admin UI 번들 등록** — 등록할 때 서버가 `sig_uri` 표시를 채워 zip 번들이 실행됨 · 코드 완료, 랩 배포 전 · 실제 서명 검증은 미구현
 - [~] **관리 API 권한 검사 보강** — 코드 완료, 랩 배포 전 — [`chat-self-service.md`](deploy/docs/chat-self-service.md) «경계»
 - [~] **HITL 관찰 기록 보완** — `on`에서 막힐 호출이 `shadow`에서 모두 기록되게 함 · 끝난 뒤 다시 관찰하고 `on`
-- [~] **서비스 로그** — Gateway·LLM Gateway·auth·rpc-bridge에 로그 출력 설정이 없어 오류가 남지 않음
-- [~] **Gateway 복구·메모리** — 시작할 때 NATS 연결에 실패하면 다시 연결하지 않으면서 정상으로 표시 · 끝난 실행의 스트림을 지우지 않음
+- [~] **서비스 로그** — Gateway·auth·rpc-bridge는 코드 완료(`crates/aura-log`), 랩 배포 전 · LLM Gateway 남음
+- [~] **Gateway 복구·메모리** — NATS에 계속 재연결하고 끊긴 동안 readiness 실패 · 끝난 실행은 300초 뒤 삭제 · 코드 완료, 랩 배포 전 — [`services/gateway/DESIGN.md`](services/gateway/DESIGN.md)
 - [~] **자격 증명 정리 · 장애 알림** — 운영 자격 증명 교체 · `sql-mcp` 전용 계정 · 서비스가 멈췄을 때 알림
 
 쓰면서 고칠 것:

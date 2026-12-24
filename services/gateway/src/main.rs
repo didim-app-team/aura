@@ -1,13 +1,11 @@
 //! aura-gateway — HTTP surface with JetStream publish + Core SSE pump.
 
 use aura_gateway::{
-    authorize_ws, build_resolve_request, connect_with_retry, event_release_target, handle_quota_rpc,
-    handle_submit_http_with_runtime, handle_control_http, is_terminal_ag_ui,
-    is_terminal_invoke_event, normalize_stream_to_ag_ui,
-    release_inflight_from_event, runtime_stamp_from_resolve, stamp_missing_seqs,
-    stream_payload_is_terminal, InflightReleaseOnce, JetStreamKv, Limits, NatsConnectPolicy,
-    ApprovalSigner, Authn, Principal, RunRegistry, RunSpans, SseCancelRelease, TenantRateLimiter,
-    RPC_CONTROL_RESOLVE, TASK_AGENT_INVOKE,
+    authorize_ws, build_resolve_request, event_release_target, handle_control_http, handle_quota_rpc,
+    handle_submit_http_with_runtime, is_terminal_ag_ui, is_terminal_invoke_event,
+    release_inflight_from_event, runtime_stamp_from_resolve, ApprovalSigner, Authn, InflightReleaseOnce,
+    JetStreamKv, Limits, Principal, RunHubs, RunRegistry, RunSpans, RunTimes, SseCancelRelease,
+    TenantRateLimiter, RPC_CONTROL_RESOLVE, TASK_AGENT_INVOKE,
 };
 use aura_otel::trace::{Exporter, TRACEPARENT_HEADER};
 use async_nats::jetstream;
@@ -20,39 +18,26 @@ use axum::{Json, Router};
 use bytes::Bytes;
 use futures_util::stream::{self, StreamExt};
 use serde_json::{json, Value};
-use std::collections::HashMap;
 use std::convert::Infallible;
 use std::net::SocketAddr;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::sync::{Mutex, Notify};
-
-struct RunHub {
-    frames: Mutex<Vec<String>>,
-    notify: Notify,
-    done: AtomicBool,
-    /// Shared one-shot release for stream terminal + SSE cancel.
-    release: Mutex<Option<Arc<InflightReleaseOnce>>>,
-    /// Monotonic seq cursor for SSE/WS when upstream omits `seq` (legacy / stale archive).
-    next_seq: Mutex<u64>,
-}
 
 struct AppState {
     authn: Authn,
     /// `None` = no key: tool approvals cannot be granted, only rejected.
     signer: Option<ApprovalSigner>,
-    registry: RunRegistry,
+    registry: Arc<RunRegistry>,
     limiter: TenantRateLimiter,
-    nats: Option<async_nats::Client>,
-    js: Option<jetstream::Context>,
-    /// Per-run buffered fan-out (Core is lossy; SSE may attach late).
-    streams: Mutex<HashMap<String, Arc<RunHub>>>,
+    nats: async_nats::Client,
+    js: jetstream::Context,
+    hubs: RunHubs,
     run_spans: Arc<RunSpans>,
 }
 
 #[tokio::main]
 async fn main() {
+    aura_log::init();
     let authn = authn_from_env();
     let now = Arc::new(|| {
         std::time::SystemTime::now()
@@ -62,48 +47,32 @@ async fn main() {
     });
 
     let nats_url = std::env::var("NATS_URL").unwrap_or_else(|_| "nats://127.0.0.1:4222".into());
-    // Without NATS the gateway still answers health checks, so a wrong TLS setup must stop the rollout.
-    if let Err(e) = aura_nats::connect_options_from_env() {
-        eprintln!("aura-gateway: NATS TLS setup: {e}");
-        std::process::exit(1);
+    let nats = nats_client(&nats_url).await;
+    let js = jetstream::new(nats.clone());
+    let registry = Arc::new(RunRegistry::new());
+    let mut times = RunTimes::default();
+    if let Some(secs) = std::env::var("AURA_RUN_KEEP_SECS").ok().and_then(|s| s.parse().ok()) {
+        times.keep = Duration::from_secs(secs);
     }
-    let (nats, js) = match connect_with_retry(NatsConnectPolicy::default(), || {
-        let url = nats_url.clone();
-        async move { aura_nats::connect_from_env(&url).await }
-    })
-    .await
-    {
-        Ok(client) => {
-            let js = jetstream::new(client.clone());
-            tracing::info!("nats connected {nats_url}");
-            (Some(client), Some(js))
-        }
-        Err(e) => {
-            tracing::error!(
-                "nats connect failed after retries ({nats_url}): {e} — publish/SSE live path unavailable"
-            );
-            (None, None)
-        }
-    };
 
     let state = Arc::new(AppState {
         authn,
         signer: signer_from_env(),
-        registry: RunRegistry::new(),
-        limiter: TenantRateLimiter::new(JetStreamKv::new(js.clone()), Limits::default(), now),
+        registry: registry.clone(),
+        limiter: TenantRateLimiter::new(JetStreamKv::new(Some(js.clone())), Limits::default(), now),
         nats: nats.clone(),
         js,
-        streams: Mutex::new(HashMap::new()),
+        hubs: RunHubs::new(registry, times),
         run_spans: Arc::new(RunSpans::new(4096, Duration::from_secs(3600))),
     });
 
-    if let Some(nc) = nats {
-        let spans = Exporter::spawn(nc.clone(), "aura-gateway", 1024, Duration::from_secs(1));
-        spawn_done_error_release(nc, state.limiter.clone(), state.run_spans.clone(), spans);
-    }
+    let spans = Exporter::spawn(nats.clone(), "aura-gateway", 1024, Duration::from_secs(1));
+    spawn_done_error_release(nats, state.limiter.clone(), state.run_spans.clone(), spans);
 
     let app = Router::new()
+        // Liveness: a lost NATS connection comes back by itself, a restart would only drop the runs.
         .route("/healthz", get(|| async { "ok" }))
+        .route("/readyz", get(readyz))
         .route("/", post(quota_rpc))
         .route("/rpc", post(quota_rpc))
         .route("/v1/agent/invoke", post(invoke))
@@ -120,6 +89,32 @@ async fn main() {
     let listener = tokio::net::TcpListener::bind(addr).await.unwrap();
     tracing::info!("aura-gateway listening on {addr}");
     axum::serve(listener, app).await.unwrap();
+}
+
+/// Returns at once and keeps connecting for as long as it takes, also after a later outage. Only a setup
+/// that can never work (URL, TLS files) stops the start.
+async fn nats_client(url: &str) -> async_nats::Client {
+    let options = aura_nats::connect_options_from_env().map_err(|e| e.to_string());
+    let client = match options {
+        Ok(o) => o.retry_on_initial_connect().connect(url).await.map_err(|e| e.to_string()),
+        Err(e) => Err(e),
+    };
+    client.unwrap_or_else(|e| {
+        tracing::error!("NATS setup: {e}");
+        std::process::exit(1);
+    })
+}
+
+fn connected(nats: &async_nats::Client) -> bool {
+    nats.connection_state() == async_nats::connection::State::Connected
+}
+
+async fn readyz(State(state): State<Arc<AppState>>) -> (axum::http::StatusCode, &'static str) {
+    if connected(&state.nats) {
+        (axum::http::StatusCode::OK, "ok")
+    } else {
+        (axum::http::StatusCode::SERVICE_UNAVAILABLE, "nats_unavailable")
+    }
 }
 
 /// Secret `aura-hitl-signing` (hitl-approval.md §5). A key that is set but unreadable stops the
@@ -214,102 +209,6 @@ fn spawn_done_error_release(
     }
 }
 
-async fn attach_release(hub: &RunHub, once: Arc<InflightReleaseOnce>) {
-    let mut slot = hub.release.lock().await;
-    if slot.is_none() {
-        *slot = Some(once);
-    }
-}
-
-async fn hub_release_once(hub: &RunHub) {
-    let once = hub.release.lock().await.clone();
-    if let Some(once) = once {
-        once.release_once().await;
-    }
-}
-
-async fn ensure_run_pump(
-    state: &Arc<AppState>,
-    run_id: &str,
-    subject: &str,
-    release: Option<Arc<InflightReleaseOnce>>,
-) -> Arc<RunHub> {
-    {
-        let guard = state.streams.lock().await;
-        if let Some(hub) = guard.get(run_id) {
-            if let Some(once) = release {
-                attach_release(hub, once).await;
-            }
-            return hub.clone();
-        }
-    }
-    let hub = Arc::new(RunHub {
-        frames: Mutex::new(Vec::new()),
-        notify: Notify::new(),
-        done: AtomicBool::new(false),
-        release: Mutex::new(release),
-        next_seq: Mutex::new(0),
-    });
-    {
-        let mut guard = state.streams.lock().await;
-        if let Some(existing) = guard.get(run_id) {
-            if let Some(once) = hub.release.lock().await.clone() {
-                attach_release(existing, once).await;
-            }
-            return existing.clone();
-        }
-        guard.insert(run_id.to_string(), hub.clone());
-    }
-
-    if let Some(nc) = state.nats.clone() {
-        let hub_bg = hub.clone();
-        let subject = subject.to_string();
-        let state_bg = state.clone();
-        let run_id_bg = run_id.to_string();
-        tokio::spawn(async move {
-            let Ok(mut sub) = nc.subscribe(subject).await else {
-                hub_bg.done.store(true, Ordering::SeqCst);
-                hub_bg.notify.notify_waiters();
-                hub_release_once(&hub_bg).await;
-                return;
-            };
-            while let Some(msg) = sub.next().await {
-                let data = String::from_utf8_lossy(&msg.payload).to_string();
-                let terminal = stream_payload_is_terminal(&data);
-                let client_frames: Vec<String> = match serde_json::from_str::<Value>(&data) {
-                    Ok(frame) => {
-                        let events = normalize_stream_to_ag_ui(&frame);
-                        let mut next = hub_bg.next_seq.lock().await;
-                        stamp_missing_seqs(events, &mut next)
-                            .into_iter()
-                            .inspect(|e| state_bg.registry.observe(&run_id_bg, e))
-                            .filter_map(|e| serde_json::to_string(&e).ok())
-                            .collect()
-                    }
-                    Err(_) => vec![data],
-                };
-                {
-                    let mut frames = hub_bg.frames.lock().await;
-                    frames.extend(client_frames);
-                }
-                hub_bg.notify.notify_waiters();
-                if terminal {
-                    // 종료: run.completed / error → release
-                    hub_release_once(&hub_bg).await;
-                    hub_bg.done.store(true, Ordering::SeqCst);
-                    hub_bg.notify.notify_waiters();
-                    break;
-                }
-            }
-            // Subscription ended without terminal (lost stream) — still free the slot.
-            hub_release_once(&hub_bg).await;
-            hub_bg.done.store(true, Ordering::SeqCst);
-            hub_bg.notify.notify_waiters();
-        });
-    }
-    hub
-}
-
 async fn resolve_runtime_stamp(
     nats: &async_nats::Client,
     principal: &Principal,
@@ -350,27 +249,29 @@ async fn invoke(
     let agent = body.get("agent").and_then(|v| v.as_str()).unwrap_or("");
     let version = body.get("version").and_then(|v| v.as_str()).unwrap_or("");
 
-    let resolved = if let Some(nc) = state.nats.as_ref() {
-        if agent.is_empty() || version.is_empty() {
-            None
-        } else {
-            match resolve_runtime_stamp(nc, &principal, agent, version).await {
-                Ok(r) => Some(r),
-                Err((status, err)) => {
-                    return (
-                        axum::http::StatusCode::from_u16(status)
-                            .unwrap_or(axum::http::StatusCode::BAD_GATEWAY),
-                        Json(err),
-                    );
+    if !connected(&state.nats) {
+        let body = json!({ "error": "nats_unavailable", "retry_after_ms": 1000 });
+        return (axum::http::StatusCode::SERVICE_UNAVAILABLE, Json(body));
+    }
+    let resolved = if agent.is_empty() || version.is_empty() {
+        None
+    } else {
+        match resolve_runtime_stamp(&state.nats, &principal, agent, version).await {
+            Ok(r) => Some(r),
+            Err((status, err)) => {
+                if status >= 500 {
+                    tracing::error!(agent, version, status, "invoke failed: {}", err["error"]);
                 }
+                return (
+                    axum::http::StatusCode::from_u16(status)
+                        .unwrap_or(axum::http::StatusCode::BAD_GATEWAY),
+                    Json(err),
+                );
             }
         }
-    } else {
-        None
     };
 
-    let js = state.js.clone();
-    let state_pump = state.clone();
+    let (nats, js, hubs) = (state.nats.clone(), state.js.clone(), state.hubs.clone());
     let tenant_for_release = principal.tenant_id.clone();
     let limiter_for_release = state.limiter.clone();
     let run_spans = state.run_spans.clone();
@@ -382,28 +283,19 @@ async fn invoke(
         &state.limiter,
         resolved.as_ref(),
         move |subject, task| {
-            let Some(js) = js else {
-                return Err("nats_unavailable".into());
-            };
             let run_id = task
                 .get("run_id")
                 .and_then(|v| v.as_str())
                 .unwrap_or("")
                 .to_string();
-            let stream_subject = format!("aura.stream.{run_id}");
             let once = InflightReleaseOnce::new(
                 limiter_for_release.clone(),
                 tenant_for_release.clone(),
                 run_id.clone(),
             );
-            // Start Core pump BEFORE JetStream publish so early frames are buffered.
             tokio::task::block_in_place(|| {
-                tokio::runtime::Handle::current().block_on(async {
-                    let _ =
-                        ensure_run_pump(&state_pump, &run_id, &stream_subject, Some(once)).await;
-                    tokio::time::sleep(Duration::from_millis(40)).await;
-                })
-            });
+                tokio::runtime::Handle::current().block_on(hubs.start(&nats, &run_id, once))
+            })?;
             let payload = Bytes::from(serde_json::to_vec(&task).unwrap_or_default());
             let mut task_headers = async_nats::HeaderMap::new();
             if let Some(tp) = run_spans.open(&task, incoming_tp.as_deref()) {
@@ -419,9 +311,13 @@ async fn invoke(
                     Ok::<(), String>(())
                 })
             })
+            .inspect_err(|_| hubs.discard(&run_id))
         },
     )
     .await;
+    if status >= 500 {
+        tracing::error!(agent, version, status, "invoke failed: {}", out["error"]);
+    }
     let body = if out.get("error").is_some() || status == 202 {
         out
     } else {
@@ -455,41 +351,30 @@ async fn sse_events(
         }
     };
 
-    if state.nats.is_none() {
-        return (
-            axum::http::StatusCode::OK,
-            Json(json!({
-                "ok": true,
-                "content_type": "text/event-stream",
-                "subject": subject,
-                "note": "stream_pump_deferred_to_canary"
-            })),
-        )
-            .into_response();
-    }
-
-    let hub = ensure_run_pump(&state, &run_id, &subject, None).await;
-    // Attach cancel release if invoke already created the once-handle.
-    let cancel_once = hub.release.lock().await.clone();
-    let mut cancel_guard = cancel_once.map(SseCancelRelease::new);
+    let Some(hub) = state.hubs.get(&run_id) else {
+        return run_not_found();
+    };
+    let mut cancel_guard = Some(SseCancelRelease::new(hub.release.clone()));
     let after_seq = q.after_seq.unwrap_or(0);
 
     let meta = Event::default().event("subject").data(subject);
     let frames = stream::once(async move { Ok::<Event, Infallible>(meta) }).chain(
         stream::unfold(
             (hub, 0usize, false, cancel_guard.take(), after_seq),
-            |(hub, idx, stop, mut cancel, after_seq)| async move {
+            |(hub, mut idx, stop, mut cancel, after_seq)| async move {
                 if stop {
                     return None;
                 }
                 let deadline = tokio::time::Instant::now() + Duration::from_secs(120);
                 loop {
+                    // Before the frames: whatever comes after a "not done" here is seen next time.
+                    let done = hub.is_done();
                     let next = {
-                        let frames = hub.frames.lock().await;
+                        let frames = hub.frames().await;
                         let mut found = None;
-                        let mut i = idx;
-                        while i < frames.len() {
-                            let data = frames[i].clone();
+                        while idx < frames.len() {
+                            let data = frames[idx].clone();
+                            idx += 1;
                             let parsed = serde_json::from_str::<Value>(&data).ok();
                             let seq = parsed
                                 .as_ref()
@@ -497,7 +382,6 @@ async fn sse_events(
                                 .and_then(|v| v.as_u64())
                                 .unwrap_or(0);
                             if seq > 0 && seq <= after_seq {
-                                i += 1;
                                 continue;
                             }
                             let terminal = parsed
@@ -506,40 +390,37 @@ async fn sse_events(
                                 .unwrap_or_else(|| {
                                     data.contains("RUN_FINISHED") || data.contains("RUN_ERROR")
                                 });
-                            found = Some((data, terminal, i));
+                            found = Some((data, terminal));
                             break;
                         }
                         found
                     };
-                    if let Some((data, terminal, used_idx)) = next {
+                    if let Some((data, terminal)) = next {
                         if terminal {
                             // 종료: disarm cancel Drop; pump already released (or will).
                             if let Some(mut g) = cancel.take() {
                                 g.disarm();
                             }
-                            hub_release_once(&hub).await;
+                            hub.release.release_once().await;
                         }
                         let ev = Event::default().data(data);
                         return Some((
                             Ok::<Event, Infallible>(ev),
-                            (hub, used_idx + 1, terminal, cancel, after_seq),
+                            (hub, idx, terminal, cancel, after_seq),
                         ));
                     }
-                    if hub.done.load(Ordering::SeqCst) {
+                    if done {
                         if let Some(mut g) = cancel.take() {
                             g.disarm();
                         }
-                        hub_release_once(&hub).await;
+                        hub.release.release_once().await;
                         return None;
                     }
                     if tokio::time::Instant::now() >= deadline {
                         // Timeout — treat like cancel: keep Drop armed if present.
                         return None;
                     }
-                    tokio::select! {
-                        _ = hub.notify.notified() => {}
-                        _ = tokio::time::sleep(Duration::from_millis(200)) => {}
-                    }
+                    let _ = tokio::time::timeout_at(deadline, hub.wait_for(idx)).await;
                 }
             },
         ),
@@ -555,6 +436,11 @@ async fn sse_events(
         .into_response()
 }
 
+/// The run finished long enough ago to be removed (`RunTimes::keep`) while this request came in.
+fn run_not_found() -> axum::response::Response {
+    (axum::http::StatusCode::NOT_FOUND, Json(json!({ "error": "run_not_found" }))).into_response()
+}
+
 async fn ws_authorize(
     State(state): State<Arc<AppState>>,
     Path(run_id): Path<String>,
@@ -562,49 +448,31 @@ async fn ws_authorize(
     ws: WebSocketUpgrade,
 ) -> axum::response::Response {
     let principal = principal_from(&state.authn, &headers);
-    let subject = match authorize_ws(&run_id, &principal, &state.registry) {
-        Ok(s) => s,
-        Err(e) => {
-            let status = axum::http::StatusCode::from_u16(e.status)
-                .unwrap_or(axum::http::StatusCode::INTERNAL_SERVER_ERROR);
-            return (status, Json(json!({ "error": e.message }))).into_response();
-        }
-    };
-
-    if state.nats.is_none() {
-        return (
-            axum::http::StatusCode::OK,
-            Json(json!({
-                "ok": true,
-                "subject": subject,
-                "protocol": "ag-ui",
-                "control": format!("aura.control.{run_id}"),
-                "note": "ws_upgrade_deferred_without_nats",
-            })),
-        )
-            .into_response();
+    if let Err(e) = authorize_ws(&run_id, &principal, &state.registry) {
+        let status = axum::http::StatusCode::from_u16(e.status)
+            .unwrap_or(axum::http::StatusCode::INTERNAL_SERVER_ERROR);
+        return (status, Json(json!({ "error": e.message }))).into_response();
     }
-
-    let hub = ensure_run_pump(&state, &run_id, &subject, None).await;
-    let cancel_once = hub.release.lock().await.clone();
+    let Some(hub) = state.hubs.get(&run_id) else {
+        return run_not_found();
+    };
     let state_ws = state.clone();
     let run_id_ws = run_id.clone();
     let principal_ws = principal.clone();
 
     ws.on_upgrade(move |socket| {
-        ws_session(socket, hub, state_ws, run_id_ws, principal_ws, cancel_once)
+        ws_session(socket, hub, state_ws, run_id_ws, principal_ws)
     })
 }
 
 async fn ws_session(
     mut socket: WebSocket,
-    hub: Arc<RunHub>,
+    hub: Arc<aura_gateway::RunHub>,
     state: Arc<AppState>,
     run_id: String,
     principal: Principal,
-    cancel_once: Option<Arc<InflightReleaseOnce>>,
 ) {
-    let mut cancel_guard = cancel_once.map(SseCancelRelease::new);
+    let mut cancel_guard = Some(SseCancelRelease::new(hub.release.clone()));
     let mut idx = 0usize;
     let mut stop = false;
     loop {
@@ -625,7 +493,7 @@ async fn ws_session(
                             if let Some(mut g) = cancel_guard.take() {
                                 g.disarm();
                             }
-                            hub_release_once(&hub).await;
+                            hub.release.release_once().await;
                         }
                         let _ = socket.send(Message::Text(out.to_string().into())).await;
                     }
@@ -634,11 +502,11 @@ async fn ws_session(
                     Some(Err(_)) => break,
                 }
             }
-            _ = hub.notify.notified(), if !stop => {
+            _ = hub.wait_for(idx), if !stop => {
                 let mut to_send = Vec::new();
                 let mut terminal = false;
                 {
-                    let frames = hub.frames.lock().await;
+                    let frames = hub.frames().await;
                     while idx < frames.len() {
                         let data = frames[idx].clone();
                         idx += 1;
@@ -662,17 +530,17 @@ async fn ws_session(
                     if let Some(mut g) = cancel_guard.take() {
                         g.disarm();
                     }
-                    hub_release_once(&hub).await;
+                    hub.release.release_once().await;
                     stop = true;
                 }
-                if hub.done.load(Ordering::SeqCst) && idx >= hub.frames.lock().await.len() {
+                if hub.is_done() && idx >= hub.frames().await.len() {
                     stop = true;
                 }
             }
         }
         if stop {
             // Drain remaining frames once more.
-            let frames = hub.frames.lock().await;
+            let frames = hub.frames().await;
             while idx < frames.len() {
                 let data = frames[idx].clone();
                 idx += 1;
@@ -697,9 +565,10 @@ async fn send_control(
         &state.registry,
         body,
         |subject, message| {
-            let (Some(nc), Some(js)) = (state.nats.as_ref(), state.js.as_ref()) else {
+            let (nc, js) = (&state.nats, &state.js);
+            if !connected(nc) {
                 return Err("nats_unavailable".into());
-            };
+            }
             let bytes = Bytes::from(serde_json::to_vec(&message).unwrap_or_default());
             tokio::task::block_in_place(|| {
                 tokio::runtime::Handle::current().block_on(async {

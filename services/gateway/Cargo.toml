@@ -11,6 +11,7 @@ name = "aura-gateway"
 path = "src/main.rs"
 
 [dependencies]
+aura-log = { workspace = true }
 aura-nats = { workspace = true }
 aura-otel = { workspace = true }
 aura-principal = { workspace = true }
