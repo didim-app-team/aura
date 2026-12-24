@@ -129,8 +129,6 @@ async function registerOne(spec) {
     entrypoint,
     bundle_uri: signed.body.bundle_uri,
     checksum,
-    // Presence gate for Function GetObject (object-store DESIGN); lab uses sibling .sig key.
-    sig_uri: `${signed.body.bundle_uri}.sig`,
     runtime: spec.runtime,
     config: spec.config || {},
     egress_hosts: spec.egress_hosts,

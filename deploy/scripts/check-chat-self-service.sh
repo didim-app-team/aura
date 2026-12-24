@@ -10,7 +10,7 @@ DOC="$ROOT/deploy/docs/chat-self-service.md"
 grep -Eq '/v1/me|visibility|retire' "$DOC" || fail "doc contract"
 [[ -f "$ROOT/services/control/self-service.js" ]] || fail "missing self-service.js"
 [[ -f "$ROOT/services/chat-ui/src/lib/self-service.ts" ]] || fail "missing chat-ui self-service"
-grep -Eq 'self-service\.js|/v1/me|setSourceVisibility|assertOwnerOrSkip|summarizeSourceForList' \
+grep -Eq 'self-service\.js|/v1/me|setSourceVisibility|checkChange|summarizeSourceForList' \
   "$ROOT/services/control/admin-http.js" || fail "admin-http must mount self-service"
 grep -Eq 'self-service\.js' "$ROOT/services/control/Dockerfile" \
   || fail "Dockerfile must COPY self-service.js"

@@ -6,7 +6,6 @@ const {
   patchMe,
   listMyGroups,
   setSourceVisibility,
-  assertOwnerOrSkip,
   summarizeSourceForList,
 } = require('./self-service');
 
@@ -164,11 +163,6 @@ async function main() {
     visibility: 'private',
   });
   assert.strictEqual(denied.status, 403);
-
-  const gateOk = await assertOwnerOrSkip(client, TENANT, 'alice', AGENT);
-  assert.strictEqual(gateOk.ok, true);
-  const gateNo = await assertOwnerOrSkip(client, TENANT, 'bob', AGENT);
-  assert.strictEqual(gateNo.status, 403);
 
   const summed = summarizeSourceForList({
     id: AGENT,

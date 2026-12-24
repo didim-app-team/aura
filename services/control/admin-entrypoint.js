@@ -166,4 +166,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { main, buildPool, connectNats };
+module.exports = { main, buildPool, buildAuthenticate, connectNats };

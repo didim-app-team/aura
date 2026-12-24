@@ -77,5 +77,5 @@ API 키 없음 → **Overlay 생략 가능**.
 ### 4) 라이브 호출 전
 
 1. External addresses에 **`api.open-meteo.com`** 등록.
-2. 공유 Function 로드용 **플랫폼 서명(`sig_uri`)** — 없으면 invoke 시 `bundle_untrusted` 가능.
+2. `sig_uri`는 등록할 때 서버가 채운다. 서명이 아니라 등록 표시다([`object-store/DESIGN.md`](../../services/object-store/DESIGN.md)).
 3. agent의 `cfg.tools`에서 이 MCP를 쓰려면 server=`weather`, version=`1`, name=`weather` 로 가리킨다 (agent zip에는 이 코드를 복사하지 말 것).

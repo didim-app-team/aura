@@ -557,6 +557,9 @@ function createMemoryStore() {
         }
         return { rows: rows.slice(0, limit) };
       }
+      if (/SELECT id::text AS id, kind, runtime, entrypoint, config FROM source_meta/.test(text)) {
+        return { rows: sources.filter((s) => s.tenant_id === params[0] && s.id === params[1]) };
+      }
       // ACL tables (platform catalog / enforce): no rows in this fake.
       if (/FROM control_source_acl|FROM control_group_members|FROM control_mcp_acl/.test(text)) {
         return { rows: [] };
@@ -1853,13 +1856,15 @@ async function egressRegistration() {
   const incluster = await call('ops', 'POST', '/v1/sources', remote('in', 'http://sql-mcp.sql-mcp.svc.cluster.local:8080/mcp'));
   assert.strictEqual(incluster.body.source.egress_hosts, null);
 
-  // Chat users can create sources, but never open an address — not even through an endpoint.
-  const chat = await call('chat', 'POST', '/v1/sources', bundle('mine', { egress_hosts: ['evil.com'] }));
+  // Chat users can create built-in agents, but never open an address.
+  const chat = await call('chat', 'POST', '/v1/sources', {
+    kind: 'agent', name: 'mine', version: '1', entrypoint: 'aura:createAgent', egress_hosts: ['evil.com'],
+  });
   assert.deepStrictEqual([chat.status, chat.body.error], [403, 'egress_admin_only']);
   const chatA2a = await call('chat', 'POST', '/v1/sources', {
     kind: 'agent', name: 'a2a', version: '1', entrypoint: 'aura:a2a', config: { a2a_endpoint: 'https://evil.com/a2a' },
   });
-  assert.deepStrictEqual([chatA2a.status, chatA2a.body.source.egress_hosts], [201, null]);
+  assert.deepStrictEqual([chatA2a.status, chatA2a.body.error], [403, 'registration_admin_only']);
   const id = made.body.source.id;
   assert.strictEqual((await call('chat', 'PUT', `/v1/sources/${id}/egress`, { egress_hosts: ['evil.com'] })).status, 403);
 

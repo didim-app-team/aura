@@ -90,5 +90,5 @@ agent 자체 시크릿이 없으면 생략. Naver 키는 **MCP `naver-search`의
 ### 4) 라이브 호출 전
 
 1. 위 두 MCP `active` + egress(`openapi.naver.com`, `api.open-meteo.com`).
-2. agent·MCP 모두 필요 시 **플랫폼 서명(`sig_uri`)**.
+2. `sig_uri`는 등록할 때 서버가 채운다. 서명이 아니라 등록 표시다([`object-store/DESIGN.md`](../../services/object-store/DESIGN.md)).
 3. invoke: agent=`research-agent-py`, version=`1`.

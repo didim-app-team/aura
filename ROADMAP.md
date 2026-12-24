@@ -33,8 +33,8 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 - [~] **실행 중단** — Python은 중단 뒤에도 도구를 실행 · Node·Python 모두 진행 중인 LLM 호출은 멈추지 않음
 - [~] **도구 응답 대기 시간** — agent는 5초, rpc-bridge는 25초라 느린 도구가 실행됐는데도 실패로 보임
 - [~] **큰 첨부** — Chat은 5MB까지 받지만 LLM Gateway 요청 상한이 2MB
-- [~] **Admin UI 번들 등록** — 등록 요청에 `sig_uri`가 없어 활성화한 zip 번들이 실행되지 않음(등록 스크립트는 정상)
-- [~] **관리 API 권한 검사 보강** — 일반 사용자 토큰으로 부를 수 있는 등록·조회 API의 범위와 소유권 검사
+- [~] **Admin UI 번들 등록** — 등록할 때 서버가 `sig_uri` 표시를 채워 zip 번들이 실행됨 · 코드 완료, 랩 배포 전 · 실제 서명 검증은 미구현
+- [~] **관리 API 권한 검사 보강** — 코드 완료, 랩 배포 전 — [`chat-self-service.md`](deploy/docs/chat-self-service.md) «경계»
 - [~] **HITL 관찰 기록 보완** — `on`에서 막힐 호출이 `shadow`에서 모두 기록되게 함 · 끝난 뒤 다시 관찰하고 `on`
 - [~] **서비스 로그** — Gateway·LLM Gateway·auth·rpc-bridge에 로그 출력 설정이 없어 오류가 남지 않음
 - [~] **Gateway 복구·메모리** — 시작할 때 NATS 연결에 실패하면 다시 연결하지 않으면서 정상으로 표시 · 끝난 실행의 스트림을 지우지 않음

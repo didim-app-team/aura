@@ -40,7 +40,7 @@ Lab wipe: [`../sql/control_meta_reset.sql`](../sql/control_meta_reset.sql) · `b
 | `function` | TEXT NULL | **custom만**: Fission Router Function 이름(접두사 allowlist). nodejs/python이면 NULL |
 | `bundle_uri` | TEXT | zip: `s3://aura-content/tenants/{tenant_id}/bundles/…` · custom: `custom://fission-function/{function}` |
 | `checksum` | TEXT | `sha256:…` (custom은 function 결정적 마커) |
-| `sig_uri` | TEXT NULL | 서명 객체(선택) |
+| `sig_uri` | TEXT NULL | 코드 번들의 등록 표시 · 서명 아님([`object-store/DESIGN.md`](../../services/object-store/DESIGN.md)) |
 | `config` | JSONB | 번들 기본 cfg (**runtime/`function` 키 금지** — 플랫폼 필드는 아래) |
 | `runtime` | TEXT | `'nodejs'` \| `'python'` \| `'custom'` · **DEFAULT `nodejs`** · func-env 권위 |
 | `status` | TEXT | `'pending'` \| `'active'` \| `'retired'` |
