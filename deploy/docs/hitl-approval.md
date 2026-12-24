@@ -237,7 +237,9 @@ Gateway 처리 순서:
 | 타임아웃 | 실행 안 함 · `error=hitl_timeout` · `aura.events.agent.hitl.expired` |
 | cancel | 기존 cancel 경로(`RUN_ERROR cancelled`) · `hitl.expired`(reason=cancelled) |
 
-거부·타임아웃은 **런 오류가 아니라 도구 결과**다 — 에이전트가 사용자에게 대안을 제시할 수 있어야 한다.
+거부·타임아웃은 **런 오류가 아니라 도구 결과**다 — 에이전트가 사용자에게 대안을 제시할 수 있어야 한다. 모델에는 고장(`TOOL CALL FAILED`)이 아니라 `TOOL CALL NOT RUN`으로 알린다: 승인되지 않아 실행하지 않았고 바뀐 것이 없음 · 그 이유부터 말함 · 기억으로 답하거나 지어내지 않음 · comment가 있으면 따름(Node `notApproved` = Python `_not_approved` · 공용 케이스 `services/agent-invoke/testdata/not_approved.json`).
+
+**문구 실측**(2026-12-24 · gemma-4-12b · 검색·일정·메일 × 지시문 2종): 고장으로 알릴 때 타임아웃을 "오류"라고 답함 22/24, 거부된 검색에 지어낸 답 6/8. 현재 문구는 "오류" 0, 지어낸 답 0(거부·comment·타임아웃 각 42회, 그중 검색 14회). "사용자의 선택"만 강조하고 답을 시작하는 방법을 적지 않은 문구는 지어낸 답이 줄지 않았다.
 
 ### 4.3.1 Chat 승인 카드
 

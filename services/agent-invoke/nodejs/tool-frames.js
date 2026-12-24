@@ -58,11 +58,29 @@ function mcpCallFailure(err) {
   return { ok: false, error: 'tool_call_failed' };
 }
 
+/**
+ * The user's answer to an approval request (hitl-approval.md §4.3), not a fault: told as an error, the model
+ * apologises for a failure or answers from memory. Wording was measured; Python parity: _not_approved.
+ */
+function notApproved(tool, out) {
+  const declined = out.error === 'rejected_by_human';
+  const [what, why] = declined
+    ? ['they declined it', 'they declined it']
+    : ['none came in time', 'it was not approved in time'];
+  const next = declined && out.comment ? '. If they left a comment, act on it' : ', and that they can ask again';
+  return (
+    `TOOL CALL NOT RUN: "${tool}" needs the user's approval and ${what}, so there is no result and nothing changed. ` +
+    `Start your answer by telling the user that it was not done because ${why}${next}. ` +
+    'This is not an error. Do not answer the request from memory and do not make up data.'
+  );
+}
+
 /** Tool output as the model reads it. A failure starts with a sentence: small models read `{"ok":false}` as data. */
 function toolOutputForModel(tool, out) {
   if (typeof out === 'string') return out;
   const text = JSON.stringify(out === undefined ? null : out);
   if (!isObject(out) || out.ok !== false) return text;
+  if (out.error === 'rejected_by_human' || out.error === 'hitl_timeout') return `${notApproved(tool, out)}\n${text}`;
   const unsure = out.error === 'tool_timeout'
     ? 'It may still have been carried out, so tell the user to check before trying again. '
     : '';

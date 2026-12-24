@@ -1,0 +1,27 @@
+{
+  "tool": "gmail_send_email",
+  "cases": [
+    {
+      "out": {
+        "ok": false,
+        "error": "rejected_by_human"
+      },
+      "told": "TOOL CALL NOT RUN: \"gmail_send_email\" needs the user's approval and they declined it, so there is no result and nothing changed. Start your answer by telling the user that it was not done because they declined it, and that they can ask again. This is not an error. Do not answer the request from memory and do not make up data."
+    },
+    {
+      "out": {
+        "ok": false,
+        "error": "rejected_by_human",
+        "comment": "제목을 바꿔 줘"
+      },
+      "told": "TOOL CALL NOT RUN: \"gmail_send_email\" needs the user's approval and they declined it, so there is no result and nothing changed. Start your answer by telling the user that it was not done because they declined it. If they left a comment, act on it. This is not an error. Do not answer the request from memory and do not make up data."
+    },
+    {
+      "out": {
+        "ok": false,
+        "error": "hitl_timeout"
+      },
+      "told": "TOOL CALL NOT RUN: \"gmail_send_email\" needs the user's approval and none came in time, so there is no result and nothing changed. Start your answer by telling the user that it was not done because it was not approved in time, and that they can ask again. This is not an error. Do not answer the request from memory and do not make up data."
+    }
+  ]
+}

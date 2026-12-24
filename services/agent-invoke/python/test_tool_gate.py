@@ -278,3 +278,15 @@ async def test_cancel_and_teardown():
     with pytest.raises(asyncio.CancelledError):
         await t
     assert len(events) == 1
+
+
+NOT_APPROVED = json.loads((Path(__file__).resolve().parents[1] / "testdata/not_approved.json").read_text())
+
+
+@pytest.mark.parametrize("case", NOT_APPROVED["cases"], ids=lambda c: "+".join(sorted(c["out"])) + c["out"]["error"])
+def test_a_call_the_user_did_not_approve_is_not_told_as_an_error(case):
+    from run_turn import tool_output_for_model
+
+    told, data = tool_output_for_model(NOT_APPROVED["tool"], case["out"]).split("\n")
+    assert told == case["told"]
+    assert json.loads(data) == case["out"]
