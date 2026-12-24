@@ -54,11 +54,11 @@ function fakeDb() {
         db.secrets.push(row);
         return { rows: [{ id: row.id, name: row.name, description: row.description, created_at: 'now', updated_at: 'now' }] };
       }
-      if (/FROM control_user_secrets/.test(text) && /AND id = \$3/.test(text)) {
+      if (/^\s*SELECT[\s\S]*FROM control_user_secrets/.test(text) && /AND id = \$3/.test(text)) {
         tenantGuard();
         return { rows: db.secrets.filter((s) => s.tenant_id === p[0] && s.principal_id === p[1] && s.id === p[2]) };
       }
-      if (/FROM control_user_secrets/.test(text)) {
+      if (/^\s*SELECT[\s\S]*FROM control_user_secrets/.test(text)) {
         tenantGuard();
         return { rows: db.secrets.filter((s) => s.tenant_id === p[0] && s.principal_id === p[1]) };
       }
@@ -310,6 +310,59 @@ const NOTION_INPUTS = [
   assert.strictEqual(delForce.status, 200);
   assert.strictEqual(await store.meta(k8sName), null);
   assert.ok(!db.overlayItems.some((i) => i.user_secret_id === sid));
+
+  // ── A value in K8s always has its row, wherever create/delete stops ──
+  {
+    const d = fakeDb();
+    const s = createMemorySecretsStore({}, { namespace: 'aura-mcp-secrets' });
+    const down = () => Promise.reject(new Error('k8s down'));
+    const make = (st, name) => ia.createMySecret(d.client, st, T, 'carol', { name, value: 'v-carol' });
+
+    // The row is committed before the value is written.
+    let rowsAtWrite = -1;
+    let labels = null;
+    const ok = await make({ ...s, upsert: (b) => { rowsAtWrite = d.secrets.length; labels = b.labels; return s.upsert(b); } }, 'k1');
+    assert.strictEqual(ok.status, 201);
+    assert.strictEqual(rowsAtWrite, 1);
+    const id1 = ok.body.secret.id;
+    const name1 = d.secrets[0].k8s_name;
+
+    // A taken name never touches the store.
+    const dup = await make({ ...s, upsert: () => assert.fail('must not write') }, 'k1');
+    assert.strictEqual(dup.status, 409);
+    assert.strictEqual(dup.body.error, 'secret_name_taken');
+
+    // Write failed: nothing is left, even if K8s had stored the value before the error.
+    await assert.rejects(make({ ...s, upsert: async (b) => { await s.upsert(b); throw new Error('timeout'); } }, 'k2'), /timeout/);
+    assert.strictEqual(d.secrets.length, 1);
+    assert.strictEqual((await s.list()).length, 1);
+
+    // Cleanup failed too (same state as a crash): the row stays, so the owner can fill or delete it.
+    const before = d.audits.length;
+    await assert.rejects(make({ ...s, upsert: down, remove: down }, 'k3'), /k8s down/);
+    const left = d.secrets.find((x) => x.name === 'k3');
+    assert.ok(left);
+    assert.strictEqual(d.audits.length, before, 'a failed create is not audited as created');
+    assert.strictEqual((await ia.updateMySecret(d.client, s, T, 'carol', left.id, { value: 'v2' })).status, 200);
+    assert.deepStrictEqual((await s.meta(left.k8s_name)).labels, labels, 'refilled value carries the owner labels');
+    assert.strictEqual((await ia.deleteMySecret(d.client, s, T, 'carol', left.id, false)).status, 200);
+
+    // Row erased between the two steps: no value is written for it.
+    const real = d.client.query;
+    d.client.query = async (text, p) => {
+      if (/FOR UPDATE/.test(text)) d.secrets = d.secrets.filter((x) => x.name !== 'k4');
+      return real(text, p);
+    };
+    assert.strictEqual((await make({ ...s, upsert: () => assert.fail('must not write') }, 'k4')).status, 404);
+    d.client.query = real;
+
+    // Delete: the value goes first; if that fails the row stays and delete can be repeated.
+    await assert.rejects(ia.deleteMySecret(d.client, { ...s, remove: down }, T, 'carol', id1, false), /k8s down/);
+    assert.ok(d.secrets.some((x) => x.id === id1));
+    assert.strictEqual((await ia.deleteMySecret(d.client, s, T, 'carol', id1, false)).status, 200);
+    assert.strictEqual(await s.meta(name1), null);
+    assert.strictEqual(d.secrets.length, 0);
+  }
 
   // Audits carry ids only, using overlay.item.upsert.
   assert.ok(db.audits.some((a) => a.action === 'secret.personal.create'));
