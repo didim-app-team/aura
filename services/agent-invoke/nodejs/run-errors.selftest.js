@@ -49,6 +49,8 @@ const callTools = (...names) =>
   }));
 const delta = (content) => `data: ${JSON.stringify({ object: 'chat.completion.chunk', choices: [{ index: 0, delta: { content } }] })}\n\n`;
 
+const truncated = (r) => r.events.filter((e) => e.type === 'CUSTOM' && e.name === 'answer.truncated').map((e) => e.value);
+
 const TOOLS = [{ server: 'mail', version: '1', name: 'send_mail' }];
 
 async function run(gw, { stream = true, tools, mcpTool, control, deps } = {}) {
@@ -189,6 +191,51 @@ const tests = {
     const parts = r.captured[0].payload.recent_turns[1].parts;
     assert.deepStrictEqual(parts[0], { type: 'tools-unavailable', servers: ['cal', 'drive'] });
     gw.stop();
+  },
+
+  async 'an answer cut at the output limit is kept and the user is told'() {
+    const cut = { object: 'chat.completion', choices: [{ index: 0, message: { role: 'assistant', content: '바다는 인' }, finish_reason: 'length' }] };
+    const sse = (_q, res) => {
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      res.end(`${delta('바다는')}${delta(' 인')}data: ${JSON.stringify(cut)}\n\ndata: [DONE]\n\n`);
+    };
+    for (const reply of [sse, json(200, cut)]) {
+      const gw = await gateway(reply);
+      const r = await run(gw);
+      assert.ifError(r.err);
+      assert.ok(!('max_tokens' in gw.calls[0]), 'the LLM Gateway sets the limit');
+      assert.strictEqual(r.types[r.types.length - 1], 'RUN_FINISHED');
+      assert.deepStrictEqual(truncated(r), [{ tool_call: false }]);
+      const turn = r.captured[0].payload.recent_turns[1];
+      assert.strictEqual(turn.content, '바다는 인', 'the notice is not part of the answer');
+      assert.deepStrictEqual(turn.parts, [{ type: 'text', text: '바다는 인' }, { type: 'answer-truncated', toolCall: false }]);
+      gw.stop();
+    }
+    const gw = await gateway(answer('끝.'));
+    assert.deepStrictEqual(truncated(await run(gw)), []);
+    gw.stop();
+  },
+
+  async 'a tool call cut at the output limit is not run'() {
+    const call = (args) => ({ id: 'c', type: 'function', function: { name: 'send_mail', arguments: args } });
+    for (const [finish, calls] of [
+      ['length', [call('{"to":"a@x","body":"안녕')]],
+      // The provider may close the JSON of the cut call itself.
+      ['length', [call('{}'), call('{"to":"a@x"}')]],
+      ['tool_calls', [call('{"to":"a@x","body":"안녕')]],
+    ]) {
+      const gw = await gateway(json(200, {
+        object: 'chat.completion',
+        choices: [{ index: 0, message: { role: 'assistant', content: '보내겠습니다.', tool_calls: calls }, finish_reason: finish }],
+      }));
+      const r = await run(gw, { tools: TOOLS });
+      assert.ifError(r.err);
+      assert.strictEqual(gw.calls.length, 1);
+      assert.ok(!r.types.some((t) => t.startsWith('TOOL_CALL')), r.types.join());
+      assert.deepStrictEqual(truncated(r), [{ tool_call: true }]);
+      assert.strictEqual(r.captured[0].payload.recent_turns[1].content, '보내겠습니다.');
+      gw.stop();
+    }
   },
 
   async 'tool lists are loaded side by side'() {

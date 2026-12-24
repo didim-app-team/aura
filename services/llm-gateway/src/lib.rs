@@ -619,7 +619,8 @@ fn chat_completions_inner(
                         "pin": r.pin,
                     });
                 }
-                if let Some(store) = cache {
+                // Asking again may give the whole answer.
+                if let Some(store) = cache.filter(|_| finish != "length") {
                     store.put(&cache_key, out.clone());
                 }
                 return ChatResult {

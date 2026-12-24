@@ -9,7 +9,7 @@ import {
   type RenderedSurface,
   DEFAULT_A2UI_CATALOG,
 } from './a2ui-renderer';
-import { closeRun, toolsUnavailable } from './run-error';
+import { closeRun, answerTruncated, toolsUnavailable } from './run-error';
 import { hitlStatus, readToolApproval, type HitlStatus, type ToolApproval } from './tool-approval';
 
 export type AgUiHeaders = {
@@ -228,6 +228,8 @@ export function applyAgUiEvent(
     else next.push(part);
   } else if (t === 'CUSTOM' && event.name === 'tools.unavailable') {
     next.push(toolsUnavailable((event.value as { servers?: unknown } | undefined)?.servers));
+  } else if (t === 'CUSTOM' && event.name === 'answer.truncated') {
+    next.push(answerTruncated((event.value as { tool_call?: unknown } | undefined)?.tool_call));
   } else if (t === 'RUN_FINISHED') {
     next = closeRun(next);
     done = true;

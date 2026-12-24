@@ -101,6 +101,8 @@ class TranscriptCollector:
         elif t == "CUSTOM" and event.get("name") == "tools.unavailable":
             servers = (event.get("value") or {}).get("servers") or []
             self._parts.append({"type": "tools-unavailable", "servers": [str(s) for s in servers]})
+        elif t == "CUSTOM" and event.get("name") == "answer.truncated":
+            self._parts.append({"type": "answer-truncated", "toolCall": (event.get("value") or {}).get("tool_call") is True})
         elif t == "CUSTOM" and event.get("name") == "a2ui":
             msgs = _a2ui_messages(event.get("value"))
             if not msgs:
@@ -141,7 +143,7 @@ class TranscriptCollector:
                 out.append(item)
             elif p["type"] == "a2ui":
                 out.append({"type": "a2ui", "messages": p["messages"]})
-            elif p["type"] in ("hitl", "tools-unavailable"):
+            elif p["type"] in ("hitl", "tools-unavailable", "answer-truncated"):
                 out.append(dict(p))
         size = len(json.dumps(out, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
         if size <= PARTS_MAX_BYTES:

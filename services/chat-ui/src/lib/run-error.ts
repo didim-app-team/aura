@@ -34,6 +34,15 @@ export function closeRun(content: AgUiContentPart[], ...error: unknown[]): AgUiC
   return [...closed, { type: 'notice', tone: 'error', text }];
 }
 
+/** The answer ended at the length limit of the model's output. What came before it stays. */
+export function answerTruncated(toolCall: unknown): AgUiContentPart {
+  const text =
+    toolCall === true
+      ? '도구에 보낼 내용이 중간에 끊겨 도구를 실행하지 않았습니다. 요청을 나누어 다시 시도해 주세요.'
+      : '답변이 길어 중간에 끝났습니다.';
+  return { type: 'notice', tone: 'info', text };
+}
+
 export function toolsUnavailable(servers: unknown): AgUiContentPart {
   const names = Array.isArray(servers) ? servers.map(String).join(', ') : '';
   return { type: 'notice', tone: 'info', text: `지금 연결할 수 없어 이 답변에 쓰지 못한 도구: ${names}` };

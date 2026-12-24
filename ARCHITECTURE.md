@@ -260,7 +260,7 @@ RPC 타임아웃·페이로드 상한(기본 256KB)은 구현 시 `DESIGN.md`에
 | `RUN_STARTED` | `runId`, `threadId`(=session), `agent?`, `version?` |
 | `TEXT_MESSAGE_START` / `CONTENT` / `END` | 안정 `messageId` · `delta`(CONTENT) |
 | `TOOL_CALL_START` / `ARGS` / `END` / `RESULT` | 안정 `toolCallId` · ARGS `delta` |
-| `CUSTOM` | `name=hitl.request` \| `a2ui` (A2UI JSON) \| `tools.unavailable` (`servers[]` — 도구 목록을 못 받은 서버) |
+| `CUSTOM` | `name=hitl.request` \| `a2ui` (A2UI JSON) \| `tools.unavailable` (`servers[]` — 도구 목록을 못 받은 서버) \| `answer.truncated` (`tool_call` — 답이 출력 한도에서 잘림 · `true`면 도구 호출이 잘려 실행하지 않음) |
 | `STATE_SNAPSHOT` | 재동기화 힌트 |
 | `RUN_ERROR` / `RUN_FINISHED` | 스트림 종료; **내구 완료는** `aura.events.agent.invoke.done` / error |
 

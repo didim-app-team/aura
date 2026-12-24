@@ -34,7 +34,7 @@ Egress NP: [`deploy/docs/egress-block-verify.md`](../../deploy/docs/egress-block
 | `GET` | `/v1/billing/usage` | 테넌트별 tokens/`cost_usd` 집계 (`recorded_at_ms` — budget window와 동일 SoR) |
 
 헤더: `X-Aura-Tenant-Id` (chat 필수). 선택 `X-Aura-Route-Pin: simple|medium|complex` (하향 금지).  
-본문: `{ model, messages[] }` (OpenAI chat 최소) · 선택 `tools` / `tool_choice` / `max_tokens`(tools 있으면 기본 1024).  
+본문: `{ model, messages[] }` (OpenAI chat 최소) · 선택 `tools` / `tool_choice` / `max_tokens`(없으면 **4096** — «답변 길이»).  
 성공 chat 응답에 `aura.fallback_used` · `aura.attempts[]` · `aura.cache`(`hit`/`key`/`kind: exact_match`) · (`aura-auto`면) `aura.route` · provider `tool_calls`/`finish_reason` 보존. Cache hit는 공급자·billing 재기록 생략.  
 **스트리밍(`stream: true`):** 쿼터·라우트·cache·budget·billing은 위와 같고, 공급자에 `stream: true`(+`stream_options.include_usage`)로 요청해 받은 content 조각을 SSE로 바로 넘긴다 — `data: {"object":"chat.completion.chunk","choices":[{"delta":{"content":…}}]}` 반복 → 마지막에 위와 같은 **완성 `chat.completion` 본문**(tool_calls·usage·aura) 한 번 → `data: [DONE]`. 조각이 하나도 나가기 전에 끝난 경우(에러·cache hit·tool_calls만 있는 답)는 비스트림과 **같은 JSON** 응답이다. Fallback은 **첫 조각 전까지만** — 조각이 나간 뒤 공급자가 끊기면 다음 공급자로 넘기지 않고(한 답에 두 모델 섞임 방지) 마지막 이벤트가 `{"error":"stream_interrupted","status":502}`. 공급자가 200으로 답했어도 스트림 안의 오류(`{"error":…}`), `[DONE]`·`finish_reason` 없이 끊긴 스트림, 답이 없는 JSON은 **실패**다 — 캐시에 넣지 않고 성공으로 과금하지 않는다. 호출자가 연결을 끊으면 공급자 호출도 끝낸다(499 `caller_gone` · Fallback·circuit 집계 없음 · 토큰은 입력 글자 수/4와 받은 조각 수로 어림해 기록). 단, 다음 조각이 올 때 끊으므로 첫 조각 전에는 계속 기다린다. 공급자가 SSE를 안 주면(JSON) 그 content를 조각 하나로 보낸다. 클라이언트는 `stream: true` + `onDelta`(js) / `on_delta`(py)로 받고, 응답 Content-Type이 `text/event-stream`이 아니면 기존 JSON으로 읽는다.  
 예산 초과 → **402** `budget_exceeded`(+ `cost_usd`/`max_budget`/`budget_duration`) · 공급자 미호출. Rate limit은 **429** `rate_limited`.
@@ -49,6 +49,15 @@ Egress NP: [`deploy/docs/egress-block-verify.md`](../../deploy/docs/egress-block
 | 파드 메모리 상한 | **512Mi** | 요청 하나가 본문의 약 2배를 씀(파싱한 값 + 공급자에 보낼 본문) → 약 290 MiB + 여유 |
 
 상한을 넘으면 **413** `request_too_large`(+ `max_bytes`), 20초 안에 자리가 나지 않으면 **503** `overloaded`, 본문이 60초 안에 다 오지 않으면 **408** `request_timeout`, JSON이 아니면 **400** `invalid_json`. 거절할 때도 본문을 끝까지 받아서 버린다 — 먼저 답하면 많은 클라이언트가 연결 끊김으로만 본다. 상한이나 동시 처리량을 바꾸면 파드 메모리도 함께 바꾼다(`tests/large_requests.rs`가 실제 최고 사용량을 매니페스트와 비교).
+
+**답변 길이 (`src/providers.rs` `DEFAULT_MAX_OUTPUT_TOKENS`):** 기본 한도는 여기 한 곳에만 있다. agent와 memory는 `max_tokens`를 보내지 않는다.
+
+| 항목 | 값 |
+|------|----|
+| 기본 한도 | **4096 토큰** — 한국어 약 7,000자(랩에서 1,024토큰이 약 1,825자) |
+| 더 늘리지 않는 이유 | 한 턴은 120초 안에 끝나야 한다. 랩 모델은 토큰당 평균 약 11ms라 4096토큰에 약 46초가 걸리고, 도구를 쓰는 턴은 LLM을 여러 번 부른다 |
+| 긴 입력과 겹칠 때 | vLLM은 입력 + 한도가 문맥 길이(랩 32,768)를 넘으면 거절하지 않고 한도를 남은 길이로 줄인다(v0.34.0 `get_max_tokens`). 거절하는 것은 입력만으로 문맥 길이를 넘거나 한도가 문맥 길이보다 클 때다. 문맥 길이가 4096 이하인 모델에는 기본값을 쓸 수 없다. 다른 공급자는 합이 넘으면 거절할 수 있으니 추가할 때 확인한다 |
+| 한도에 걸린 답 | `finish_reason: "length"`를 그대로 넘기고 캐시에 넣지 않는다. 쓴 토큰은 과금한다 |
 
 **로그:** `crates/aura-log`. 실패한 요청과 공급자 호출의 상태·오류 코드만 남긴다. 공급자의 오류 문장은 요청 내용을 인용할 수 있어 남기지 않는다.
 

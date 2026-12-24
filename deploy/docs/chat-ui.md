@@ -102,14 +102,14 @@ POST /agent/v1/agent/invoke
 WS /agent/v1/runs/:run_id/ws   (권장)
   또는 SSE /events + POST /control
 
-하향: RUN_STARTED | TEXT_MESSAGE_* | TOOL_CALL_* | STATE_SNAPSHOT | CUSTOM(a2ui|hitl|tools.unavailable) | RUN_FINISHED|RUN_ERROR (+seq)
+하향: RUN_STARTED | TEXT_MESSAGE_* | TOOL_CALL_* | STATE_SNAPSHOT | CUSTOM(a2ui|hitl|tools.unavailable|answer.truncated) | RUN_FINISHED|RUN_ERROR (+seq)
 상향: cancel | hitl.resume | tool_result | a2ui.action
 재연결: GET /events?after_seq=<n>
 ```
 
 **대화 이력:** invoke body 최상위 `messages` = 현재 스레드의 이전 턴(user·assistant **텍스트만**) + 현재 user 입력(AG-UI `RunAgentInput` 규약 · Gateway pass-through). 같은 세션 스레드일 때만 · 최근 **12**개 · **메인 채팅과 빌더 테스트 창 모두**. 에이전트가 LLM 대화 이력으로 쓴다(메모리 recall은 별도 system 슬롯 · 이력이 있으면 이번 세션 요약 블록은 생략 — [`agent-inject-contract.md`](agent-inject-contract.md) «시스템 프롬프트 조립»).  
 Stop = cancel(+Abort). 채팅 UX = HITL · 툴 카드 · frontend tools · `after_seq` · 👍👎 · 첨부 · **messageId 버블** · **STATE_SNAPSHOT 패널**.  
-**끝나지 못한 실행:** `RUN_ERROR` · 종료 이벤트 없이 끊긴 스트림 · 사용자 중단은 답변 끝에 안내 문장(`notice`)으로 표시하고, 실행 중이던 도구 카드는 «결과 없음»으로 닫는다. 문장은 오류 코드로 고르며(`lib/run-error.ts`) **오류 원문은 화면에 내지 않는다**. `CUSTOM tools.unavailable`은 쓰지 못한 도구 서버를 표시한다(기록에서 다시 열어도 같음). 안내 문장은 대화 이력으로 보내지 않는다.  
+**끝나지 못한 실행:** `RUN_ERROR` · 종료 이벤트 없이 끊긴 스트림 · 사용자 중단은 답변 끝에 안내 문장(`notice`)으로 표시하고, 실행 중이던 도구 카드는 «결과 없음»으로 닫는다. 문장은 오류 코드로 고르며(`lib/run-error.ts`) **오류 원문은 화면에 내지 않는다**. `CUSTOM tools.unavailable`은 쓰지 못한 도구 서버를 표시하고, `CUSTOM answer.truncated`는 답이 길이 한도에서 끝났음을 표시한다(둘 다 기록에서 다시 열어도 같음). 안내 문장은 대화 이력으로 보내지 않는다.  
 **도구 승인 카드:** `hitl.request`(reason=`tool_call`)는 도구·인자·등급·만료 카운트다운을 보여 주고 승인/편집 후 승인/거부를 `hitl.resume`으로 보낸다. 빌더 MCP 도구 목록에 유효 모드 배지와 «실행 전 승인» 토글(조임만) — [`hitl-approval.md`](hitl-approval.md) §3.6 · §4.3.1.  
 재연결: `subscribeRun` → `GET /events?after_seq=` (새 invoke 금지). Frontend tool=`complete`만.  
 Settings=`aura.chat.settings` localStorage — **lab only** (`import.meta.env.DEV` 또는 `VITE_AURA_CHAT_LAB=1`).  
