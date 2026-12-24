@@ -36,6 +36,8 @@ Chat (paperclip | DragOverlay)
 | 크기 | ≤ **5 MiB** / 파일 |
 | MIME | `text/plain` · `text/markdown` · `application/json` · `application/pdf` · `image/png` · `image/jpeg` · `image/webp` |
 
+이미지는 base64로 커져 LLM Gateway에 간다. 한 메시지의 최대치(10 × 5 MiB)까지 받도록 상한을 정했다 — [`services/llm-gateway/DESIGN.md`](../../services/llm-gateway/DESIGN.md) «요청 크기». 개수나 크기를 늘리면 그쪽도 함께 바꾼다.
+
 서버 `presign`이 동일 한도를 재검증한다(클라이언트만 신뢰 금지).
 
 ---

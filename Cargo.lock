@@ -246,12 +246,14 @@ dependencies = [
 name = "aura-llm-gateway"
 version = "0.1.0"
 dependencies = [
+ "aura-log",
  "aura-nats",
  "aura-otel",
  "axum",
  "futures-util",
  "opentelemetry-proto",
  "regex",
+ "reqwest",
  "serde",
  "serde_json",
  "sha2",

@@ -77,18 +77,10 @@ pub fn exact_match_cache_key(
     messages: &[Value],
     extras: &Value,
 ) -> String {
-    let material = json!({
-        "tenant_id": tenant_id,
-        "model": model,
-        "messages": messages,
-        "tools": extras.get("tools").cloned().unwrap_or(Value::Null),
-        "tool_choice": extras.get("tool_choice").cloned().unwrap_or(Value::Null),
-        "max_tokens": extras.get("max_tokens").cloned().unwrap_or(Value::Null),
-        "temperature": extras.get("temperature").cloned().unwrap_or(Value::Null),
-    });
-    let bytes = serde_json::to_vec(&material).unwrap_or_default();
-    let digest = Sha256::digest(&bytes);
-    digest.iter().map(|b| format!("{b:02x}")).collect()
+    let settings = ["tools", "tool_choice", "max_tokens", "temperature"].map(|k| extras.get(k));
+    let mut hash = Sha256::new();
+    serde_json::to_writer(&mut hash, &(tenant_id, model, messages, settings)).expect("hashing cannot fail");
+    hash.finalize().iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// Marker attached under `aura.cache` on chat responses.

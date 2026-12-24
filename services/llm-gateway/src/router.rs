@@ -63,7 +63,7 @@ pub struct Score {
 }
 
 pub fn score_prompt(messages: &[Value]) -> Score {
-    let mut last_user = String::new();
+    let (mut last_user, mut len) = (String::new(), 0);
     let mut toolish = 0;
     let mut turns = 0;
     for m in messages {
@@ -77,15 +77,21 @@ pub fn score_prompt(messages: &[Value]) -> Score {
         if role == "user" {
             last_user = match m.get("content") {
                 Some(Value::String(s)) => s.clone(),
+                Some(Value::Array(parts)) => {
+                    parts.iter().filter_map(|p| p["text"].as_str()).collect::<Vec<_>>().join("\n")
+                }
                 Some(other) => other.to_string(),
                 None => String::new(),
             };
+            // An image makes a long prompt, but there is nothing to search in it.
+            let image = |p: &Value| p["image_url"]["url"].as_str().map_or(0, str::len);
+            let images = m["content"].as_array().map_or(0, |parts| parts.iter().map(image).sum());
+            len = last_user.len() + images;
         }
     }
 
     let mut score = 0;
     let mut reasons = Vec::new();
-    let len = last_user.len();
     if len > 1200 {
         score += 3;
         reasons.push("long_prompt");

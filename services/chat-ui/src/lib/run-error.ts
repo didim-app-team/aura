@@ -15,6 +15,7 @@ const COPY = new Map([
   ['agent_step_limit', '너무 많은 단계가 필요해 답변을 마치지 못했습니다. 요청을 나누어 다시 시도해 주세요.'],
   ['task_not_started', '지금은 요청을 실행할 수 없습니다. 잠시 후 다시 시도해 주세요.'],
   ['task_outcome_unknown', `응답을 받지 못해 결과를 알 수 없습니다. ${MAY_HAVE_RUN}`],
+  ['run_lost', `실행 결과를 받지 못했습니다. ${MAY_HAVE_RUN}`],
   ['stream_broken', `연결이 끊겨 답변을 끝까지 받지 못했습니다. ${MAY_HAVE_RUN}`],
 ]);
 

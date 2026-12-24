@@ -22,7 +22,7 @@ pub struct EmbeddingProvider {
 
 impl EmbeddingBackend for OpenAiCompatProvider {
     fn call(&self, model: &str, inputs: &[String]) -> Result<Value, (Option<u16>, String)> {
-        let resp = self.post("embeddings", json!({"model": model, "input": inputs}))?;
+        let resp = self.post("embeddings", &json!({"model": model, "input": inputs}))?;
         resp.into_json().map_err(|e| (None, e.to_string()))
     }
 }
@@ -113,8 +113,8 @@ pub fn embeddings(
         Ok(r) => r,
         // Too long or malformed text: the same request can never succeed. All other failures can.
         Err((Some(400 | 413 | 422), _)) => return refuse(422, "input_rejected"),
-        Err((_, message)) => {
-            eprintln!("embeddings provider {}: {message}", p.name);
+        // `post` logged why.
+        Err(_) => {
             return refuse(502, "provider_error");
         }
     };
