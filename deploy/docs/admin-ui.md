@@ -225,6 +225,7 @@ append-only · FORCE RLS. activate / retire / overlay upsert·DELETE / source.cr
 | Bundle 등록 | presign → PUT → sources pending → activate |
 | Overlays | upsert(`visibility` · 키별 값) · delete(**confirm + reason**) · 시크릿은 키별 참조만 |
 | ACL | principals/groups/members · agent visibility · MCP grants ([`admin-acl-crud.md`](admin-acl-crud.md)) |
+| Evaluations | 데이터셋·에이전트·메트릭 선택 · 실험 시작 · 진도(Phoenix count + Job 상태). Phoenix UI 링크 없음 |
 | Audit | 필터·커서 목록 (read-only) |
 
 ### UX (Sprint A · production-lean)

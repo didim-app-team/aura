@@ -668,7 +668,7 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 8. [-] **DeepEval 개발자 PC 스위트** — 폐기(2026-12-26). 평가는 클러스터 Job으로 대체.
 9. [-] **골든셋 승격 스크립트** — 폐기(2026-12-26). PC DeepEval 픽스처 전제.
 10. [x] **DeepEval Job** — ns `aura` · Phoenix REST 데이터셋·실험 · Gateway invoke · DeepEval 메트릭 전부 · 점수 annotation · 평가 principal · capture 생략 · Judge는 LLM Gateway.
-11. [ ] **Admin Evaluations** — 테넌트 컨텍스트 · 실험 목록·진도(Phoenix REST + Job 상태) · 새 실험 시작. Phoenix UI 딥링크 없음.
+11. [x] **Admin Evaluations** — 테넌트 컨텍스트 · 실험 목록·진도(Phoenix REST + Job 상태) · 새 실험 시작. Phoenix UI 딥링크 없음.
 12. [x] **control-admin Job RBAC** — ns `aura` Job 생성·조회. 스펙은 Job env.
 13. [x] **HITL 평가 principal** — `aura-eval` · `required` 통과 · `deny` 유지 · Gateway 자동 승인 증명 · mcp 2차 검증 · Job SA TokenReview.
 14. [x] **평가 턴 capture 생략** — Chat History·topic LTM 미적재.

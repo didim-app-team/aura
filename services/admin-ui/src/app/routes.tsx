@@ -9,6 +9,7 @@ import { QuotasPage } from '@/features/quotas/quotas-page';
 import { SecretsPage } from '@/features/secrets/secrets-page';
 import { AclPage } from '@/features/acl/acl-page';
 import { ToolPoliciesPage } from '@/features/tool-policies/tool-policies-page';
+import { EvaluationsPage } from '@/features/evaluations/evaluations-page';
 
 export function AppRoutes() {
   return (
@@ -21,6 +22,7 @@ export function AppRoutes() {
         <Route path="secrets" element={<SecretsPage />} />
         <Route path="acl" element={<AclPage />} />
         <Route path="tool-policies" element={<ToolPoliciesPage />} />
+        <Route path="evaluations" element={<EvaluationsPage />} />
         <Route path="quotas" element={<QuotasPage />} />
         <Route path="audit" element={<AuditPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />

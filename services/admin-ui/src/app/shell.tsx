@@ -20,6 +20,7 @@ const nav = [
   { to: '/secrets', label: 'Secrets' },
   { to: '/acl', label: 'ACL' },
   { to: '/tool-policies', label: 'Tool policies' },
+  { to: '/evaluations', label: 'Evaluations' },
   { to: '/quotas', label: 'Quotas' },
   { to: '/audit', label: 'Audit' },
 ];

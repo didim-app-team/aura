@@ -5,7 +5,7 @@
 MVP 스냅샷: [`deploy/docs/admin-ui-mvp.md`](../../deploy/docs/admin-ui-mvp.md).  
 API: [`../control/DESIGN.md`](../control/DESIGN.md) 관리 HTTP · 이미지 `aura/control-admin` (Rust).
 
-**이 문서 범위:** 플랫폼 ops SPA — Tenant picker · Sources · Bundle 등록 · overlays · Audit.  
+**이 문서 범위:** 플랫폼 ops SPA — Tenant picker · Sources · Bundle 등록 · overlays · Evaluations · Audit.  
 **Non-goals:** 테넌트 self-serve · Chat UI 기능/탭 · 과금 SPA · OIDC 본구현(Bearer 토큰 입력만) · NATS 클라이언트 · Gateway HTTP · KV 직접 접속.  
 (nginx가 `/chat/` static + `/agent/`→Gateway만 합류할 수 있음 — **≠ Admin Chat feature** · [`chat-ui.md`](../../deploy/docs/chat-ui.md))
 
@@ -51,7 +51,7 @@ API: [`../control/DESIGN.md`](../control/DESIGN.md) 관리 HTTP · 이미지 `au
 |------|------|
 | `src/main.tsx` | 진입 |
 | `src/app/routes.tsx` | 라우트 |
-| `src/features/*` | tenants · sources · bundles · overlays · audit |
+| `src/features/*` | tenants · sources · bundles · overlays · evaluations · audit |
 | `src/components/ui/` | shadcn 스타일 프리미티브 |
 | `src/components/confirm-dialog.tsx` | Activate/Retire/Delete confirm (+ optional reason) |
 | `src/components/row-menu.tsx` | 표 행의 "⋯" 메뉴 (native popover · 표 스크롤에 잘리지 않음) |

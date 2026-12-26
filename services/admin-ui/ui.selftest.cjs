@@ -107,6 +107,13 @@ assert.ok(/set UUID manually|customId|showCustomId/.test(tenantsPage), 'optional
 assert.ok(/formatTenantLabel|normalizeTenantList/.test(shell), 'shell uses tenant labels');
 assert.ok(/quotas/.test(shell), 'quotas nav');
 assert.ok(/\/acl/.test(shell) && /ACL/.test(shell), 'acl nav');
+assert.ok(/\/evaluations/.test(shell) && /Evaluations/.test(shell), 'evaluations nav');
+assert.ok(/\/v1\/evaluations/.test(
+  fs.readFileSync(path.join(root, 'src/features/evaluations/evaluations-page.tsx'), 'utf8')
+), 'evaluations page');
+assert.ok(!/phoenix.*http|Open in Phoenix/i.test(
+  fs.readFileSync(path.join(root, 'src/features/evaluations/evaluations-page.tsx'), 'utf8')
+), 'no Phoenix UI deep link');
 assert.ok(/QuotasPage|\/v1\/quotas\//.test(
   fs.readFileSync(path.join(root, 'src/features/quotas/quotas-page.tsx'), 'utf8')
 ), 'quotas page');
