@@ -33,6 +33,7 @@ describe('evaluations helpers', () => {
         metrics: ['AnswerRelevancyMetric'],
         customName: 'Correctness',
         customCriteria: 'is correct',
+        extraMetrics: 'ExactMatchMetric, PatternMatchMetric',
       })
     ).toEqual({
       dataset_id: 'ds1',
@@ -41,6 +42,8 @@ describe('evaluations helpers', () => {
       name: 'nightly',
       metrics: [
         'AnswerRelevancyMetric',
+        'ExactMatchMetric',
+        'PatternMatchMetric',
         { type: 'GEval', name: 'Correctness', criteria: 'is correct' },
       ],
     });

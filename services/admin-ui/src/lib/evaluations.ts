@@ -32,6 +32,7 @@ export function startPayload(input: {
   metrics: string[];
   customName?: string;
   customCriteria?: string;
+  extraMetrics?: string;
 }): {
   dataset_id: string;
   agent: string;
@@ -40,6 +41,10 @@ export function startPayload(input: {
   metrics: Array<string | { type: string; name: string; criteria: string }>;
 } {
   const metrics: Array<string | { type: string; name: string; criteria: string }> = [...input.metrics];
+  for (const name of (input.extraMetrics || '').split(',')) {
+    const metric = name.trim();
+    if (metric && !metrics.includes(metric)) metrics.push(metric);
+  }
   const customName = (input.customName || '').trim();
   const customCriteria = (input.customCriteria || '').trim();
   if (customName && customCriteria) {

@@ -84,7 +84,7 @@ ACL 평가: [`src/acl.rs`](src/acl.rs) · DDL [`deploy/sql/control_acl.sql`](../
 | Phase 2 quota | `GET/POST …/quotas` · live `quotaRpc`=`aura.rpc.gateway.quota`(NATS · `quota-rpc.js`) · injectable 테스트 · 한도 수정 금지 · **KV 직접 금지** |
 | tool policies | `tool-policies.js` · `GET/PUT/DELETE /v1/tool-policies` · `control_tool_policies` · 쓰기는 ops(Admin)만 · Chat 유저는 `/v1/tool-policies/effective`·`/v1/mcp-tools` 조회만 · audit `tool_policy.put\|delete` ([`hitl-approval.md`](../../deploy/docs/hitl-approval.md) §3) |
 | HITL 감사 | `hitl-audit.js` · JetStream durable `aura_control_hitl_audit`(`aura.events.agent.hitl.>` · `aura.events.mcp.tool.approval_denied`) → `control_audit`(`detail` JSONB · 이벤트 id 멱등) · ack는 INSERT 커밋 후 ([`hitl-approval.md`](../../deploy/docs/hitl-approval.md) §6) |
-| evaluations | `GET /v1/evaluations/datasets` · `GET /v1/evaluations/metrics` · `GET /v1/evaluations` · `POST /v1/evaluations` · Phoenix REST 프록시 · ns `aura` Job 생성 · HMAC `aura-eval` 토큰 mint · Job SA projected token은 Gateway가 TokenReview ([`agent-observability-phoenix.md`](../../deploy/docs/agent-observability-phoenix.md) §7) |
+| evaluations | `GET /v1/evaluations/datasets` · `GET /v1/evaluations/metrics`(DeepEval 내장 클래스 이름 전부) · `GET /v1/evaluations` · `POST /v1/evaluations` · Phoenix REST 프록시 · ns `aura` Job 생성 · HMAC `aura-eval` 토큰 mint · Job SA projected token은 Gateway가 TokenReview ([`agent-observability-phoenix.md`](../../deploy/docs/agent-observability-phoenix.md) §7) |
 
 **resolve `tool_policies` (계획):** `kind=mcp` resolve는 호출 테넌트 TX ∪ platform TX의 정책을 합성(가장 엄격 · 같은 테넌트 안에서는 정확 버전 > 전 버전, 정확 도구 > `*`)해 도구별 유효 정책을 돌려준다. 조회 오류는 resolve 실패가 아니라 `tool_policies.status=unavailable`로 표시한다 — 소비자가 fail-closed. Rust `pooler_select`·Node `pooler-lookup.js` 패리티.
 

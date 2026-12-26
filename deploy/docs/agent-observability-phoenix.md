@@ -165,7 +165,7 @@ DeepEval 평가는 에이전트 관측 파이프라인의 쓰기가 아니라 **
 | 항목 | 결정 |
 |------|------|
 | 실행 | Admin 헤더 테넌트 컨텍스트 · Evaluations 탭 · control-admin이 ns **`aura`** 에 Job 생성 |
-| 입력 | Phoenix 데이터셋(테넌트 스코프 없음) · 선택 테넌트 에이전트(+ platform `global`) · DeepEval 메트릭 **전부**(내장 + custom) |
+| 입력 | Phoenix 데이터셋(테넌트 스코프 없음) · 선택 테넌트 에이전트(+ platform `global`) · DeepEval 메트릭 **전부**(내장 + custom). `GET /v1/evaluations/metrics`는 DeepEval 3 내장 클래스 이름을 전부 준다. Admin은 추가 클래스 이름과 custom `GEval`을 보낼 수 있다 |
 | 에이전트 호출 | Gateway `POST /v1/agent/invoke` · 평가 principal `aura-eval` · `stream=true` · Job projected token(`aura-eval-job` · audience `aura-gateway`) |
 | 트레이스 | 기존 경로 NATS `aura.otel.traces` → 인젝터. Job이 Phoenix로 스팬을 직접 보내지 않음 |
 | 점수 | DeepEval 지표를 Phoenix 실험 run annotation으로 건별 기록 · `trace_id`로 연결 |

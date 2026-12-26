@@ -55,6 +55,9 @@ function handlers(extra = {}) {
   r = await h.dispatch({ method: 'GET', path: '/v1/evaluations/metrics', authorization: 'Bearer ops', headers });
   assert.ok(r.body.metrics.includes('AnswerRelevancyMetric'));
   assert.ok(r.body.metrics.includes('GEval'));
+  assert.ok(r.body.metrics.includes('ExactMatchMetric'));
+  assert.ok(r.body.metrics.includes('KnowledgeRetentionMetric'));
+  assert.ok(r.body.metrics.includes('MCPUseMetric'));
 
   r = await h.dispatch({
     method: 'POST',

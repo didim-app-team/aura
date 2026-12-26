@@ -31,6 +31,7 @@ export function EvaluationsPage() {
   const [metrics, setMetrics] = useState<string[]>(['AnswerRelevancyMetric']);
   const [customName, setCustomName] = useState('');
   const [customCriteria, setCustomCriteria] = useState('');
+  const [extraMetrics, setExtraMetrics] = useState('');
 
   const datasets = useQuery({
     queryKey: ['eval-datasets', tenantId],
@@ -84,6 +85,7 @@ export function EvaluationsPage() {
         metrics,
         customName,
         customCriteria,
+        extraMetrics,
       });
       if (!body.dataset_id || body.metrics.length === 0) throw new Error('Dataset and metrics are required');
       const r = await api.post('/v1/evaluations', body);
@@ -170,6 +172,15 @@ export function EvaluationsPage() {
                 {metric}
               </label>
             ))}
+          </div>
+          <div className="space-y-1">
+            <Label htmlFor="eval-extra-metrics">Additional metric names</Label>
+            <Input
+              id="eval-extra-metrics"
+              value={extraMetrics}
+              onChange={(e) => setExtraMetrics(e.target.value)}
+              placeholder="CustomMetric, OtherMetric"
+            />
           </div>
           <div className="flex flex-wrap items-end gap-3">
             <div className="space-y-1">
