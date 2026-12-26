@@ -89,6 +89,7 @@ payload의 `cfg` / `config` / `system_prompt` / `tools` / `sub_agents` / `bundle
 | call `required` | `hitl.request`(AG-UI `Interrupt` 필드) emit · `hitl.requested` 이벤트 · 체크포인트 `kind='interrupt'` → `runControl.waitHitl(id, 실효 timeout)` → 결정별 처리(승인=`approval` 첨부 호출 · 편집=스키마 검증 후 호출 · 거부/타임아웃=`TOOL_CALL_RESULT` 오류 + `hitl.expired`) |
 | 실효 대기 | `min(timeout_s, 남은 functionTimeout − 15s)` · 기본 60s |
 | 비대화형 | `stream=false`면 `approval_required_noninteractive` |
+| 평가 | principal `aura-eval` · `stream=true` · `required`는 Gateway 자동 승인 · `deny` 유지 · 턴 끝 `memory.capture` 생략 |
 | 인자 | JCS 해시 계산은 이벤트·체크포인트 기록용 — 결속 검증의 권위는 Gateway(서명)와 `mcp_invoke`(대조) |
 | 번들 쪽 정보 | `run-turn`이 `_gate{tool_call_id, agent, approval_required, schema}`를 붙이고 게이트가 떼어 낸다 — 번들이 넣어도 승인을 **추가**할 수만 있다 |
 | 결과 표시 | 결정 뒤 `CUSTOM hitl.resolved` → Chat 카드 접기 · History `hitl` 조각 |

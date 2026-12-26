@@ -65,7 +65,7 @@ Agent `cfg.tools` allowlist와 **교집합**(resolve 시 필터 · 항목은 서
 ## 게이트 (live)
 
 1. `GET /v1/sources` — caller 테넌트 ∪ platform(`global` 통과) · `AURA_ACL_ENFORCE=1`이고 `X-Aura-Principal-Id` 있으면 ACL 필터(ops·principal 없음 → caller 전체; platform은 global만).
-2. `aura.rpc.control.resolve` — 미인가 → `control.resolve.error` / `error=acl_denied` · miss 시 platform fallback.
+2. `aura.rpc.control.resolve` — 미인가 → `control.resolve.error` / `error=acl_denied` · miss 시 platform fallback. 평가 principal `aura-eval`은 선택 테넌트의 에이전트(가시성 무관)와 grant가 있는 MCP를 호출할 수 있다.
 3. Gateway invoke — resolve 실패 시 거부(별도 GW ACL 클라이언트 없음).
 4. `aura.rpc.mcp.tool` — resolve ACL + (agent 경로) `cfg.tools` 교집합.
 

@@ -7,6 +7,8 @@ use std::env;
 
 /// Lab / default platform tenant UUID (chat-identity-acl.md).
 pub const DEFAULT_PLATFORM_TENANT_ID: &str = "00000000-0000-4000-a000-000000000001";
+/// Admin Evaluations Job principal (agent-observability-phoenix.md §7).
+pub const EVAL_PRINCIPAL_ID: &str = "aura-eval";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -84,6 +86,9 @@ pub fn agent_allowed(
     if !enforce {
         return true;
     }
+    if principal_id == EVAL_PRINCIPAL_ID {
+        return true;
+    }
     match acl.visibility.normalize() {
         Visibility::Tenant | Visibility::Public | Visibility::Global => true,
         Visibility::Private => acl
@@ -109,6 +114,9 @@ pub fn mcp_tool_allowed(
     }
     if grants.is_empty() {
         return false;
+    }
+    if principal_id == EVAL_PRINCIPAL_ID {
+        return true;
     }
     grants.iter().any(|g| {
         if let Some(vis) = g.visibility.as_ref().map(|v| v.normalize()) {
@@ -291,6 +299,25 @@ mod tests {
             group_id: None,
         };
         assert!(agent_allowed("y", &HashSet::new(), &acl, false));
+    }
+
+    #[test]
+    fn eval_principal_sees_private_agents_and_granted_mcp() {
+        let private = AgentAclRow {
+            visibility: Visibility::Private,
+            owner_principal: Some("owner".into()),
+            group_id: None,
+        };
+        assert!(agent_allowed(EVAL_PRINCIPAL_ID, &HashSet::new(), &private, true));
+        assert!(!agent_allowed("other", &HashSet::new(), &private, true));
+        let grants = vec![McpGrant {
+            group_id: None,
+            principal_id: Some("owner".into()),
+            visibility: None,
+        }];
+        assert!(mcp_tool_allowed(EVAL_PRINCIPAL_ID, &HashSet::new(), &grants, true));
+        assert!(!mcp_tool_allowed("other", &HashSet::new(), &grants, true));
+        assert!(!mcp_tool_allowed(EVAL_PRINCIPAL_ID, &HashSet::new(), &[], true));
     }
 
     #[test]

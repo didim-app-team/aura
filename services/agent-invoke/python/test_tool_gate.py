@@ -74,7 +74,7 @@ class Turn:
             return {"text": "done"}
 
         self.out = await invoke_once(
-            {"run_id": "run-1", "agent": "mailer", "version": "1", "stream": kw.get("stream", True), "input": {"text": "hi"}, "principal": PRINCIPAL},
+            {"run_id": "run-1", "agent": "mailer", "version": "1", "stream": kw.get("stream", True), "input": {"text": "hi"}, "principal": kw.get("principal", PRINCIPAL)},
             {
                 "hitl_enforce": kw.get("enforce", "on"), "resolve": resolve, "mcp_tool": mcp_tool, "run_turn": run_turn,
                 "publish_stream": publish_stream, "publish_event": publish_event, "subscribe_control": subscribe_control,
@@ -168,6 +168,18 @@ async def test_refusals():
     ]:
         t = await Turn(**kw).go()
         assert (t.reply["error"], t.sent) == (error, []), kw
+
+
+@pytest.mark.asyncio
+async def test_eval_principal_asks_and_keeps_deny():
+    eval_p = {"id": "aura-eval", "tenant_id": PRINCIPAL["tenant_id"]}
+    t = await Turn(policies=REQUIRED, principal=eval_p, answer=resume({"decision": "approve"})).go()
+    assert t.value("hitl.request") is not None
+    assert t.sent[0]["approval"] == "proof"
+    t = await Turn(policies=ok({"send": {"mode": "deny"}}), principal=eval_p).go()
+    assert t.reply["error"] == "tool_denied_by_policy"
+    t = await Turn(policies=REQUIRED, principal=eval_p, stream=False).go()
+    assert t.reply["error"] == "approval_required_noninteractive"
 
 
 @pytest.mark.asyncio

@@ -265,7 +265,7 @@ Gateway 처리 순서:
 
 `stream=false`(배치·API) 턴에서 `required` 도구는 interrupt를 내지 않고 `approval_required_noninteractive`로 거부한다.
 
-**평가 예외:** Admin Evaluations Job이 쓰는 **평가 principal**의 턴은 `required`를 사람 승인 없이 통과한다. `deny`는 그대로 거부한다. Gateway가 그 런의 승인 증명을 발급하고 `mcp_invoke` 2차 검증을 통과시킨다. 평가 principal 식별 값은 구현 때 고정한다.
+**평가 예외:** Admin Evaluations Job이 쓰는 평가 principal **`aura-eval`** 의 턴은 `required`를 사람 승인 없이 통과한다. `deny`는 그대로 거부한다. 에이전트는 대화형과 같이 `hitl.request`를 내고, Gateway가 그 런을 자동 승인해 증명을 발급하며 `mcp_invoke` 2차 검증을 통과시킨다. Job은 `stream=true`로 invoke한다.
 
 ---
 

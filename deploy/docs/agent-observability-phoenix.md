@@ -166,10 +166,10 @@ DeepEval 평가는 에이전트 관측 파이프라인의 쓰기가 아니라 **
 |------|------|
 | 실행 | Admin 헤더 테넌트 컨텍스트 · Evaluations 탭 · control-admin이 ns **`aura`** 에 Job 생성 |
 | 입력 | Phoenix 데이터셋(테넌트 스코프 없음) · 선택 테넌트 에이전트(+ platform `global`) · DeepEval 메트릭 **전부**(내장 + custom) |
-| 에이전트 호출 | Gateway `POST /v1/agent/invoke` · 평가 전용 principal |
+| 에이전트 호출 | Gateway `POST /v1/agent/invoke` · 평가 principal `aura-eval` · `stream=true` |
 | 트레이스 | 기존 경로 NATS `aura.otel.traces` → 인젝터. Job이 Phoenix로 스팬을 직접 보내지 않음 |
 | 점수 | DeepEval 지표를 Phoenix 실험 run annotation으로 건별 기록 · `trace_id`로 연결 |
-| HITL | 평가 principal은 `required` 도구를 사람 승인 없이 통과. `deny`는 유지. Gateway가 평가 런 승인 증명을 내고 `mcp_invoke`가 검증 |
+| HITL | 평가 principal `aura-eval`은 `required` 도구를 사람 승인 없이 통과. `deny`는 유지. Gateway가 평가 런 승인 증명을 내고 `mcp_invoke`가 검증 |
 | 기억 | 평가 턴은 `aura.tasks.memory.capture`를 내지 않음. Chat History·topic LTM에 남기지 않음. 예제마다 새 `session_id` |
 | 보존 | 트레이스만 5일. 데이터셋·실험·결과는 ops가 지울 때까지 유지 |
 | Judge | LLM Gateway 경유 |

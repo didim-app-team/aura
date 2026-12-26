@@ -670,8 +670,8 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 10. [ ] **DeepEval Job** — ns `aura` · Phoenix 데이터셋·실험 SDK · Gateway invoke · DeepEval 메트릭 전부 · 점수 annotation · 평가 principal · capture 생략 · Judge는 LLM Gateway.
 11. [ ] **Admin Evaluations** — 테넌트 컨텍스트 · 실험 목록·진도(Phoenix REST + Job 상태) · 새 실험 시작. Phoenix UI 딥링크 없음.
 12. [ ] **control-admin Job RBAC** — ns `aura` Job/ConfigMap 생성·조회.
-13. [ ] **HITL 평가 principal** — `required` 통과 · `deny` 유지 · Gateway 증명 · mcp 2차 검증.
-14. [ ] **평가 턴 capture 생략** — Chat History·topic LTM 미적재.
+13. [x] **HITL 평가 principal** — `aura-eval` · `required` 통과 · `deny` 유지 · Gateway 자동 승인 증명 · mcp 2차 검증.
+14. [x] **평가 턴 capture 생략** — Chat History·topic LTM 미적재.
 
 **Non-goals:** Collector · 관측 스팬 JetStream 적재 · Phoenix 내장 보존 삭제 · Phoenix 포크 · 테넌트 Phoenix UI · 개발자 PC DeepEval · 무손실 감사 · 인젝터 `span_costs` 계산.
 

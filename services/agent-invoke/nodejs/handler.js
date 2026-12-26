@@ -717,7 +717,8 @@ async function runInvoke(task, deps) {
     }
 
     const capturePublish = d.publishCapture;
-    if (typeof capturePublish === 'function') {
+    const evalTurn = task.principal && task.principal.id === 'aura-eval';
+    if (!evalTurn && typeof capturePublish === 'function') {
       const text =
         (task.input && typeof task.input.text === 'string' && task.input.text) ||
         (turnOut && turnOut.text) ||

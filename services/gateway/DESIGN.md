@@ -17,7 +17,7 @@
 | 역할 | 쿼터 → resolve `runtime` stamp → `run_id` → `aura.tasks.agent.invoke` publish; `aura.stream` AG-UI(+seq) pass-through(누락 `seq`는 pump에서 단조 스탬프); 업링크→`aura.control.<run_id>` |
 | 클라이언트 SoR | AG-UI (WS 양방향 권장 · SSE+POST · `?after_seq=`) |
 | 하향 | Agent AG-UI emit 검증/중계 · 레거시 Aura는 이행기 번역 |
-| 제어 | exact `aura.control.<run_id>` · cancel → agent + inflight release |
+| 제어 | exact `aura.control.<run_id>` · cancel → agent + inflight release · 평가 principal `aura-eval`의 `hitl.request`는 사람 없이 자동 승인·서명 |
 | 실행 계급 | **상시** Deployment · **ns `aura`** (목표 HA ≥2 · **현재 1대 고정** — `RunRegistry`·`RunHub`·승인 대기가 파드 메모리 · [`gateway-fair-queue.md`](../../deploy/docs/gateway-fair-queue.md#gateway를-2대로-늘리기-전에)). Fission **MQT** / **scale-to-zero** **금지** |
 | 이미지 | `aura/gateway:local` · Rust distroless |
 | PG | **없음** |

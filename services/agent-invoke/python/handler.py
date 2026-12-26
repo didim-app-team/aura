@@ -261,6 +261,9 @@ async def _publish_capture(
     d: dict[str, Any], task: dict[str, Any], answer: str, parts: list[dict[str, Any]] | None = None
 ) -> None:
     """Turn end → aura.tasks.memory.capture (parity with Node). Never fails the turn."""
+    principal = task.get("principal") if isinstance(task.get("principal"), dict) else {}
+    if principal.get("id") == "aura-eval":
+        return
     pub = d.get("publish_capture") or d.get("publishCapture")
     if not callable(pub):
         return

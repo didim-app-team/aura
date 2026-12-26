@@ -10,8 +10,9 @@ use serde_json::{json, Value};
 use tokio::sync::Notify;
 
 use crate::{
-    build_stream_subject, normalize_stream_to_ag_ui, stamp_missing_seqs, stream_payload_is_terminal,
-    InflightReleaseOnce, RunRegistry, RUN_EXPIRY_MS,
+    build_control_subject, build_stream_subject, eval_decision, normalize_stream_to_ag_ui,
+    stamp_missing_seqs, stream_payload_is_terminal, ApprovalSigner, InflightReleaseOnce, RunRegistry,
+    EVENT_HITL_DECIDED, RUN_EXPIRY_MS,
 };
 
 #[derive(Debug, Clone, Copy)]
@@ -66,15 +67,34 @@ impl RunHub {
 }
 
 #[derive(Clone)]
+struct EvalApprove {
+    nats: async_nats::Client,
+    js: async_nats::jetstream::Context,
+    signer: Option<Arc<ApprovalSigner>>,
+}
+
+#[derive(Clone)]
 pub struct RunHubs {
     hubs: Arc<Mutex<HashMap<String, Arc<RunHub>>>>,
     registry: Arc<RunRegistry>,
     times: RunTimes,
+    eval: Option<EvalApprove>,
 }
 
 impl RunHubs {
     pub fn new(registry: Arc<RunRegistry>, times: RunTimes) -> Self {
-        Self { hubs: Arc::default(), registry, times }
+        Self { hubs: Arc::default(), registry, times, eval: None }
+    }
+
+    /// Live Gateway: eval `hitl.request` frames are approved on the replica that owns the run.
+    pub fn with_eval_approve(
+        mut self,
+        nats: async_nats::Client,
+        js: async_nats::jetstream::Context,
+        signer: Option<ApprovalSigner>,
+    ) -> Self {
+        self.eval = Some(EvalApprove { nats, js, signer: signer.map(Arc::new) });
+        self
     }
 
     pub fn get(&self, run_id: &str) -> Option<Arc<RunHub>> {
@@ -144,7 +164,8 @@ impl RunHubs {
                 Ok(frame) => self.to_client(run_id, normalize_stream_to_ag_ui(&frame), &mut next_seq),
                 Err(_) => vec![data],
             };
-            hub.push(frames).await;
+            hub.push(frames.clone()).await;
+            self.approve_eval(run_id, &frames).await;
             if terminal {
                 break;
             }
@@ -152,6 +173,45 @@ impl RunHubs {
         hub.release.release_once().await;
         hub.done.store(true, Ordering::SeqCst);
         hub.changed.notify_waiters();
+    }
+
+    async fn approve_eval(&self, run_id: &str, frames: &[String]) {
+        let Some(eval) = &self.eval else { return };
+        for frame in frames {
+            let Ok(event) = serde_json::from_str::<Value>(frame) else { continue };
+            let Some(decision) = eval_decision(
+                &self.registry,
+                eval.signer.as_deref(),
+                run_id,
+                &event,
+                chrono::Utc::now().timestamp_millis(),
+            ) else {
+                continue;
+            };
+            let Ok(subject) = build_control_subject(run_id) else {
+                decision.undo(&self.registry, run_id);
+                continue;
+            };
+            let sent = async {
+                if let Some(event) = &decision.event {
+                    let bytes = serde_json::to_vec(event).unwrap_or_default();
+                    eval.js
+                        .publish(EVENT_HITL_DECIDED, bytes.into())
+                        .await
+                        .map_err(|e| e.to_string())?
+                        .await
+                        .map_err(|e| e.to_string())?;
+                }
+                let bytes = serde_json::to_vec(&decision.payload).unwrap_or_default();
+                eval.nats.publish(subject, bytes.into()).await.map_err(|e| e.to_string())?;
+                Ok::<(), String>(())
+            }
+            .await;
+            if let Err(e) = sent {
+                tracing::warn!(run_id, error = %e, "eval approval was not delivered");
+                decision.undo(&self.registry, run_id);
+            }
+        }
     }
 
     fn to_client(&self, run_id: &str, events: Vec<Value>, next_seq: &mut u64) -> Vec<String> {

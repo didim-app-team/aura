@@ -767,6 +767,33 @@ async function main() {
     assert.strictEqual(capCtx.capture_content, true);
   }
 
+  {
+    const evalCaptures = [];
+    const evalDone = await invokeOnce(
+      {
+        run_id: '019a0000-0000-7000-8000-0000000000ee',
+        agent: 'demo',
+        version: '1.0.0',
+        session_id: 'eval-sess',
+        stream: true,
+        input: { text: 'eval ping' },
+        principal: { id: 'aura-eval', tenant_id: '11111111-1111-1111-1111-111111111111' },
+      },
+      {
+        llmGatewayBaseUrl: null,
+        resolve: async () => ({ type: 'control.resolve.done', cfg: {}, source: { entrypoint: 'aura:createAgent' } }),
+        recall: async () => ({ items: [] }),
+        publishStream: async () => {},
+        publishCapture: async (envelope) => {
+          evalCaptures.push(envelope);
+        },
+        runTurn: async () => ({ text: 'eval ok' }),
+      },
+    );
+    assert.strictEqual(evalDone.type, 'agent.invoke.done');
+    assert.strictEqual(evalCaptures.length, 0, 'eval turns must not publish memory.capture');
+  }
+
   console.log('handler.selftest: PASS');
   process.exit(0);
 }

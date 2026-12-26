@@ -11,7 +11,7 @@ const PRINCIPAL = { id: 'user-1', tenant_id: '11111111-1111-1111-1111-1111111111
 const ok = (tools) => ({ status: 'ok', default: { mode: 'auto' }, tools });
 
 /** One turn of a bundle-less agent whose turn makes one MCP call. */
-async function turn({ enforce = 'on', policies, tools, args = { to: 'a@x' }, stream = true, answer, req, resolveMcp, viaList }) {
+async function turn({ enforce = 'on', policies, tools, args = { to: 'a@x' }, stream = true, answer, req, resolveMcp, viaList, principal = PRINCIPAL }) {
   const sent = [];
   const events = [];
   const frames = [];
@@ -24,7 +24,7 @@ async function turn({ enforce = 'on', policies, tools, args = { to: 'a@x' }, str
   };
   let reply;
   const out = await invokeOnce(
-    { run_id: 'run-1', agent: 'mailer', version: '1', session_id: 's', stream, input: { text: 'hi' }, principal: PRINCIPAL },
+    { run_id: 'run-1', agent: 'mailer', version: '1', session_id: 's', stream, input: { text: 'hi' }, principal },
     {
       hitlEnforce: enforce,
       resolve: async (r) => {
@@ -196,6 +196,16 @@ const resolvedPart = (r) => r.frames.find((f) => f.name === 'hitl.resolved');
   assert.strictEqual(r.reply.error, 'rejected_by_human');
 
   r = await turn({ policies: required, stream: false });
+  assert.strictEqual(r.reply.error, 'approval_required_noninteractive');
+
+  // Eval principal still asks: Gateway auto-approves and signs. deny stays.
+  const evalPrincipal = { id: 'aura-eval', tenant_id: PRINCIPAL.tenant_id };
+  r = await turn({ policies: required, principal: evalPrincipal, answer: resume({ decision: 'approve' }) });
+  assert.ok(r.frames.some((f) => f.name === 'hitl.request'));
+  assert.strictEqual(r.sent[0].approval, 'proof');
+  r = await turn({ policies: ok({ send: { mode: 'deny' } }), principal: evalPrincipal });
+  assert.strictEqual(r.reply.error, 'tool_denied_by_policy');
+  r = await turn({ policies: required, principal: evalPrincipal, stream: false });
   assert.strictEqual(r.reply.error, 'approval_required_noninteractive');
   r = await turn({ policies: required, args: { to: 'x'.repeat(MAX_ARGS_BYTES) } });
   assert.strictEqual(r.reply.error, 'approval_args_too_large');

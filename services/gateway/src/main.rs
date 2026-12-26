@@ -55,14 +55,15 @@ async fn main() {
         times.keep = Duration::from_secs(secs);
     }
 
+    let signer = signer_from_env();
     let state = Arc::new(AppState {
         authn,
-        signer: signer_from_env(),
         registry: registry.clone(),
         limiter: TenantRateLimiter::new(JetStreamKv::new(Some(js.clone())), Limits::default(), now),
         nats: nats.clone(),
+        hubs: RunHubs::new(registry, times).with_eval_approve(nats.clone(), js.clone(), signer_from_env()),
         js,
-        hubs: RunHubs::new(registry, times),
+        signer,
         run_spans: Arc::new(RunSpans::new(4096, Duration::from_secs(3600))),
     });
 

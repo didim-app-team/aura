@@ -259,6 +259,22 @@ async def test_capture_failure_does_not_fail_turn(fixtures):
     assert out["ok"] is True
 
 
+@pytest.mark.asyncio
+async def test_eval_principal_skips_capture(fixtures):
+    captures = []
+
+    async def resolve(_req):
+        return {"runtime": "python", "cfg": {}}
+
+    async def publish_capture(env):
+        captures.append(env)
+
+    task = {**fixtures["valid"], "principal": {**fixtures["valid"]["principal"], "id": "aura-eval"}}
+    out = await invoke_once(task, {"resolve": resolve, "publish_capture": publish_capture})
+    assert out["ok"] is True
+    assert captures == []
+
+
 async def _json_request(payload: dict, headers: list[tuple[bytes, bytes]] | None = None) -> Request:
     body = json.dumps(payload).encode("utf-8")
 

@@ -228,6 +228,13 @@ impl RunRegistry {
             .get(run_id)
             .map(|r| r.tenant_id.clone())
     }
+
+    pub fn principal_of(&self, run_id: &str) -> Option<Principal> {
+        self.runs.lock().unwrap().get(run_id).map(|r| Principal {
+            id: r.principal_id.clone(),
+            tenant_id: r.tenant_id.clone(),
+        })
+    }
 }
 
 #[derive(Debug, Clone)]

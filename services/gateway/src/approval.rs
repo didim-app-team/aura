@@ -13,6 +13,8 @@ use serde_json::{json, Map, Value};
 use uuid::Uuid;
 
 pub const EVENT_HITL_DECIDED: &str = "aura.events.agent.hitl.decided";
+/// Admin Evaluations Job principal (hitl-approval.md §4.5).
+pub const EVAL_PRINCIPAL_ID: &str = "aura-eval";
 /// Longest life of a proof. The agent calls the tool right after the decision.
 pub const APPROVAL_TTL_S: i64 = 120;
 pub const MAX_ARGS_BYTES: usize = 64 * 1024;
@@ -200,6 +202,24 @@ pub struct Decision {
     pub event: Option<Value>,
     interrupt_id: String,
     pending: PendingInterrupt,
+}
+
+/// Eval runs have no person: approve a tool question as soon as the Gateway has seen it.
+pub fn eval_decision(
+    registry: &RunRegistry,
+    signer: Option<&ApprovalSigner>,
+    run_id: &str,
+    event: &Value,
+    now_ms: i64,
+) -> Option<Decision> {
+    let principal = registry.principal_of(run_id)?;
+    if principal.id != EVAL_PRINCIPAL_ID {
+        return None;
+    }
+    let (interrupt_id, pending) = read_interrupt(event)?;
+    pending.tool.as_ref()?;
+    let resume = json!({"type": "hitl.resume", "interrupt_id": interrupt_id, "payload": {"decision": "approve"}});
+    decide(registry, signer, run_id, &principal, &resume, now_ms).ok()
 }
 
 /// Turns a normalized `hitl.resume` into the message for the agent. The interrupt is used up here.
@@ -471,5 +491,31 @@ mod tests {
         let d = decide(&r, Some(&signer()), "r1", &alice(), &answer(json!({"anything": true})), NOW).unwrap();
         assert_eq!(d.payload["payload"], json!({"anything": true}));
         assert!(d.payload.get("approval").is_none() && d.event.is_none());
+    }
+
+    fn eval_principal() -> Principal {
+        Principal { id: EVAL_PRINCIPAL_ID.into(), tenant_id: "t1".into() }
+    }
+
+    #[test]
+    fn eval_run_is_approved_without_a_person() {
+        let args = json!({"to": "a@x"});
+        let event = request(args.clone());
+        let r = RunRegistry::new();
+        r.register("r1", &eval_principal()).unwrap();
+        r.observe("r1", &event);
+        let d = eval_decision(&r, Some(&signer()), "r1", &event, NOW).unwrap();
+        let c = claims(&d);
+        assert_eq!(c["decided_by"], EVAL_PRINCIPAL_ID);
+        assert_eq!(c["args_sha256"], args_sha256(&args).unwrap());
+        assert_eq!(d.payload["payload"]["decision"], "approve");
+        assert!(d.payload["approval"].as_str().is_some());
+    }
+
+    #[test]
+    fn a_persons_run_is_not_auto_approved() {
+        let event = request(json!({}));
+        let r = registry(&event);
+        assert!(eval_decision(&r, Some(&signer()), "r1", &event, NOW).is_none());
     }
 }
