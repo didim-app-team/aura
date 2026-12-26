@@ -75,6 +75,7 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 | 날짜 | 결정 | 근거 |
 |------|------|------|
 | 2026-12-23 | **스팬 exporter = 의존성 없는 Aura tracer (표준 OTel SDK 미사용)** — Node `trace.js`·Python `aura_otel_trace.py`가 OTLP protobuf를 직접 인코딩(Rust는 `opentelemetry-proto`) · 3언어 동일 바이트 fixture · Function 아카이브·테넌트 허용 패키지·번들 정적 분석 규칙 무변경 · Gateway가 런 루트 스팬 `agent.run`(done/error 이벤트에서 종료) · 브리지는 `traceparent`만 중계 | §9.9 · [`agent-observability-phoenix.md`](deploy/docs/agent-observability-phoenix.md) §1·§2.1 |
+| 2026-12-26 | **DeepEval = Phoenix 실험 확장 · PC 스위트 폐기** — 스팬 수집은 기존. 데이터셋·실험·점수는 Phoenix 실험 API. 트레이스만 5일. 평가는 ns `aura` Job + Admin Evaluations. 메트릭은 DeepEval 전부. 평가 principal은 HITL `required` 통과. 평가 턴은 Chat History·memory capture에 남기지 않음. 스키마 복구는 운영 후 | §9.8 · §9.9 · [`agent-observability-phoenix.md`](deploy/docs/agent-observability-phoenix.md) §7 · [`hitl-approval.md`](deploy/docs/hitl-approval.md) §4.5 |
 | 2026-12-23 | **관측 수집 = Rust OTLP 인젝터 (`aura-otlp-ingester`)** — Phoenix(Python) 메모리 큐 OOM 위험(상한 기본 2만 스팬≈1GiB) 해소 · 컴포넌트 → NATS Core **`aura.otel.traces`** 발행(JetStream 금지 · protobuf 배치 ≤512 KiB · `llm-gateway` `aura-nats` 연결) → 인젝터 queue-group 구독 · 상한 `mpsc`+더블 버퍼 · 런타임 `sqlx::query`+`PgPool`(Pooler) 벌크 INSERT로 `aura-pg` `phoenix` 스키마 적재 · Phoenix는 **읽기 전용 · 기본 1대 · 내장 보존 삭제 비활성(`PHOENIX_DEFAULT_RETENTION_POLICY_DAYS=0`)** · 5일 보존 삭제는 인젝터만 수행 · 핀한 `alembic_version` 불일치 시 적재 중단 · `span_costs` 미계산 · 대상 내부 NPU/K3s | §1 #17 · §3.1 · §9.9 · [`agent-observability-phoenix.md`](deploy/docs/agent-observability-phoenix.md) §5 |
 | 2026-12-23 | **에이전트 관측 = Phoenix + DeepEval (Opik 대체)** — 컴포넌트 → Phoenix **OTLP/HTTP 직접**(Collector 없음 · NATS에는 `traceparent`만) · project=`tenant_id`(`x-project-name`) · **ops 전용** · `aura-pg` 스키마 `phoenix` · 보존 **5일** · 백업 대상 아님(WAL 혼입 감수) · 원문은 **테넌트 opt-in**(골든셋 예외) · 엔진 vLLM/SGLang/ollama · **엔진 스냅샷을 스팬에**(CLEAR 준비) · DeepEval **개발자 PC 먼저** · 속성 정책=`services/otel`·`crates/aura-otel`·Python 3종 fixture 패리티 | §1 #17 · §9.2 · §9.9 · [`agent-observability-phoenix.md`](deploy/docs/agent-observability-phoenix.md) · 아래 «Agent 관측» |
 | 2026-12-21 | **도구 실행 승인(HITL) = 플랫폼 강제** — 정책 `control_tool_policies`(플랫폼·테넌트 · `auto`/`required`/`deny` · 등급 4단계) · 에이전트 cfg는 조임만 · **미등록=`auto`**(명시 등록만 승인) · 조회 실패=거부 · 게이트 1차 `agent_invoke` `bindMcp` + 2차 `mcp_invoke` · 결정 증인=Gateway Ed25519 증명(인자 JCS 해시 결속 · 비밀키 Gateway만) · 거부/타임아웃=도구 결과 · 감사=`aura.events.agent.hitl.*` → `svc-control` consumer → `control_audit`. **대기=1단계 in-process**(`functionTimeout` 120s 내 · 기본 60s) → 2단계 AG-UI interrupt·resume. MCP `annotations`는 표시 힌트만 | §1 #22 · §9.8 · [`hitl-approval.md`](deploy/docs/hitl-approval.md) · 아래 «HITL 거버넌스» |
@@ -504,7 +505,7 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 - [x] **recall vector 분기** — 질문 임베딩 + `iterative_scan` · 유사도 하한 0.45 · BM25와 RRF 합류 · 실패 시 BM25만
 - [x] **체크포인트 live** — agent 배포에 Pooler DSN 주입 · Python writer/resume(`final` 행 · resume `seq` 연결 · Node 패리티) · 랩 Node·Python 행 확인(2026-12-24) · 턴 상태 복원=HITL 2단계
 - [x] **LLM Gateway Circuit Breaker 배선** — 비스트림·스트림 공용 · 연속 장애 5회 → 30초 차단 · 4xx 거절은 제외 — [`services/llm-gateway/DESIGN.md`](services/llm-gateway/DESIGN.md)
-- [x] **OTel 계측** — 스팬 생성·전파·NATS 송신 코드 완료(Gateway·LLM Gateway·agent/mcp Node·Python) · 랩 PASS(2026-12-23 · 한 트레이스 끝까지 · Phoenix 조회) · 잔여: DeepEval·골든셋(8~9단계)
+- [x] **OTel 계측** — 스팬 생성·전파·NATS 송신 코드 완료(Gateway·LLM Gateway·agent/mcp Node·Python) · 랩 PASS(2026-12-23 · 한 트레이스 끝까지 · Phoenix 조회) · 잔여: DeepEval Job·Admin Evaluations
 - [x] **NATS mTLS 클라이언트 지원** — Rust·Node·Python 연결이 `NATS_TLS_{CA,CERT,KEY}_FILE`로 mTLS · 없으면 평문 — [`deploy/docs/nats-mtls-secrets.md`](deploy/docs/nats-mtls-secrets.md)
 - [x] **NATS mTLS 적용** — **랩 적용(2026-12-24)** · 인증서가 있는 클라이언트만 접속 — [`nats-mtls-secrets.md`](deploy/docs/nats-mtls-secrets.md)
 - [x] **샌드박스: 권한 축소 + Egress 차단** — `default` 전체 deny-default · 비root/seccomp · 랩 적용(2026-12-23) — [`mcp-bundle-isolation.md`](deploy/docs/mcp-bundle-isolation.md)
@@ -664,10 +665,15 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 5. [x] **`agent_invoke`/`mcp_invoke` 스팬(Node·Python)** — Gateway 런 루트 스팬 + agent·tool·`mcp.invoke` 스팬 · LLM 스팬 중복 금지 · 번들에 tracer 미전달 · 아카이브에 tracer 파일 포함. **랩 PASS 2026-12-23**(한 트레이스에 5개 스팬 부모 연결 · `x-aura-traceparent`).
 6. [x] **OTLP 인젝터** — `services/otlp-ingester/`(Rust) · NATS Core `aura.otel.traces` queue-group 구독 · 상한 `mpsc`+더블 버퍼 · 런타임 `sqlx::query`+`PgPool` 벌크 INSERT(누적 컬럼 Phoenix 규칙) · 5일 보존 삭제(매시간) · `alembic_version` 검사(불일치 시 적재 중단·복구 시 재개) · `deploy/k8s/otlp-ingester/` · GHCR `aura-otlp-ingester` · Phoenix 적재 결과 비교 픽스처 · 로컬 E2E `deploy/dev/otlp-ingester/run-live-tests.sh` PASS. **랩 PASS 2026-12-23**(GHCR 이미지 배포 · 스팬 적재 · Phoenix 조회).
 7. [x] **Phoenix 매니페스트** — `deploy/k8s/phoenix/`(23.2.0 · migrate Job · 비루트·읽기 전용 FS) · 스키마 `phoenix` · 읽기 전용 `replicas=1` 기본 · `PHOENIX_DEFAULT_RETENTION_POLICY_DAYS=0`(내장 보존 삭제 비활성) · 인증(`ensure-phoenix-secret.sh`) · ops 전용 · PG 연결 경로 실측(transaction PgBouncer OK). **랩 PASS 2026-12-23**(로그인 → 스팬 조회 · `capture_content` 켜면 LLM 스팬에 원문 · 끄면 없음).
-8. [ ] **DeepEval 개발자 PC 스위트** — 결정론 단언 → LLM Judge · Capability/Regression 분리 · Judge도 LLM Gateway 경유.
-9. [ ] **골든셋 승격 스크립트** — Phoenix REST로 opt-in 테넌트 실패·👎 트레이스 추출 → DeepEval 픽스처.
+8. [-] **DeepEval 개발자 PC 스위트** — 폐기(2026-12-26). 평가는 클러스터 Job으로 대체.
+9. [-] **골든셋 승격 스크립트** — 폐기(2026-12-26). PC DeepEval 픽스처 전제.
+10. [ ] **DeepEval Job** — ns `aura` · Phoenix 데이터셋·실험 SDK · Gateway invoke · DeepEval 메트릭 전부 · 점수 annotation · 평가 principal · capture 생략 · Judge는 LLM Gateway.
+11. [ ] **Admin Evaluations** — 테넌트 컨텍스트 · 실험 목록·진도(Phoenix REST + Job 상태) · 새 실험 시작. Phoenix UI 딥링크 없음.
+12. [ ] **control-admin Job RBAC** — ns `aura` Job/ConfigMap 생성·조회.
+13. [ ] **HITL 평가 principal** — `required` 통과 · `deny` 유지 · Gateway 증명 · mcp 2차 검증.
+14. [ ] **평가 턴 capture 생략** — Chat History·topic LTM 미적재.
 
-**Non-goals:** Collector · 관측 스팬 JetStream 적재 · Phoenix 내장 보존 삭제 · Phoenix 포크 · 테넌트 Phoenix UI · CI LLM Judge(후속) · 무손실 감사 · 인젝터 `span_costs` 계산.
+**Non-goals:** Collector · 관측 스팬 JetStream 적재 · Phoenix 내장 보존 삭제 · Phoenix 포크 · 테넌트 Phoenix UI · 개발자 PC DeepEval · 무손실 감사 · 인젝터 `span_costs` 계산.
 
 ---
 

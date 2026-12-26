@@ -4,11 +4,11 @@
 일정: [ROADMAP.md](../../ROADMAP.md) «Agent 관측 (Phoenix + DeepEval)».  
 속성 정책 라이브러리: [`../../services/otel/DESIGN.md`](../../services/otel/DESIGN.md) · [`../../crates/aura-otel/`](../../crates/aura-otel/) · 기존 allowlist 문서 [`otel-function-nats-pg.md`](otel-function-nats-pg.md).
 
-**이 문서 범위:** 에이전트 실행 트레이스를 **Rust OTLP 인젝터**(`aura-otlp-ingester`)가 받아 **Arize Phoenix**(self-hosted) 스키마에 적재하고, Phoenix는 조회할 때만 띄워 관제하며, **DeepEval**로 회귀·궤적을 검증하고, 실패 트레이스를 골든셋으로 승격하는 루프. Opik 후보(2026-11-27)를 대체한다. 대상 환경은 내부 NPU/K3s 클러스터다.
+**이 문서 범위:** 에이전트 실행 트레이스를 **Rust OTLP 인젝터**(`aura-otlp-ingester`)가 받아 **Arize Phoenix**(self-hosted) 스키마에 적재하고, Phoenix는 조회할 때만 띄워 관제하며, **DeepEval** Job으로 Phoenix 실험을 돌린다. Opik 후보(2026-11-27)를 대체한다. 대상 환경은 내부 NPU/K3s 클러스터다.
 
 **왜 인젝터인가 (2026-12-23 개정):** Phoenix(Python)는 받은 스팬을 프로세스 메모리 큐에 쌓았다가 PG에 넣는다. PG가 느리면 큐가 커져 OOM이 나고, 상한(`PHOENIX_MAX_SPANS_QUEUE_SIZE` 기본 20,000)이 스팬당 약 50KiB로 **약 1GiB**다([phoenix#9461](https://github.com/Arize-ai/phoenix/issues/9461) · [#9512](https://github.com/Arize-ai/phoenix/issues/9512)). 수집을 Rust 데몬으로 떼어 메모리 상한을 고정하고, Phoenix는 상시 가동하지 않는다.
 
-**Non-goals:** Phoenix 서버·SDK 포크 · OTel Collector · 관측 스팬의 JetStream 적재 · Phoenix 내장 보존 삭제 스케줄 · 무손실 감사(감사 정본은 `aura.events.*`·`control_audit`) · ClickHouse 계열(Langfuse/Opik) · 테넌트에게 Phoenix UI 노출 · CI에서 LLM Judge 실행(1차는 개발자 PC) · 인젝터의 `span_costs` 계산(과금 정본은 LLM Gateway · Phoenix 비용 컬럼은 비어 있음) · OTLP HTTP/gRPC 직접 수신·메트릭·로그 수신.
+**Non-goals:** Phoenix 서버·SDK 포크 · OTel Collector · 관측 스팬의 JetStream 적재 · Phoenix 내장 보존 삭제 스케줄 · 무손실 감사(감사 정본은 `aura.events.*`·`control_audit`) · ClickHouse 계열(Langfuse/Opik) · 테넌트에게 Phoenix UI 노출 · 개발자 PC DeepEval 스위트 · 인젝터의 `span_costs` 계산(과금 정본은 LLM Gateway · Phoenix 비용 컬럼은 비어 있음) · OTLP HTTP/gRPC 직접 수신·메트릭·로그 수신.
 
 ---
 
@@ -17,18 +17,18 @@
 | 항목 | 결정 |
 |------|------|
 | 수집 | **`aura-otlp-ingester`** (Rust · ns `aura` Deployment) — NATS Core `aura.otel.traces` queue-group 구독 → 메모리 버퍼 → `phoenix` 스키마 SQLx 벌크 INSERT (§5) |
-| 관측 UI | Arize Phoenix (버전 핀 · 무수정) · **읽기 전용 · 기본 `replicas=1`**(메모리가 급하면 0으로 내려도 수집에는 영향 없음) · **Phoenix 내장 보존 삭제 비활성**(`PHOENIX_DEFAULT_RETENTION_POLICY_DAYS=0`) (§6) |
+| 관측 UI | Arize Phoenix (버전 핀 · 무수정) · **스팬 비수신 · 기본 `replicas=1`**(메모리가 급하면 0으로 내려도 **트레이스 수집**에는 영향 없음) · 데이터셋·실험·평가 점수 쓰기는 Phoenix 실험 API · **Phoenix 내장 보존 삭제 비활성**(`PHOENIX_DEFAULT_RETENTION_POLICY_DAYS=0`) (§6) |
 | 전송 | 각 컴포넌트 → NATS Core **`aura.otel.traces`** 발행(protobuf 배치 ≤512 KiB · JetStream 금지) → 인젝터. Collector 없음 · Phoenix에는 보내지 않는다 |
 | 실행·관측 채널 분리 | 실행 메시지(`aura.tasks.*`·`aura.rpc.*`·내부 HTTP)에는 W3C `traceparent` 헤더만 전파하고, 스팬 본문은 별도 Core 채널 `aura.otel.traces`로만 보낸다 |
 | 저장 | `aura-pg` 안 **스키마 `phoenix`** (`PHOENIX_SQL_DATABASE_SCHEMA` · Pooler 경유) · 테이블 정의 정본은 핀한 Phoenix 버전의 SQLAlchemy 모델·마이그레이션 |
-| 보존 | **5일** — Phoenix에서는 보존 삭제가 돌지 않게 끄고(`PHOENIX_DEFAULT_RETENTION_POLICY_DAYS=0`), **인젝터만 매일 삭제** (§5.4) |
+| 보존 | **트레이스 5일** — Phoenix에서는 보존 삭제가 돌지 않게 끄고(`PHOENIX_DEFAULT_RETENTION_POLICY_DAYS=0`), **인젝터만 매일 삭제** (§5.4). 데이터셋·실험·평가 결과는 자동 삭제하지 않고, 필요하면 ops가 Phoenix에서 지운다 |
 | 백업 | 대상 아님. 단 CNPG 물리 백업(WAL)은 스키마 단위 제외가 불가능하므로 **5일치 WAL이 Barman에 섞이는 것을 감수**한다. 복구 후 `phoenix` 스키마는 비워도 된다 |
 | 테넌트 매핑 | Phoenix project = `tenant_id`. NATS 메시지 헤더 `x-project-name: <tenant_id>` |
 | 접근 | **플랫폼 ops 전용**. admin-ui nginx·cloudflared·Chat 경로에 노출하지 않는다 |
-| 원문(프롬프트·응답) | **테넌트 opt-in일 때만** 기록. 평가·골든셋을 위한 예외 |
+| 원문(프롬프트·응답) | **테넌트 opt-in일 때만** 기록. 평가 트레이스도 같은 규칙 |
 | LLM 엔진 | vLLM · SGLang · ollama 허용. 엔진 스냅샷을 스팬에 싣는다(CLEAR 분석 준비) |
-| 평가 | DeepEval — **개발자 PC(`.venv`) 먼저**. CI·야간 배치는 후속 |
-| 계측 라이브러리 | **의존성 없는 Aura tracer + NATS Core exporter** — Node `services/otel/trace.js` · Python `services/otel/python/aura_otel_trace.py` · Rust `crates/aura-otel` `trace`(`opentelemetry-proto`+`prost`). 표준 OTLP `ExportTraceServiceRequest` protobuf를 직접 만들며 세 언어가 공용 fixture(`services/otel/testdata/otlp-spans.bin`)와 **같은 바이트**를 낸다. 표준 OTel SDK를 쓰지 않은 이유: Function 아카이브·테넌트 허용 패키지(`scaffolds/ALLOWED_PACKAGES.md`)·번들 정적 분석 규칙을 건드리지 않기 위해서다(2026-12-23). Phoenix 전용 클라이언트는 계측에 쓰지 않는다(REST 클라이언트는 골든셋 추출 스크립트만) |
+| 평가 | DeepEval — ns **`aura` Job**. Admin **Evaluations** 탭에서 시작. Phoenix 실험 기능의 확장: 에이전트 트레이스는 기존 수집 경로, DeepEval 지표는 실험 annotation. 개발자 PC 스위트는 폐기(2026-12-26) |
+| 계측 라이브러리 | **의존성 없는 Aura tracer + NATS Core exporter** — Node `services/otel/trace.js` · Python `services/otel/python/aura_otel_trace.py` · Rust `crates/aura-otel` `trace`(`opentelemetry-proto`+`prost`). 표준 OTLP `ExportTraceServiceRequest` protobuf를 직접 만들며 세 언어가 공용 fixture(`services/otel/testdata/otlp-spans.bin`)와 **같은 바이트**를 낸다. 표준 OTel SDK를 쓰지 않은 이유: Function 아카이브·테넌트 허용 패키지(`scaffolds/ALLOWED_PACKAGES.md`)·번들 정적 분석 규칙을 건드리지 않기 위해서다(2026-12-23). Phoenix 전용 클라이언트는 계측에 쓰지 않는다(실험 SDK는 DeepEval Job만) |
 
 ---
 
@@ -41,7 +41,7 @@ Gateway ──traceparent(NATS hdr)──► task-bridge ──HTTP hdr──►
    └──── 각자 NATS Core pub `aura.otel.traces` (hdr: x-project-name · protobuf 배치) ────► aura-otlp-ingester
                                                                                                    │ 벌크 INSERT(SQLx)
                                                                                                    ▼
-                                                     Phoenix (기본 1대 · 읽기 전용 · 보존삭제 OFF) ──► aura-pg(schema phoenix)
+                                                     Phoenix (기본 1대 · 스팬 비수신 · 실험 API 쓰기 · 보존삭제 OFF) ──► aura-pg(schema phoenix)
 ```
 
 - **트레이스 통합 기준은 `traceparent`다.** 스팬 속성 이름(`aura.*`)은 검색·필터용이고, 워터폴 트리는 OTLP의 `trace_id`·`parent_span_id`로 묶인다.
@@ -109,7 +109,6 @@ LLM Gateway 스트리밍 경로에서 직접 측정한다. `llm.ttft_ms` = 요�
 - `aura.rpc.control.resolve`(`kind=agent`)의 done 응답에 호출자 테넌트 값 `capture_content`(bool)를 싣는다. 행이 없거나 읽기에 실패하면 `false`(원문을 실수로 남기지 않는 쪽).
 - `agent_invoke`(Node·Python)는 이 값이 `true`일 때만 LLM Gateway 요청에 `x-aura-capture-content: true`를 붙인다(하위 에이전트 포함). 런타임 스팬(agent·tool·mcp)에는 원문을 싣지 않는다.
 - memory 요약·임베딩 호출(`memory_capture`·배치)은 이 opt-in 대상이 아니다 — 헤더를 보내지 않으므로 해당 LLM 스팬에는 원문이 남지 않는다(메모리 저장 자체와는 무관 · 세션 전체 대화를 요약하므로 에이전트 한 턴보다 민감). 필요해지면 memory가 `tenant_meta.capture_content`를 읽어 헤더를 붙이는 별도 결정으로 다룬다.
-- opt-in 테넌트의 트레이스만 골든셋 추출 대상이다.
 - Phoenix는 `PHOENIX_ENABLE_AUTH=true` + ops 계정만. Service는 ClusterIP, 접근은 port-forward 또는 ops 전용 경로.
 - 인젝터는 수신용 HTTP Service를 열지 않고 NATS Core만 구독한다(NATS 클라이언트 mTLS는 `deploy/k8s/nats-client-tls/` 컴포넌트 공용).
 
@@ -149,19 +148,34 @@ LLM Gateway 스트리밍 경로에서 직접 측정한다. `llm.ttft_ms` = 요�
 
 ## 6. Phoenix 배포 메모
 
-- 읽기 전용 운용: 스팬을 받지 않으며 기본 `replicas=1`. 메모리를 아끼려면 `kubectl scale --replicas=0`으로 내려도 되고(수집은 인젝터가 하므로 영향 없음) 다시 1로 올리면 된다.
+- 스팬 비수신 운용: Phoenix는 트레이스를 받지 않으며 기본 `replicas=1`. 메모리를 아끼려면 `kubectl scale --replicas=0`으로 내려도 되고(트레이스 수집은 인젝터가 하므로 영향 없음) 다시 1로 올리면 된다. 데이터셋·실험 조회·기록과 DeepEval 실험 Job은 Phoenix가 떠 있어야 한다.
+- 실험 쓰기는 Phoenix 고유 기능이다. DeepEval은 Phoenix 내장 evaluator를 대신해 점수를 계산하고, 실험 run·annotation으로 남긴다. 에이전트↔Phoenix 관측 계약(스팬 비수신)과는 별개다.
 - **Phoenix 내장 보존 삭제 비활성:** `PHOENIX_DEFAULT_RETENTION_POLICY_DAYS=0`으로 고정하고 UI/API에서도 보존 정책(`project_trace_retention_policies`)을 만들지 않는다. Phoenix가 떠 있는 동안에도 백그라운드 삭제 작업이 돌지 않는다.
 - Phoenix는 기동할 때 마이그레이션을 실행한다. 핀하지 않은 버전으로 띄우면 §5.5에 따라 인젝터가 적재를 멈춘다. 첫 설치·버전 교체 때는 Job `aura-phoenix-migrate-<version>`(`python -m phoenix.server.main db migrate`)이 먼저 스키마를 만든다.
 - Phoenix 기동 시 `project_trace_retention_policies`에 기본 행(id 0 · `max_days=0`)이 생기는데, 0일은 삭제하지 않는 값이라 그대로 둔다.
 - `PHOENIX_POSTGRES_{HOST,PORT,DB,USER,PASSWORD}`(ConfigMap `aura-pg-dsn` · Secret `aura-pg-app`) · `PHOENIX_SQL_DATABASE_SCHEMA=phoenix` · 인증 비밀 `aura/aura-phoenix`(`ensure-phoenix-secret.sh`가 없을 때만 생성) · 비루트(65532) · 읽기 전용 루트 FS + `/tmp` emptyDir.
 - **연결 경로(실측 완료 2026-12-23):** Phoenix 23.2.0(SQLAlchemy+asyncpg)과 인젝터(sqlx) 모두 랩 Pooler와 같은 PgBouncer 1.26.1 **transaction 모드**에서 마이그레이션·적재·조회가 된다(`deploy/dev/otlp-ingester/run-live-tests.sh`). 전용 session Pooler는 두지 않는다.
 
-## 7. DeepEval (개발자 PC 먼저)
+## 7. DeepEval · Phoenix 실험
 
-- `.venv`에서 `deepeval test run`. Judge LLM 호출도 LLM Gateway를 경유한다(budget·라우팅 적용).
-- 결정론 단언(스키마·도구 순서·인자·지연·토큰 상한)을 먼저, LLM Judge(근거성·루브릭·pass^k)는 뒤에.
-- 셋 분리: **Capability**(신규 기능) · **Regression**(장애 승격 고정 케이스).
-- 골든셋 승격: Phoenix REST로 opt-in 테넌트의 실패·👎(`control_chat_feedback`, `run_id`로 연결) 트레이스를 추출 → DeepEval 픽스처 변환. 추출하는 동안만 Phoenix를 띄운다.
+개발자 PC DeepEval 스위트와 골든셋 추출 스크립트 계획은 **폐기**한다(2026-12-26). 평가는 클러스터 Job으로 돌린다.
+
+DeepEval 평가는 에이전트 관측 파이프라인의 쓰기가 아니라 **Phoenix 실험 기능의 확장**이다.
+
+| 항목 | 결정 |
+|------|------|
+| 실행 | Admin 헤더 테넌트 컨텍스트 · Evaluations 탭 · control-admin이 ns **`aura`** 에 Job 생성 |
+| 입력 | Phoenix 데이터셋(테넌트 스코프 없음) · 선택 테넌트 에이전트(+ platform `global`) · DeepEval 메트릭 **전부**(내장 + custom) |
+| 에이전트 호출 | Gateway `POST /v1/agent/invoke` · 평가 전용 principal |
+| 트레이스 | 기존 경로 NATS `aura.otel.traces` → 인젝터. Job이 Phoenix로 스팬을 직접 보내지 않음 |
+| 점수 | DeepEval 지표를 Phoenix 실험 run annotation으로 건별 기록 · `trace_id`로 연결 |
+| HITL | 평가 principal은 `required` 도구를 사람 승인 없이 통과. `deny`는 유지. Gateway가 평가 런 승인 증명을 내고 `mcp_invoke`가 검증 |
+| 기억 | 평가 턴은 `aura.tasks.memory.capture`를 내지 않음. Chat History·topic LTM에 남기지 않음. 예제마다 새 `session_id` |
+| 보존 | 트레이스만 5일. 데이터셋·실험·결과는 ops가 지울 때까지 유지 |
+| Judge | LLM Gateway 경유 |
+| 복구 | `phoenix` 스키마 백업·복구는 운영 후 재결정 |
+
+데이터셋에 필요한 필드가 없는 메트릭은 Job이 해당 예제를 실패로 기록한다.
 
 ## 8. 단계
 
@@ -173,4 +187,4 @@ LLM Gateway 스트리밍 경로에서 직접 측정한다. `llm.ttft_ms` = 요�
 | 4 | **`agent_invoke`/`mcp_invoke` 스팬** — agent·tool 스팬(Node·Python) · LLM 중복 금지 | 단위 — **코드 완료 · 랩 PASS**(2026-12-23 · `agent.run`→`agent.invoke`→`llm`·`tool`→`mcp.invoke` 한 트레이스 · Fission Router가 덮어쓰는 `traceparent`는 `x-aura-traceparent`로 우회) |
 | 5 | **OTLP 인젝터** — `services/otlp-ingester/`(Rust) · NATS Core 구독·더블 버퍼·SQLx 벌크 INSERT·누적 컬럼·5일 보존 삭제·리비전 검사(§5) · `deploy/k8s/otlp-ingester/` | Phoenix 적재 결과 비교 픽스처 · 채널 포화 드롭 · 리비전 불일치 거부 — **코드 완료 · 로컬 E2E PASS**(`deploy/dev/otlp-ingester/run-live-tests.sh`) · **랩 PASS**(2026-12-23 · 트레이스가 Phoenix GraphQL로 조회됨) |
 | 6 | **Phoenix 매니페스트** — `deploy/k8s/phoenix/` · `replicas=1` 기본 · `PHOENIX_DEFAULT_RETENTION_POLICY_DAYS=0` · 스키마·인증 · 연결 경로 실측 | 로컬 실측 PASS(transaction PgBouncer · 비루트 · 인증) · **랩 PASS**(2026-12-23 · 로그인 → 프로젝트·스팬 조회 · 테넌트 id = 프로젝트명) |
-| 7 | **DeepEval 개발자 PC 스위트 + 골든셋 추출 스크립트** | 로컬 PASS |
+| 7 | **DeepEval Job + Admin Evaluations** — PC 스위트 폐기. ns `aura` Job · Phoenix 실험 annotation · 평가 principal HITL 통과 · capture 생략 | Job 완료 후 Phoenix 실험에 점수 · History/LTM 행 없음 |

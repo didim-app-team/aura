@@ -7,7 +7,7 @@ Topic LTM: [`memory-capture-topic-ltm.md`](memory-capture-topic-ltm.md).
 Checkpoints: [`agent-checkpoints.md`](agent-checkpoints.md).
 
 **이 문서 범위:** 사이드바 **목록·이름·요약** SoR = memory `memory_chat_sessions`. **대화 원문** SoR = memory `memory_chat_messages` — 텍스트 + 턴 **조각(`parts`: text · tool-call · a2ui)**. UI 대화 복구 = hydrate `messages`를 라이브와 같은 렌더러로 그림(A2UI는 **보기 전용**) — 원문 없는 이전 세션만 요약+최근 턴 폴백. 세션 제목·요약 **재생성**(요청 시).  
-**Non-goals:** AG-UI **이벤트** verbatim 로그(토큰 delta · `STATE_SNAPSHOT` · seq) · HITL 대기 카드 복원 · 다시 연 세션에서 A2UI action 재실행 · 첨부 원본 복제 · checkpoints를 History SoR로 사용 · 스케줄.
+**Non-goals:** AG-UI **이벤트** verbatim 로그(토큰 delta · `STATE_SNAPSHOT` · seq) · HITL 대기 카드 복원 · 다시 연 세션에서 A2UI action 재실행 · 첨부 원본 복제 · checkpoints를 History SoR로 사용 · 스케줄 · **평가(Evaluations) 턴**(capture 자체를 생략 · [`agent-observability-phoenix.md`](agent-observability-phoenix.md) §7).
 
 ---
 
