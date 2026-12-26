@@ -166,10 +166,10 @@ DeepEval 평가는 에이전트 관측 파이프라인의 쓰기가 아니라 **
 |------|------|
 | 실행 | Admin 헤더 테넌트 컨텍스트 · Evaluations 탭 · control-admin이 ns **`aura`** 에 Job 생성 |
 | 입력 | Phoenix 데이터셋(테넌트 스코프 없음) · 선택 테넌트 에이전트(+ platform `global`) · DeepEval 메트릭 **전부**(내장 + custom) |
-| 에이전트 호출 | Gateway `POST /v1/agent/invoke` · 평가 principal `aura-eval` · `stream=true` |
+| 에이전트 호출 | Gateway `POST /v1/agent/invoke` · 평가 principal `aura-eval` · `stream=true` · Job projected token(`aura-eval-job` · audience `aura-gateway`) |
 | 트레이스 | 기존 경로 NATS `aura.otel.traces` → 인젝터. Job이 Phoenix로 스팬을 직접 보내지 않음 |
 | 점수 | DeepEval 지표를 Phoenix 실험 run annotation으로 건별 기록 · `trace_id`로 연결 |
-| HITL | 평가 principal `aura-eval`은 `required` 도구를 사람 승인 없이 통과. `deny`는 유지. Gateway가 평가 런 승인 증명을 내고 `mcp_invoke`가 검증 |
+| HITL | 평가 principal `aura-eval`은 `required` 도구를 사람 승인 없이 통과. `deny`는 유지. Gateway가 평가 런 승인 증명을 내고 `mcp_invoke`가 검증. HMAC만으로는 부족하고 TokenReview로 Job SA를 확인한다 |
 | 기억 | 평가 턴은 `aura.tasks.memory.capture`를 내지 않음. Chat History·topic LTM에 남기지 않음. 예제마다 새 `session_id` |
 | 보존 | 트레이스만 5일. 데이터셋·실험·결과는 ops가 지울 때까지 유지 |
 | Judge | LLM Gateway 경유 |
@@ -187,4 +187,4 @@ DeepEval 평가는 에이전트 관측 파이프라인의 쓰기가 아니라 **
 | 4 | **`agent_invoke`/`mcp_invoke` 스팬** — agent·tool 스팬(Node·Python) · LLM 중복 금지 | 단위 — **코드 완료 · 랩 PASS**(2026-12-23 · `agent.run`→`agent.invoke`→`llm`·`tool`→`mcp.invoke` 한 트레이스 · Fission Router가 덮어쓰는 `traceparent`는 `x-aura-traceparent`로 우회) |
 | 5 | **OTLP 인젝터** — `services/otlp-ingester/`(Rust) · NATS Core 구독·더블 버퍼·SQLx 벌크 INSERT·누적 컬럼·5일 보존 삭제·리비전 검사(§5) · `deploy/k8s/otlp-ingester/` | Phoenix 적재 결과 비교 픽스처 · 채널 포화 드롭 · 리비전 불일치 거부 — **코드 완료 · 로컬 E2E PASS**(`deploy/dev/otlp-ingester/run-live-tests.sh`) · **랩 PASS**(2026-12-23 · 트레이스가 Phoenix GraphQL로 조회됨) |
 | 6 | **Phoenix 매니페스트** — `deploy/k8s/phoenix/` · `replicas=1` 기본 · `PHOENIX_DEFAULT_RETENTION_POLICY_DAYS=0` · 스키마·인증 · 연결 경로 실측 | 로컬 실측 PASS(transaction PgBouncer · 비루트 · 인증) · **랩 PASS**(2026-12-23 · 로그인 → 프로젝트·스팬 조회 · 테넌트 id = 프로젝트명) |
-| 7 | **DeepEval Job + Admin Evaluations** — PC 스위트 폐기. ns `aura` Job · Phoenix 실험 annotation · 평가 principal HITL 통과 · capture 생략 | Job 러너 단위 테스트 PASS · Admin 시작·목록은 후속 |
+| 7 | **DeepEval Job + Admin Evaluations** — PC 스위트 폐기. ns `aura` Job · Phoenix 실험 annotation · 평가 principal HITL 통과 · Job SA TokenReview · capture 생략 | Job 러너·Evaluations API 단위 테스트 · Admin 탭 |

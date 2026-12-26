@@ -9,8 +9,8 @@
 
 | 항목 | 값 |
 |------|-----|
-| 실행 | control-admin이 Job 생성 · 이미지 `aura/eval-job` |
-| 호출 | Gateway `POST /v1/agent/invoke` · principal `aura-eval` · `stream=true` · 예제마다 새 `session_id` |
+| 실행 | control-admin이 Job 생성 · 이미지 `aura/eval-job` · control-admin이 미리 만든 `experiment_id`를 재사용 |
+| 호출 | Gateway `POST /v1/agent/invoke` · principal `aura-eval` · `stream=true` · 예제마다 새 `session_id` · 헤더 `X-Aura-Eval-Job-Token`(projected SA token) |
 | 점수 | Phoenix REST `POST /v1/experiments/{id}/runs` · `POST /v1/experiment_evaluations` · `trace_id`가 있으면 연결 |
 | 메트릭 | DeepEval 내장 이름 + `GEval` custom. 데이터셋에 필드가 없으면 그 예제·메트릭을 실패로 기록 |
 | Judge | LLM Gateway `POST /v1/chat/completions` · 헤더 `x-aura-tenant-id` |

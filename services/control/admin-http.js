@@ -44,7 +44,8 @@ const {
   putSourceAcl,
   deleteSourceAclRow,
 } = require('./acl-admin');
-const { isChatUserPath } = require('./principal-hmac');
+const { isChatUserPath, mintHmacToken } = require('./principal-hmac');
+const { createEvaluations } = require('./evaluations');
 const { checkRead, checkChange, checkUserRegistration } = require('./source-access');
 const {
   assertInputCapabilities,
@@ -136,6 +137,18 @@ function createAdminHandlers(opts = {}) {
     typeof opts.chatHistoryProxy === 'function'
       ? opts.chatHistoryProxy
       : proxyChatHistory;
+  const evaluations = createEvaluations({
+    phoenix: opts.phoenix || null,
+    createEvalJob: opts.createEvalJob || null,
+    listEvalJobs: opts.listEvalJobs || null,
+    mintEvalToken:
+      opts.mintEvalToken ||
+      ((tenantId, principalId) => {
+        const secret = opts.hmacSecret || process.env.AURA_HMAC_SECRET || '';
+        if (!secret) return '';
+        return mintHmacToken(secret, tenantId, principalId, Math.floor(Date.now() / 1000) + 86400);
+      }),
+  });
 
   async function dispatch(req) {
     const method = (req.method || 'GET').toUpperCase();
@@ -202,6 +215,18 @@ function createAdminHandlers(opts = {}) {
     const tenantId = headers['x-aura-tenant-id'];
     if (!tenantId || !UUID_RE.test(tenantId)) {
       return { status: 400, body: { error: 'tenant_id_required' } };
+    }
+
+    if (path === '/v1/evaluations' || path.startsWith('/v1/evaluations/')) {
+      try {
+        if (method === 'GET' && path === '/v1/evaluations/datasets') return await evaluations.listDatasets();
+        if (method === 'GET' && path === '/v1/evaluations/metrics') return evaluations.listMetrics();
+        if (method === 'GET' && path === '/v1/evaluations') return await evaluations.listExperiments(tenantId);
+        if (method === 'POST' && path === '/v1/evaluations') return await evaluations.start(tenantId, req.body || {});
+        return { status: 404, body: { error: 'not_found' } };
+      } catch (err) {
+        return { status: 503, body: { error: 'phoenix_unavailable', detail: String((err && err.message) || err) } };
+      }
     }
 
     if (method === 'POST' && path === '/v1/bundles/presign') {

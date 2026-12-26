@@ -54,6 +54,7 @@ NATS **subject 자체는 관리 대상이 아님**. 관리하는 것은 subject�
 | `user_meta` overlays | 헤더(`visibility`·`owner_principal`·`group_id`) + 키별 값·시크릿 참조 `user_meta_items` · [`bundle-inputs-user-secrets.md`](bundle-inputs-user-secrets.md) §9 | PG |
 | `control_audit` | activate/retire/overlay append · **GET `/v1/audit`** | PG |
 | ACL | principals/groups/members · agent visibility · MCP grants | PG (`control_acl.sql`) · [`admin-acl-crud.md`](admin-acl-crud.md) |
+| Evaluations | Phoenix 데이터셋·메트릭 선택 · 실험 목록·진도 · 새 실험 시작. 테넌트는 헤더 picker. Phoenix UI 딥링크 없음 | Phoenix REST + ns `aura` Job · [`agent-observability-phoenix.md`](agent-observability-phoenix.md) §7 |
 
 ### Phase 2+ 카탈로그 (문서만)
 

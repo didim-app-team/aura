@@ -56,6 +56,19 @@ spec:
                 secretKeyRef:
                   name: aura-hmac
                   key: AURA_HMAC_SECRET
+            - name: PHOENIX_ENDPOINT
+              value: "http://aura-phoenix.aura.svc.cluster.local:6006"
+            - name: PHOENIX_ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: aura-phoenix
+                  key: PHOENIX_DEFAULT_ADMIN_INITIAL_PASSWORD
+            - name: AURA_EVAL_JOB_IMAGE
+              value: "ghcr.io/didim-app-team/aura-eval-job:sha-0c08a52"
+            - name: AURA_GATEWAY_URL
+              value: "http://aura-gateway.aura.svc.cluster.local:8080"
+            - name: AURA_LLM_GATEWAY_URL
+              value: "http://aura-llm-gateway.aura.svc.cluster.local:8080"
             - name: AURA_DATABASE_HOST
               valueFrom:
                 configMapKeyRef:

@@ -15,6 +15,17 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 EVAL_PRINCIPAL = "aura-eval"
+JOB_TOKEN_HEADER = "x-aura-eval-job-token"
+DEFAULT_JOB_TOKEN_FILE = "/var/run/secrets/aura-gateway/token"
+
+
+def job_auth_headers() -> dict[str, str]:
+    path = os.environ.get("AURA_EVAL_JOB_TOKEN_FILE", DEFAULT_JOB_TOKEN_FILE)
+    try:
+        token = open(path, encoding="utf-8").read().strip()
+    except OSError:
+        token = ""
+    return {JOB_TOKEN_HEADER: token} if token else {}
 
 
 def _now() -> str:
@@ -74,7 +85,9 @@ def run_experiment(
         "version": spec.get("version"),
         "metrics": spec.get("metrics") or [],
     }
-    experiment_id = phoenix.create_experiment(dataset_id, spec.get("name") or "eval", metadata)
+    experiment_id = spec.get("experiment_id") or phoenix.create_experiment(
+        dataset_id, spec.get("name") or "eval", metadata
+    )
     for example in phoenix.examples(dataset_id):
         started = _now()
         text = example_text(example.get("input") if isinstance(example.get("input"), dict) else {})
@@ -174,7 +187,7 @@ class HttpGateway:
         self.base = base.rstrip("/")
 
     def invoke(self, *, agent: str, version: str, text: str, session_id: str, token: str) -> dict[str, Any]:
-        headers = {"authorization": f"Bearer {token}", "content-type": "application/json"}
+        headers = {"authorization": f"Bearer {token}", "content-type": "application/json", **job_auth_headers()}
         payload = json.dumps(
             {"agent": agent, "version": version, "stream": True, "session_id": session_id, "input": {"text": text}}
         ).encode()
@@ -182,7 +195,11 @@ class HttpGateway:
         with urlopen(req, timeout=30) as resp:
             started = json.loads(resp.read().decode())
         run_id = started.get("run_id")
-        sse = Request(self.base + f"/v1/runs/{run_id}/events", method="GET", headers={"authorization": f"Bearer {token}"})
+        sse = Request(
+            self.base + f"/v1/runs/{run_id}/events",
+            method="GET",
+            headers={"authorization": f"Bearer {token}", **job_auth_headers()},
+        )
         with urlopen(sse, timeout=180) as resp:
             text_out, error = sse_text(resp.read().decode())
         return {"text": text_out, "error": error, "trace_id": started.get("trace_id"), "run_id": run_id}

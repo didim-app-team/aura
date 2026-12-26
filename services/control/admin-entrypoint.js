@@ -21,6 +21,8 @@ const {
 const { createQuotaRpc, createMcpToolRpc } = require('./quota-rpc');
 const { runHitlAudit } = require('./hitl-audit');
 const { verifyHmacPrincipal } = require('./principal-hmac');
+const { createPhoenixClient } = require('./phoenix-client');
+const { createEvalK8s } = require('./eval-k8s');
 
 function buildPool(max = 10) {
   const password =
@@ -143,6 +145,9 @@ async function main() {
     inputSecretsStore: createInputSecretsStoreFromEnv(),
     quotaRpc,
     mcpToolRpc: nc ? createMcpToolRpc({ nc }) : null,
+    phoenix: createPhoenixClient(),
+    hmacSecret: process.env.AURA_HMAC_SECRET || '',
+    ...createEvalK8s(),
   });
   server.listen(port, () => {
     // eslint-disable-next-line no-console

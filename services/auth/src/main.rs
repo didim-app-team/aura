@@ -372,6 +372,10 @@ async fn handle_upsert(
                 let e = AuthError::EmptyField("tenant_id|username|principal_id");
                 return (auth_status(&e), Json(err_json(&e)));
             }
+            if principal_id == "aura-eval" {
+                let e = AuthError::BadRequest("principal_reserved");
+                return (auth_status(&e), Json(err_json(&e)));
+            }
             let password_hash = match hash_password_with_cost(&req.password, state.bcrypt_cost) {
                 Ok(h) => h,
                 Err(e) => return (auth_status(&e), Json(err_json(&e))),

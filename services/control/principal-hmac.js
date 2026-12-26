@@ -107,6 +107,11 @@ function isChatUserPath(method, path) {
   return false;
 }
 
+/** Same wire as aura_principal::mint_hmac_token. */
+function mintHmacToken(secret, tenant_id, principal_id, expUnix) {
+  return mintHmacTokenForTest(secret, tenant_id, principal_id, expUnix);
+}
+
 /** Test/helper mint — same wire as aura_principal::mint_hmac_token. */
 function mintHmacTokenForTest(secret, tenant_id, principal_id, expUnix) {
   const claims = { tenant_id, principal_id };
@@ -123,5 +128,6 @@ function mintHmacTokenForTest(secret, tenant_id, principal_id, expUnix) {
 module.exports = {
   verifyHmacPrincipal,
   isChatUserPath,
+  mintHmacToken,
   mintHmacTokenForTest,
 };

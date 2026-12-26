@@ -9,6 +9,8 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 grep -q control_tool_policies.sql deploy/scripts/apply-control-ddl.sh || fail "policy DDL is not applied"
 grep -q "'interrupt'" deploy/sql/agent_checkpoints.sql || fail "checkpoint kind interrupt"
 grep -q 'aura-hitl-signing' deploy/k8s/gateway/deployment.yaml || fail "Gateway has no signing key"
+grep -q 'eval_job_required' services/gateway/src/eval_origin.rs || fail "eval Job origin check"
+grep -q 'principal_reserved' services/auth/src/lib.rs || fail "aura-eval login reserved"
 for f in agent-invoke agent-invoke-py mcp-invoke mcp-invoke-rpc mcp-invoke-py mcp-invoke-rpc-py; do
   grep -q 'name: aura-hitl$' "deploy/k8s/$f/function.yaml" || fail "$f does not mount ConfigMap aura-hitl"
 done

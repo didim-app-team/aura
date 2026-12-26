@@ -32,7 +32,10 @@ COPY services/control/admin-entrypoint.js \
      services/control/retire-dependents.js \
      services/control/tool-policies.js \
      services/control/hitl-audit.js \
-     services/control/quota-rpc.js ./
+     services/control/quota-rpc.js \
+     services/control/evaluations.js \
+     services/control/phoenix-client.js \
+     services/control/eval-k8s.js ./
 COPY services/nats-tls/nats-tls.js /app/services/nats-tls/nats-tls.js
 COPY services/object-store/get-object.js /app/services/object-store/get-object.js
 COPY services/object-store/bundle-zip.js /app/services/object-store/bundle-zip.js

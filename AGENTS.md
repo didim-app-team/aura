@@ -113,7 +113,7 @@ This file provides guidance to AI coding assistants (Claude Code, Codex, Gemini,
 | `services/auth/` | `aura-auth` 엣지 (local bcrypt · oidc claims exchange · HMAC mint · `Dockerfile`) | `services/auth/` |
 | `deploy/k8s/auth/` | `aura-auth` Deployment+Service (`aura/auth` · ns `aura`) | `deploy/k8s/auth/` |
 | `deploy/k8s/oauth2-proxy/` | 고객 IdP OIDC 엣지 (`aura-oauth2-proxy` · lab replicas=0) | `deploy/k8s/oauth2-proxy/` |
-| `deploy/k8s/control-admin/` | `aura-control-admin` Deployment+Service (관리 HTTP · 이미지 `aura/control-admin` · Pooler · replicas≥2 · **ns `aura`**) | `deploy/k8s/control-admin/` |
+| `deploy/k8s/control-admin/` | `aura-control-admin` Deployment+Service (관리 HTTP · 이미지 `aura/control-admin` · Pooler · replicas≥2 · **ns `aura`** · Evaluations Job RBAC) | `deploy/k8s/control-admin/` |
 | `deploy/k8s/admin-ui/` | Admin UI 이미지 `aura/admin-ui` (nginx · `/` ops · `/chat/` Chat · `/v1`→control-admin · `/agent/`→gateway · replicas≥2 · **ns `aura`**) | `deploy/k8s/admin-ui/` |
 | `deploy/k8s/cloudflared/` | lab **opt-in** Cloudflare Tunnel (`aura-cloudflared` · remotely-managed token · origin=`aura-admin-ui` · **ns `aura`**) | `deploy/k8s/cloudflared/` |
 | `deploy/docs/hitl-approval.md` | 도구 실행 승인(HITL) 거버넌스 — 정책 `control_tool_policies`(조임만 · 미등록=`auto` · 조회 실패=거부) · `agent_invoke` 1차/`mcp_invoke` 2차 게이트 · Gateway Ed25519 승인 증명 · `aura.events.agent.hitl.*` → `control_audit` · 단계(in-process → interrupt·resume → `REASONING_*`) | `deploy/docs/` |

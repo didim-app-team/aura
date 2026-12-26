@@ -37,6 +37,7 @@ kubectl apply -k "$ROOT/deploy/k8s/mcp-input-secrets"
 echo "== pin local images =="
 kubectl -n aura set image deploy/aura-control-admin control-admin=aura/control-admin:local
 kubectl -n aura set image deploy/aura-admin-ui admin-ui=aura/admin-ui:local
+kubectl -n aura set env deploy/aura-control-admin AURA_EVAL_JOB_IMAGE=aura/eval-job:local
 kubectl -n aura rollout restart deploy/aura-control-admin deploy/aura-admin-ui
 
 echo "== rollout =="

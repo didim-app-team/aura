@@ -105,6 +105,38 @@ def test_run_records_score_and_skips_missing_fields():
     assert json.dumps(spec)
 
 
+def test_existing_experiment_id_is_reused():
+    phoenix = FakePhoenix()
+    spec = {
+        "dataset_id": "ds1",
+        "experiment_id": "exp-ready",
+        "agent": "demo",
+        "version": "1",
+        "name": "reuse",
+        "tenant_id": "t",
+        "metrics": ["AnswerRelevancyMetric"],
+    }
+    out = run_experiment(
+        spec,
+        phoenix=phoenix,
+        gateway=FakeGateway(),
+        token="tok",
+        measure=lambda *_: {"score": 1},
+    )
+    assert out["experiment_id"] == "exp-ready"
+    assert phoenix.created is None
+    assert phoenix.runs[0][0] == "exp-ready"
+
+
+def test_job_token_header_is_read_from_projected_file(tmp_path, monkeypatch):
+    token_file = tmp_path / "token"
+    token_file.write_text("job-tok\n")
+    monkeypatch.setenv("AURA_EVAL_JOB_TOKEN_FILE", str(token_file))
+    from runner import job_auth_headers
+
+    assert job_auth_headers() == {"x-aura-eval-job-token": "job-tok"}
+
+
 def test_custom_geval_metric_is_accepted():
     phoenix = FakePhoenix()
 

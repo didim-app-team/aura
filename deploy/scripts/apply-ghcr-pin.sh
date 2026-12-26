@@ -100,6 +100,11 @@ while IFS='|' read -r kind name container leaf; do
   fi
   echo "OK: ${kind}/${name} → ${img}"
 done < <(ghcr_workload_rows)
+EVAL_IMG="$(ghcr_image "$(ghcr_package_for_local eval-job)" "$TAG")"
+if kubectl -n "$AURA_NS" get deploy aura-control-admin >/dev/null 2>&1; then
+  kubectl -n "$AURA_NS" set env deploy/aura-control-admin "AURA_EVAL_JOB_IMAGE=${EVAL_IMG}"
+  echo "OK: control-admin AURA_EVAL_JOB_IMAGE → ${EVAL_IMG}"
+fi
 
 if [[ "$NO_ROLLOUT" -eq 0 ]]; then
   echo "== rollout aura-gateway =="

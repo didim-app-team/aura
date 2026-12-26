@@ -105,7 +105,7 @@ nginx bake (`admin-ui`): `/auth/` → `aura-auth` · `/oauth2/` → `aura-oauth2
 | `GET` | `/auth/mode` | `{ mode, oidc_exchange: bool, oauth2_path }` · `AURA_AUTH_MODE` |
 | `POST` | `/auth/login` | body `{ tenant_id, username, password }` · **`tenant_id` = UUID 또는 `tenant_meta.display_name`**(대소문자 무시 · 단건만) → resolve 후 `{ token, tenant_id`**(항상 UUID)**`, principal_id, exp }` |
 | `POST` | `/auth/password` | 본인 변경 · `Authorization: Bearer <user JWT>` · body `{ current_password, new_password }` · 응답 `{ ok: true }` · password 없음 |
-| `PUT` | `/auth/users` | Admin 생성·비밀번호 초기화 · `Authorization: Bearer $AURA_ADMIN_BEARER` · body `{ tenant_id, username, principal_id, password }` · 응답에 password 없음 |
+| `PUT` | `/auth/users` | Admin 생성·비밀번호 초기화 · `Authorization: Bearer $AURA_ADMIN_BEARER` · body `{ tenant_id, username, principal_id, password }` · 응답에 password 없음 · `principal_id=aura-eval`은 예약이라 거절 |
 | `POST` | `/auth/oidc/exchange` | oidc 브리지 · 헤더 `X-Aura-Oidc-Gate: $AURA_OIDC_EXCHANGE_SECRET` · body `{ tenant_id, principal_id, email?, groups? }` → 동일 `{ token, … }` |
 
 잘못된 비밀번호·없는 유저·**없는/모호한 tenant name**·비UUID이면서 name 미매칭 → `401` (`invalid_credentials`). disabled → `403`.  

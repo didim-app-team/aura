@@ -23,6 +23,7 @@ spec:
         app.kubernetes.io/part-of: aura
         app.kubernetes.io/name: aura-gateway
     spec:
+      serviceAccountName: aura-gateway
       imagePullSecrets:
         - name: ghcr-pull
       containers:

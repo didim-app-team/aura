@@ -267,6 +267,8 @@ Gateway 처리 순서:
 
 **평가 예외:** Admin Evaluations Job이 쓰는 평가 principal **`aura-eval`** 의 턴은 `required`를 사람 승인 없이 통과한다. `deny`는 그대로 거부한다. 에이전트는 대화형과 같이 `hitl.request`를 내고, Gateway가 그 런을 자동 승인해 증명을 발급하며 `mcp_invoke` 2차 검증을 통과시킨다. Job은 `stream=true`로 invoke한다.
 
+HMAC 토큰의 `principal_id=aura-eval`만으로는 평가 권한을 주지 않는다. Gateway는 요청 헤더 `X-Aura-Eval-Job-Token`을 Kubernetes TokenReview로 검증하고, audience `aura-gateway` · 사용자 `system:serviceaccount:aura:aura-eval-job`일 때만 평가 런으로 본다. 검증에 실패하면 invoke·SSE·WS·control을 401로 거절한다. `aura-eval`은 로그인 계정으로 등록하지 않는다.
+
 ---
 
 ## 5. 승인 증명 (approval token)

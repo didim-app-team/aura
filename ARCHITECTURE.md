@@ -942,7 +942,7 @@ M5 테넌트 하드 $ budget: [`deploy/docs/llm-gateway-budget.md`](deploy/docs/
 | 속성 | §9.2 허용 목록 확장(LLM·엔진 스냅샷·MCP 요약) · 필수 `aura.tenant_id`/`aura.session_id`/`aura.run_id` |
 | 원문 | `input.value`·`output.value`·`llm.*_messages.*`는 **테넌트 opt-in만**(SoR `tenant_meta.capture_content` → agent resolve → LLM Gateway 헤더 `x-aura-capture-content`) · 시크릿 패턴 가림 + 길이 절삭 |
 | LLM | LLM Gateway가 LLM 스팬 단일 계측점(TTFT·TPOT·토큰·라우트·엔진 스냅샷) · 엔진 vLLM/SGLang/ollama |
-| 평가 | DeepEval은 ns `aura` Job · Judge 호출도 LLM Gateway 경유 · 에이전트 실행 트레이스는 기존 수집 경로 · DeepEval 지표는 Phoenix 실험 annotation으로 별도 기록(`trace_id`로 연결) · 메트릭은 DeepEval 제공분·custom 전부 · 평가 principal은 HITL `required`를 통과 · 평가 턴은 Chat History·memory capture에 남기지 않음 |
+| 평가 | DeepEval은 ns `aura` Job · Judge 호출도 LLM Gateway 경유 · 에이전트 실행 트레이스는 기존 수집 경로 · DeepEval 지표는 Phoenix 실험 annotation으로 별도 기록(`trace_id`로 연결) · 메트릭은 DeepEval 제공분·custom 전부 · 평가 principal은 HITL `required`를 통과 · Gateway는 Job SA TokenReview로 평가 런 출처를 확인 · 평가 턴은 Chat History·memory capture에 남기지 않음 |
 
 설계 정본: [`deploy/docs/agent-observability-phoenix.md`](deploy/docs/agent-observability-phoenix.md).
 

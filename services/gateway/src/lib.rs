@@ -3,6 +3,7 @@
 mod ag_ui;
 mod approval;
 mod authn;
+mod eval_origin;
 mod quota_kv;
 mod rate_limit;
 mod run_hub;
@@ -11,6 +12,7 @@ mod run_trace;
 pub use ag_ui::*;
 pub use approval::*;
 pub use authn::Authn;
+pub use eval_origin::*;
 pub use quota_kv::*;
 pub use rate_limit::*;
 pub use run_hub::*;

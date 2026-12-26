@@ -1,0 +1,28 @@
+# Gateway verifies Evaluations Job projected tokens (hitl-approval.md §4.5).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: aura-gateway-tokenreview
+  labels:
+    app.kubernetes.io/part-of: aura
+    app.kubernetes.io/name: aura-gateway
+rules:
+  - apiGroups: ["authentication.k8s.io"]
+    resources: ["tokenreviews"]
+    verbs: ["create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: aura-gateway-tokenreview
+  labels:
+    app.kubernetes.io/part-of: aura
+    app.kubernetes.io/name: aura-gateway
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: aura-gateway-tokenreview
+subjects:
+  - kind: ServiceAccount
+    name: aura-gateway
+    namespace: aura

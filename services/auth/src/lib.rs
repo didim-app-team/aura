@@ -14,6 +14,16 @@ use thiserror::Error;
 pub const BCRYPT_COST: u32 = 12;
 /// Fast cost for unit tests only.
 pub const BCRYPT_COST_TEST: u32 = 4;
+/// Reserved for Evaluations Jobs. Not a login identity (hitl-approval.md §4.5).
+pub const EVAL_PRINCIPAL_ID: &str = "aura-eval";
+
+fn reserved_principal(principal_id: &str) -> Result<(), AuthError> {
+    if principal_id == EVAL_PRINCIPAL_ID {
+        Err(AuthError::BadRequest("principal_reserved"))
+    } else {
+        Ok(())
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Credential {
@@ -249,6 +259,7 @@ pub fn login(
     if !verify_password(&req.password, &cred.password_hash)? {
         return Err(AuthError::InvalidCredentials);
     }
+    reserved_principal(&cred.principal_id)?;
     let exp = now_unix().saturating_add(ttl_secs.max(60));
     let token = mint_hmac_token(hmac_secret, tenant_id, &cred.principal_id, Some(exp))?;
     Ok(LoginResponse {
@@ -322,6 +333,7 @@ pub fn upsert_user(
     if principal_id.is_empty() {
         return Err(AuthError::EmptyField("principal_id"));
     }
+    reserved_principal(principal_id)?;
     let password_hash = hash_password_with_cost(&req.password, bcrypt_cost)?;
     store.upsert(Credential {
         tenant_id: tenant_id.to_string(),
@@ -401,6 +413,7 @@ pub fn oidc_exchange(
     if principal_id.is_empty() {
         return Err(AuthError::EmptyField("principal_id"));
     }
+    reserved_principal(principal_id)?;
     let exp = now_unix().saturating_add(ttl_secs.max(60));
     let token = mint_hmac_token(hmac_secret, tenant_id, principal_id, Some(exp))?;
     Ok(LoginResponse {
@@ -568,6 +581,23 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(err, AuthError::Disabled);
+    }
+
+    #[test]
+    fn eval_principal_cannot_be_registered() {
+        let store = MemoryStore::new();
+        let err = upsert_user(
+            &store,
+            &UpsertUserRequest {
+                tenant_id: "33333333-3333-4333-8333-333333333333".into(),
+                username: "eval".into(),
+                principal_id: "aura-eval".into(),
+                password: "passw0rd".into(),
+            },
+            BCRYPT_COST_TEST,
+        )
+        .unwrap_err();
+        assert_eq!(err, AuthError::BadRequest("principal_reserved"));
     }
 
     #[test]

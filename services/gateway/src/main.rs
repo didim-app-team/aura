@@ -3,9 +3,10 @@
 use aura_gateway::{
     authorize_ws, build_resolve_request, event_release_target, handle_control_http, handle_quota_rpc,
     handle_submit_http_with_runtime, is_terminal_ag_ui, is_terminal_invoke_event,
-    release_inflight_from_event, runtime_stamp_from_resolve, ApprovalSigner, Authn, InflightReleaseOnce,
-    JetStreamKv, Limits, Principal, RunHubs, RunRegistry, RunSpans, RunTimes, SseCancelRelease,
-    TenantRateLimiter, RPC_CONTROL_RESOLVE, TASK_AGENT_INVOKE,
+    release_inflight_from_event, review_eval_job_token, runtime_stamp_from_resolve, eval_job_allowed,
+    ApprovalSigner, Authn, InflightReleaseOnce, JetStreamKv, Limits, Principal, RunHubs, RunRegistry,
+    RunSpans, RunTimes, SseCancelRelease, TenantRateLimiter, EVAL_JOB_TOKEN_HEADER, EVAL_PRINCIPAL_ID,
+    RPC_CONTROL_RESOLVE, TASK_AGENT_INVOKE,
 };
 use aura_otel::trace::{Exporter, TRACEPARENT_HEADER};
 use async_nats::jetstream;
@@ -169,6 +170,26 @@ fn principal_from(authn: &Authn, headers: &axum::http::HeaderMap) -> Principal {
     authn.principal(get("authorization"), get("x-aura-tenant-id"), get("x-aura-principal-id"))
 }
 
+/// `aura-eval` is a Job identity, not a person. HMAC or lab headers alone are not enough.
+async fn require_eval_job(principal: &Principal, headers: &axum::http::HeaderMap) -> Result<(), aura_gateway::GatewayError> {
+    if principal.id != EVAL_PRINCIPAL_ID {
+        return Ok(());
+    }
+    let token = headers
+        .get(EVAL_JOB_TOKEN_HEADER)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    let username = review_eval_job_token(token).await?;
+    eval_job_allowed(&principal.id, Some(&username))
+}
+
+fn eval_job_denied(err: aura_gateway::GatewayError) -> (axum::http::StatusCode, Json<Value>) {
+    (
+        axum::http::StatusCode::from_u16(err.status).unwrap_or(axum::http::StatusCode::UNAUTHORIZED),
+        Json(json!({ "error": err.message })),
+    )
+}
+
 /// Backup path: JetStream/Core done|error events → idempotent release.
 fn spawn_done_error_release(
     nats: async_nats::Client,
@@ -247,6 +268,9 @@ async fn invoke(
     Json(body): Json<Value>,
 ) -> (axum::http::StatusCode, Json<Value>) {
     let principal = principal_from(&state.authn, &headers);
+    if let Err(e) = require_eval_job(&principal, &headers).await {
+        return eval_job_denied(e);
+    }
     let agent = body.get("agent").and_then(|v| v.as_str()).unwrap_or("");
     let version = body.get("version").and_then(|v| v.as_str()).unwrap_or("");
 
@@ -343,6 +367,10 @@ async fn sse_events(
     headers: axum::http::HeaderMap,
 ) -> axum::response::Response {
     let principal = principal_from(&state.authn, &headers);
+    if let Err(e) = require_eval_job(&principal, &headers).await {
+        let status = axum::http::StatusCode::from_u16(e.status).unwrap_or(axum::http::StatusCode::UNAUTHORIZED);
+        return (status, Json(json!({ "error": e.message }))).into_response();
+    }
     let subject = match authorize_ws(&run_id, &principal, &state.registry) {
         Ok(s) => s,
         Err(e) => {
@@ -449,6 +477,10 @@ async fn ws_authorize(
     ws: WebSocketUpgrade,
 ) -> axum::response::Response {
     let principal = principal_from(&state.authn, &headers);
+    if let Err(e) = require_eval_job(&principal, &headers).await {
+        let status = axum::http::StatusCode::from_u16(e.status).unwrap_or(axum::http::StatusCode::UNAUTHORIZED);
+        return (status, Json(json!({ "error": e.message }))).into_response();
+    }
     if let Err(e) = authorize_ws(&run_id, &principal, &state.registry) {
         let status = axum::http::StatusCode::from_u16(e.status)
             .unwrap_or(axum::http::StatusCode::INTERNAL_SERVER_ERROR);
@@ -600,6 +632,9 @@ async fn control_uplink(
     Json(body): Json<Value>,
 ) -> (axum::http::StatusCode, Json<Value>) {
     let principal = principal_from(&state.authn, &headers);
+    if let Err(e) = require_eval_job(&principal, &headers).await {
+        return eval_job_denied(e);
+    }
     let (status, out) = send_control(&state, &run_id, &principal, &body).await;
     (
         axum::http::StatusCode::from_u16(status)
