@@ -17,6 +17,7 @@ import { useSession } from '@/stores/session';
 import { useToast } from '@/stores/toast';
 
 type DatasetRow = { id: string; name?: string; example_count?: number };
+type MetricRow = { name: string; description: string };
 
 const selectClass = 'h-9 rounded-md border border-neutral-300 bg-white px-2 text-sm';
 
@@ -46,7 +47,7 @@ export function EvaluationsPage() {
     queryKey: ['eval-metrics', tenantId],
     enabled: !!tenantId,
     queryFn: async () => {
-      const r = await api.get<{ metrics: string[] }>('/v1/evaluations/metrics');
+      const r = await api.get<{ metrics: MetricRow[] }>('/v1/evaluations/metrics');
       if (r.status >= 400) throw new Error(formatApiError(r));
       return r.body.metrics || [];
     },
@@ -111,6 +112,44 @@ export function EvaluationsPage() {
     <div className="space-y-4">
       <Card>
         <CardHeader>
+          <CardTitle>Experiments</CardTitle>
+        </CardHeader>
+        <CardContent>
+          {experiments.isError && (
+            <p className="text-sm text-red-600">{formatApiError(experiments.error)}</p>
+          )}
+          <div className="overflow-auto">
+            <table className="w-full text-left text-sm">
+              <thead>
+                <tr className="border-b">
+                  <th className="py-2">name</th>
+                  <th>dataset</th>
+                  <th>agent</th>
+                  <th>progress</th>
+                  <th>job</th>
+                </tr>
+              </thead>
+              <tbody>
+                {(experiments.data || []).map((exp) => (
+                  <tr key={exp.id} className="border-b border-neutral-100">
+                    <td className="py-2">{exp.name || exp.id}</td>
+                    <td>{exp.dataset_name || '—'}</td>
+                    <td>
+                      {exp.metadata?.agent || '—'}
+                      {exp.metadata?.version ? ` @ ${exp.metadata.version}` : ''}
+                    </td>
+                    <td>{experimentProgress(exp)}</td>
+                    <td>{exp.job_status || '—'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
           <CardTitle>Start evaluation</CardTitle>
         </CardHeader>
         <CardContent className="space-y-4">
@@ -161,15 +200,19 @@ export function EvaluationsPage() {
               <Input id="eval-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="nightly" />
             </div>
           </div>
-          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="grid gap-3 sm:grid-cols-1 lg:grid-cols-2">
             {(catalog.data || []).map((metric) => (
-              <label key={metric} className="flex items-center gap-2 text-sm">
+              <label key={metric.name} className="flex items-start gap-2 text-sm">
                 <input
                   type="checkbox"
-                  checked={metrics.includes(metric)}
-                  onChange={() => toggleMetric(metric)}
+                  className="mt-1"
+                  checked={metrics.includes(metric.name)}
+                  onChange={() => toggleMetric(metric.name)}
                 />
-                {metric}
+                <span>
+                  <span className="block">{metric.name}</span>
+                  <span className="block text-xs text-neutral-500">{metric.description}</span>
+                </span>
               </label>
             ))}
           </div>
@@ -202,44 +245,6 @@ export function EvaluationsPage() {
             <Button type="button" onClick={() => start.mutate()} disabled={start.isPending}>
               Start
             </Button>
-          </div>
-        </CardContent>
-      </Card>
-
-      <Card>
-        <CardHeader>
-          <CardTitle>Experiments</CardTitle>
-        </CardHeader>
-        <CardContent>
-          {experiments.isError && (
-            <p className="text-sm text-red-600">{formatApiError(experiments.error)}</p>
-          )}
-          <div className="overflow-auto">
-            <table className="w-full text-left text-sm">
-              <thead>
-                <tr className="border-b">
-                  <th className="py-2">name</th>
-                  <th>dataset</th>
-                  <th>agent</th>
-                  <th>progress</th>
-                  <th>job</th>
-                </tr>
-              </thead>
-              <tbody>
-                {(experiments.data || []).map((exp) => (
-                  <tr key={exp.id} className="border-b border-neutral-100">
-                    <td className="py-2">{exp.name || exp.id}</td>
-                    <td>{exp.dataset_name || '—'}</td>
-                    <td>
-                      {exp.metadata?.agent || '—'}
-                      {exp.metadata?.version ? ` @ ${exp.metadata.version}` : ''}
-                    </td>
-                    <td>{experimentProgress(exp)}</td>
-                    <td>{exp.job_status || '—'}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
           </div>
         </CardContent>
       </Card>

@@ -53,11 +53,17 @@ function handlers(extra = {}) {
   assert.strictEqual(r.body.datasets[0].id, 'ds1');
 
   r = await h.dispatch({ method: 'GET', path: '/v1/evaluations/metrics', authorization: 'Bearer ops', headers });
-  assert.ok(r.body.metrics.includes('AnswerRelevancyMetric'));
-  assert.ok(r.body.metrics.includes('GEval'));
-  assert.ok(r.body.metrics.includes('ExactMatchMetric'));
-  assert.ok(r.body.metrics.includes('KnowledgeRetentionMetric'));
-  assert.ok(r.body.metrics.includes('MCPUseMetric'));
+  const metricNames = r.body.metrics.map((m) => m.name);
+  assert.ok(metricNames.includes('AnswerRelevancyMetric'));
+  assert.ok(metricNames.includes('GEval'));
+  assert.ok(metricNames.includes('ExactMatchMetric'));
+  assert.ok(metricNames.includes('KnowledgeRetentionMetric'));
+  assert.ok(metricNames.includes('MCPUseMetric'));
+  assert.ok(r.body.metrics.every((m) => typeof m.description === 'string' && m.description.trim().length > 0));
+  assert.match(
+    r.body.metrics.find((m) => m.name === 'AnswerRelevancyMetric').description,
+    /relevant/i
+  );
 
   r = await h.dispatch({
     method: 'POST',

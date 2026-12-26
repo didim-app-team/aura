@@ -111,6 +111,16 @@ assert.ok(/\/evaluations/.test(shell) && /Evaluations/.test(shell), 'evaluations
 assert.ok(/\/v1\/evaluations/.test(
   fs.readFileSync(path.join(root, 'src/features/evaluations/evaluations-page.tsx'), 'utf8')
 ), 'evaluations page');
+assert.ok(/metric\.description/.test(
+  fs.readFileSync(path.join(root, 'src/features/evaluations/evaluations-page.tsx'), 'utf8')
+), 'evaluations metric descriptions');
+{
+  const evalPage = fs.readFileSync(path.join(root, 'src/features/evaluations/evaluations-page.tsx'), 'utf8');
+  assert.ok(
+    evalPage.indexOf('Experiments') >= 0 && evalPage.indexOf('Experiments') < evalPage.indexOf('Start evaluation'),
+    'experiments list above start form'
+  );
+}
 assert.ok(!/phoenix.*http|Open in Phoenix/i.test(
   fs.readFileSync(path.join(root, 'src/features/evaluations/evaluations-page.tsx'), 'utf8')
 ), 'no Phoenix UI deep link');
