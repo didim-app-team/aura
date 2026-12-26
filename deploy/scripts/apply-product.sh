@@ -112,6 +112,7 @@ PRODUCT=(
   compliance-erase
   phoenix
   otlp-ingester
+  eval-job
 )
 for name in "${PRODUCT[@]}"; do
   echo "-- $name"

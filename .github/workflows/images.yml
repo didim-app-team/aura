@@ -19,6 +19,7 @@ on:
       - "services/compliance/**"
       - "services/auth/**"
       - "services/otlp-ingester/**"
+      - "services/eval-job/**"
       - "crates/**"
       - "Cargo.toml"
       - "Cargo.lock"
@@ -224,6 +225,19 @@ jobs:
             platform: linux/arm64
             arch: arm64
             runner: ubuntu-24.04-arm
+          # aura-eval-job
+          - name: aura-eval-job
+            context: .
+            file: services/eval-job/Dockerfile
+            platform: linux/amd64
+            arch: amd64
+            runner: ubuntu-latest
+          - name: aura-eval-job
+            context: .
+            file: services/eval-job/Dockerfile
+            platform: linux/arm64
+            arch: arm64
+            runner: ubuntu-24.04-arm
           # aura-backup
           - name: aura-backup
             context: services/ops/backup
@@ -303,6 +317,7 @@ jobs:
           - aura-compliance-erase
           - aura-auth
           - aura-otlp-ingester
+          - aura-eval-job
           - aura-backup
     steps:
       - uses: actions/download-artifact@v7
@@ -366,6 +381,7 @@ jobs:
           - aura-compliance-erase
           - aura-auth
           - aura-otlp-ingester
+          - aura-eval-job
           - aura-backup
     steps:
       - name: Retain last 3 tagged versions

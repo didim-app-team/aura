@@ -23,6 +23,7 @@ ghcr_package_for_local() {
     compliance-erase) echo aura-compliance-erase ;;
     auth) echo aura-auth ;;
     otlp-ingester) echo aura-otlp-ingester ;;
+    eval-job) echo aura-eval-job ;;
     *) return 1 ;;
   esac
 }
