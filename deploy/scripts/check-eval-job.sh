@@ -11,7 +11,9 @@ grep -q 'namespace: aura' "$ROOT/deploy/k8s/eval-job/serviceaccount.yaml" || fai
 grep -q 'x-aura-eval-job-token' "$ROOT/services/eval-job/runner.py" || fail "job token header"
 grep -q 'tokenreviews' "$ROOT/deploy/k8s/gateway/rbac-tokenreview.yaml" || fail "gateway TokenReview RBAC"
 grep -q 'jobs' "$ROOT/deploy/k8s/control-admin/rbac-eval-jobs.yaml" || fail "control-admin Job RBAC"
+# CI installs pytest on python3 and does not create .venv.
 PY="${PYTHON:-$ROOT/.venv/bin/python}"
+[[ -x "$PY" ]] || PY="$(command -v python3)"
 "$PY" -m pytest -q -p no:cacheprovider "$ROOT/services/eval-job"
 node "$ROOT/services/control/evaluations.selftest.js"
 echo "check-eval-job: PASS"
