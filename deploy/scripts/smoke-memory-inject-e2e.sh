@@ -13,6 +13,7 @@ PGIMAGE="${SMOKE_MEMORY_INJECT_PGIMAGE:-postgres:16-alpine}"
 CURL_IMAGE="${SMOKE_GATEWAY_CURL_IMAGE:-curlimages/curl:8.5.0}"
 TENANT="${AURA_TENANT_ID:-11111111-1111-4111-8111-111111111111}"
 SESSION="${AURA_INJECT_SESSION:-smoke-inject-session}"
+PRINCIPAL="${AURA_PRINCIPAL_ID:-smoke-principal-a}"
 MARKER="${AURA_INJECT_MARKER:-inject-e2e-$(date +%s)-$$}"
 GATEWAY_BASE="${GATEWAY_BASE:-http://aura-gateway.${NS}.svc.cluster.local:8080}"
 RECALL_BASE="${RECALL_BASE:-http://aura-memory-recall.${NS}.svc.cluster.local:8080}"
@@ -97,7 +98,7 @@ ${MONTH_SQL}
 BEGIN;
 SELECT set_config('app.tenant_id', '${TENANT}', true);
 INSERT INTO memory_items (tenant_id, memory_type, content, session_id, principal_id)
-  VALUES ('${TENANT}', 'short_term', '${MARKER}', '${SESSION}', 'smoke-principal-a');
+  VALUES ('${TENANT}', 'short_term', '${MARKER}', '${SESSION}', '${PRINCIPAL}');
 SELECT 'seeded=' || count(*)::text FROM memory_items
   WHERE content = '${MARKER}' AND session_id = '${SESSION}';
 COMMIT;
@@ -139,13 +140,13 @@ kubectl -n "$NS" run "$CURL_POD" --restart=Never --image="$CURL_IMAGE" \
 kubectl -n "$NS" wait --for=condition=Ready "pod/$CURL_POD" --timeout=60s >/dev/null
 kubectl -n "$NS" cp "$INNER" "$CURL_POD:/tmp/smoke-memory-inject-e2e-inner.sh"
 
-TOKEN="$(bash "$ROOT/deploy/scripts/mint-user-token.sh" "${AURA_TENANT_ID:-11111111-1111-4111-8111-111111111111}" "${AURA_PRINCIPAL_ID:-smoke-principal-a}")"
+TOKEN="$(bash "$ROOT/deploy/scripts/mint-user-token.sh" "${AURA_TENANT_ID:-11111111-1111-4111-8111-111111111111}" "$PRINCIPAL")"
 RUN_OUT=$(kubectl -n "$NS" exec "$CURL_POD" -- \
   env GATEWAY_BASE="$GATEWAY_BASE" RECALL_BASE="$RECALL_BASE" \
-      AURA_TENANT_ID="$TENANT" AURA_USER_TOKEN="$TOKEN" \
+      AURA_TENANT_ID="$TENANT" AURA_USER_TOKEN="$TOKEN" AURA_PRINCIPAL_ID="$PRINCIPAL" \
       AURA_INJECT_MARKER="$MARKER" AURA_INJECT_SESSION="$SESSION" \
       AURA_SMOKE_AGENT="${AURA_SMOKE_AGENT:-research-agent}" \
-      AURA_SMOKE_AGENT_VERSION="${AURA_SMOKE_AGENT_VERSION:-${SCAFFOLD_VERSION:-1}-nodejs}" \
+      AURA_SMOKE_AGENT_VERSION="${AURA_SMOKE_AGENT_VERSION:-${SCAFFOLD_VERSION:-3}-nodejs}" \
   sh /tmp/smoke-memory-inject-e2e-inner.sh)
 printf '%s\n' "$RUN_OUT"
 grep -q OK_RECALL_MARKER <<<"$RUN_OUT" || fail "missing OK_RECALL_MARKER"

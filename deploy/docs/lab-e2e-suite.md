@@ -49,3 +49,5 @@ bash deploy/scripts/smoke-lab-e2e.sh
 ```
 
 개별 스테이지는 각 `smoke-*.sh`로 단독 실행 가능.
+
+stage 1은 쓸 에이전트 버전이 이미 active면 등록하지 않는다. 새 클러스터에서는 `SCAFFOLD_VERSION=1`을 준다(스캐폴드를 그 버전으로 등록하고 모든 스테이지가 그 버전을 쓴다).

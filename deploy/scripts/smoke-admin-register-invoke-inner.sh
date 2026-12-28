@@ -10,7 +10,7 @@ BEARER="${AURA_ADMIN_BEARER:-ops-dev-token}"
 TENANT="${AURA_TENANT_ID:-11111111-1111-4111-8111-111111111111}"
 TOKEN="${AURA_USER_TOKEN:?mint-user-token.sh}"
 AGENT="${AURA_SMOKE_AGENT:-research-agent}"
-VERSION="${AURA_SMOKE_AGENT_VERSION:-1-nodejs}"
+VERSION="${AURA_SMOKE_AGENT_VERSION:-3-nodejs}"
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
 command -v curl >/dev/null 2>&1 || fail "need curl"
