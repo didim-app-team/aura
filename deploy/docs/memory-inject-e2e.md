@@ -30,8 +30,8 @@ Seed·recall는 **live PG/Pooler**를 탄다.
 | # | 단계 | 기대 |
 |---|------|------|
 | 1 | Pooler INSERT short_term + marker `M` | COMMIT |
-| 2 | `POST` recall (tenant + query≈`M` + session) | `items[]`에 `M` |
-| 3 | `POST /v1/agent/invoke` 동일 session | **202** · UUIDv7 |
+| 2 | `POST` recall (tenant + session + `principal_id` · query에 `M`을 넣지 않음 — recall이 query를 되풀이한 항목을 뺀다) | `items[]`에 `M` |
+| 3 | `POST /v1/agent/invoke` 동일 session (질문에 `M` 없음) | **202** · UUIDv7 |
 | 4 | SSE | `mem:`…`M`… 또는 token/RAW에 marker · terminal `RUN_FINISHED`/`run.completed` |
 
 ---

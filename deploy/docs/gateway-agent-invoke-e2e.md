@@ -21,7 +21,7 @@
 | Base URL | **`http://aura-gateway.aura.svc.cluster.local:8080`** (in-cluster DNS only · **port-forward 금지**) |
 | Probe | curl 가능 ephemeral Pod → Gateway Service |
 | Headers | `Authorization: Bearer <JWT>` — 스모크는 `mint-user-token.sh`로 10분짜리 발급 |
-| Agent | `research-agent` @ `1-nodejs` (scaffold) · input.tool=`weather`로 MCP 강제 |
+| Agent | `research-agent` @ `3-nodejs` (`weather`@`2`) · 새 클러스터는 `SCAFFOLD_VERSION=1`로 실행 · input.tool=`weather`로 MCP 강제 |
 
 ---
 
