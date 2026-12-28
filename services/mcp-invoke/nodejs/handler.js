@@ -47,7 +47,7 @@ function requireSelectInputs() {
     path.join(__dirname, '..', '..', 'secrets-resolver', 'select-inputs.js'),
   ];
   for (const p of candidates) {
-    if (fs.existsSync(p)) return require(p).selectInputs;
+    if (fs.existsSync(p)) return require(p);
   }
   const err = new Error('secrets_resolver_module_missing');
   err.status = 500;
@@ -114,7 +114,7 @@ async function selectResolvedInputs(resolved, d) {
   if (!resolved || !Array.isArray(resolved.inputs)) {
     return { cfg, secrets: undefined };
   }
-  const selectInputs = d.selectInputs || requireSelectInputs();
+  const selectInputs = d.selectInputs || requireSelectInputs().selectInputs;
   try {
     return await selectInputs(
       {
@@ -439,6 +439,30 @@ function isRpcContext(context) {
   return false;
 }
 
+const ROTATED_SUBJECT = 'aura.events.control.secrets.rotated';
+
+/** Fan-out Core subscribe: every Function process must drop its own secret cache. */
+function watchSecretsRotated(nc, sc) {
+  if (!nc || global.__auraSecretsRotatedWatch) return;
+  global.__auraSecretsRotatedWatch = true;
+  const sub = nc.subscribe(ROTATED_SUBJECT);
+  (async () => {
+    for await (const msg of sub) {
+      try {
+        const mod = requireSelectInputs();
+        if (typeof mod.applySecretsRotated === 'function') {
+          mod.applySecretsRotated(sc.decode(msg.data));
+        }
+      } catch (err) {
+        console.warn('secrets.rotated invalidate failed:', String((err && err.message) || err));
+      }
+    }
+  })().catch((err) => {
+    global.__auraSecretsRotatedWatch = false;
+    console.warn('secrets.rotated subscribe ended:', String((err && err.message) || err));
+  });
+}
+
 /** One connection per pod. A failed or closed one is not kept: the next call connects again. */
 function natsReady() {
   if (!global.__auraMcpNats) {
@@ -451,6 +475,7 @@ function natsReady() {
       });
       const ready = whenConnected(nc);
       const sc = StringCodec();
+      watchSecretsRotated(nc, sc);
       return {
         nc,
         async resolve(payload) {

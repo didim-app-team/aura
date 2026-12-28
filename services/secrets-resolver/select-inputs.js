@@ -145,7 +145,12 @@ function createK8sSecretReader(opts = {}) {
     for (const [k, v] of Object.entries((body && body.data) || {})) {
       data[k] = Buffer.from(String(v), 'base64').toString('utf8').trim();
     }
-    cache.set(key, { data, expires: now() + ttlMs });
+    const labels = (body && body.metadata && body.metadata.labels) || {};
+    cache.set(key, {
+      data,
+      tenantId: labels['aura.secret/tenant'] || null,
+      expires: now() + ttlMs,
+    });
     return { ...data };
   }
 
@@ -156,7 +161,71 @@ function createK8sSecretReader(opts = {}) {
       const p = parseSecretRef(ref);
       if (p) cache.delete(`${p.namespace}/${p.name}`);
     },
+    invalidateTenant(tenantId) {
+      if (!tenantId) return cache.clear();
+      for (const [k, v] of cache) {
+        if (v.tenantId === tenantId) cache.delete(k);
+      }
+    },
   };
+}
+
+const ROTATED_VALUE_KEYS = [
+  'value',
+  'data',
+  'secrets',
+  'token',
+  'password',
+  'api_key',
+  'authorization',
+  'client_secret',
+];
+
+function payloadHasSecretValue(payload) {
+  if (!payload || typeof payload !== 'object') return false;
+  return ROTATED_VALUE_KEYS.some((k) => payload[k] != null);
+}
+
+function rotatedPayload(event) {
+  let obj = event;
+  if (typeof obj === 'string' || (typeof Buffer !== 'undefined' && Buffer.isBuffer(obj))) {
+    try {
+      obj = JSON.parse(String(obj));
+    } catch (_) {
+      return {};
+    }
+  }
+  if (!obj || typeof obj !== 'object') return {};
+  if (obj.payload && typeof obj.payload === 'object') return obj.payload;
+  return obj;
+}
+
+/**
+ * L0 nats-mtls-secrets.md: secrets_ref/key → one entry; tenant_id → tenant label; else all.
+ * Secret values in the payload fail closed (invalidateAll) and are never stored.
+ */
+function applySecretsRotated(event, reader) {
+  const r = reader || sharedReader();
+  const payload = rotatedPayload(event);
+  if (payloadHasSecretValue(payload) || payloadHasSecretValue(event)) {
+    r.invalidate();
+    return;
+  }
+  if (payload.secrets_ref) {
+    r.invalidate(String(payload.secrets_ref));
+    return;
+  }
+  if (payload.key) {
+    r.invalidate();
+    return;
+  }
+  const tenantId = payload.tenant_id || (event && event.tenant_id) || null;
+  if (tenantId) {
+    if (typeof r.invalidateTenant === 'function') r.invalidateTenant(String(tenantId));
+    else r.invalidate();
+    return;
+  }
+  r.invalidate();
 }
 
 function loadMountResolver() {
@@ -248,4 +317,7 @@ module.exports = {
   parseSecretRef,
   createK8sSecretReader,
   selectInputs,
+  sharedReader,
+  applySecretsRotated,
+  payloadHasSecretValue,
 };

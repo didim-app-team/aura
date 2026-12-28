@@ -2,8 +2,8 @@
 
 계약·형식: [`../../deploy/docs/secrets-k8s-ref.md`](../../deploy/docs/secrets-k8s-ref.md).
 
-**이 문서 범위:** `k8s:secret/<name>` 파서 · Fission mount 디렉터리 → map · **번들 입력 값 선택**(`k8s:secret/<ns>/<name>[#key]` · K8s API GET · TTL ≤ 60s 캐시) · injectable 테스트.  
-**Non-goals:** OpenBao 클라이언트 · `secrets.rotated` 이벤트 배선(1차는 TTL만) · K8s `list`/`watch`.  
+**이 문서 범위:** `k8s:secret/<name>` 파서 · Fission mount 디렉터리 → map · **번들 입력 값 선택**(`k8s:secret/<ns>/<name>[#key]` · K8s API GET · TTL ≤ 60s 캐시) · `aura.events.control.secrets.rotated` 수신 시 캐시 무효화 · injectable 테스트.  
+**Non-goals:** OpenBao 클라이언트 · K8s `list`/`watch`.  
 값 선택 규칙 정본: [`../../deploy/docs/bundle-inputs-user-secrets.md`](../../deploy/docs/bundle-inputs-user-secrets.md) §4.2.
 
 ---
@@ -16,7 +16,7 @@
 | `resolve_secrets.py` | Python 패리티 |
 | `resolve-secrets.selftest.js` | Node TDD |
 | `test_resolve_secrets.py` | Python TDD |
-| `select-inputs.js` · `select_inputs.py` | 입력 항목 값 선택(사용자 바인딩 → 관리자 값) · ref 파서 · K8s Secret reader(GET·TTL) |
+| `select-inputs.js` · `select_inputs.py` | 입력 항목 값 선택(사용자 바인딩 → 관리자 값) · ref 파서 · K8s Secret reader(GET·TTL) · rotate 이벤트 무효화(`secrets_ref` 단건 · `tenant_id` 라벨 · 무스코프 전체) |
 | `testdata/select-inputs.cases.json` | Node·Python 공유 케이스 |
 | `select-inputs.selftest.js` · `test_select_inputs.py` | TDD |
 

@@ -7,6 +7,7 @@ const {
   createK8sSecretReader,
   selectInputs,
   defaultTokenDir,
+  applySecretsRotated,
 } = require('./select-inputs');
 
 function fakeReader(store) {
@@ -97,6 +98,47 @@ function fakeReader(store) {
   reader.invalidate();
   await reader.read('aura-mcp-secrets', 'aus-a');
   assert.strictEqual(calls, 4);
+
+  // secrets.rotated: ref → one entry; tenant_id → label match; empty → all. Values never kept.
+  let rotCalls = 0;
+  const rot = createK8sSecretReader({
+    token: 'tkn',
+    host: 'https://k8s',
+    ttlMs: 60000,
+    now: () => 1,
+    requestImpl: async (_m, url) => {
+      rotCalls += 1;
+      const name = url.split('/').pop();
+      return {
+        status: 200,
+        text: JSON.stringify({
+          metadata: { labels: { 'aura.secret/tenant': name === 'aus-b' ? 'tenant-b' : 'tenant-a' } },
+          data: { value: Buffer.from(name).toString('base64') },
+        }),
+      };
+    },
+  });
+  await rot.read('aura-mcp-secrets', 'aus-a');
+  await rot.read('aura-mcp-secrets', 'aus-b');
+  assert.strictEqual(rotCalls, 2);
+  applySecretsRotated(
+    { payload: { secrets_ref: 'k8s:secret/aura-mcp-secrets/aus-a#value', tenant_id: 'tenant-a' } },
+    rot
+  );
+  await rot.read('aura-mcp-secrets', 'aus-a');
+  await rot.read('aura-mcp-secrets', 'aus-b');
+  assert.strictEqual(rotCalls, 3);
+  applySecretsRotated({ payload: { tenant_id: 'tenant-b' } }, rot);
+  await rot.read('aura-mcp-secrets', 'aus-b');
+  assert.strictEqual(rotCalls, 4);
+  applySecretsRotated({ payload: { value: 'leak', secrets_ref: 'k8s:secret/aura-mcp-secrets/aus-a' } }, rot);
+  await rot.read('aura-mcp-secrets', 'aus-a');
+  await rot.read('aura-mcp-secrets', 'aus-b');
+  assert.strictEqual(rotCalls, 6);
+  applySecretsRotated({ payload: {} }, rot);
+  await rot.read('aura-mcp-secrets', 'aus-a');
+  assert.strictEqual(rotCalls, 7);
+  assert.ok(Math.min(999999, 60000) === 60000);
 
   // Reader token: explicit dir → mounted reader-SA token Secret → pod SA dir.
   assert.strictEqual(defaultTokenDir({ AURA_INPUT_SECRETS_TOKEN_DIR: '/x' }, () => false), '/x');

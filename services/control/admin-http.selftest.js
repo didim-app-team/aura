@@ -602,11 +602,15 @@ async function main() {
       client_secret: 'sec',
     },
   });
+  const rotated = [];
 
   const { dispatch } = createAdminHandlers({
     client: store,
     quotaLimiter,
     secretsStore,
+    publishSecretsRotated: async (event) => {
+      rotated.push(event);
+    },
     authenticate: (t) => (t === 'Bearer ops-token' ? { ok: true, actor: 'ops@aura' } : { ok: false }),
     objectStore: {
       async getObject(uri) {
@@ -1330,6 +1334,9 @@ async function main() {
   assert.deepStrictEqual(secretPut.body.secret.keys, ['token']);
   assert.strictEqual(secretPut.body.secret.data, undefined);
   assert.ok(store.audits.some((a) => a.action === 'secret.upsert'));
+  assert.ok(rotated.some((e) => e.payload && e.payload.secrets_ref === 'k8s:secret/aura-lab-demo'));
+  assert.ok(rotated.every((e) => e.payload && e.payload.value == null && e.payload.data == null));
+  assert.ok(!JSON.stringify(rotated).includes('s3cret'));
 
   const secretMerge = await dispatch({
     ...auth,
@@ -1543,12 +1550,16 @@ async function bundleInputsCases() {
   const inputStore = createMemorySecretsStore({}, { namespace: 'aura-mcp-secrets' });
   const blob = Buffer.from('notion-bundle');
   const checksum = 'sha256:' + crypto.createHash('sha256').update(blob).digest('hex');
+  const sharedRotated = [];
   const { dispatch } = createAdminHandlers({
     client: store,
     secretsStore: createMemorySecretsStore(),
     inputSecretsStore: inputStore,
     authenticate: (t) => (t === 'Bearer ops-token' ? { ok: true, actor: 'ops@aura' } : { ok: false }),
     objectStore: { async getObject() { return blob; } },
+    publishSecretsRotated: async (event) => {
+      sharedRotated.push(event);
+    },
   });
   const auth = { authorization: 'Bearer ops-token', headers: { 'x-aura-tenant-id': TENANT_A } };
   const inputs = [
@@ -1574,6 +1585,13 @@ async function bundleInputsCases() {
   assert.strictEqual(shared.status, 200);
   assert.strictEqual(shared.body.secret.secrets_ref, 'k8s:secret/aura-mcp-secrets/notion-admin');
   assert.ok(!JSON.stringify(shared.body).includes('adm"'));
+  assert.ok(
+    sharedRotated.some(
+      (e) => e.payload && e.payload.secrets_ref === 'k8s:secret/aura-mcp-secrets/notion-admin'
+    )
+  );
+  assert.ok(sharedRotated.every((e) => e.payload && e.payload.value == null && e.payload.data == null));
+  assert.ok(!JSON.stringify(sharedRotated).includes('"adm"'));
   const sharedList = await dispatch({ ...auth, method: 'GET', path: '/v1/secrets', query: { scope: 'shared' } });
   assert.deepStrictEqual(sharedList.body.items.map((i) => i.name), ['notion-admin']);
 
