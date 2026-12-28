@@ -43,6 +43,8 @@ grep -q '/secrets/default/aura-openbao' "$ROOT/services/transit/transit.js" \
   || fail "Node Transit must read Fission Secret files"
 grep -q '/secrets/default/aura-openbao' "$ROOT/services/transit/transit.py" \
   || fail "Python Transit must read Fission Secret files"
+grep -q 'PY=python3' "$ROOT/deploy/scripts/check-chat-attachments.sh" \
+  || fail "chat-attachments check must fall back to python3 when CI has no .venv"
 grep -q 'networkpolicy-openbao.yaml' "$ROOT/deploy/k8s/sandbox-egress/kustomization.yaml" \
   || fail "sandbox egress must include OpenBao Transit"
 for s in apply-product.sh apply-ghcr-pin.sh; do
@@ -59,7 +61,9 @@ grep -Eq 'DragOverlay|uploadAttachmentFiles|toInvokeAttachments' \
 (cd "$ROOT" && node services/object-store/get-object.selftest.js) || fail "get-object.selftest"
 (cd "$ROOT" && node services/control/attachments.selftest.js) || fail "attachments.selftest"
 (cd "$ROOT" && node services/transit/transit.selftest.js) || fail "transit.selftest"
-(cd "$ROOT" && .venv/bin/python -m pytest services/transit/test_transit.py -q) \
+# Local: repo .venv. CI: test-deps installs pytest on python3 and does not create .venv.
+PY="$ROOT/.venv/bin/python"; [[ -x "$PY" ]] || PY=python3
+(cd "$ROOT" && "$PY" -m pytest services/transit/test_transit.py -q) \
   || fail "transit pytest"
 (cd "$ROOT" && node services/sandbox-egress/evaluate-egress.selftest.js) \
   || fail "evaluate-egress.selftest"
