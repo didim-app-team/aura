@@ -108,7 +108,7 @@ agent-invoke가 `input.attachments[]`를 읽어 **이번 턴 사용자 메시지
 같은 테넌트 안에서는 `content_id`(무작위)를 아는 사람만 그 첨부를 가리킬 수 있다. principal 단위 소유 검증은 후속(기록은 `control_attachments`에 있음).
 히스토리: 첨부 본문은 이번 턴에만 들어간다(이후 턴의 history·메모리 캡처에는 질문 텍스트만).
 
-Function이 Transit에 닿으려면 live apply 때 `AURA_OPENBAO_ADDR`/`AURA_OPENBAO_TOKEN`과 OpenBao Egress가 필요하다. 랩에 OpenBao가 없으면 암호화 첨부 복호는 `transit_unconfigured`로 실패한다.
+agent-invoke Node·Python Function은 Secret `aura-openbao`를 `/secrets/default/aura-openbao/`에 마운트하고, Transit 클라이언트는 env가 없으면 그 파일을 읽는다. `ensure-openbao-function-secret.sh`가 Function 적용 전에 Secret을 둔다. sandbox egress는 `aura-openbao.aura:8200`을 연다. live OpenBao 설치는 ROADMAP `@eric`/M5다. 값이 비어 있으면 암호화 첨부 복호는 `transit_unconfigured`로 실패한다.
 
 ---
 

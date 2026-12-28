@@ -28,6 +28,9 @@ spec:
       namespace: default
     - name: aura-agent-pg
       namespace: default
+    # Transit ADDR/TOKEN. Fission mounts files; Function CRD has no env.
+    - name: aura-openbao
+      namespace: default
   configmaps:
     - name: aura-s3
       namespace: default

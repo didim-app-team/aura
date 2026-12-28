@@ -63,6 +63,37 @@ async function main() {
     `Node Transit URL must be ${GOLDEN_ENCRYPT_URL}, got ${JSON.stringify(seen.map((c) => c.url))}`
   );
 
+  // Fission Functions have no env: Transit must read the mounted Secret files.
+  const fissionFiles = {
+    '/secrets/default/aura-openbao/AURA_OPENBAO_ADDR': 'http://openbao.example:8200/',
+    '/secrets/default/aura-openbao/AURA_OPENBAO_TOKEN': 'token',
+  };
+  const seenFission = [];
+  const fromFiles = envTransit(
+    {},
+    async (url, opts) => {
+      seenFission.push({ url, method: opts && opts.method });
+      return {
+        status: 200,
+        json: async () => ({
+          data: { ciphertext: 'vault:v1:x', plaintext: Buffer.from('ok').toString('base64'), keys: [] },
+        }),
+      };
+    },
+    (p) => fissionFiles[p] || ''
+  );
+  assert.ok(fromFiles, 'Fission Secret files must configure Transit when env is empty');
+  await fromFiles.encrypt(userKid('ten', 'alice', 1), Buffer.from('pii'));
+  assert.ok(
+    seenFission.some((c) => c.url === GOLDEN_ENCRYPT_URL),
+    `Fission Transit URL must be ${GOLDEN_ENCRYPT_URL}, got ${JSON.stringify(seenFission.map((c) => c.url))}`
+  );
+  assert.strictEqual(
+    envTransit({}, async () => ({ status: 200, json: async () => ({}) }), () => ''),
+    null,
+    'empty env and empty Secret files stay unconfigured'
+  );
+
   console.log('transit.selftest: PASS');
 }
 

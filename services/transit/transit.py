@@ -12,10 +12,32 @@ import os
 import re
 import urllib.error
 import urllib.request
-from typing import Any
+from pathlib import Path
+from typing import Any, Callable, Mapping
 
 ALG = "AES-256-GCM"
 _NAME = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9])?$")
+FISSION_OPENBAO_DIR = "/secrets/default/aura-openbao"
+
+
+def _read_fission_file(path: str, read_file: Callable[[str], str] | None) -> str:
+    if read_file is not None:
+        return str(read_file(path) or "").strip()
+    try:
+        return Path(path).read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+
+
+def _env_or_fission(
+    env: Mapping[str, str],
+    key: str,
+    read_file: Callable[[str], str] | None,
+) -> str:
+    raw = str(env.get(key) or "").strip()
+    if raw:
+        return raw
+    return _read_fission_file(f"{FISSION_OPENBAO_DIR}/{key}", read_file)
 
 
 class TransitError(Exception):
@@ -100,12 +122,17 @@ class HttpTransit:
         self.mount = mount.strip("/")
 
     @classmethod
-    def from_env(cls) -> "HttpTransit | None":
-        addr = (os.environ.get("AURA_OPENBAO_ADDR") or "").strip()
-        token = (os.environ.get("AURA_OPENBAO_TOKEN") or "").strip()
+    def from_env(
+        cls,
+        env: Mapping[str, str] | None = None,
+        read_file: Callable[[str], str] | None = None,
+    ) -> "HttpTransit | None":
+        source = os.environ if env is None else env
+        addr = _env_or_fission(source, "AURA_OPENBAO_ADDR", read_file)
+        token = _env_or_fission(source, "AURA_OPENBAO_TOKEN", read_file)
         if not addr or not token:
             return None
-        mount = (os.environ.get("AURA_TRANSIT_MOUNT") or "transit").strip() or "transit"
+        mount = _env_or_fission(source, "AURA_TRANSIT_MOUNT", read_file) or "transit"
         return cls(addr, token, mount)
 
     def _call(self, method: str, path: str, body: dict | None = None) -> dict:

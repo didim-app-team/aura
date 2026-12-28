@@ -8,6 +8,7 @@
 | 항목 | 값 |
 |------|-----|
 | env | `AURA_OPENBAO_ADDR` · `AURA_OPENBAO_TOKEN` · 선택 `AURA_TRANSIT_MOUNT`(기본 `transit`) |
+| Fission | Function CRD에는 env가 없다. Node·Python은 env가 비면 `/secrets/default/aura-openbao/{AURA_OPENBAO_ADDR,AURA_OPENBAO_TOKEN}`을 읽는다. Secret은 `aura-agent-invoke` / `-py`에만 마운트한다 |
 | HTTP | `{AURA_OPENBAO_ADDR}/v1/{mount}/{path}` — Node · Python · Rust 클라이언트가 같은 URL을 쓴다 |
 | kid | 사용자 핫 객체 `tenant:{tenant_id}:user:{user_id}:v{N}` · 사용자 없는 테넌트 객체 `tenant:{tenant_id}:v{N}` · N은 1부터 |
 | Transit 이름 | kid의 `:` → `.` (OpenBao 키 이름에 `:` 불가) |

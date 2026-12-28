@@ -22,6 +22,7 @@ const SERVICES = Object.freeze({
   'aura-control-admin.aura': { labels: { 'app.kubernetes.io/name': 'aura-control-admin' }, ports: { 8080: 8080 } },
   'aura-gateway.aura': { labels: { 'app.kubernetes.io/name': 'aura-gateway' }, ports: { 8080: 8080 } },
   'aura-pg-pooler.aura': { labels: { 'cnpg.io/poolerName': 'aura-pg-pooler' }, ports: { 5432: 5432 } },
+  'aura-openbao.aura': { labels: { 'app.kubernetes.io/name': 'aura-openbao' }, ports: { 8200: 8200 } },
   'aura-pg-rw.aura': { labels: { 'cnpg.io/cluster': 'aura-pg' }, ports: { 5432: 5432 } },
   'storagesvc.fission': { labels: { svc: 'storagesvc' }, ports: { 80: 8000 } },
   'router-internal.fission': { labels: { svc: 'router' }, ports: { 8889: 8889 } },

@@ -35,6 +35,22 @@ grep -Eq 'attachments\.js' "$ROOT/services/control/Dockerfile" \
   || fail "Dockerfile must COPY attachments.js"
 grep -Eq 'transit\.js' "$ROOT/services/control/Dockerfile" \
   || fail "Dockerfile must COPY transit.js"
+grep -q 'aura-openbao' "$ROOT/deploy/k8s/agent-invoke/function.yaml" \
+  || fail "agent-invoke Function must mount aura-openbao"
+grep -q 'aura-openbao' "$ROOT/deploy/k8s/agent-invoke-py/function.yaml" \
+  || fail "agent-invoke-py Function must mount aura-openbao"
+grep -q '/secrets/default/aura-openbao' "$ROOT/services/transit/transit.js" \
+  || fail "Node Transit must read Fission Secret files"
+grep -q '/secrets/default/aura-openbao' "$ROOT/services/transit/transit.py" \
+  || fail "Python Transit must read Fission Secret files"
+grep -q 'networkpolicy-openbao.yaml' "$ROOT/deploy/k8s/sandbox-egress/kustomization.yaml" \
+  || fail "sandbox egress must include OpenBao Transit"
+for s in apply-product.sh apply-ghcr-pin.sh; do
+  awk '/ensure-openbao-function-secret\.sh/ { ready = 1 }
+       /^[^#]*kubectl apply .*agent-invoke[a-z-]*\/function\.yaml/ && !ready { exit 1 }' \
+    "$ROOT/deploy/scripts/$s" \
+    || fail "$s must run ensure-openbao-function-secret.sh before agent-invoke Functions"
+done
 grep -Eq 'attachments:|input\.attachments' "$ROOT/services/chat-ui/src/lib/ag-ui-client.ts" \
   || fail "ag-ui-client must pass input.attachments"
 grep -Eq 'DragOverlay|uploadAttachmentFiles|toInvokeAttachments' \
@@ -43,6 +59,10 @@ grep -Eq 'DragOverlay|uploadAttachmentFiles|toInvokeAttachments' \
 (cd "$ROOT" && node services/object-store/get-object.selftest.js) || fail "get-object.selftest"
 (cd "$ROOT" && node services/control/attachments.selftest.js) || fail "attachments.selftest"
 (cd "$ROOT" && node services/transit/transit.selftest.js) || fail "transit.selftest"
+(cd "$ROOT" && .venv/bin/python -m pytest services/transit/test_transit.py -q) \
+  || fail "transit pytest"
+(cd "$ROOT" && node services/sandbox-egress/evaluate-egress.selftest.js) \
+  || fail "evaluate-egress.selftest"
 (cd "$ROOT/services/chat-ui" && npx vitest run src/lib/attachments.test.ts --reporter=dot) \
   || fail "chat-ui attachments vitest"
 ok "chat-attachments"

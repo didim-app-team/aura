@@ -91,10 +91,27 @@ function createMockTransit() {
   };
 }
 
-function envTransit(env = process.env, fetchImpl = global.fetch) {
-  const addr = String(env.AURA_OPENBAO_ADDR || '').replace(/\/$/, '');
-  const token = String(env.AURA_OPENBAO_TOKEN || '');
-  const mount = String(env.AURA_TRANSIT_MOUNT || 'transit').replace(/^\/+|\/+$/g, '');
+const FISSION_OPENBAO_DIR = '/secrets/default/aura-openbao';
+
+function readFissionFile(p, readFile) {
+  if (typeof readFile === 'function') return String(readFile(p) || '').trim();
+  try {
+    return require('fs').readFileSync(p, 'utf8').trim();
+  } catch (_) {
+    return '';
+  }
+}
+
+function envOrFission(env, key, readFile) {
+  const fromEnv = env && env[key] != null ? String(env[key]).trim() : '';
+  if (fromEnv) return fromEnv;
+  return readFissionFile(`${FISSION_OPENBAO_DIR}/${key}`, readFile);
+}
+
+function envTransit(env = process.env, fetchImpl = global.fetch, readFile) {
+  const addr = envOrFission(env, 'AURA_OPENBAO_ADDR', readFile).replace(/\/$/, '');
+  const token = envOrFission(env, 'AURA_OPENBAO_TOKEN', readFile);
+  const mount = (envOrFission(env, 'AURA_TRANSIT_MOUNT', readFile) || 'transit').replace(/^\/+|\/+$/g, '');
   if (!addr || !token) return null;
   if (typeof fetchImpl !== 'function') return null;
 
@@ -194,4 +211,5 @@ module.exports = {
   envTransit,
   transitFromEnv,
   shredSubject,
+  FISSION_OPENBAO_DIR,
 };
