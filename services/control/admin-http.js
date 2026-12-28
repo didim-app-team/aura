@@ -7,6 +7,8 @@
 
 const crypto = require('crypto');
 const { withTenantTx } = require('./tenant-tx');
+const { emitSecretsRotated } = require('./secrets-rotated');
+const { toSecretsRef } = require('./secrets-store');
 const {
   enforceFromEnv,
   filterSourcesForPrincipal,
@@ -127,6 +129,8 @@ function createAdminHandlers(opts = {}) {
     opts.inputSecretsStore && typeof opts.inputSecretsStore.meta === 'function'
       ? opts.inputSecretsStore
       : null;
+  const publishSecretsRotated =
+    typeof opts.publishSecretsRotated === 'function' ? opts.publishSecretsRotated : null;
   const scanDeps = {
     client,
     objectStore,
@@ -257,19 +261,67 @@ function createAdminHandlers(opts = {}) {
     if (path === '/v1/me/secrets') {
       if (method === 'GET') return inputsAdmin.listMySecrets(client, tenantId, selfPrincipal);
       if (method === 'POST') {
-        return inputsAdmin.createMySecret(client, inputSecretsStore, tenantId, selfPrincipal, req.body || {});
+        const created = await inputsAdmin.createMySecret(
+          client,
+          inputSecretsStore,
+          tenantId,
+          selfPrincipal,
+          req.body || {}
+        );
+        if (created.status === 201 && created.body && created.body.secret && created.body.secret.id) {
+          const k8sName = inputsAdmin.personalSecretName(tenantId, selfPrincipal, created.body.secret.id);
+          await emitSecretsRotated(publishSecretsRotated, {
+            tenant_id: tenantId,
+            secrets_ref: `k8s:secret/aura-mcp-secrets/${k8sName}#value`,
+            key: 'value',
+          });
+        }
+        return created;
       }
     }
     const mySecret = path.match(/^\/v1\/me\/secrets\/([^/]+)$/);
     if (mySecret) {
       const sid = decodeURIComponent(mySecret[1]);
       if (method === 'PUT') {
-        return inputsAdmin.updateMySecret(client, inputSecretsStore, tenantId, selfPrincipal, sid, req.body || {});
+        const body = req.body || {};
+        const updated = await inputsAdmin.updateMySecret(
+          client,
+          inputSecretsStore,
+          tenantId,
+          selfPrincipal,
+          sid,
+          body
+        );
+        if (updated.status === 200 && body.value !== undefined) {
+          const k8sName = inputsAdmin.personalSecretName(tenantId, selfPrincipal, sid);
+          await emitSecretsRotated(publishSecretsRotated, {
+            tenant_id: tenantId,
+            secrets_ref: `k8s:secret/aura-mcp-secrets/${k8sName}#value`,
+            key: 'value',
+          });
+        }
+        return updated;
       }
       if (method === 'DELETE') {
         const q = req.query || {};
         const force = q.force === 'true' || q.force === '1' || q.force === true;
-        return inputsAdmin.deleteMySecret(client, inputSecretsStore, tenantId, selfPrincipal, sid, force);
+        const deleted = await inputsAdmin.deleteMySecret(
+          client,
+          inputSecretsStore,
+          tenantId,
+          selfPrincipal,
+          sid,
+          force
+        );
+        if (deleted.status === 200) {
+          const k8sName = inputsAdmin.personalSecretName(tenantId, selfPrincipal, sid);
+          await emitSecretsRotated(publishSecretsRotated, {
+            tenant_id: tenantId,
+            secrets_ref: `k8s:secret/aura-mcp-secrets/${k8sName}#value`,
+            key: 'value',
+          });
+        }
+        return deleted;
       }
     }
     if (method === 'GET' && path === '/v1/me/inputs/check') {
@@ -554,24 +606,40 @@ function createAdminHandlers(opts = {}) {
     }
     const secretPut = path.match(/^\/v1\/secrets\/([^/]+)$/);
     if (method === 'PUT' && secretPut && (req.body || {}).scope === 'shared') {
-      return upsertSharedSecret(
+      const name = decodeURIComponent(secretPut[1]);
+      const shared = await upsertSharedSecret(
         inputSecretsStore,
         client,
         tenantId,
         actor,
-        decodeURIComponent(secretPut[1]),
+        name,
         req.body || {}
       );
+      if (shared.status === 200) {
+        await emitSecretsRotated(publishSecretsRotated, {
+          tenant_id: tenantId,
+          secrets_ref: toSecretsRef(name, inputSecretsStore && inputSecretsStore.namespace),
+        });
+      }
+      return shared;
     }
     if (method === 'PUT' && secretPut) {
-      return upsertSecret(
+      const name = decodeURIComponent(secretPut[1]);
+      const put = await upsertSecret(
         secretsStore,
         client,
         tenantId,
         actor,
-        decodeURIComponent(secretPut[1]),
+        name,
         req.body || {}
       );
+      if (put.status === 200) {
+        await emitSecretsRotated(publishSecretsRotated, {
+          tenant_id: tenantId,
+          secrets_ref: (put.body && put.body.secret && put.body.secret.secrets_ref) || toSecretsRef(name),
+        });
+      }
+      return put;
     }
 
     return { status: 404, body: { error: 'not_found' } };

@@ -32,6 +32,7 @@ COPY services/control/admin-entrypoint.js \
      services/control/retire-dependents.js \
      services/control/tool-policies.js \
      services/control/hitl-audit.js \
+     services/control/secrets-rotated.js \
      services/control/quota-rpc.js \
      services/control/evaluations.js \
      services/control/phoenix-client.js \

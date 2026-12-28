@@ -98,11 +98,17 @@ grep -q 'nats-tls.js' "$ROOT/services/control/Dockerfile" || fail "control-admin
 grep -q 'pub fn mask_secrets' "$MASK" || fail "aura-otel must export mask_secrets"
 grep -Eq 'authorization|api_key|token' "$MASK" || fail "mask must cover auth/token keys"
 grep -q 'Math.min(.*60000)' "$CACHE" || fail "secret cache TTL max must be 60s"
+grep -q 'applySecretsRotated' "$CACHE" || fail "select-inputs must apply secrets.rotated"
+grep -q 'aura.events.control.secrets.rotated' "$ROOT/services/control/secrets-rotated.js" || fail "control must publish secrets.rotated"
+grep -q 'secrets-rotated.js' "$ROOT/services/control/Dockerfile" || fail "control-admin image must ship secrets-rotated.js"
+node "$ROOT/services/secrets-resolver/select-inputs.selftest.js" || fail "select-inputs selftest"
+node "$ROOT/services/control/secrets-rotated.selftest.js" || fail "secrets-rotated selftest"
 
 # Docs
 grep -Eqi 'Non-goals' "$DOC" || fail "doc must state Non-goals"
 grep -q 'verify: true\|verify:    true\|mTLS' "$DOC" || fail "doc must require mTLS verify"
 grep -q 'aura.events.control.secrets.rotated' "$DOC" || fail "doc must name rotate subject"
+if grep -q '미구현' "$DOC"; then fail "doc must not say rotate invalidate is unimplemented"; fi
 grep -Eq '60|TTL' "$DOC" || fail "doc must state TTL ≤ 60s"
 grep -q 'nats-mtls-secrets.md' "$DESIGN" || fail "DESIGN must link nats-mtls-secrets.md"
 

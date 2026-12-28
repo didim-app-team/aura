@@ -5,7 +5,14 @@ from pathlib import Path
 
 import pytest
 
-from select_inputs import InputsError, K8sSecretReader, default_token_dir, parse_secret_ref, select_inputs
+from select_inputs import (
+    InputsError,
+    K8sSecretReader,
+    apply_secrets_rotated,
+    default_token_dir,
+    parse_secret_ref,
+    select_inputs,
+)
 
 FIXTURE = json.loads((Path(__file__).parent / "testdata" / "select-inputs.cases.json").read_text())
 
@@ -79,6 +86,45 @@ def test_reader_cache_and_404():
     r.invalidate()
     asyncio.run(r.read("aura-mcp-secrets", "aus-a"))
     assert len(calls) == 4
+
+
+def test_secrets_rotated_invalidate_mapping():
+    calls = []
+
+    def request(url, headers):
+        calls.append(url)
+        name = url.rsplit("/", 1)[-1]
+        tenant = "tenant-b" if name == "aus-b" else "tenant-a"
+        body = {
+            "metadata": {"labels": {"aura.secret/tenant": tenant}},
+            "data": {"value": base64.b64encode(name.encode()).decode()},
+        }
+        return 200, json.dumps(body)
+
+    r = K8sSecretReader(host="https://k8s", token="tkn", now=lambda: 1.0, request=request)
+    asyncio.run(r.read("aura-mcp-secrets", "aus-a"))
+    asyncio.run(r.read("aura-mcp-secrets", "aus-b"))
+    assert len(calls) == 2
+    apply_secrets_rotated(
+        {"payload": {"secrets_ref": "k8s:secret/aura-mcp-secrets/aus-a#value", "tenant_id": "tenant-a"}},
+        r,
+    )
+    asyncio.run(r.read("aura-mcp-secrets", "aus-a"))
+    asyncio.run(r.read("aura-mcp-secrets", "aus-b"))
+    assert len(calls) == 3
+    apply_secrets_rotated({"payload": {"tenant_id": "tenant-b"}}, r)
+    asyncio.run(r.read("aura-mcp-secrets", "aus-b"))
+    assert len(calls) == 4
+    apply_secrets_rotated(
+        {"payload": {"value": "leak", "secrets_ref": "k8s:secret/aura-mcp-secrets/aus-a"}},
+        r,
+    )
+    asyncio.run(r.read("aura-mcp-secrets", "aus-a"))
+    asyncio.run(r.read("aura-mcp-secrets", "aus-b"))
+    assert len(calls) == 6
+    apply_secrets_rotated({"payload": {}}, r)
+    asyncio.run(r.read("aura-mcp-secrets", "aus-a"))
+    assert len(calls) == 7
 
 
 def test_default_token_dir():

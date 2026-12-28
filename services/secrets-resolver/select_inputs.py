@@ -80,7 +80,7 @@ class K8sSecretReader:
         self.ttl_s = min(ttl_s, 60.0)
         self.now = now or time.monotonic
         self.request = request or self._default_request
-        self._cache: dict[str, tuple[float, dict[str, str]]] = {}
+        self._cache: dict[str, tuple[float, dict[str, str], str | None]] = {}
 
     def _default_request(self, url: str, headers: dict[str, str]) -> tuple[int, str]:
         ctx = ssl.create_default_context(cafile=self.ca_path) if os.path.exists(self.ca_path) else None
@@ -121,7 +121,9 @@ class K8sSecretReader:
             k: base64.b64decode(str(v)).decode("utf-8").strip()
             for k, v in ((body or {}).get("data") or {}).items()
         }
-        self._cache[key] = (self.now() + self.ttl_s, data)
+        labels = ((body or {}).get("metadata") or {}).get("labels") or {}
+        tenant_id = labels.get("aura.secret/tenant")
+        self._cache[key] = (self.now() + self.ttl_s, data, tenant_id if isinstance(tenant_id, str) else None)
         return dict(data)
 
     def invalidate(self, ref: str | None = None) -> None:
@@ -132,8 +134,73 @@ class K8sSecretReader:
         if p:
             self._cache.pop(f"{p['namespace']}/{p['name']}", None)
 
+    def invalidate_tenant(self, tenant_id: str | None) -> None:
+        if not tenant_id:
+            self._cache.clear()
+            return
+        for key, hit in list(self._cache.items()):
+            if hit[2] == tenant_id:
+                self._cache.pop(key, None)
+
 
 _shared_reader: K8sSecretReader | None = None
+
+_ROTATED_VALUE_KEYS = (
+    "value",
+    "data",
+    "secrets",
+    "token",
+    "password",
+    "api_key",
+    "authorization",
+    "client_secret",
+)
+
+
+def payload_has_secret_value(payload: Any) -> bool:
+    if not isinstance(payload, dict):
+        return False
+    return any(payload.get(k) is not None for k in _ROTATED_VALUE_KEYS)
+
+
+def _rotated_payload(event: Any) -> dict[str, Any]:
+    obj = event
+    if isinstance(obj, (bytes, bytearray)):
+        obj = obj.decode("utf-8")
+    if isinstance(obj, str):
+        try:
+            obj = json.loads(obj)
+        except ValueError:
+            return {}
+    if not isinstance(obj, dict):
+        return {}
+    payload = obj.get("payload")
+    if isinstance(payload, dict):
+        return payload
+    return obj
+
+
+def apply_secrets_rotated(event: Any, reader: Any | None = None) -> None:
+    """L0: secrets_ref/key → one; tenant_id → tenant label; else all. Values fail closed."""
+    r = reader if reader is not None else _reader({})
+    payload = _rotated_payload(event)
+    if payload_has_secret_value(payload) or payload_has_secret_value(event if isinstance(event, dict) else None):
+        r.invalidate()
+        return
+    if payload.get("secrets_ref"):
+        r.invalidate(str(payload["secrets_ref"]))
+        return
+    if payload.get("key"):
+        r.invalidate()
+        return
+    tenant_id = payload.get("tenant_id") or (event.get("tenant_id") if isinstance(event, dict) else None)
+    if tenant_id:
+        if hasattr(r, "invalidate_tenant"):
+            r.invalidate_tenant(str(tenant_id))
+        else:
+            r.invalidate()
+        return
+    r.invalidate()
 
 
 def _reader(deps: dict) -> Any:

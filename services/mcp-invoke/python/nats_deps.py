@@ -48,7 +48,32 @@ async def get_resolve() -> Callable[[dict[str, Any]], Awaitable[dict[str, Any]]]
 
     _nc, _ready = nc, ready
     _resolve = resolve
+    await _watch_secrets_rotated(nc)
     return resolve
+
+
+async def _watch_secrets_rotated(nc: Any) -> None:
+    """Core fan-out: this process drops its select_inputs cache on rotate/revoke."""
+    if getattr(nc, "_aura_secrets_rotated", False):
+        return
+
+    async def _on_msg(msg: Any) -> None:
+        try:
+            here = Path(__file__).resolve().parent
+            for cand in (here, here.parent.parent / "secrets-resolver"):
+                if (cand / "select_inputs.py").exists():
+                    p = str(cand)
+                    if p not in sys.path:
+                        sys.path.insert(0, p)
+                    break
+            from select_inputs import apply_secrets_rotated  # type: ignore
+
+            apply_secrets_rotated(msg.data)
+        except Exception as exc:  # subscriber must not kill the Function
+            print(f"secrets.rotated invalidate failed: {exc}", flush=True)
+
+    await nc.subscribe("aura.events.control.secrets.rotated", cb=_on_msg)
+    nc._aura_secrets_rotated = True
 
 
 async def publish_event(event: dict[str, Any]) -> None:

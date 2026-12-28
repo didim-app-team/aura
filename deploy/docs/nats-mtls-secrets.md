@@ -16,7 +16,7 @@
 1. **서버** — `deploy/k8s/nats-mtls/` overlay: `nats.conf` top-level `tls { … verify: true }` + Secret `aura-nats-mtls` (`nats-certs.sh`가 생성 · 매니페스트에는 없음).
 2. **클라이언트** — 아래 「클라이언트 연결」. Rust=`crates/aura-nats` `connect_from_env` · Node/Python=[`services/nats-tls/`](../../services/nats-tls/).
 3. **마스킹** — `mask_secrets` / `mask_secrets_for_log` (`crates/aura-otel`). `secrets`·`token`·`authorization`·`api_key`·`password`·`client_secret` 등 → `***`. `secrets_ref`는 참조 이름이므로 유지.
-4. **캐시** — 번들 입력 시크릿 조회(`services/secrets-resolver` `select-inputs`) TTL 최대 **60초**. 로테이션 이벤트 `aura.events.control.secrets.rotated`에 의한 즉시 무효화는 **미구현**(ROADMAP).
+4. **캐시** — 번들 입력 시크릿 조회(`services/secrets-resolver` `select-inputs`) TTL 최대 **60초**. 로테이션/revoke 시 `aura-control-admin`이 `aura.events.control.secrets.rotated`를 발행하고, mcp-invoke Function 4종이 Core로 구독해 프로세스 캐시를 무효화한다. 페이로드는 ref/id만.
 5. **금지** — 시크릿 plaintext를 `AURA_EVENTS`·DLQ·`aura.stream.*` 프레임·OTel attribute에 기록.
 
 로컬/M0 스모크는 `base/nats.yaml`(plaintext) 유지 가능. **출시·프로덕션**은 overlay `deploy/k8s/nats-mtls/`.

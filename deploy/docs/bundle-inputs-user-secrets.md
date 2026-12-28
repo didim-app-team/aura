@@ -149,7 +149,7 @@ k8s:secret/<ns>/<name>#<key>     # 신규 · 키 하나
 - 개인 시크릿은 사용자가 만들 때마다 생기므로 Fission `spec.secrets` 마운트(이름 사전 나열)로 받을 수 없다. **mcp-invoke(Node·Python · async·RPC 4종)가 `aura-mcp-secrets` ns secrets `get`만** 받아 K8s API로 읽는다(`list`·`watch` 없음).
 - 실제 주체: Fission 런타임 컨테이너에는 SA 토큰이 마운트되지 않는다(fetcher 사이드카만 받음). 그래서 전용 SA **`aura-mcp-input-reader`**(ns `default` · `aura-mcp-secrets` secrets `get`만)의 토큰 Secret `aura-mcp-input-reader-token`을 mcp-invoke Function 4종의 `spec.secrets`로 마운트하고, 리더는 `/secrets/default/aura-mcp-input-reader-token/{token,ca.crt}`를 쓴다(`AURA_INPUT_SECRETS_TOKEN_DIR`로 바꿀 수 있음 · 없으면 파드 SA 경로). `fission-fetcher`에는 권한을 주지 않는다 — [`deploy/k8s/mcp-input-secrets/`](../k8s/mcp-input-secrets/).
 - **알려진 위험:** 서명된 테넌트 번들 코드는 mcp-invoke와 같은 프로세스에서 돌므로 마운트된 리더 토큰을 읽을 수 있다 — 같은 읽기 권한을 갖는다(다른 사용자의 `aus-*`를 이름만 알면 GET 가능 · 이름은 해시라 추측은 어렵다). 지금의 마운트 Secret도 같은 모델이다. 후속: 호출자 ref만 내주는 브로커 또는 요청 단위 토큰.
-- 프로세스 캐시: ref별 TTL ≤ 60s(`select-inputs` reader). `aura.events.control.secrets.rotated` 무효화는 후속(현재 어디에도 배선 없음) — 1차는 TTL로 교체를 반영한다.
+- 프로세스 캐시: ref별 TTL ≤ 60s(`select-inputs` reader). 로테이션/revoke는 `aura.events.control.secrets.rotated`로 즉시 무효화한다([`nats-mtls-secrets.md`](nats-mtls-secrets.md)).
 - 값은 메모리에서만 다루고 로그·스팬·스트림 프레임·DLQ에 남기지 않는다(`maskSecrets`).
 - ref가 하나도 없으면 K8s API·캐시를 건너뛴다 — 시크릿 없는 랩에서 ns/RBAC이 없어도 실패하지 않는다.
 

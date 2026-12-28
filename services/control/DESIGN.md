@@ -73,7 +73,7 @@ ACL 평가: [`src/acl.rs`](src/acl.rs) · DDL [`deploy/sql/control_acl.sql`](../
 | bundle download | `GET …/sources/{id}/bundle` · s3 only · custom/`platform://` 거부 · base64 ≤8MiB · audit |
 | retire | `active→retired` + `reason` + audit |
 | overlays | `user_meta` 헤더 + `user_meta_items` · PUT upsert · DELETE+reason · audit ([`bundle-inputs-user-secrets.md`](../../deploy/docs/bundle-inputs-user-secrets.md) §9) |
-| secrets | `GET /v1/secrets` 이름·키 메타 · `PUT /v1/secrets/{name}` write-only · injectable `secretsStore`(live=K8s) · audit `secret.upsert` |
+| secrets | `GET /v1/secrets` 이름·키 메타 · `PUT /v1/secrets/{name}` write-only · injectable `secretsStore`(live=K8s) · audit `secret.upsert` · 성공 쓰기/`/v1/me/secrets` 생성·로테이션·삭제 뒤 `aura.events.control.secrets.rotated` 발행(payload ref/id만 · `secrets-rotated.js`) |
 | audit | `GET /v1/audit` · limit·cursor·`action`(optional) · RLS SELECT |
 | favorites | `GET/PUT/DELETE /v1/favorites` · `control_favorites` · principal 스코프([`chat-favorites.md`](../../deploy/docs/chat-favorites.md)) |
 | attachments | `POST /v1/attachments/presign` · `refs/` SigV4 PUT · 소유자 기록 `control_attachments`([`chat-attachments.md`](../../deploy/docs/chat-attachments.md)) |
@@ -107,6 +107,7 @@ node services/control/bundle-upload.selftest.js     # 등록된 버전의 파일
 bash deploy/scripts/smoke-bundle-upload.sh          # 같은 테스트를 임시 PostgreSQL·RustFS로 (클러스터 미사용)
 bash deploy/scripts/smoke-control-tenant-tx.sh      # 같은 테스트를 임시 PostgreSQL로 (클러스터 미사용)
 node services/control/secrets-store.selftest.js
+node services/control/secrets-rotated.selftest.js   # secrets.rotated payload (ref/id only)
 node services/control/inputs-schema.selftest.js     # bundle inputs schema
 node services/control/erasures.selftest.js          # 파기 계획·승인
 node services/control/inputs-admin.selftest.js      # /v1/me/secrets · /v1/me/inputs

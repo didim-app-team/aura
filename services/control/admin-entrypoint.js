@@ -20,6 +20,7 @@ const {
 } = require('./secrets-store');
 const { createQuotaRpc, createMcpToolRpc } = require('./quota-rpc');
 const { runHitlAudit } = require('./hitl-audit');
+const { ROTATED_SUBJECT } = require('./secrets-rotated');
 const { verifyHmacPrincipal } = require('./principal-hmac');
 const { createPhoenixClient } = require('./phoenix-client');
 const { createEvalK8s } = require('./eval-k8s');
@@ -126,6 +127,13 @@ function natsRequests(servers = (process.env.NATS_URL || '').trim()) {
       await ready();
       return nc.request(...args);
     },
+    async publishEvent(event) {
+      const { nc, ready } = await shared();
+      await ready();
+      await nc.jetstream().publish(event.type || ROTATED_SUBJECT, Buffer.from(JSON.stringify(event)), {
+        msgID: event.id,
+      });
+    },
     async close() {
       await (await shared()).nc.close();
     },
@@ -145,6 +153,7 @@ async function main() {
     inputSecretsStore: createInputSecretsStoreFromEnv(),
     quotaRpc,
     mcpToolRpc: nc ? createMcpToolRpc({ nc }) : null,
+    publishSecretsRotated: nc ? (event) => nc.publishEvent(event) : null,
     phoenix: createPhoenixClient(),
     hmacSecret: process.env.AURA_HMAC_SECRET || '',
     ...createEvalK8s(),
