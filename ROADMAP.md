@@ -46,14 +46,14 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 쓰면서 고칠 것:
 
 - [~] **서브에이전트** — `cfg.sub_agents`(내부·A2A)가 LangChain 도구로 등록되지 않아 호출되지 않음 · 테스트는 가짜 `createAgent`만 사용
-- [~] **Chat** — 재연결하면 앞부분이 지워짐 · 실행 중 대화 전환 · 빌더의 그룹 공개에 그룹 선택이 없음 · 다시 연 대화의 피드백 · 새 버전에서 사라지는 즐겨찾기
+- [~] **Chat** — 실행 중 대화 전환 · 빌더의 그룹 공개에 그룹 선택이 없음 · 다시 연 대화의 피드백 · 새 버전에서 사라지는 즐겨찾기
 - [~] **연결되지 않은 Chat 기능** — frontend tool · cfg `reasoning` · `STATE_SNAPSHOT` 발행 · A2UI 입력값 전달과 `Citation` · Python `emit_a2ui`
 - [~] **7일 초안 정리** — CronJob에 테넌트가 비어 있어 아무것도 지우지 않음 · 테넌트 하나만 처리
 - [~] **Admin 설정 반영** — agent Overlay가 실행에 쓰이지 않음 · Secrets 화면의 Secret을 번들 입력에 연결할 수 없음 · agent에서 custom MCP 호출 불가
 - [~] **공정성** — 테넌트당 동시 실행 20개 허용, agent Function의 처리 자리는 전체 약 8개 · 부하 시험 필요
 - [~] **`aura-auto` 라우터** — 공급자에 모델이 지정돼 있으면 고른 모델이 요청에 쓰이지 않음(지금은 모델이 하나라 영향 없음)
-- [~] **DLQ Replay 도구** — 기본 NATS 주소가 존재하지 않는 네임스페이스 · `nats` CLI가 있는 실행 환경 필요
-- [~] **Streamable HTTP(Python) · Gateway WebSocket** — Python은 `fetch`가 연결되지 않음 · WebSocket은 끝난 실행에 연결하면 응답 없음(둘 다 지금 쓰는 곳 없음)
+- [~] **DLQ Replay 도구** — `nats` CLI가 있는 실행 환경 필요
+- [~] **Streamable HTTP(Python)** — `fetch`가 연결되지 않음(지금 쓰는 곳 없음)
 
 기록 정정:
 
@@ -505,7 +505,7 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 - [x] **recall vector 분기** — 질문 임베딩 + `iterative_scan` · 유사도 하한 0.45 · BM25와 RRF 합류 · 실패 시 BM25만
 - [x] **체크포인트 live** — agent 배포에 Pooler DSN 주입 · Python writer/resume(`final` 행 · resume `seq` 연결 · Node 패리티) · 랩 Node·Python 행 확인(2026-12-24) · 턴 상태 복원=HITL 2단계
 - [x] **LLM Gateway Circuit Breaker 배선** — 비스트림·스트림 공용 · 연속 장애 5회 → 30초 차단 · 4xx 거절은 제외 — [`services/llm-gateway/DESIGN.md`](services/llm-gateway/DESIGN.md)
-- [x] **OTel 계측** — 스팬 생성·전파·NATS 송신 코드 완료(Gateway·LLM Gateway·agent/mcp Node·Python) · 랩 PASS(2026-12-23 · 한 트레이스 끝까지 · Phoenix 조회) · 잔여: DeepEval Job·Admin Evaluations
+- [x] **OTel 계측** — 스팬 생성·전파·NATS 송신 코드 완료(Gateway·LLM Gateway·agent/mcp Node·Python) · 랩 PASS(2026-12-23 · 한 트레이스 끝까지 · Phoenix 조회)
 - [x] **NATS mTLS 클라이언트 지원** — Rust·Node·Python 연결이 `NATS_TLS_{CA,CERT,KEY}_FILE`로 mTLS · 없으면 평문 — [`deploy/docs/nats-mtls-secrets.md`](deploy/docs/nats-mtls-secrets.md)
 - [x] **NATS mTLS 적용** — **랩 적용(2026-12-24)** · 인증서가 있는 클라이언트만 접속 — [`nats-mtls-secrets.md`](deploy/docs/nats-mtls-secrets.md)
 - [x] **샌드박스: 권한 축소 + Egress 차단** — `default` 전체 deny-default · 비root/seccomp · 랩 적용(2026-12-23) — [`mcp-bundle-isolation.md`](deploy/docs/mcp-bundle-isolation.md)
@@ -515,11 +515,11 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 - [~] **외부 주소 승인 절차** — 지금은 ops가 등록하면 바로 허용 · **외부 고객이 번들을 올리기 전까지 보류(2026-12-28)**
 - [~] **LLM 사용량·비용 한도 저장** — LLM Gateway 메모리에만 있어 재시작하면 0부터 다시 집계 · **지금은 필요 없어 보류(2026-12-23)**
 - [~] **입력 시크릿 토큰 분리** — 외부 공개 전 필수 · 시점과 조건은 「공개 계획」 · **담당: 민경 · 보류**
-- [ ] **`aura.events.control.secrets.rotated`** — 발행·구독(현재 TTL ≤60s로만 갱신)
+- [x] **`aura.events.control.secrets.rotated`** — control-admin이 시크릿을 쓰거나 지울 때 발행 · mcp-invoke 4종이 구독해 캐시를 바로 비움(TTL ≤60s는 유지) · 랩 배포(2026-12-28 · 실제 이벤트 확인은 전) — [`nats-mtls-secrets.md`](deploy/docs/nats-mtls-secrets.md)
 - [ ] **`memory_audit` 기록** — svc-memory 쓰기 경로
 - [ ] **저장 암호화 + 키 파기** — `content_ref.enc` 쓰기 · OpenBao · erase의 키 파기 단계
 - [ ] **백업 복구 뒤 재파기** — 복구 시점 이후 완료된 요청을 다시 실행(완료 시 사용자 ID를 지우므로 재실행용 식별자 보관 방식부터 결정) · 그 전까지 수동 절차 — [`backup-restore.md`](deploy/docs/backup-restore.md) «개인정보»
-- [x] **행 없는 개인 시크릿 방지** — 만들 때는 행을 먼저, 지울 때는 K8s 값을 먼저 처리해 도중에 멈춰도 값만 남지 않음 · 랩 적용 전 — [`compliance-erase.md`](deploy/docs/compliance-erase.md)
+- [x] **행 없는 개인 시크릿 방지** — 만들 때는 행을 먼저, 지울 때는 K8s 값을 먼저 처리해 도중에 멈춰도 값만 남지 않음 · 랩 적용 — [`compliance-erase.md`](deploy/docs/compliance-erase.md)
 - [ ] **파기 범위 밖 사본** — 로그·OTel 보존 기간 · LLM 제공자/외부 MCP 삭제 요청 · 번들 내부 검사(지금은 결과에 `not_checked`로만 표시)
 - [x] **`agent.invoke.error`에 tenant/session** — task-bridge가 agent·mcp 실패 이벤트에 원본 task의 소유자를 적고 erase가 판정 · 200으로 답한 Python 실패도 error 토픽으로 · `will_retry` — [`deploy/docs/nats-task-bridge.md`](deploy/docs/nats-task-bridge.md)
 - [x] **Python `agent.invoke.done`에 tenant/session** — task-bridge가 agent·mcp done 이벤트에도 원본 task의 tenant/session/run을 적음(Function 코드 변경 없음)
@@ -668,7 +668,7 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 8. [-] **DeepEval 개발자 PC 스위트** — 폐기(2026-12-26). 평가는 클러스터 Job으로 대체.
 9. [-] **골든셋 승격 스크립트** — 폐기(2026-12-26). PC DeepEval 픽스처 전제.
 10. [x] **DeepEval Job** — ns `aura` · Phoenix REST 데이터셋·실험 · Gateway invoke · DeepEval 메트릭 전부 · 점수 annotation · 평가 principal · capture 생략 · Judge는 LLM Gateway.
-11. [x] **Admin Evaluations** — 테넌트 컨텍스트 · 실험 목록·진도(Phoenix REST + Job 상태) · 새 실험 시작. Phoenix UI 딥링크 없음.
+11. [~] **Admin Evaluations** — 코드 완료 · **랩에는 이미지만 배포됨**: control-admin의 Job 생성 권한 · `aura-eval-job` 계정 · Phoenix 접속 설정이 없어 새 평가를 시작할 수 없음(2026-12-28) · 테넌트 컨텍스트 · 실험 목록·진도(Phoenix REST + Job 상태) · 새 실험 시작. Phoenix UI 딥링크 없음.
 12. [x] **control-admin Job RBAC** — ns `aura` Job 생성·조회. 스펙은 Job env.
 13. [x] **HITL 평가 principal** — `aura-eval` · `required` 통과 · `deny` 유지 · Gateway 자동 승인 증명 · mcp 2차 검증 · Job SA TokenReview.
 14. [x] **평가 턴 capture 생략** — Chat History·topic LTM 미적재.
@@ -688,7 +688,7 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 - [x] admin-ui nginx bake — `/chat/` + `/agent/`(SSE `proxy_buffering off`) · `/v1` 카탈로그 읽기
 - [x] 선행 게이트 — Gateway lab E2E **live SSE** PASS (`stream_pump_deferred_to_canary` FAIL)
 - [x] prod 셸 — Settings(localStorage) · active agent 픽커(빈 목록=Send 비활성) · 비보안 HTTP `newId()` 폴백
-- [~] (후속) — OIDC
+- [x] OIDC — 엣지 `oidc` 모드로 구현(아래 「본배선」) · 고객 IdP 연결은 테넌트별 적용
 - [-] assistant-ui LocalRuntime / CopilotKit 패키지 치환 — **자체 AG-UI 클라이언트 유지**(아래 UX 슬라이스)
 - [-] Gateway cancel RPC 단독 — **AG-UI 업링크 슬라이스로 흡수**(아래)
 
