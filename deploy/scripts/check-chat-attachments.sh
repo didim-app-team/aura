@@ -45,6 +45,33 @@ grep -q '/secrets/default/aura-openbao' "$ROOT/services/transit/transit.py" \
   || fail "Python Transit must read Fission Secret files"
 grep -q 'PY=python3' "$ROOT/deploy/scripts/check-chat-attachments.sh" \
   || fail "chat-attachments check must fall back to python3 when CI has no .venv"
+# POST /v1/attachments sends 5 MiB plaintext as base64 JSON through admin-ui nginx /v1/.
+# nginx default client_max_body_size is 1m; that rejects files larger than ~750 KiB.
+python3 - "$ROOT/services/admin-ui/nginx.conf" <<'PY' || fail "admin-ui nginx /v1/ must accept 5 MiB attachment JSON"
+import re, sys
+text = open(sys.argv[1]).read()
+m = re.search(r"location /v1/ \{([^}]*)\}", text)
+assert m, "missing location /v1/"
+block = m.group(1)
+sz = re.search(r"client_max_body_size\s+(\d+)([kKmMgG]?)\s*;", block)
+assert sz, "location /v1/ needs client_max_body_size for 5 MiB base64 JSON"
+n, unit = int(sz.group(1)), sz.group(2).lower()
+mult = {"": 1, "k": 1024, "m": 1024 * 1024, "g": 1024 * 1024 * 1024}[unit]
+plain = 5 * 1024 * 1024
+need = ((plain + 2) // 3) * 4 + 1024  # base64 + JSON wrapper
+assert n * mult >= need, f"/v1/ client_max_body_size {sz.group(0)} < {need} bytes"
+PY
+grep -q 'AURA_OPENBAO_ADDR' "$ROOT/deploy/k8s/control-admin/deployment.yaml" \
+  || fail "control-admin Deployment must set AURA_OPENBAO_ADDR"
+grep -q 'AURA_OPENBAO_TOKEN' "$ROOT/deploy/k8s/control-admin/deployment.yaml" \
+  || fail "control-admin Deployment must set AURA_OPENBAO_TOKEN"
+# Pin retags images only. OpenBao env lives on the control-admin manifest, so CD must apply it.
+kustomize_line="$(grep -n 'kubectl apply -k .*deploy/k8s/control-admin' "$PIN" | sed -n 1p | cut -d: -f1)"
+[[ -n "$kustomize_line" && -n "$pin_line" && "$kustomize_line" -lt "$pin_line" ]] \
+  || fail "apply-ghcr-pin must apply control-admin kustomize before pinning images"
+# kubectl set env after pin must not drop the OpenBao keys.
+! grep -Eq 'set env deploy/aura-control-admin.*AURA_OPENBAO_(ADDR|TOKEN)-' "$PIN" \
+  || fail "apply-ghcr-pin must keep control-admin AURA_OPENBAO_* after pin"
 grep -q 'networkpolicy-openbao.yaml' "$ROOT/deploy/k8s/sandbox-egress/kustomization.yaml" \
   || fail "sandbox egress must include OpenBao Transit"
 for s in apply-product.sh apply-ghcr-pin.sh; do

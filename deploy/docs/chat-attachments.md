@@ -22,6 +22,8 @@ Chat (paperclip | DragOverlay)
 
 `POST /v1/attachments/presign`은 `410 plaintext_upload_forbidden`이다. 브라우저는 S3에 직접 PUT하지 않는다. 클라이언트 AES는 브라우저에 키가 가므로 쓰지 않는다.
 
+업로드 JSON은 admin-ui nginx `location /v1/`을 지난다. 5 MiB 평문의 `content_base64`는 약 6.7 MiB라서 이 location의 `client_max_body_size`는 **8m**이다. nginx 기본 1m이면 약 750 KiB를 넘는 파일이 `413`이 된다.
+
 진입점: 대화 화면 입력창과 **갤러리 히어로 입력창** 모두 paperclip을 켠다(같은 업로드·같은 `attachments` 상태). 히어로는 첨부만 있어도 보낼 수 있고, 보내면 히어로 에이전트로 새 세션을 연다.
 
 보내기 전: 입력창 바로 위 트레이(`AttachmentTray`)에 `업로드된 파일 n/10` 알약(⋮ → 모두 삭제)과 파일 카드(이름·확장자 · × 개별 삭제)를 보여 준다. 업로드 중·거부 안내만 텍스트로 남긴다.
