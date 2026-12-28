@@ -17,7 +17,6 @@ for (const dest of [
   'didimrag-engine.didimrag.svc.cluster.local:48082',
   'sql-mcp.sql-mcp.svc.cluster.local:8080',
   'aura-pg-pooler.aura.svc.cluster.local:5432', // checkpoint live
-  'aura-openbao.aura.svc.cluster.local:8200', // Transit decrypt on agent-invoke
 ]) {
   assert.strictEqual(allows(dest, rules), true, `allow ${dest}`);
 }

@@ -877,7 +877,7 @@ M4 OTel (Function·NATS·PG) attribute allowlist + 상관 ID + `maskSecrets` 재
 | `memory_audit` | 무기한 원문 금지 — 요약/해시·ref만 또는 TTL 파티션(§6.2.2)과 정합 |
 | 작업 | `aura.tasks.compliance.erase` (**별도** Deployment · memory 파드 비포함 · `erase≠object_gc`) · [`deploy/docs/compliance-erase.md`](deploy/docs/compliance-erase.md) · [`services/compliance/`](services/compliance/). 이 작업자는 `memory_*`·`agent_checkpoints`·`control_*`의 개인정보 행을 **삭제할 수 있는 예외**다(쓰기 소유권 규칙의 유일한 예외 · 삭제와 대화 목록의 옛 제목 정리만). ns `aura-mcp-secrets`에는 `delete` 권한만 갖는다 |
 
-> **구현 상태 (2026-12-28):** `compliance.erase`는 원본을 직접 지운다. 문서는 위 계약으로 바꿨지만 코드에는 폐기한 OpenBao Transit 경로(첨부 서버 암호화 · `content_ref.enc` 필수 · 키 파기)가 남아 있어 제거가 필요하다. 볼륨 암호화 적용과 복구 뒤 자동 재파기는 아직 없다. 사용자 탈퇴·테넌트 해지는 설계만 있다. `memory_audit` 기록은 svc-memory 쓰기와 같은 트랜잭션이다([`services/memory/DESIGN.md`](services/memory/DESIGN.md) «memory_audit 기록»). 잔여 = [ROADMAP 「실구현·배선 잔여」](ROADMAP.md#실구현배선-잔여-2026-12-22-코드-대조).
+> **구현 상태 (2026-12-28):** `compliance.erase`는 원본을 직접 지운다. 볼륨 암호화 적용과 복구 뒤 자동 재파기는 아직 없다. 사용자 탈퇴·테넌트 해지는 설계만 있다. `memory_audit` 기록은 svc-memory 쓰기와 같은 트랜잭션이다([`services/memory/DESIGN.md`](services/memory/DESIGN.md) «memory_audit 기록»). 잔여 = [ROADMAP 「실구현·배선 잔여」](ROADMAP.md#실구현배선-잔여-2026-12-22-코드-대조).
 
 ### 9.4 중앙 LLM Gateway
 

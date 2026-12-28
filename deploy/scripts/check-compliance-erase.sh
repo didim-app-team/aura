@@ -26,8 +26,20 @@ ok() { echo "OK: $*"; }
 
 # The database approval is the only authority, and "done" needs an empty residual list.
 grep -q 'request_not_approved' "$LIB" || fail "worker must refuse unapproved requests"
-grep -q 'shred_keys' "$LIB" || fail "worker must shred Transit keys before the first pass"
-grep -q 'aura-transit' "$ROOT/services/compliance/Cargo.toml" || fail "erase worker must depend on aura-transit"
+! grep -q 'shred_keys' "$LIB" || fail "worker must erase originals without Transit key shred"
+! grep -q 'aura-transit' "$ROOT/services/compliance/Cargo.toml" || fail "erase worker must not depend on aura-transit"
+! grep -q 'encrypted_refs' "$LIB" || fail "erase report must not count encrypted_refs"
+! grep -q 'encryption_keys' "$LIB" || fail "erase not_checked must not list encryption_keys"
+grep -q 'DROP COLUMN IF EXISTS encrypted_refs' "$ROOT/deploy/sql/compliance_erase.sql" \
+  || fail "DDL must drop encrypted_refs without rewriting existing rows"
+python3 - "$ROOT/deploy/sql/compliance_erase.sql" <<'PY' || fail "CREATE TABLE must not keep encrypted_refs"
+import sys
+text = open(sys.argv[1]).read()
+create = text.split("CREATE TABLE IF NOT EXISTS compliance_requests", 1)[1].split(");", 1)[0]
+assert "encrypted_refs" not in create
+assert "DROP COLUMN IF EXISTS encrypted_refs" in text
+PY
+! grep -q 'AURA_OPENBAO_' "$DEP" || fail "erase Deployment must not set AURA_OPENBAO_*"
 grep -q '(not_erased.is_empty() && unverifiable.is_empty(), retained.is_empty())' "$LIB" || fail "verdict must come from the residual counts"
 # Approval only schedules; the grace period is enforced by the database and by the worker.
 ! grep -Eq "control_user_secrets|DELETE FROM (memory|control)_" "$ROOT/services/control/erasures.js" || fail "control-admin must not erase"

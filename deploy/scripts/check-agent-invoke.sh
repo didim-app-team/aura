@@ -75,10 +75,14 @@ grep -q 'aura-agent-pg' "$ROOT/deploy/k8s/agent-invoke/function.yaml" \
   || fail "agent-invoke Function must mount aura-agent-pg"
 grep -q 'aura-agent-pg' "$ROOT/deploy/k8s/agent-invoke-py/function.yaml" \
   || fail "agent-invoke-py Function must mount aura-agent-pg"
-grep -q 'aura-openbao' "$ROOT/deploy/k8s/agent-invoke/function.yaml" \
-  || fail "agent-invoke Function must mount aura-openbao"
-grep -q 'aura-openbao' "$ROOT/deploy/k8s/agent-invoke-py/function.yaml" \
-  || fail "agent-invoke-py Function must mount aura-openbao"
+! grep -q 'aura-openbao' "$ROOT/deploy/k8s/agent-invoke/function.yaml" \
+  || fail "agent-invoke Function must not mount aura-openbao"
+! grep -q 'aura-openbao' "$ROOT/deploy/k8s/agent-invoke-py/function.yaml" \
+  || fail "agent-invoke-py Function must not mount aura-openbao"
+! grep -Eq 'transit\.(js|py)|require\(.*/transit' "$ROOT/services/agent-invoke/nodejs/attachments.js" \
+  || fail "agent-invoke must read plaintext attachment objects"
+! grep -Eq 'transit|content_ref.enc|\benc\b' "$ROOT/services/agent-invoke/python/attachments.py" \
+  || fail "python agent-invoke must read plaintext attachment objects"
 bash "$ROOT/deploy/scripts/smoke-a2a-live.sh" || fail "smoke-a2a-live.sh failed"
 
 MQT="$K8S_DIR/mqt.yaml"

@@ -10,8 +10,6 @@
 
 const MAX_ATTACHMENTS = 10;
 const MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024;
-/** Transit ciphertext is larger than the 5 MiB plaintext cap. */
-const MAX_CIPHERTEXT_BYTES = 8 * 1024 * 1024;
 const TEXT_PER_FILE_CHARS = 12000;
 const TEXT_TOTAL_CHARS = 24000;
 const TEXT_TYPES = new Set(['text/plain', 'text/markdown', 'application/json']);
@@ -33,26 +31,6 @@ function attachmentUri(a) {
   if (a.scheme !== 's3' || a.bucket !== 'aura-content') return null;
   if (typeof a.key !== 'string' || !a.key) return null;
   return `s3://aura-content/${a.key}`;
-}
-
-function loadTransit() {
-  try {
-    return require('./transit');
-  } catch (_) {
-    return require('../../transit/transit');
-  }
-}
-
-async function maybeDecrypt(bytes, attachment, deps) {
-  const enc = attachment && attachment.enc;
-  if (!enc || typeof enc !== 'object' || !enc.kid) return bytes;
-  const transit = (deps && deps.transit) || loadTransit().transitFromEnv();
-  if (!transit || typeof transit.decrypt !== 'function') {
-    const err = new Error('transit_unconfigured');
-    err.code = 'transit_unconfigured';
-    throw err;
-  }
-  return transit.decrypt(enc.kid, bytes);
 }
 
 function safeName(a, i) {
@@ -90,13 +68,6 @@ async function userContentWithAttachments(userText, attachments, deps) {
     let bytes;
     try {
       bytes = await deps.readRef(uri);
-      const encrypted = Boolean(a && a.enc && a.enc.kid);
-      const rawLimit = encrypted ? MAX_CIPHERTEXT_BYTES : MAX_ATTACHMENT_BYTES;
-      if (!bytes || bytes.length > rawLimit) {
-        blocks.push(`[첨부: ${name} (${meta}) — 크기 초과로 읽지 않음]`);
-        continue;
-      }
-      bytes = await maybeDecrypt(bytes, a, deps);
     } catch (err) {
       const code = (err && (err.code || err.message)) || 'read_failed';
       blocks.push(`[첨부: ${name} (${meta}) — 읽기 실패: ${String(code).slice(0, 80)}]`);

@@ -22,8 +22,7 @@ const {
   deleteFavorite,
   principalFromHeaders,
 } = require('./favorites');
-const { presignAttachment, uploadAttachment } = require('./attachments');
-const { transitFromEnv } = require('../transit/transit');
+const { presignAttachment } = require('./attachments');
 const { createErasure, getErasure, listErasures, approveErasure, cancelErasure } = require('./erasures');
 const { listFeedback, upsertFeedback, clearFeedback } = require('./feedback');
 const {
@@ -238,12 +237,8 @@ function createAdminHandlers(opts = {}) {
       return presign(client, objectStore, tenantId, req.body || {});
     }
     if (method === 'POST' && path === '/v1/attachments/presign') {
-      return presignAttachment();
-    }
-    if (method === 'POST' && path === '/v1/attachments') {
-      return uploadAttachment(
+      return presignAttachment(
         objectStore,
-        opts.transit || transitFromEnv(),
         client,
         tenantId,
         headers['x-aura-principal-id'],

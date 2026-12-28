@@ -111,8 +111,7 @@ mod tests {
                 "content_ref": {
                     "scheme": "s3",
                     "bucket": "aura-content",
-                    "key": "tenants/t/refs/2026/11/x",
-                    "enc": { "alg": "AES-256-GCM", "kid": "tenant:t:v1" }
+                    "key": "tenants/t/refs/2026/11/x"
                 }
             }),
             None,
