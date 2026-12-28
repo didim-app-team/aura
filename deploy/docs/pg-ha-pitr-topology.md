@@ -44,6 +44,8 @@
 | 복구 | 신규 `Cluster` + `bootstrap.recovery.source` + `recoveryTarget.targetTime` (inplace 인플레이스 overwrite 금지) |
 | 시크릿 | object-store 자격증명 Secret — git에 값 금지; draft YAML은 키 이름만 |
 
+PITR을 실제로 도입할 때 복구 뒤 재파기를 연결한다. 지금은 `aura_backup.py restore`만 재파기 대기 표시를 남긴다([`compliance-erase.md`](compliance-erase.md) «백업 복구 뒤 재파기»).
+
 M4 «PG 복구 드릴 1회(PITR)» 실측·게이트: [`pg-pitr-drill.md`](pg-pitr-drill.md) · `check-pg-pitr-drill.sh`.  
 M5 정기 훈련 캘린더: [`pg-pitr-drill-calendar.md`](pg-pitr-drill-calendar.md) · `check-pg-pitr-drill-calendar.sh`.
 

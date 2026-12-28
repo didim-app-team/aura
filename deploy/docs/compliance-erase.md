@@ -148,6 +148,7 @@
 | 실행 | 복구 뒤 사용자에게 열기 **전에** 백업 시점에 끝나지 않았거나 그 뒤에 시작된 파기를 다시 실행한다. 복구된 DB에서 이미 `finished`인 요청은 건너뛴다 |
 | 유예 | 원래 `request_id` · `approved_at` · `execute_after`로 다시 등록한다. 기록은 유예가 끝난 뒤에 남으므로 `chk_compliance_requests_grace`를 바꾸지 않고 바로 실행된다 |
 | 순서 | 같은 테넌트의 요청은 `approved_at` 순으로 하나씩 처리한다(`compliance_requests_exclusive`) |
+| 기록에 없는 활성 요청 | 파기 기록을 모두 읽은 뒤, 재파기를 시작하기 전에 복구된 DB의 **모든 테넌트**에서 기록에 없는 `approved` · `running` 요청과 그 `compliance.erase` job run을 취소한다. 백업 뒤에 취소된 요청이 되살아나 실행되지 않게 한다. 필요한 파기는 운영자가 서비스를 연 뒤 다시 요청·승인한다 |
 | 실패 | 파기 기록을 읽지 못하거나 재파기가 끝나지 않으면 서비스를 열지 않는다 |
 
 전용 버킷은 백업 저장 장소와 함께 정한다. 버킷이 준비되기 전에는 이 기능을 배포하지 않는다. 복구 절차는 [`backup-restore.md`](backup-restore.md) «개인정보».
@@ -165,9 +166,17 @@
 - `aura-compliance-erase --reerase`가 기록을 모두 읽고 테넌트별로 `approved_at` 순서대로 하나씩 다시 등록해 `finished`까지 실행한다. 서비스가 닫혀 있으므로 2차 파기는 기다리지 않고 바로 한다.
 - 사용자 ID는 `compliance_erase_subject`가 찾는다. 복구된 같은 요청 행에 남은 `principal_id`도 해시가 맞으면 쓴다. 테넌트 범위는 기록의 `tenant_id`로 실행한다.
 - 원래 행이 복구된 DB에 있으면 그 행을 다시 쓰고, 파기 도중 기억해 둔 공유 파일·대화 목록은 이어받는다. 새 행의 `requested_by`는 `backup-restore`다.
-- 뒤에 처리할 기록의 요청이 복구된 DB에서 먼저 활성이라 충돌하면 잠시 `failed`로 두었다가 차례에 다시 등록한다. 기록에 없는 활성 요청과 충돌하면 그 `request_id`를 알리고 멈춘다.
+- 기록에 없는 활성 요청은 `cancelErasure`와 같이 `cancelled`로 바꾸고 `principal_id`를 지우며 `cancelled_by = 'backup-restore'`와 `control_audit`의 `erasure.cancel`을 남긴다. 테넌트는 `job_runs`의 `compliance.erase` 행 · `tenant_meta` · 파기 기록에서 모은다.
+- 취소한 `request_id`는 재파기 결과와 `compliance.reerase` 행의 `report.cancelled`에 남는다. 재파기가 실패해 다시 실행해도 이 목록은 이어진다.
+- 기록에 없는 `running` 요청에 이미 파기한 흔적(`pass > 0` 또는 `report.execution.deleted`)이 있으면 기록이 빠진 것이므로 아무것도 취소하지 않고 `reerase_unlogged_erasure:<request_id>`로 멈춘다.
+- 뒤에 처리할 기록의 요청이 복구된 DB에서 먼저 활성이라 충돌하면 잠시 `failed`로 두었다가 차례에 다시 등록한다. 그 밖의 충돌은 `reerase_conflict`로 멈춘다.
 - 백업이 파기 기록 보관 기간보다 오래됐으면 거부한다.
-- 복구한 파일의 수정 시각은 복구 시각이므로 백업 시각과 비교한다. 승인 뒤에 만든 백업에서는 테넌트 범위의 기록 없는 `refs/` 파일이 승인 전 것인지 알 수 없어 남는다.
+- 복구한 파일의 수정 시각은 복구 시각이므로 백업 시각과 비교한다.
+
+### 수용한 한계 (2026-12-28)
+
+- 테넌트 파기 승인 뒤에 만든 백업에서는 기록 없는 `refs/` 파일이 승인 전 것인지 알 수 없어 남는다.
+- PITR 복구는 재파기 대기 표시를 만들지 않는다. PITR을 실제로 도입할 때 재파기를 연결한다([`pg-ha-pitr-topology.md`](pg-ha-pitr-topology.md)).
 
 ---
 

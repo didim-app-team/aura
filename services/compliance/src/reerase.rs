@@ -9,15 +9,35 @@ use aura_memory::archive::ArchiveStore;
 use aura_memory::store::{with_tenant_tx, PgClient, StoreError};
 use chrono::{DateTime, Duration, Utc};
 use serde_json::{json, Value};
+use std::collections::BTreeSet;
 
 pub const JOB: &str = "compliance.reerase";
 
 const PENDING_SQL: &str = "\
-SELECT run_id::text AS run_id, ref ->> 'backup_at' AS backup_at FROM job_runs \
+SELECT run_id::text AS run_id, ref ->> 'backup_at' AS backup_at, report -> 'cancelled' AS cancelled FROM job_runs \
 WHERE job = 'compliance.reerase' AND state <> 'succeeded' ORDER BY not_before LIMIT 1";
 const RELEASE_SQL: &str = "\
 UPDATE job_runs SET state = 'succeeded', finished_at = now(), report = $2::jsonb \
 WHERE run_id = $1::uuid AND job = 'compliance.reerase' RETURNING 1 AS n";
+/// `compliance_requests` has FORCE RLS. An approval and its job run are written together, so every
+/// tenant with an active request shows up here even without a record in the erase log.
+const TENANTS_SQL: &str = "\
+SELECT id::text AS tenant_id FROM tenant_meta \
+UNION SELECT (ref ->> 'tenant_id')::uuid::text FROM job_runs WHERE job = 'compliance.erase'";
+const ACTIVE_SQL: &str = "\
+SELECT request_id::text AS id, status, pass, report -> 'execution' -> 'deleted' AS deleted \
+FROM compliance_requests WHERE status IN ('approved', 'running') ORDER BY approved_at, request_id FOR UPDATE";
+const CANCEL_SQL: &str = "\
+UPDATE compliance_requests SET status = 'cancelled', cancelled_by = 'backup-restore', finished_at = now(), \
+principal_id = NULL WHERE request_id = $1::uuid";
+const AUDIT_SQL: &str = "\
+INSERT INTO control_audit (tenant_id, actor, action, resource_type, resource_id, reason) \
+VALUES ($1::uuid, 'backup-restore', 'erasure.cancel', 'compliance_requests', $2, NULL)";
+/// Kept on the pending gate, so a later attempt still reports what an earlier one cancelled.
+const REMEMBER_SQL: &str = "\
+UPDATE job_runs SET report = jsonb_set(report, '{cancelled}', \
+COALESCE(report -> 'cancelled', '[]'::jsonb) || jsonb_build_array($2::text)) \
+WHERE run_id = $1::uuid AND job = 'compliance.reerase' AND state <> 'succeeded' RETURNING 1 AS n";
 const EXISTING_SQL: &str = "\
 SELECT scope, subject_hash, status FROM compliance_requests WHERE request_id = $1::uuid FOR UPDATE";
 const SUBJECT_SQL: &str = "SELECT compliance_erase_subject($1::uuid, $2) AS who";
@@ -58,6 +78,7 @@ pub struct Summary {
     pub erased: Vec<String>,
     pub finished_before: Vec<String>,
     pub absent: Vec<String>,
+    pub cancelled: Vec<String>,
 }
 
 enum Next {
@@ -118,6 +139,58 @@ fn register<C: PgClient>(pg: &mut C, r: &Record, later: &[Record]) -> Result<Nex
     })?)
 }
 
+/// Active requests of this tenant that the erase log does not know. One that already erased means a
+/// record is missing, so it is never cancelled.
+fn unlogged<C: PgClient>(c: &mut C, tenant: &str, logged: &BTreeSet<(&str, &str)>) -> std::result::Result<Vec<String>, StoreError> {
+    let mut out = vec![];
+    for row in c.query(ACTIVE_SQL, &[])? {
+        let id = row["id"].as_str().ok_or_else(|| fail("reerase_request_invalid".into()))?;
+        if logged.contains(&(tenant, id)) {
+            continue;
+        }
+        let deleted = match &row["deleted"] {
+            Value::Null => false,
+            Value::Object(m) => !m.is_empty(),
+            _ => true,
+        };
+        if row["status"] == "running" && (row["pass"].as_i64().unwrap_or(0) > 0 || deleted) {
+            return Err(fail(format!("reerase_unlogged_erasure:{id}")));
+        }
+        out.push(id.to_string());
+    }
+    Ok(out)
+}
+
+/// A request the backup caught active may have been cancelled since: without a record it must not run.
+fn cancel_unlogged<C: PgClient>(pg: &mut C, gate_id: &str, records: &[Record]) -> Result<Vec<String>> {
+    let logged: BTreeSet<(&str, &str)> = records.iter().map(|r| (r.tenant_id.as_str(), r.request_id.as_str())).collect();
+    let mut tenants: BTreeSet<String> = records.iter().map(|r| r.tenant_id.clone()).collect();
+    for row in pg.query(TENANTS_SQL, &[])? {
+        let tenant = row["tenant_id"].as_str().ok_or(EraseError::State("reerase_tenant_invalid"))?;
+        tenants.insert(tenant.to_string());
+    }
+    // Look everywhere first: a missing record stops this before anything is cancelled.
+    for tenant in &tenants {
+        with_tenant_tx(pg, tenant, |c| unlogged(c, tenant, &logged))?;
+    }
+    let mut cancelled = vec![];
+    for tenant in &tenants {
+        cancelled.extend(with_tenant_tx(pg, tenant, |c| {
+            let ids = unlogged(c, tenant, &logged)?;
+            for id in &ids {
+                c.query(CANCEL_SQL, &[json!(id)])?;
+                c.query(DROP_RUNS_SQL, &[json!(id)])?;
+                c.query(AUDIT_SQL, &[json!(tenant), json!(id)])?;
+                if c.query(REMEMBER_SQL, &[json!(gate_id), json!(id)])?.len() != 1 {
+                    return Err(fail("reerase_not_pending".into()));
+                }
+            }
+            Ok(ids)
+        })?);
+    }
+    Ok(cancelled)
+}
+
 fn status<C: PgClient>(pg: &mut C, r: &Record) -> Result<String> {
     let rows = with_tenant_tx(pg, &r.tenant_id, |c| c.query(STATUS_SQL, &[json!(r.request_id)]))?;
     Ok(rows.first().and_then(|v| v["status"].as_str()).unwrap_or("").to_string())
@@ -154,6 +227,10 @@ fn run<C: PgClient, L: EraseLog>(
         (&a.tenant_id, a.approved_at, &a.request_id).cmp(&(&b.tenant_id, b.approved_at, &b.request_id))
     });
     let mut sum = Summary::default();
+    if let Some(before) = gate["cancelled"].as_array() {
+        sum.cancelled.extend(before.iter().filter_map(Value::as_str).map(str::to_string));
+    }
+    sum.cancelled.extend(cancel_unlogged(pg, &gate_id, &records)?);
     for (i, r) in records.iter().enumerate() {
         let later: Vec<Record> = records[i + 1..].iter().take_while(|l| l.tenant_id == r.tenant_id).cloned().collect();
         match register(pg, r, &later)? {
@@ -174,6 +251,7 @@ fn run<C: PgClient, L: EraseLog>(
     }
     let report: Value = json!({
         "erased": sum.erased.len(), "finished_before": sum.finished_before.len(), "absent": sum.absent.len(),
+        "cancelled": sum.cancelled,
     });
     if pg.query(RELEASE_SQL, &[json!(gate_id), report])?.len() != 1 {
         return Err(EraseError::State("reerase_not_released"));
@@ -189,6 +267,7 @@ mod tests {
     use std::collections::BTreeMap;
 
     const T: &str = "11111111-1111-4111-8111-111111111111";
+    const U: &str = "22222222-2222-4222-8222-222222222222";
     const A: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
     const B: &str = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
     const C: &str = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
@@ -199,6 +278,11 @@ mod tests {
         users: Vec<&'static str>,
         rows: BTreeMap<String, Value>,
         registered: Vec<Vec<Value>>,
+        tenant: String,
+        remembered: Vec<Value>,
+        report: Value,
+        audited: Vec<String>,
+        dropped: Vec<String>,
     }
     impl Pg {
         fn new(users: &[&'static str]) -> Self {
@@ -208,10 +292,15 @@ mod tests {
                 users: users.to_vec(),
                 rows: BTreeMap::new(),
                 registered: vec![],
+                tenant: String::new(),
+                remembered: vec![],
+                report: Value::Null,
+                audited: vec![],
+                dropped: vec![],
             }
         }
         fn put(&mut self, r: &Record, status: &str, who: &str) {
-            self.rows.insert(r.request_id.clone(), json!({"scope": r.scope, "subject_hash": r.subject_hash, "status": status, "who": who}));
+            self.rows.insert(r.request_id.clone(), json!({"tenant": r.tenant_id, "scope": r.scope, "subject_hash": r.subject_hash, "status": status, "who": who, "pass": 0}));
         }
     }
     impl PgClient for Pg {
@@ -219,10 +308,38 @@ mod tests {
             let s = |i: usize| p[i].as_str().unwrap().to_string();
             Ok(match sql {
                 PENDING_SQL => match (&self.gate, self.released) {
-                    (Some(at), false) => vec![json!({"run_id": "gate", "backup_at": at})],
+                    (Some(at), false) => vec![json!({"run_id": "gate", "backup_at": at, "cancelled": self.remembered})],
                     _ => vec![],
                 },
+                TENANTS_SQL => self.rows.values().map(|r| json!({"tenant_id": r["tenant"]})).collect(),
+                ACTIVE_SQL => self
+                    .rows
+                    .iter()
+                    .filter(|(_, r)| r["tenant"] == self.tenant.as_str())
+                    .filter(|(_, r)| r["status"] == "approved" || r["status"] == "running")
+                    .map(|(id, r)| json!({"id": id, "status": r["status"], "pass": r["pass"], "deleted": r["deleted"]}))
+                    .collect(),
+                CANCEL_SQL => {
+                    let row = self.rows.get_mut(&s(0)).unwrap();
+                    row["status"] = json!("cancelled");
+                    row["who"] = Value::Null;
+                    vec![]
+                }
+                AUDIT_SQL => {
+                    assert_eq!(s(0), self.tenant);
+                    self.audited.push(s(1));
+                    vec![]
+                }
+                DROP_RUNS_SQL => {
+                    self.dropped.push(s(0));
+                    vec![]
+                }
+                REMEMBER_SQL => {
+                    self.remembered.push(p[1].clone());
+                    vec![json!({"n": 1})]
+                }
                 RELEASE_SQL => {
+                    self.report = p[1].clone();
                     self.released = true;
                     vec![json!({"n": 1})]
                 }
@@ -234,6 +351,7 @@ mod tests {
                 CONFLICTS_SQL => self
                     .rows
                     .iter()
+                    .filter(|(_, r)| r["tenant"] == self.tenant.as_str())
                     .filter(|(id, r)| **id != s(0) && (r["status"] == "approved" || r["status"] == "running"))
                     .filter(|(_, r)| r["scope"] == "tenant" || s(1) == "tenant" || r["who"] == s(2).as_str())
                     .map(|(id, _)| json!({"id": id}))
@@ -244,11 +362,16 @@ mod tests {
                 }
                 REGISTER_SQL => {
                     self.registered.push(p.to_vec());
-                    self.rows.insert(s(0), json!({"scope": p[2], "subject_hash": p[4], "status": "approved", "who": p[3]}));
+                    self.rows.insert(s(0), json!({"tenant": p[1], "scope": p[2], "subject_hash": p[4], "status": "approved", "who": p[3], "pass": 0}));
                     vec![]
                 }
                 QUEUE_SQL => vec![json!({"run_id": p[1]})],
-                _ => vec![],
+                _ => {
+                    if sql.contains("app.tenant_id") {
+                        self.tenant = s(0);
+                    }
+                    vec![]
+                }
             })
         }
     }
@@ -317,9 +440,12 @@ mod tests {
         assert!(err.to_string().contains("reerase_unfinished"));
         assert!(!pg.released);
 
+        // An earlier record whose subject is gone stays active in the restored database.
         let mut pg = Pg::new(&["alice"]);
-        pg.put(&record(B, T, None, 30), "approved", "");
-        assert!(run(&mut pg, &l, 90, finish).unwrap_err().to_string().contains("reerase_conflict"));
+        let gone = record(B, T, Some("carol"), 50);
+        pg.put(&gone, "approved", "carol");
+        let both = log(&[&gone, &record(C, T, None, 40)]);
+        assert!(run(&mut pg, &both, 90, finish).unwrap_err().to_string().contains("reerase_conflict"));
         assert!(!pg.released);
 
         let mut pg = Pg::new(&["alice"]);
@@ -327,5 +453,55 @@ mod tests {
         assert!(run(&mut pg, &l, 90, finish).is_err());
         pg.gate = None;
         assert!(run(&mut pg, &l, 90, finish).is_err());
+    }
+
+    #[test]
+    fn unlogged_active_requests_of_every_tenant_are_cancelled() {
+        let logged = record(A, T, Some("alice"), 40);
+        for (other, who) in [(record(B, T, Some("bob"), 30), "bob"), (record(B, T, None, 30), "")] {
+            let mut pg = Pg::new(&["alice", "bob"]);
+            pg.put(&logged, "approved", "alice");
+            pg.put(&other, "approved", who);
+            pg.put(&record(C, U, Some("bob"), 30), "running", "bob");
+            let sum = run(&mut pg, &log(&[&logged]), 90, |pg, id, at| {
+                assert_eq!(pg.rows[B]["status"], "cancelled", "cancelled before re-erasing");
+                finish(pg, id, at)
+            })
+            .unwrap();
+            assert_eq!(sum.erased, vec![A]);
+            assert_eq!(sum.cancelled, vec![B, C]);
+            assert_eq!(pg.report["cancelled"], json!([B, C]));
+            assert_eq!(pg.audited, vec![B, C]);
+            assert!(pg.dropped.iter().any(|d| d == B) && pg.dropped.iter().any(|d| d == C));
+            assert_eq!(pg.rows[C]["who"], Value::Null);
+        }
+    }
+
+    #[test]
+    fn cancelled_requests_survive_a_failed_attempt() {
+        let a = record(A, T, Some("alice"), 40);
+        let mut pg = Pg::new(&["alice"]);
+        pg.put(&record(B, U, Some("bob"), 30), "approved", "bob");
+        let l = log(&[&a]);
+        assert!(run(&mut pg, &l, 90, |_, _, _| Ok(None)).is_err());
+        let sum = run(&mut pg, &l, 90, finish).unwrap();
+        assert_eq!(sum.cancelled, vec![B]);
+        assert_eq!(pg.report["cancelled"], json!([B]));
+        assert_eq!(pg.audited, vec![B]);
+    }
+
+    #[test]
+    fn an_unlogged_request_that_already_erased_keeps_the_restore_closed() {
+        for (key, value) in [("pass", json!(1)), ("deleted", json!({"files": 1}))] {
+            let mut pg = Pg::new(&[]);
+            pg.put(&record(A, T, Some("alice"), 40), "approved", "alice");
+            pg.put(&record(B, U, Some("bob"), 30), "running", "bob");
+            pg.rows.get_mut(B).unwrap()[key] = value;
+            let err = run(&mut pg, &log(&[]), 90, finish).unwrap_err();
+            assert!(err.to_string().contains(&format!("reerase_unlogged_erasure:{B}")), "{err}");
+            assert!(!pg.released);
+            assert_eq!(pg.rows[A]["status"], "approved");
+            assert_eq!(pg.rows[B]["status"], "running");
+        }
     }
 }

@@ -56,10 +56,11 @@ fn after_restore() -> Result<(), String> {
     let sum = reerase::reerase(&mut s.pg, (&s.s3, &s.nats, &s.k8s, &s.log.client), s.log.retention_days)
         .map_err(|e| e.to_string())?;
     eprintln!(
-        "aura-compliance-erase reerase done: erased={} finished_before={} absent={}",
+        "aura-compliance-erase reerase done: erased={} finished_before={} absent={} cancelled={}",
         sum.erased.len(),
         sum.finished_before.len(),
-        sum.absent.len()
+        sum.absent.len(),
+        sum.cancelled.join(",")
     );
     Ok(())
 }

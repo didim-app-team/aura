@@ -123,7 +123,10 @@ python3 services/ops/backup/aura_backup.py restore --file aura-backup-lab-….ta
   ```
 
 - 기록을 읽지 못하거나 재파기가 하나라도 끝나지 않으면 실패하고 표시는 남는다. 원인을 고친 뒤 같은 명령을 다시 실행한다. 이미 끝난 요청은 건너뛴다.
+- 재파기 전에 모든 테넌트에서 파기 기록에 없는 `approved` · `running` 요청과 그 job run을 취소한다(`cancelled_by = 'backup-restore'`). 취소한 `request_id`는 Job 로그와 `compliance.reerase` 행의 `report.cancelled`에 있다. **필요한 파기는 서비스를 연 뒤 운영자가 다시 요청·승인한다.**
+- 기록에 없는 `running` 요청에 파기 흔적이 있으면(`reerase_unlogged_erasure`) 파기 기록이 빠진 것이므로 멈추고 표시는 남는다. 파기 기록 버킷을 확인한다.
 - 모든 재파기가 끝나야 표시가 풀리고 제품 설치를 이어갈 수 있다.
+- 수용한 한계: 테넌트 파기 승인 뒤에 만든 백업에서는 기록 없는 `refs/` 파일이 남는다. PITR 복구에는 재파기 대기 표시가 생기지 않으므로 PITR을 실제로 도입할 때 재파기를 연결한다.
 - 이미 만든 백업 파일 안에서 한 사람만 지울 수는 없다. 보관 기간이 곧 지운 데이터가 남아 있는 기간이다. 운영 보관 기간은 **30일**이고 `--keep-days`가 정리한다.
 
 ## 자동 백업 켜기

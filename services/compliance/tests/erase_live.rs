@@ -950,3 +950,113 @@ fn a_restored_tenant_loses_files_nobody_recorded() {
     assert_eq!(t.reerase().unwrap().erased, vec![r.request_id]);
     assert!(!t.s3.has(&f));
 }
+
+impl T {
+    /// Put an existing request into the erase log.
+    fn log_request(&mut self, id: &str) {
+        let row = self.q(&format!("SELECT scope, subject_hash, approved_at, execute_after FROM compliance_requests WHERE request_id = '{id}'"))[0].clone();
+        let time = |k: &str| DateTime::parse_from_rfc3339(row[k].as_str().unwrap()).unwrap().with_timezone(&Utc);
+        self.log.append(&Record { request_id: id.into(), tenant_id: self.id.clone(), scope: row["scope"].as_str().unwrap().into(),
+            subject_hash: row["subject_hash"].as_str().unwrap().into(), approved_at: time("approved_at"), execute_after: time("execute_after") }).unwrap();
+    }
+    fn gate_report(&mut self) -> Value {
+        self.c.query("SELECT report FROM job_runs WHERE job = 'compliance.reerase'", &[]).unwrap()[0]["report"].clone()
+    }
+    fn assert_cancelled(&mut self, id: &str) {
+        let row = self.q(&format!("SELECT status, principal_id, cancelled_by, finished_at IS NOT NULL AS ended FROM compliance_requests WHERE request_id = '{id}'"))[0].clone();
+        assert_eq!(row, json!({"status": "cancelled", "principal_id": null, "cancelled_by": "backup-restore", "ended": true}));
+        let run = self.c.query("SELECT state FROM job_runs WHERE job = 'compliance.erase' AND ref ->> 'request_id' = $1", &[json!(id)]).unwrap();
+        assert_eq!(run, vec![json!({"state": "cancelled"})]);
+        assert_eq!(self.n(&format!("control_audit WHERE actor = 'backup-restore' AND action = 'erasure.cancel' \
+            AND resource_type = 'compliance_requests' AND resource_id = '{id}'")), 1);
+    }
+}
+
+#[test]
+#[ignore = "needs a throwaway Postgres"]
+fn unlogged_approvals_are_cancelled_and_never_run() {
+    for conflict in [false, true] {
+        let mut t = T::new();
+        t.chat("alice", "s-alice", ("Alice", "Corp"), "alice");
+        t.chat("bob", "s-bob", ("Bob", "Corp"), "bob");
+        let logged = t.record(Some("alice"), 30);
+        let unlogged = t.request(Some(if conflict { "alice" } else { "bob" }), "approved");
+        // A second tenant without any record, found only through its job run.
+        let first = std::mem::replace(&mut t.id, tenant_id());
+        let second = t.id.clone();
+        t.chat("carol", "s-carol", ("Carol", "Corp"), "carol");
+        let elsewhere = t.request(Some("carol"), "approved");
+        // A third tenant found only through tenant_meta.
+        t.id = tenant_id();
+        let third = t.id.clone();
+        t.q("INSERT INTO tenant_meta (id, display_name) VALUES ('{t}', 'third')");
+        let catalogued = t.request(None, "running");
+        t.q(&format!("DELETE FROM job_runs WHERE ref ->> 'request_id' = '{catalogued}'"));
+        t.id = first.clone();
+        t.hold();
+
+        let sum = t.reerase().unwrap();
+        assert_eq!(sum.erased, vec![logged.request_id.clone()]);
+        let mut want = vec![unlogged.clone(), elsewhere.clone(), catalogued.clone()];
+        want.sort();
+        let mut got = sum.cancelled.clone();
+        got.sort();
+        assert_eq!(got, want);
+        assert_eq!(t.gate_report()["cancelled"], json!(sum.cancelled));
+        assert_eq!(t.result(&logged.request_id)["status"], "finished");
+        assert_eq!(t.n(&format!("control_audit WHERE action = 'erasure.cancel' AND resource_id = '{}'", logged.request_id)), 0);
+        t.assert_cancelled(&unlogged);
+        t.id = second;
+        t.assert_cancelled(&elsewhere);
+        t.id = third;
+        assert_eq!(t.result(&catalogued)["status"], "cancelled");
+        t.q("DELETE FROM tenant_meta WHERE id = '{t}'");
+
+        // Open again: the worker finds nothing to do.
+        assert!(!reerase::pending(&mut t.c).unwrap());
+        assert!(t.step().is_none());
+        t.id = first;
+        assert_eq!(t.n("memory_chat_messages WHERE principal_id = 'bob'"), 1);
+    }
+}
+
+#[test]
+#[ignore = "needs a throwaway Postgres"]
+fn logged_approvals_are_not_cancelled_and_cancellations_outlive_a_failure() {
+    let mut t = T::new();
+    t.chat("alice", "s-alice", ("Alice", "Corp"), "alice");
+    t.chat("bob", "s-bob", ("Bob", "Corp"), "bob");
+    let logged = t.request(Some("alice"), "approved");
+    t.log_request(&logged);
+    let unlogged = t.request(Some("bob"), "approved");
+    t.hold();
+    t.k8s.down.set(true);
+    t.s3.down.set(true);
+    assert!(t.reerase().is_err());
+    assert_eq!(t.gate_report()["cancelled"], json!([unlogged]));
+    assert_ne!(t.result(&logged)["status"], "cancelled");
+    t.k8s.down.set(false);
+    t.s3.down.set(false);
+    let sum = t.reerase().unwrap();
+    assert_eq!(sum.erased, vec![logged.clone()]);
+    assert_eq!(sum.cancelled, vec![unlogged.clone()]);
+    assert_eq!(t.gate_report()["cancelled"], json!([unlogged]));
+    t.assert_cancelled(&unlogged);
+}
+
+#[test]
+#[ignore = "needs a throwaway Postgres"]
+fn an_unlogged_erasure_in_progress_keeps_the_restore_closed() {
+    for trace in ["pass = 1", "report = '{\"execution\": {\"deleted\": {\"files\": 1}}}'"] {
+        let mut t = T::new();
+        let waiting = t.request(Some("alice"), "approved");
+        let started = t.request(Some("bob"), "running");
+        t.q(&format!("UPDATE compliance_requests SET {trace} WHERE request_id = '{started}'"));
+        t.hold();
+        let err = t.reerase().unwrap_err();
+        assert!(err.contains(&format!("reerase_unlogged_erasure:{started}")), "{err}");
+        assert!(reerase::pending(&mut t.c).unwrap());
+        assert_eq!(t.result(&started)["status"], "running");
+        assert_eq!(t.result(&waiting)["status"], "approved");
+    }
+}
