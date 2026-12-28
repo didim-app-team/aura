@@ -30,6 +30,7 @@ import { filterSources } from '@/lib/source-filter';
 import { cn } from '@/lib/utils';
 import { useSession } from '@/stores/session';
 import { useToast } from '@/stores/toast';
+import { SourceDetailDrawer } from './source-detail-drawer';
 
 type SourceRow = {
   id: string;
@@ -69,6 +70,7 @@ export function SourcesPage() {
   const [nameFilter, setNameFilter] = useState<string>(searchParams.get('name') || '');
   const [egress, setEgress] = useState<{ source: SourceRow; text: string } | null>(null);
   const [timeline, setTimeline] = useState<TimelineKey>(null);
+  const [detailSource, setDetailSource] = useState<SourceRow | null>(null);
   const [scanSource, setScanSource] = useState<SourceRow | null>(null);
 
   const focusId = searchParams.get('focus') || '';
@@ -373,7 +375,8 @@ export function SourcesPage() {
                       <button
                         type="button"
                         className="text-left underline-offset-2 hover:underline"
-                        onClick={() => setTimeline({ kind: s.kind, name: s.name })}
+                        title="Source details"
+                        onClick={() => setDetailSource(s)}
                       >
                         {s.display_name || s.name}
                       </button>
@@ -506,6 +509,10 @@ export function SourcesPage() {
             </ol>
           </CardContent>
         </Card>
+      ) : null}
+
+      {detailSource ? (
+        <SourceDetailDrawer key={detailSource.id} source={detailSource} onClose={() => setDetailSource(null)} />
       ) : null}
 
       <Drawer
