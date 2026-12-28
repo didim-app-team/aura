@@ -20,6 +20,7 @@ export type ContentRefMeta = {
   key: string;
   size_bytes: number;
   content_type: string;
+  enc?: { alg: string; kid: string };
 };
 
 export type AttachmentRef = {
@@ -81,7 +82,17 @@ export function validateAttachmentFiles(
   return { ok: true, refs };
 }
 
-/** Presign + PUT one file → content_ref meta. */
+async function fileBase64(file: File): Promise<string> {
+  const buf = new Uint8Array(await file.arrayBuffer());
+  let binary = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < buf.length; i += chunk) {
+    binary += String.fromCharCode(...buf.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
+
+/** POST bytes to control-admin; the server encrypts and Puts. */
 export async function uploadAttachment(
   opts: Opts & { file: File },
 ): Promise<{ ok: true; ref: AttachmentRef } | { ok: false; error: AttachError }> {
@@ -89,7 +100,7 @@ export async function uploadAttachment(
   if (!gate.ok) return gate;
   const fetchImpl = opts.fetchImpl ?? fetch;
   try {
-    const pre = await fetchImpl(`${root(opts.base)}/attachments/presign`, {
+    const posted = await fetchImpl(`${root(opts.base)}/attachments`, {
       method: 'POST',
       headers: {
         ...headers(opts),
@@ -99,32 +110,15 @@ export async function uploadAttachment(
         name: opts.file.name,
         content_type: opts.file.type || 'application/octet-stream',
         size_bytes: opts.file.size,
+        content_base64: await fileBase64(opts.file),
       }),
     });
-    if (!pre.ok) return { ok: false, error: 'upload_failed' };
-    const body = (await pre.json()) as {
-      upload_url?: string;
-      /** Same-origin proxy path (nginx `/s3/`) — the S3 host in upload_url is cluster-internal. */
-      upload_path?: string;
-      headers?: Record<string, string>;
+    if (!posted.ok) return { ok: false, error: 'upload_failed' };
+    const body = (await posted.json()) as {
       content_ref?: ContentRefMeta;
       content_uri?: string;
     };
-    if (!body.upload_url || !body.content_ref) {
-      return { ok: false, error: 'upload_failed' };
-    }
-    const put = await fetchImpl(body.upload_path || body.upload_url, {
-      method: 'PUT',
-      headers: {
-        ...(body.headers || {}),
-        'content-type':
-          body.content_ref.content_type ||
-          opts.file.type ||
-          'application/octet-stream',
-      },
-      body: opts.file,
-    });
-    if (!put.ok && put.status !== 200 && put.status !== 204) {
+    if (!body.content_ref?.enc?.kid) {
       return { ok: false, error: 'upload_failed' };
     }
     const uri =
@@ -135,7 +129,7 @@ export async function uploadAttachment(
       ref: {
         name: body.content_ref.name,
         contentType: body.content_ref.content_type,
-        size: body.content_ref.size_bytes,
+        size: opts.file.size,
         contentRef: uri,
         meta: body.content_ref,
       },

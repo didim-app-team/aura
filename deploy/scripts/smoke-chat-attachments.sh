@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Attachments unit gates + optional livepresign (+ PUT when RustFS reachable).
+# Attachments unit gates + optional live encrypted upload (needs Transit env on control-admin).
 # Usage:
 #   bash deploy/scripts/smoke-chat-attachments.sh
 #   AURA_CHAT_ATTACHMENTS_SMOKE_LIVE=1 bash deploy/scripts/smoke-chat-attachments.sh
@@ -49,32 +49,28 @@ for i in $(seq 1 30); do
 done
 
 H=(-H "authorization: Bearer $TOKEN" -H "x-aura-tenant-id: $TENANT" -H "x-aura-principal-id: attach-user" -H "content-type: application/json")
-PRE="$(curl -sf -X POST "http://127.0.0.1:18084/v1/attachments/presign" "${H[@]}" \
+GONE="$(curl -sS -o /tmp/aura-attach-presign.json -w '%{http_code}' -X POST \
+  "http://127.0.0.1:18084/v1/attachments/presign" "${H[@]}" \
   -d '{"name":"note.txt","content_type":"text/plain","size_bytes":5}')"
-grep -q '"upload_url"' <<<"$PRE" || fail "presign missing upload_url: $PRE"
-grep -q '/refs/' <<<"$PRE" || fail "presign key not under refs/: $PRE"
-ok "presign"
+[[ "$GONE" == "410" ]] || fail "expected plaintext_upload_forbidden 410 got $GONE"
+grep -q 'plaintext_upload_forbidden' /tmp/aura-attach-presign.json \
+  || fail "presign must close plaintext upload"
+ok "presign closed"
 
-UPLOAD_URL="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["upload_url"])' <<<"$PRE")"
-AUTH_HDR="$(python3 -c 'import json,sys; h=json.load(sys.stdin).get("headers") or {}; print(h.get("Authorization") or h.get("authorization") or "")' <<<"$PRE")"
-AMZ_DATE="$(python3 -c 'import json,sys; h=json.load(sys.stdin).get("headers") or {}; print(h.get("x-amz-date") or "")' <<<"$PRE")"
-AMZ_SHA="$(python3 -c 'import json,sys; h=json.load(sys.stdin).get("headers") or {}; print(h.get("x-amz-content-sha256") or "")' <<<"$PRE")"
-
-PUT_ARGS=(-X PUT -H "content-type: text/plain" --data-binary 'hello')
-[[ -n "$AUTH_HDR" ]] && PUT_ARGS+=(-H "Authorization: $AUTH_HDR")
-[[ -n "$AMZ_DATE" ]] && PUT_ARGS+=(-H "x-amz-date: $AMZ_DATE")
-[[ -n "$AMZ_SHA" ]] && PUT_ARGS+=(-H "x-amz-content-sha256: $AMZ_SHA")
-
-# Cluster-internal S3 endpoint may be unreachable from host; treat PUT failure as soft skip.
-if grep -Eq '^(200|204)$' <<<"$(curl -sS -o /tmp/aura-attach-put.out -w '%{http_code}' "${PUT_ARGS[@]}" "$UPLOAD_URL")"; then
-  ok "put"
-else
-  ok "put skipped/unreachable from host (presign OK)"
+BODY="$(python3 -c 'import base64,json; print(json.dumps({"name":"note.txt","content_type":"text/plain","size_bytes":5,"content_base64":base64.b64encode(b"hello").decode()}))')"
+UP_CODE="$(curl -sS -o /tmp/aura-attach-up.json -w '%{http_code}' -X POST \
+  "http://127.0.0.1:18084/v1/attachments" "${H[@]}" -d "$BODY")"
+if [[ "$UP_CODE" == "501" ]] && grep -q 'transit_unconfigured' /tmp/aura-attach-up.json; then
+  fail "live OpenBao Transit is required for encrypted upload (AURA_OPENBAO_ADDR/TOKEN)"
 fi
+[[ "$UP_CODE" == "200" ]] || fail "upload expected 200 got $UP_CODE $(cat /tmp/aura-attach-up.json)"
+grep -q '"kid"' /tmp/aura-attach-up.json || fail "upload missing enc.kid: $(cat /tmp/aura-attach-up.json)"
+grep -q '/refs/' /tmp/aura-attach-up.json || fail "upload key not under refs/"
+ok "encrypted upload"
 
 BAD="$(curl -sS -o /tmp/aura-attach-bad.json -w '%{http_code}' -X POST \
-  "http://127.0.0.1:18084/v1/attachments/presign" "${H[@]}" \
-  -d '{"name":"x.bin","content_type":"application/octet-stream","size_bytes":1}')"
+  "http://127.0.0.1:18084/v1/attachments" "${H[@]}" \
+  -d '{"name":"x.bin","content_type":"application/octet-stream","size_bytes":1,"content_base64":"eA=="}')"
 [[ "$BAD" == "400" ]] || fail "expected mime_denied 400 got $BAD"
 ok "mime deny"
 

@@ -50,6 +50,8 @@ pub enum StoreError {
     MemoryTypeInvalid,
     #[error("content_or_content_ref_required")]
     ContentOrRefRequired,
+    #[error("content_ref_enc_required")]
+    ContentRefEncRequired,
     #[error("query_failed:{0}")]
     QueryFailed(String),
     /// The database refuses this data (SQLSTATE 22, 23): the same data fails again.
@@ -71,6 +73,7 @@ impl StoreError {
             Self::MemoryTypeRequired => "memory_type_required",
             Self::MemoryTypeInvalid => "memory_type_invalid",
             Self::ContentOrRefRequired => "content_or_content_ref_required",
+            Self::ContentRefEncRequired => "content_ref_enc_required",
             Self::QueryFailed(_) | Self::DataRejected(_) => "store_query_failed",
             Self::SessionOwnerMismatch => "session_owner_mismatch",
             Self::TurnAlreadyStored => "turn_already_stored",
@@ -242,6 +245,31 @@ pub struct StoreItem {
 }
 
 impl StoreItem {
+    pub fn require_hot_enc(&self, tenant_id: &str) -> Result<(), StoreError> {
+        let Some(r) = self.content_ref.as_ref() else {
+            return Ok(());
+        };
+        let enc = r.get("enc").ok_or(StoreError::ContentRefEncRequired)?;
+        if enc.get("alg").and_then(|x| x.as_str()) != Some("AES-256-GCM") {
+            return Err(StoreError::ContentRefEncRequired);
+        }
+        let kid = enc
+            .get("kid")
+            .and_then(|x| x.as_str())
+            .ok_or(StoreError::ContentRefEncRequired)?;
+        let parsed = aura_transit::parse_kid(kid).map_err(|_| StoreError::ContentRefEncRequired)?;
+        if parsed.tenant_id != tenant_id {
+            return Err(StoreError::ContentRefEncRequired);
+        }
+        match (&self.principal_id, parsed.user_id.as_deref()) {
+            (Some(user), Some(kid_user)) if user == kid_user => Ok(()),
+            (None, None) => Ok(()),
+            (Some(_), None) | (None, Some(_)) | (Some(_), Some(_)) => {
+                Err(StoreError::ContentRefEncRequired)
+            }
+        }
+    }
+
     pub fn from_value(v: &Value, fallback_id: Option<&str>) -> Result<Self, StoreError> {
         let id = v
             .get("id")
@@ -364,6 +392,7 @@ pub fn upsert_item_in_tx<C: PgClient>(
     tenant_id: &str,
     item: &StoreItem,
 ) -> Result<Value, StoreError> {
+    item.require_hot_enc(tenant_id)?;
     let meta = item.resolved_metadata();
     let params = vec![
         json!(item.id),
@@ -398,6 +427,7 @@ pub fn replace_episodic_in_tx<C: PgClient>(
     tenant_id: &str,
     item: &StoreItem,
 ) -> Result<Option<Value>, StoreError> {
+    item.require_hot_enc(tenant_id)?;
     let params = [
         json!(tenant_id),
         json!(item.id),
@@ -529,7 +559,8 @@ mod tests {
                     "scheme": "s3",
                     "bucket": "aura-content",
                     "key": "tenants/t/refs/2026/11/x",
-                    "size_bytes": 400000
+                    "size_bytes": 400000,
+                    "enc": { "alg": "AES-256-GCM", "kid": "tenant:t:v1" }
                 }
             }),
             None,
@@ -547,5 +578,30 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(err, StoreError::ContentOrRefRequired);
+    }
+
+    #[test]
+    fn content_ref_without_enc_rejected() {
+        let item = StoreItem::from_value(
+            &json!({
+                "id": "11111111-1111-1111-1111-111111111111",
+                "memory_type": "long_term",
+                "content_ref": {
+                    "scheme": "s3",
+                    "bucket": "aura-content",
+                    "key": "tenants/t/refs/2026/11/x",
+                    "size_bytes": 400000
+                }
+            }),
+            None,
+        )
+        .unwrap();
+        let err = item.require_hot_enc("t").unwrap_err();
+        assert_eq!(err, StoreError::ContentRefEncRequired);
+        let mut client = RecordingClient::default();
+        assert_eq!(
+            store_once(&mut client, "t", &item).unwrap_err(),
+            StoreError::ContentRefEncRequired
+        );
     }
 }

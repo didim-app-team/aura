@@ -64,7 +64,7 @@ DDL·월 RANGE·RLS·12개월 DROP은 이미 있다. 이 절은 **기록 액션*
 |------|------|
 | GUC | `with_tenant_tx` → `set_config('app.tenant_id', $1, true)` 만 |
 | 쓰기 | `INSERT INTO memory_items … ON CONFLICT (id, memory_type, created_at) DO UPDATE` |
-| 본문 | `content` 인라인 **또는** `content_ref`→`metadata.content_ref` (빈 content 허용) |
+| 본문 | `content` 인라인 **또는** `content_ref`→`metadata.content_ref` (빈 content 허용). 핫 `content_ref`는 `enc.alg=AES-256-GCM`과 kid가 있어야 하며, 사용자 행은 user kid · 사용자 없는 행은 tenant kid. Put은 하지 않는다 |
 | tsv | `content_tsv` GENERATED — INSERT 컬럼 목록에 **넣지 않음** |
 | 멱등 | 동일 `(id, memory_type, created_at)` 재배달 → UPSERT |
 | 클라이언트 | lab=`RecordingClient` · live=`SqlxClient`(`pg_dsn` · `open_pg_client`) |

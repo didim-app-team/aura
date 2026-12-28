@@ -61,7 +61,7 @@ AG-UI / A2UI / HITL·툴 카드 **스키마 변경 없음**.
 | `src/lib/chat-history.ts` | memory sessions list/rename/hide/hydrate · list 실패 throw · `touchChatHistory`(전송 즉시 pending 행)·`mergeChatHistory`(재조회 병합)·`restoredContent`(저장 조각→라이브와 같은 content · A2UI는 같은 카탈로그로 재생)·`resummarizeChatHistory` |
 | `src/lib/favorites.ts` | `control_favorites` list/star/unstar/toggle |
 | `src/lib/acl-filters.ts` | 갤러리 필터(visibility/owner/draft) · 정렬(등록순·이름순·즐겨찾기 우선) · 권한 미리보기 문구 · P1 RTL [`chat-rtl-p1.md`](../../deploy/docs/chat-rtl-p1.md) |
-| `src/lib/attachments.ts` | MIME/한도 ·presign 업로드 · invoke metas |
+| `src/lib/attachments.ts` | MIME/한도 · `POST /v1/attachments` · `enc` 필수 · invoke metas |
 | `src/lib/feedback.ts` | 👍👎 list/upsert/clear/toggle |
 | `src/components/DragOverlay.tsx` | 드래그 앤 드롭 첨부 |
 | `src/lib/settings.ts` | zod · localStorage · `isChatLabMode` (DEV/`VITE_AURA_CHAT_LAB`) |
