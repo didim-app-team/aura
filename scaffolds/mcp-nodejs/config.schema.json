@@ -2,8 +2,8 @@
   {
     "name": "client_id",
     "label": "Naver Client ID",
-    "description": "네이버 개발자센터 → 애플리케이션 → 검색 API의 Client ID",
-    "help_url": "https://developers.naver.com/apps/#/register",
+    "description": "네이버 클라우드 콘솔 → NAVER API HUB → Application → 인증 정보의 Client ID",
+    "help_url": "https://guide.ncloud-docs.com/docs/apihub-application",
     "type": "string",
     "secret": true,
     "required": true,
@@ -13,7 +13,7 @@
     "name": "client_secret",
     "label": "Naver Client Secret",
     "description": "같은 애플리케이션의 Client Secret",
-    "help_url": "https://developers.naver.com/apps/#/register",
+    "help_url": "https://guide.ncloud-docs.com/docs/apihub-application",
     "type": "string",
     "secret": true,
     "required": true,
@@ -23,7 +23,7 @@
     "name": "service",
     "label": "기본 검색 종류",
     "type": "select",
-    "options": ["webkr", "news", "blog", "book", "encyc", "cafearticle", "kin", "image", "shop", "doc", "adult", "errata", "local"],
+    "options": ["news", "webkr", "blog", "encyc", "cafearticle", "kin", "image", "adult", "errata", "local"],
     "user_editable": true
   },
   {

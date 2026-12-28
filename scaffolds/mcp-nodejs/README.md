@@ -2,7 +2,7 @@
 
 이 zip만으로 로컬 테스트 → Admin 등록 → (선택) agent tools에 연결할 수 있다.
 
-실질 MCP 예: tool `naver_search` → [Naver Search API](https://developers.naver.com/docs/serviceapi/search/web/web.md).
+실질 MCP 예: tool `naver_search` → [NAVER API HUB 검색 API](https://api.ncloud-docs.com/docs/naver-api-hub-overview). 네이버 개발자센터(`openapi.naver.com`)에서 받은 옛 키는 쓸 수 없다.
 
 ## 로컬
 
@@ -31,14 +31,14 @@ npm test
 ## 도구
 
 - **naver_search** — `query`(필수), `service`, `display`, `start`, `sort`
-- `service` 예: `webkr` · `news` · `blog` · `book` · `shop` · …
+- `service` 예: `news` · `blog` · `kin` · `cafearticle` · `encyc` · `local` · `image` · `webkr`(웹문서). NAVER API HUB의 Application에서 켠 종류만 된다. 꺼져 있으면 `upstream_error` 401과 네이버의 `message`가 돌아온다.
 
 ## 제약
 
 | 주제 | 규칙 |
 |------|------|
 | **시크릿** | 입력 항목 번들: 관리자 공통 값=공통 Secret 키(`secret_refs`) · 사용자=내 시크릿을 개인 오버레이 항목에 연결. Client Id/Secret을 cfg·번들·로그에 넣지 말 것. 값 없으면 `inputs_required`/`secrets_unresolved`. |
-| **Egress** | deny-default. Admin 등록 화면의 External addresses에 **`openapi.naver.com`**를 적는다([`egress-registration.md`](../../deploy/docs/egress-registration.md)). |
+| **Egress** | deny-default. Admin 등록 화면의 External addresses에 **`naverapihub.apigw.ntruss.com`**를 적는다([`egress-registration.md`](../../deploy/docs/egress-registration.md)). |
 | **격리** | 비root(65532)로 실행. 임시 파일은 `/tmp`에 쓴다. 서명되어도 완화 없음. |
 | **번들** | 소스 zip만 · `node_modules` 금지 · 공유 Function deps만 (`nats`). |
 | **PG** | `mcp_invoke` **PG 금지**. |
@@ -82,6 +82,6 @@ Client Id/Secret 평문을 Config 값이나 Overlay 값에 넣지 않는다.
 
 ### 4) 라이브 호출 전
 
-1. External addresses에 **`openapi.naver.com`** 등록.
+1. External addresses에 **`naverapihub.apigw.ntruss.com`** 등록.
 2. `sig_uri`는 등록할 때 서버가 채운다. 서명이 아니라 등록 표시다([`object-store/DESIGN.md`](../../services/object-store/DESIGN.md)).
 3. agent의 `cfg.tools`에서 이 MCP를 쓰려면 server=`naver-search`, version=`1`, name=`naver_search` 로 가리킨다 (agent zip에는 이 코드를 복사하지 말 것).

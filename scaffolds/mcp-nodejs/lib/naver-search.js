@@ -1,17 +1,14 @@
 'use strict';
 
-/** @type {ReadonlySet<string>} */
+/** Search types of NAVER API HUB (book · shop · doc do not exist there). @type {ReadonlySet<string>} */
 const SERVICES = new Set([
   'webkr',
   'news',
   'blog',
-  'book',
   'encyc',
   'cafearticle',
   'kin',
   'image',
-  'shop',
-  'doc',
   'adult',
   'errata',
   'local',
@@ -63,7 +60,7 @@ async function searchNaver(opts) {
   const start = clampInt(opts.start, 1, 1000, 1);
   const sort = opts.sort != null ? String(opts.sort) : undefined;
 
-  const url = new URL(`https://openapi.naver.com/v1/search/${service}.json`);
+  const url = new URL(`https://naverapihub.apigw.ntruss.com/search/v1/${service}`);
   url.searchParams.set('query', query);
   url.searchParams.set('display', String(display));
   url.searchParams.set('start', String(start));
@@ -77,13 +74,14 @@ async function searchNaver(opts) {
   const res = await fetchImpl(url, {
     method: 'GET',
     headers: {
-      'X-Naver-Client-Id': opts.creds.client_id,
-      'X-Naver-Client-Secret': opts.creds.client_secret,
+      'X-NCP-APIGW-API-KEY-ID': opts.creds.client_id,
+      'X-NCP-APIGW-API-KEY': opts.creds.client_secret,
     },
   });
   if (!res || res.ok === false) {
     const status = res && res.status != null ? res.status : 0;
-    return { ok: false, error: 'upstream_error', status };
+    const message = await upstreamMessage(res);
+    return { ok: false, error: 'upstream_error', status, service, ...(message ? { message } : {}) };
   }
   const body = typeof res.json === 'function' ? await res.json() : res;
   const rawItems = Array.isArray(body.items) ? body.items : [];
@@ -101,6 +99,17 @@ async function searchNaver(opts) {
     display: body.display != null ? Number(body.display) : display,
     items,
   };
+}
+
+/** Gateway errors are `{error:{message}}`, search errors `{errorMessage}`. */
+async function upstreamMessage(res) {
+  try {
+    const body = await res.json();
+    const message = (body.error && body.error.message) || body.errorMessage;
+    return message ? String(message).slice(0, 300) : null;
+  } catch (_) {
+    return null;
+  }
 }
 
 function clampInt(v, min, max, fallback) {

@@ -8,7 +8,13 @@ const os = require('os');
 const path = require('path');
 const { spawn } = require('child_process');
 
+const { validateInputs, validateAdminValues, assertInputCapabilities } = require('../../services/control/inputs-schema');
+
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'reg-'));
+fs.copyFileSync(
+  path.join(__dirname, '../../scaffolds/mcp-nodejs/config.schema.json'),
+  path.join(dir, 'mcp-nodejs.schema.json')
+);
 for (const z of ['mcp-nodejs.zip', 'mcp-python.zip']) fs.writeFileSync(path.join(dir, z), `content of ${z}`);
 const sum = (b) => 'sha256:' + crypto.createHash('sha256').update(b).digest('hex');
 
@@ -61,6 +67,17 @@ server.listen(0, '127.0.0.1', async () => {
   assert.strictEqual(r.code, 0, r.out);
   assert.strictEqual(sources.length, 4);
   assert.strictEqual(stored(), registered());
+
+  // naver-search carries its input items and the shared Secret; control-admin accepts them.
+  const naver = sources.find((s) => s.name === 'naver-search');
+  const inputs = validateInputs(naver.inputs);
+  assertInputCapabilities(inputs, naver.secret_refs, 'mcp', 'nodejs');
+  validateAdminValues(inputs, naver.config, naver.secret_refs);
+  assert.deepStrictEqual(naver.secret_refs, {
+    client_id: 'k8s:secret/aura-naver-search#client_id',
+    client_secret: 'k8s:secret/aura-naver-search#client_secret',
+  });
+  assert.deepStrictEqual(naver.egress_hosts, ['naverapihub.apigw.ntruss.com:443']);
 
   // Same content again: nothing is uploaded.
   files.clear();

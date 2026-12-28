@@ -10,7 +10,7 @@ const { materializeSecrets, searchNaver, SERVICES } = require('./lib/naver-searc
 const TOOL = {
   name: 'naver_search',
   description:
-    'Search Naver (web/news/blog/…). Requires secrets { client_id, client_secret } or NAVER_CLIENT_* env. Cluster egress must allow openapi.naver.com.',
+    'Search Naver: news, blog, kin (Q&A), cafearticle, encyc (encyclopedia), local (places), image, webkr (web pages). Pick the service that fits the question.',
   inputSchema: {
     type: 'object',
     required: ['query'],
@@ -18,7 +18,7 @@ const TOOL = {
       query: { type: 'string', description: 'Search query (UTF-8)' },
       service: {
         type: 'string',
-        description: `API path id; default from cfg.service or webkr. One of: ${[...SERVICES].join(', ')}`,
+        description: `Search type; default from cfg.service or webkr. If one is not enabled, try another. One of: ${[...SERVICES].join(', ')}`,
       },
       display: { type: 'integer', minimum: 1, maximum: 100 },
       start: { type: 'integer', minimum: 1, maximum: 1000 },

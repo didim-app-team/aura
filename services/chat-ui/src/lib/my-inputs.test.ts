@@ -111,5 +111,9 @@ describe('input helpers', () => {
     expect(inputErrorFromResult({ ok: false, error: 'inputs_required', inputs: ['k'] })).toContain('k');
     expect(inputErrorFromResult('{"error":"secrets_personal_unresolved","inputs":["t"]}')).toContain('t');
     expect(inputErrorFromResult('plain text')).toBeNull();
+    // Only what the user can fix points to the settings menu.
+    expect(inputErrorFromResult({ error: 'inputs_required' })).toContain('시크릿 관리');
+    expect(inputErrorFromResult({ error: 'secrets_unresolved' })).toContain('관리자에게');
+    expect(inputErrorFromResult({ error: 'secrets_unresolved' })).not.toContain('시크릿 관리');
   });
 });
