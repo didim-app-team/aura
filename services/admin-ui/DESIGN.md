@@ -28,7 +28,7 @@ API: [`../control/DESIGN.md`](../control/DESIGN.md) 관리 HTTP · 이미지 `au
 계약 정본: [`deploy/docs/admin-ui.md`](../../deploy/docs/admin-ui.md) 「표시 규칙」·「UX (Sprint A)」.  
 요약: 첫 줄=`kind/name/version`·`display_name` · Overlay=목록+drawer(**New**=source Config 키 시드·빈 value 생략 · `visibility` 선택) · Bundle→Activate · Sources · Quotas · Audit · ConfirmDialog · toast.
 
-Sources: **이름 클릭 = 상세 Drawer** · **Timeline = `⋯` 메뉴**. 상세는 `lib/source-detail.ts`가 표시용으로 변환한다. 값은 Config 섹션, 입력 항목 섹션은 선언과 시크릿 참조만 담는다. 캐시를 남기지 않아(`gcTime: 0`) 다시 열면 최신 `egress_hosts`를 읽는다.
+Sources: **이름 클릭 = 상세 Drawer** · **Timeline = `⋯` 메뉴 → Drawer**(`md` · 목록 스크롤 위치와 무관하게 현재 화면에 표시). 상세는 `lib/source-detail.ts`가 표시용으로 변환한다. 값은 Config 섹션, 입력 항목 섹션은 선언과 시크릿 참조만 담는다. 캐시를 남기지 않아(`gcTime: 0`) 다시 열면 최신 `egress_hosts`를 읽는다.
 
 ---
 
@@ -57,7 +57,7 @@ Sources: **이름 클릭 = 상세 Drawer** · **Timeline = `⋯` 메뉴**. 상�
 | `src/components/ui/` | shadcn 스타일 프리미티브 |
 | `src/components/confirm-dialog.tsx` | Activate/Retire/Delete confirm (+ optional reason) |
 | `src/components/row-menu.tsx` | 표 행의 "⋯" 메뉴 (native popover · 표 스크롤에 잘리지 않음) |
-| `src/components/drawer.tsx` | Overlays New/Edit · Sources 상세·Scan 슬라이드오버 |
+| `src/components/drawer.tsx` | Overlays New/Edit · Sources 상세·Timeline·Scan 슬라이드오버 |
 | `src/features/sources/source-detail-drawer.tsx` | Sources 읽기 전용 상세 Drawer |
 | `src/components/toast-host.tsx` | 전역 toast |
 | `src/lib/{api,schemas,errors}.ts` | fetch · Zod · `formatApiError` |
