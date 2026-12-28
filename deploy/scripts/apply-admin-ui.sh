@@ -9,6 +9,9 @@ need kubectl
 need python3
 need docker
 
+# A restored database stays closed until its erasures ran again.
+bash "$ROOT/deploy/scripts/restore-gate.sh"
+
 # Non-destructive ensure only (CREATE IF NOT EXISTS). Lab wipe: init-control-meta.sh.
 bash "$ROOT/deploy/scripts/apply-control-ddl.sh"
 

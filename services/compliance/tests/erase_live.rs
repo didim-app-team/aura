@@ -1,7 +1,9 @@
 //! compliance.erase against a real Postgres; S3, NATS and K8s are fakes.
 //! Ignored by default — run through `deploy/scripts/smoke-memory-lifecycle.sh` (throwaway database).
 
+use aura_compliance_erase::erase_log::{subject_hash, EraseLog, Record};
 use aura_compliance_erase::events::{EventStore, Message};
+use aura_compliance_erase::reerase;
 use aura_compliance_erase::secrets::{personal_secret_name, SecretStore};
 use aura_compliance_erase::{process_next, DONE_SUBJECT, ERROR_SUBJECT, PARTIAL_SUBJECT};
 use aura_memory::archive::{run_archive, ArchiveStore};
@@ -132,6 +134,27 @@ impl SecretStore for K8s {
         Ok(())
     }
 }
+#[derive(Default)]
+struct Log {
+    records: RefCell<BTreeMap<String, Record>>,
+    down: Cell<bool>,
+}
+impl EraseLog for Log {
+    fn append(&self, r: &Record) -> Result<(), String> {
+        if self.down.get() {
+            return Err("s3_status:503".into());
+        }
+        let mut all = self.records.borrow_mut();
+        let there = all.entry(r.key()).or_insert_with(|| r.clone());
+        if there == r { Ok(()) } else { Err("erase_log_conflict".into()) }
+    }
+    fn read_all(&self) -> Result<Vec<Record>, String> {
+        if self.down.get() {
+            return Err("s3_status:503".into());
+        }
+        Ok(self.records.borrow().values().cloned().collect())
+    }
+}
 /// A Gateway run id issued that many hours ago.
 fn run_id(hours_ago: i64) -> String {
     let ms = (Utc::now() - Duration::hours(hours_ago)).timestamp_millis();
@@ -145,12 +168,13 @@ struct T {
     s3: S3,
     ev: Events,
     k8s: K8s,
+    log: Log,
 }
 impl T {
     fn new() -> Self {
         let mut c = pg();
         c.query("DELETE FROM job_runs", &[]).unwrap();
-        Self { c, id: tenant_id(), s3: S3::default(), ev: Events::default(), k8s: K8s::default() }
+        Self { c, id: tenant_id(), s3: S3::default(), ev: Events::default(), k8s: K8s::default(), log: Log::default() }
     }
     fn q(&mut self, sql: &str) -> Vec<Value> {
         self.try_q(sql).unwrap_or_else(|e| panic!("{sql}: {e}"))
@@ -253,9 +277,11 @@ impl T {
     }
     fn request_at(&mut self, user: Option<&str>, status: &str, hours_ago: i64) -> Result<String, String> {
         let (scope, p) = user.map_or(("tenant", "NULL".into()), |u| ("user", format!("'{u}'")));
+        let id = uuid::Uuid::now_v7().to_string();
+        let hash = subject_hash(&id, user.unwrap_or(&self.id));
         let r = self.try_q(&format!("INSERT INTO compliance_requests
-              (tenant_id, scope, principal_id, subject_hash, status, requested_by, approved_at, execute_after)
-              VALUES ('{{t}}', '{scope}', {p}, 'h', '{status}', 'ops', now() - interval '{hours_ago} hours',
+              (request_id, tenant_id, scope, principal_id, subject_hash, status, requested_by, approved_at, execute_after)
+              VALUES ('{id}', '{{t}}', '{scope}', {p}, '{hash}', '{status}', 'ops', now() - interval '{hours_ago} hours',
                       now() - interval '{hours_ago} hours' + interval '24 hours')
               RETURNING request_id::text AS id"))?[0]["id"].as_str().unwrap().to_string();
         self.q(&format!("INSERT INTO job_runs (job, state, ref) VALUES ('compliance.erase', 'queued',
@@ -263,7 +289,7 @@ impl T {
         Ok(r)
     }
     fn step(&mut self) -> Option<String> {
-        process_next(&mut self.c, &self.s3, &self.ev, &self.k8s, 0).unwrap()
+        process_next(&mut self.c, &self.s3, &self.ev, &self.k8s, &self.log, 0).unwrap()
     }
     fn result(&mut self, r: &str) -> Value {
         self.q(&format!("SELECT status, verification, report, principal_id FROM compliance_requests WHERE request_id = '{r}'"))[0].clone()
@@ -556,7 +582,7 @@ fn tenant_and_user_requests_exclude_each_other() {
         let go = |user: Option<&'static str>| {
             let id = id.clone();
             std::thread::spawn(move || {
-                let mut t = T { c: pg(), id, s3: S3::default(), ev: Events::default(), k8s: K8s::default() };
+                let mut t = T { c: pg(), id, s3: S3::default(), ev: Events::default(), k8s: K8s::default(), log: Log::default() };
                 t.request_at(user, "approved", 0).is_ok()
             })
         };
@@ -814,4 +840,113 @@ fn someone_who_is_only_in_the_archive_can_be_erased_through_the_admin_api() {
     assert_eq!(t.n("memory_archive_subjects WHERE principal_id <> 'bob'"), 0);
     assert_eq!(admin(&t, "POST", "/v1/erasures", ask("alice")).0, 404);
     assert_eq!(admin(&t, "POST", "/v1/erasures", ask("bob")).1["erasure"]["plan"]["erase"]["archived_items"], 2);
+}
+
+impl T {
+    fn record(&self, user: Option<&str>, hours_ago: i64) -> Record {
+        let id = uuid::Uuid::now_v7().to_string();
+        let at = DateTime::from_timestamp_micros((Utc::now() - Duration::hours(hours_ago)).timestamp_micros()).unwrap();
+        let r = Record {
+            subject_hash: subject_hash(&id, user.unwrap_or(&self.id)),
+            request_id: id,
+            tenant_id: self.id.clone(),
+            scope: if user.is_some() { "user" } else { "tenant" }.into(),
+            approved_at: at,
+            execute_after: at + Duration::hours(24),
+        };
+        self.log.append(&r).unwrap();
+        r
+    }
+    fn hold(&mut self) {
+        self.c.query("INSERT INTO job_runs (job, state, ref) VALUES ('compliance.reerase', 'queued', \
+                      jsonb_build_object('backup_at', $1::text))", &[json!((Utc::now() - Duration::days(2)).to_rfc3339())]).unwrap();
+    }
+    fn reerase(&mut self) -> Result<reerase::Summary, String> {
+        reerase::reerase(&mut self.c, (&self.s3, &self.ev, &self.k8s, &self.log), 90).map_err(|e| e.to_string())
+    }
+}
+
+#[test]
+#[ignore = "needs a throwaway Postgres"]
+fn the_erase_log_comes_before_any_deletion() {
+    let mut t = T::new();
+    t.chat("alice", "s-alice", ("Alice", "Corp"), "alice");
+    let r = t.request(Some("alice"), "approved");
+    t.log.down.set(true);
+    assert!(t.step().unwrap().contains("waits for the erase log"));
+    assert_eq!(t.n("memory_chat_messages"), 1);
+    assert!(t.s3.has(&t.file("alice")));
+    let run = t.c.query("SELECT state, attempts FROM job_runs", &[]).unwrap()[0].clone();
+    assert_eq!((&run["state"], &run["attempts"]), (&json!("queued"), &json!(0)));
+    t.log.down.set(false);
+    t.c.query("UPDATE job_runs SET not_before = now()", &[]).unwrap();
+    assert!(t.step().unwrap().contains("pass 1 done"));
+    let logged = t.log.read_all().unwrap();
+    assert_eq!(logged.len(), 1);
+    assert_eq!((logged[0].request_id.as_str(), logged[0].subject_hash.clone()), (r.as_str(), subject_hash(&r, "alice")));
+    assert!(t.step().unwrap().contains("finished"));
+}
+
+#[test]
+#[ignore = "needs a throwaway Postgres"]
+fn a_restore_erases_again_with_the_original_approval() {
+    let mut t = T::new();
+    t.chat("alice", "s-alice", ("Alice", "Corp"), "alice");
+    t.chat("bob", "s-bob", ("Bob", "Corp"), "bob");
+    t.q("INSERT INTO control_audit (tenant_id, actor, action, resource_type, resource_id) VALUES ('{t}', 'ops', 'x', 'y', 'carol')");
+    let done = t.request(Some("bob"), "approved");
+    t.q(&format!("UPDATE compliance_requests SET status = 'finished', verification = 'clean', principal_id = NULL WHERE request_id = '{done}'"));
+    let row = t.q(&format!("SELECT approved_at, execute_after FROM compliance_requests WHERE request_id = '{done}'"))[0].clone();
+    let time = |k: &str| DateTime::parse_from_rfc3339(row[k].as_str().unwrap()).unwrap().with_timezone(&Utc);
+    t.log.append(&Record { request_id: done.clone(), tenant_id: t.id.clone(), scope: "user".into(),
+        subject_hash: subject_hash(&done, "bob"), approved_at: time("approved_at"), execute_after: time("execute_after") }).unwrap();
+    let carol = t.record(Some("carol"), 26);
+    let alice = t.record(Some("alice"), 30);
+    let nobody = t.record(Some("dave"), 28);
+    t.hold();
+
+    t.log.down.set(true);
+    assert!(t.reerase().is_err());
+    assert!(reerase::pending(&mut t.c).unwrap());
+    t.log.down.set(false);
+
+    let sum = t.reerase().unwrap();
+    assert_eq!(sum.erased, vec![alice.request_id.clone(), carol.request_id.clone()]);
+    assert_eq!(sum.finished_before, vec![done]);
+    assert_eq!(sum.absent, vec![nobody.request_id]);
+    assert!(!reerase::pending(&mut t.c).unwrap());
+    let row = t.q(&format!("SELECT status, principal_id, approved_at, execute_after FROM compliance_requests WHERE request_id = '{}'", alice.request_id))[0].clone();
+    assert_eq!((&row["status"], &row["principal_id"]), (&json!("finished"), &Value::Null));
+    assert_eq!(DateTime::parse_from_rfc3339(row["approved_at"].as_str().unwrap()).unwrap(), alice.approved_at);
+    assert_eq!(DateTime::parse_from_rfc3339(row["execute_after"].as_str().unwrap()).unwrap(), alice.execute_after);
+    assert_eq!(t.n("memory_chat_messages WHERE principal_id = 'alice'"), 0);
+    assert_eq!(t.n("memory_chat_messages WHERE principal_id = 'bob'"), 1);
+    assert!(!t.s3.has(&t.file("alice")));
+}
+
+#[test]
+#[ignore = "needs a throwaway Postgres"]
+fn a_half_done_request_in_the_backup_is_taken_up_again() {
+    let mut t = T::new();
+    t.chat("alice", "s-alice", ("Alice", "Corp"), "alice");
+    let r = t.request(Some("alice"), "approved");
+    assert!(t.step().unwrap().contains("pass 1 done"));
+    // Only the request row still names her.
+    t.q("DELETE FROM control_audit");
+    t.hold();
+    let sum = t.reerase().unwrap();
+    assert_eq!(sum.erased, vec![r.clone()]);
+    assert_eq!(t.result(&r)["status"], "finished");
+}
+
+#[test]
+#[ignore = "needs a throwaway Postgres"]
+fn a_restored_tenant_loses_files_nobody_recorded() {
+    let mut t = T::new();
+    let f = t.file("stray");
+    t.s3.files.borrow_mut().insert(f.clone(), Utc::now());
+    let r = t.record(None, 30);
+    t.hold();
+    assert_eq!(t.reerase().unwrap().erased, vec![r.request_id]);
+    assert!(!t.s3.has(&f));
 }

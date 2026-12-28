@@ -1,6 +1,7 @@
 -- Job history + event outbox (deploy/docs/memory-batch-cronjobs.md). Writers: memory batch, compliance-erase.
 -- A row exists before the work starts; result and event body are stored together, so an event that
 -- could not be published is sent by a later run instead of being lost.
+-- A pending `compliance.reerase` row keeps a restored installation closed (deploy/scripts/restore-gate.sh).
 -- Not a tenant table (one TTL run covers every tenant), hence no RLS: never store personal data here.
 
 BEGIN;

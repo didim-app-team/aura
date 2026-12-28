@@ -67,6 +67,37 @@ p = open(f"{root}/deploy/scripts/apply-product.sh").read()
 assert p.index("apply-control-ddl.sh") < p.index("apply-memory-ddl.sh")
 PY
 
+# The erase log is written before the first deletion, and a restore stays closed until it ran again.
+python3 - "$ROOT" <<'PY' || fail "erase log / re-erase"
+import re, sys
+root = sys.argv[1]
+read = lambda p: open(f"{root}/{p}").read()
+lib = read("services/compliance/src/lib.rs")
+assert lib.index("log.append(&req.record)") < lib.index("run_pass(pg, s3, ev, k8s, &req")
+log = read("services/compliance/src/erase_log.rs")
+assert "put_if_absent" in log and "delete" not in log.split("impl EraseLog for S3Client", 1)[1].split("pub struct Settings", 1)[0]
+sql = read("deploy/sql/compliance_erase.sql")
+counts = sql.split("FUNCTION compliance_erase_sessions", 1)[1].split("FUNCTION compliance_erase_subject", 1)[0]
+subject = sql.split("FUNCTION compliance_erase_subject", 1)[1]
+import glob
+wanted = set()
+for f in glob.glob(f"{root}/deploy/sql/*.sql"):
+    for table, cols in re.findall(r"CREATE TABLE IF NOT EXISTS (\w+) \((.*?)\n\)", open(f).read(), re.S):
+        if re.search(rf"(?:FROM|JOIN) {table}\b", counts):
+            wanted |= {(table, c) for c in re.findall(r"^\s*(principal_id|owner_principal|actor|resource_id)\s", cols, re.M)}
+have = {(t, c) for c, t in re.findall(r"SELECT (\w+)(?: AS who)? FROM (\w+)", subject)}
+assert len(wanted) == 18 and not wanted - have, (len(wanted), wanted - have)
+dep = read("deploy/k8s/compliance-erase/deployment.yaml")
+assert "name: aura-erase-log" in dep
+assert "erase-log.example.yaml" not in read("deploy/k8s/compliance-erase/kustomization.yaml")
+for s in ("apply-product", "apply-ghcr-pin", "apply-admin-ui", "apply-local-auth", "apply-cloudflared"):
+    body = read(f"deploy/scripts/{s}.sh")
+    gate = body.index("restore-gate.sh")
+    assert gate < body.index("kubectl apply") if "kubectl apply" in body else True, s
+assert "--reerase" in read("deploy/scripts/restore-reerase.sh")
+assert "hold_for_reerase(m.get" in read("services/ops/backup/aura_backup.py")
+PY
+
 grep -q 'kind: Deployment' "$DEP" || fail "deployment.yaml must be Deployment"
 grep -q 'aura-compliance-erase' "$DEP" || fail "deployment name aura-compliance-erase"
 grep -q 'aura.tasks.compliance.erase' "$DEP" || fail "TASK_SUBJECT"

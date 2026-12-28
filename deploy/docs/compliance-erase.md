@@ -119,7 +119,7 @@
 
 | 키 | 남는 것 |
 |----|---------|
-| `backups` | 백업 파일 · PG 백업/WAL. 보존 기간 뒤 만료되며, **복구하면 지운 데이터가 돌아온다** → 복구 뒤 사용자에게 열기 전에 다시 파기한다(아래 · 미구현) |
+| `backups` | 백업 파일 · PG 백업/WAL. 보존 기간 뒤 만료되며, **복구하면 지운 데이터가 돌아온다** → 복구 뒤 사용자에게 열기 전에 다시 파기한다(아래) |
 | `logs` | 컨테이너 로그 · OTel |
 | `external_providers` | LLM 제공자 · 외부 MCP가 보관하는 사본 |
 | `bundle_contents` | 번들 zip 안에 적힌 개인정보 |
@@ -136,7 +136,7 @@
 
 저장 암호화는 인프라 계층이 맡는다([`../SETUP.md`](../SETUP.md) «전제»).
 
-## 백업 복구 뒤 재파기 (미구현)
+## 백업 복구 뒤 재파기
 
 | 항목 | 규칙 |
 |------|------|
@@ -150,13 +150,30 @@
 | 순서 | 같은 테넌트의 요청은 `approved_at` 순으로 하나씩 처리한다(`compliance_requests_exclusive`) |
 | 실패 | 파기 기록을 읽지 못하거나 재파기가 끝나지 않으면 서비스를 열지 않는다 |
 
-전용 버킷은 백업 저장 장소와 함께 정한다. 버킷이 준비되기 전에는 이 기능을 배포하지 않는다. 구현 전까지의 수동 절차는 [`backup-restore.md`](backup-restore.md) «개인정보».
+전용 버킷은 백업 저장 장소와 함께 정한다. 버킷이 준비되기 전에는 이 기능을 배포하지 않는다. 복구 절차는 [`backup-restore.md`](backup-restore.md) «개인정보».
+
+### 파기 기록 버킷
+
+- 객체 이름은 `erase-log/<tenant_id>/<request_id>.json`이다. 작업자는 요청을 `running`으로 바꾼 직후, 무엇이든 지우기 전에 `If-None-Match: *`로 쓴다. 이미 있으면 읽어서 내용이 같을 때만 계속한다.
+- 쓰지 못하면 요청을 `running`으로 둔 채 2분 뒤 다시 시도한다. 이 재시도는 8회 한도에 들지 않는다.
+- 작업자 계정 권한은 `s3:PutObject` · `s3:GetObject` · `s3:ListBucket`이다. `s3:DeleteObject`는 주지 않는다. 버킷 정책으로 `If-None-Match` 없는 PUT을 거부하면 덮어쓰기도 막힌다.
+- 90일 만료는 버킷 lifecycle 규칙으로 둔다. 기간을 바꾸면 `AURA_ERASE_LOG_RETENTION_DAYS`도 같은 값으로 맞춘다.
+- 설정은 Secret `aura/aura-erase-log`에 둔다([`erase-log.example.yaml`](../k8s/compliance-erase/erase-log.example.yaml)). 설정이 없거나 제품 RustFS · 클러스터 내부 주소 · `aura-content` · 백업 버킷(`AURA_BACKUP_S3_BUCKET`)을 가리키면 작업자는 요청을 집지 않고 30초마다 오류를 남긴다.
+
+### 재파기 실행
+
+- `aura-compliance-erase --reerase`가 기록을 모두 읽고 테넌트별로 `approved_at` 순서대로 하나씩 다시 등록해 `finished`까지 실행한다. 서비스가 닫혀 있으므로 2차 파기는 기다리지 않고 바로 한다.
+- 사용자 ID는 `compliance_erase_subject`가 찾는다. 복구된 같은 요청 행에 남은 `principal_id`도 해시가 맞으면 쓴다. 테넌트 범위는 기록의 `tenant_id`로 실행한다.
+- 원래 행이 복구된 DB에 있으면 그 행을 다시 쓰고, 파기 도중 기억해 둔 공유 파일·대화 목록은 이어받는다. 새 행의 `requested_by`는 `backup-restore`다.
+- 뒤에 처리할 기록의 요청이 복구된 DB에서 먼저 활성이라 충돌하면 잠시 `failed`로 두었다가 차례에 다시 등록한다. 기록에 없는 활성 요청과 충돌하면 그 `request_id`를 알리고 멈춘다.
+- 백업이 파기 기록 보관 기간보다 오래됐으면 거부한다.
+- 복구한 파일의 수정 시각은 복구 시각이므로 백업 시각과 비교한다. 승인 뒤에 만든 백업에서는 테넌트 범위의 기록 없는 `refs/` 파일이 승인 전 것인지 알 수 없어 남는다.
 
 ---
 
 ## 안전장치
 
-- **권한의 근거는 DB의 승인 행뿐이다.** NATS는 인증이 없으므로 `aura.tasks.compliance.erase` 메시지는 "지금 확인하라"는 신호로만 쓰고 내용은 읽지 않는다. 메시지가 없어도 30초마다 확인한다.
+- **권한의 근거는 DB의 승인 행뿐이다.** 복구 뒤 재파기만 파기 기록으로 원래 승인 행을 다시 만든다. NATS는 인증이 없으므로 `aura.tasks.compliance.erase` 메시지는 "지금 확인하라"는 신호로만 쓰고 내용은 읽지 않는다. 메시지가 없어도 30초마다 확인한다.
 - **시크릿은 삭제 권한만 갖는다.** 작업자 ServiceAccount는 ns `aura-mcp-secrets`에서 `delete`만 할 수 있어 값을 읽지 못한다. 공유 시크릿도 같은 ns에 있으므로, 개인 시크릿 이름을 다시 계산해 정확히 같을 때만 지운다. K8s 삭제가 실패하면 행을 남기고 재시도한다.
 - **한 작업자만 쓴다.** 임대는 10분이고 모든 트랜잭션이 연장한다. 집을 때마다 `lease_token`이 바뀌어, 임대를 잃은 작업자의 쓰기는 거부된다. 죽은 작업자의 일은 10분 안에 다른 실행이 이어받는다. 실패는 간격을 늘리며 8회까지 재시도한다.
 - 모든 단계가 반복 가능하다. 저장소 하나가 멈춰도 나머지는 지우고 전체를 다시 시도한다.
@@ -191,7 +208,7 @@
 
 ## 배포
 
-`aura-compliance-erase` Deployment(replicas=1 · memory 파드와 분리 · PG·NATS·S3 접속 정보 + ServiceAccount). 순서: control DDL → memory DDL → RBAC([`rbac-compliance-erase.yaml`](../k8s/mcp-input-secrets/rbac-compliance-erase.yaml)) → control-admin·memory-capture·작업자 이미지. memory-capture는 새 SQL 함수를 부르므로 **DDL보다 먼저 올리면 안 된다**. 작업자는 `memory_*`·`control_*`에 DELETE하는 유일한 외부 컴포넌트다(ARCHITECTURE §9.3 예외).
+`aura-compliance-erase` Deployment(replicas=1 · memory 파드와 분리 · PG·NATS·S3 접속 정보 + 파기 기록 버킷 Secret `aura-erase-log` + ServiceAccount). 순서: control DDL → memory DDL → RBAC([`rbac-compliance-erase.yaml`](../k8s/mcp-input-secrets/rbac-compliance-erase.yaml)) → control-admin·memory-capture·작업자 이미지. memory-capture는 새 SQL 함수를 부르므로 **DDL보다 먼저 올리면 안 된다**. 작업자는 `memory_*`·`control_*`에 DELETE하는 유일한 외부 컴포넌트다(ARCHITECTURE §9.3 예외).
 
 ## 검증
 

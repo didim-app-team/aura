@@ -36,6 +36,7 @@ DB, 파일 저장소, K8s Secret을 **암호화된 파일 하나**로 묶는다.
 | `rustfs-root` · `aura-object-store-creds` | `deploy/k8s/rustfs/bootstrap.sh` | 없음 |
 | `ghcr-pull` | GitHub 토큰 새로 발급 | 없으면 이미지를 못 받음 |
 | `aura-backup` · `aura-backup-pg` | 이 문서 | 자동 백업 설정을 다시 입력 |
+| `aura-erase-log` | [`compliance-erase.md`](compliance-erase.md) «파기 기록 버킷» | 파기 기록 버킷 설정을 다시 입력 |
 
 ### DB와 파일의 시점 차이
 
@@ -71,7 +72,10 @@ python3 services/ops/backup/aura_backup.py verify --file aura-backup-lab-….tar
 
 - 평문은 메모리와 파이프로만 지나간다. 디스크에 쓰는 것은 암호화된 파일뿐이고, 비밀 값은 명령행 인자와 출력에 나오지 않는다.
 - 실패하면 완성되지 않은 파일을 남기지 않는다.
-- `--keep N`은 성공한 뒤 **같은 `--site` 이름으로 이 도구가 만든 백업만** 세어 최신 N개를 남긴다. 다른 파일은 지우지 않는다. 환경마다 `--site`를 다르게 쓴다.
+- 성공한 뒤 **같은 `--site` 이름으로 이 도구가 만든 백업만** 정리한다. 다른 파일은 지우지 않는다. 환경마다 `--site`를 다르게 쓴다.
+  - `--keep-days N`(`BACKUP_KEEP_DAYS`, 기본 30)은 이름의 시각이 N일보다 오래된 백업을 지운다. 파기 기록 보관 기간(`AURA_ERASE_LOG_RETENTION_DAYS`, 기본 90)보다 짧아야 한다.
+  - `--keep N`은 최신 N개만 남긴다.
+  - 정리는 백업이 성공할 때만 돈다. 백업을 멈췄거나 PC에 따로 받아 둔 파일은 직접 지운다.
 - S3 호환 저장소: `--dest s3://버킷/경로` + `BACKUP_S3_ENDPOINT` · `BACKUP_S3_REGION` · `BACKUP_S3_ACCESS_KEY_ID` · `BACKUP_S3_SECRET_ACCESS_KEY`. 한 백업은 5GiB까지다. `list` · `fetch --name …`으로 보고 내려받는다.
 
 ## 복구
@@ -103,17 +107,24 @@ python3 services/ops/backup/aura_backup.py restore --file aura-backup-lab-….ta
 2. 새 서버: 저장소를 **백업할 때와 같은 버전**으로 받고 `install-runtime.sh` → `install-pg-pooler.sh` → `deploy/k8s/rustfs/bootstrap.sh`까지만 실행한다. 버킷이 생기고 비어 있는 상태다.
 3. `kubectl apply -f deploy/k8s/mcp-input-secrets/namespace.yaml`
 4. **`apply-product.sh`·`apply-control-ddl.sh`·`apply-memory-ddl.sh`보다 먼저 복구한다.** 이 스크립트들이 표를 만들면 복구가 거부된다.
-5. `ghcr-pull`을 만들고, 위 표의 `ensure-*.sh`·`nats-certs.sh`와 [`SETUP.md`](../SETUP.md)의 제품 설치를 이어서 실행한다. DDL 스크립트는 복구한 DB에 다시 실행해도 된다.
+5. `ghcr-pull`과 Secret `aura-erase-log`를 만들고 `nats-certs.sh`를 실행한 뒤, 아래 «개인정보»의 재파기를 끝낸다. 그다음 위 표의 `ensure-*.sh`와 [`SETUP.md`](../SETUP.md)의 제품 설치를 이어서 실행한다. DDL 스크립트는 복구한 DB에 다시 실행해도 된다.
 6. 적어 둔 ConfigMap 값을 넣고 로그인 · 지난 대화 · 첨부 열기 · 개인 시크릿을 쓰는 도구를 확인한다.
 7. 새 서버를 확인하기 전에는 옛 서버를 지우지 않는다. **둘을 동시에 열지 않는다** — 데이터가 갈라지고 합칠 방법이 없다.
 
 ### 개인정보 — 지운 데이터가 되살아난다
 
-백업 뒤에 처리한 개인정보 파기([`compliance-erase.md`](compliance-erase.md))는 복구하면 **취소된 것과 같다.** 지운 대화·파일·개인 시크릿과, 저장소 정리로 삭제된 파일이 돌아온다. **자동으로 다시 지우는 기능은 없다.** 설계는 [`compliance-erase.md`](compliance-erase.md) «백업 복구 뒤 재파기», 일정은 [ROADMAP](../../ROADMAP.md) 「백업 복구 뒤 재파기」.
+백업 뒤에 처리한 개인정보 파기([`compliance-erase.md`](compliance-erase.md))는 복구하면 **취소된 것과 같다.** 지운 대화·파일·개인 시크릿과, 저장소 정리로 삭제된 파일이 돌아온다. 그래서 사용자에게 열기 전에 파기 기록으로 다시 지운다. 규칙은 [`compliance-erase.md`](compliance-erase.md) «백업 복구 뒤 재파기».
 
-- 파기가 끝나면 시스템은 사용자 ID를 지우므로 **나중에 누구를 다시 지울지 알아낼 수 없다.** 파기 요청의 접수 기록(누가, 언제)을 시스템 밖에 따로 보관해야 한다.
-- 복구한 뒤 **사용자에게 열기 전에** 백업 시각 이후 접수된 요청을 Admin에서 다시 만들어 승인한다. 승인 뒤 24시간이 지나야 실행된다.
-- 이미 만든 백업 파일 안에서 한 사람만 지울 수는 없다. 보관 기간이 곧 지운 데이터가 남아 있는 기간이다. `BACKUP_KEEP`을 짧게 잡고 PC에 받은 것도 함께 지운다. 운영 보관 기간은 **30일**이다. 지금의 `--keep N`은 개수만 세므로, 30일이 지난 백업을 지우는 기간 기준을 재파기와 함께 넣는다.
+- `restore --confirm`은 복구한 DB의 `job_runs`에 `compliance.reerase` 대기 표시를 남긴다. 이 표시가 남아 있는 동안 `apply-product.sh` · `apply-ghcr-pin.sh` · `apply-admin-ui.sh` · `apply-local-auth.sh` · `apply-cloudflared.sh`는 멈추고, 상주 파기 작업자도 쉰다.
+- 아래 명령이 DDL을 맞추고 `aura-compliance-erase --reerase` Job을 실행한다. 이미지는 이 기능이 들어간 `sha-<short>` 태그다.
+
+  ```bash
+  bash deploy/scripts/restore-reerase.sh sha-<short>
+  ```
+
+- 기록을 읽지 못하거나 재파기가 하나라도 끝나지 않으면 실패하고 표시는 남는다. 원인을 고친 뒤 같은 명령을 다시 실행한다. 이미 끝난 요청은 건너뛴다.
+- 모든 재파기가 끝나야 표시가 풀리고 제품 설치를 이어갈 수 있다.
+- 이미 만든 백업 파일 안에서 한 사람만 지울 수는 없다. 보관 기간이 곧 지운 데이터가 남아 있는 기간이다. 운영 보관 기간은 **30일**이고 `--keep-days`가 정리한다.
 
 ## 자동 백업 켜기
 
@@ -157,7 +168,7 @@ age -d -i aura-backup-key.txt aura-backup-lab-….tar.age | tar -t
 
 ## 테스트
 
-`smoke-backup-restore.sh`는 이 컴퓨터의 임시 폴더에 PostgreSQL · RustFS · kube-apiserver를 두 벌 띄우고, 제품 DDL과 가짜 데이터로 백업 → 복구 → 비교(모든 행 · 스키마와 권한 · RLS 동작 · 파일 checksum · Secret)를 한다. 손상·잘못된 키·비어 있지 않은 대상의 거부, CronJob 방식(전용 DB 계정·RBAC·S3·개수 정리)도 본다. 클러스터는 쓰지 않는다.
+`smoke-backup-restore.sh`는 이 컴퓨터의 임시 폴더에 PostgreSQL · RustFS · kube-apiserver를 두 벌 띄우고, 제품 DDL과 가짜 데이터로 백업 → 복구 → 비교(모든 행 · 스키마와 권한 · RLS 동작 · 파일 checksum · Secret)를 한다. 손상·잘못된 키·비어 있지 않은 대상의 거부, CronJob 방식(전용 DB 계정·RBAC·S3·개수·기간 정리)과 복구 뒤 재파기 대기 표시도 본다. 클러스터는 쓰지 않는다.
 
 필요한 프로그램은 PATH에 둔다: PostgreSQL 18 + pgvector · `age`(conda-forge `postgresql=18 pgvector age`) · [RustFS](https://github.com/rustfs/rustfs/releases) · etcd와 kube-apiserver([envtest](https://github.com/kubernetes-sigs/controller-tools/releases)) · `kubectl` · `openssl` · `python3`.
 

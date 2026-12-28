@@ -1,0 +1,23 @@
+# Example only — copy outside the repository, fill in, apply. Never commit real values.
+# Not in kustomization.yaml: applying it again must not put the placeholders back.
+# The account may PutObject, GetObject and ListBucket on this bucket only. No DeleteObject.
+# Expire objects with a bucket lifecycle rule after AURA_ERASE_LOG_RETENTION_DAYS.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: aura-erase-log
+  namespace: aura
+  labels:
+    app.kubernetes.io/part-of: aura
+    app.kubernetes.io/name: aura-compliance-erase
+type: Opaque
+stringData:
+  # Outside the cluster — not the product's RustFS and not the backup bucket.
+  AURA_ERASE_LOG_S3_ENDPOINT: https://REPLACE_ME
+  AURA_ERASE_LOG_S3_REGION: us-east-1
+  AURA_ERASE_LOG_S3_BUCKET: REPLACE_ME
+  AURA_ERASE_LOG_S3_ACCESS_KEY_ID: REPLACE_ME
+  AURA_ERASE_LOG_S3_SECRET_ACCESS_KEY: REPLACE_ME
+  AURA_ERASE_LOG_RETENTION_DAYS: "90"
+  # The backup bucket, so that the worker refuses to share it.
+  AURA_BACKUP_S3_BUCKET: REPLACE_ME

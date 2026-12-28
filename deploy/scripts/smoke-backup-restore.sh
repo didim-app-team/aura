@@ -242,6 +242,11 @@ nothing "a check or a refused restore"
 
 echo "== restore into b and compare =="
 restore b "$FILE" "$TMP/key" --confirm | tee "$TMP/log"
+[[ "$(q b -U aura -d aura -c "SELECT state FROM job_runs WHERE job = 'compliance.reerase' AND ref ? 'backup_at'")" == queued ]] \
+  || fail "the restore did not hold the product for re-erasing"
+refuse "restore-reerase.sh" in_site b bash "$ROOT/deploy/scripts/restore-gate.sh"
+q b -d aura -c "DELETE FROM job_runs WHERE job = 'compliance.reerase'"
+in_site b bash "$ROOT/deploy/scripts/restore-gate.sh" || fail "restore-gate.sh refuses without a pending re-erase"
 dump_all() { # everything in the database as text: schema with owners, grants, policies; then every row
   in_site "$1" env PGHOST="$TMP/$1" pg_dump -U postgres -d aura --schema-only --restrict-key=x
   local t
@@ -293,6 +298,8 @@ B_S3="$(source "$TMP/b/env"; echo "$SITE_S3_PORT")"
 for n in aura-backup-labx-20200101T000000Z.tar.age aura-backup-20200101T000000Z.tar.age aura-backup-lab-20200101T000000Z.tar.age.txt notes.txt; do
   files b put "aura/$n" keep-here
 done
+files b put aura/aura-backup-lab-20200101T000000Z.tar.age keep-here
+files b put aura/aura-backup-lab-20200101T000000Z.tar.age.sha256 keep-here
 for _ in 1 2 3; do
   SRC_PG="$(source "$TMP/a/env"; echo "$PGPORT")" SRC_S3="$(source "$TMP/a/env"; echo "$SITE_S3_PORT")"
   in_site a env SITE_KUBECONFIG="$TMP/a/sa-kubeconfig" TMPDIR="$TMP/work" PGHOST=127.0.0.1 PGPORT="$SRC_PG" PGUSER=aura_backup \
@@ -311,6 +318,14 @@ LAST="$(s3dest list | tail -1)"
 mkdir "$TMP/got"
 s3dest fetch --name "$LAST" --to "$TMP/got"
 backup a verify --file "$TMP/got/$LAST" --identity "$TMP/key"
+
+files b put aura/aura-backup-lab-20200101T000000Z.tar.age keep-here
+sleep 1
+s3dest backup --recipient "$PUB" --keep 10 >/dev/null
+files b names "" keep-here >"$TMP/kept"
+! grep -q 'lab-20200101T000000Z.tar.age$' "$TMP/kept" || fail "a backup older than 30 days was kept"
+[[ "$(grep -c 'lab-2.*age$' "$TMP/kept")" == 3 ]] || fail "age retention: $(cat "$TMP/kept")"
+echo "OK: backups older than 30 days removed"
 
 echo "== a backup that fails leaves nothing =="
 refuse "pg_dump" in_site a env SITE_KUBECONFIG="$TMP/a/sa-kubeconfig" TMPDIR="$TMP/work" PGHOST=127.0.0.1 PGUSER=aura \
