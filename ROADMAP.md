@@ -67,6 +67,7 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 - [~] **입력 시크릿 토큰 분리 (외부 공개 전 필수)** — 번들이 없는 별도 서비스만 입력 시크릿을 읽고, 호출에 필요한 값만 전달 · 설계 완료 · 구현 보류. **직원 누구나 번들을 올리게 하거나 외부에서 만든 번들을 쓰면 그 전에 끝낸다** · 그때까지 번들은 정해진 사람만 올린다 · **담당: 민경**
 - [~] **번들 서명 검증** — 지금은 등록할 때 `sig_uri` 표시만 채우고 서명을 확인하지 않음 · **외부 공개 전까지 보류(2026-12-28)**
 - [~] **NPU 67번 서버에 새로 설치** — 개발 서버와 분리된 외부용 환경 · 시점과 외부 공개 전 요건은 미정
+- [~] **볼륨 저장 암호화** — PostgreSQL · RustFS · NATS JetStream 볼륨을 암호화 디스크에 두는 방식 확정과 적용 — [`deploy/SETUP.md`](deploy/SETUP.md) «전제» · **방식 확정(2026-12-28) · NPU 67번 서버 설치 때 K3s 설치 전에 적용** · 개발 서버에는 적용하지 않음 · 결정은 아래 결정 로그
 
 ---
 
@@ -230,6 +231,7 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 | 2026-12-23 | **샌드박스 기준 변경** — 번들은 내부 직원만 올린다는 전제로 gVisor 필수를 빼고 K8s 권한 축소 + `default` 전체 Egress deny-default + 정적 분석 + 외부 주소 등록제(승인은 후속) · 외부 고객이 올리기 전에 재검토 | [`mcp-bundle-isolation.md`](deploy/docs/mcp-bundle-isolation.md) |
 | 2026-12-28 | **OpenBao · 키 파기 폐기** — 저장 암호화는 인프라 계층(PG·RustFS·JetStream 볼륨 · etcd · 백업) · 파기는 원본 직접 삭제 + 잔여 검증 · 백업은 보관 기간 고정 + 분리된 파기 기록으로 복구 뒤 재파기 · 2026-11-19 OpenBao Transit 결정 철회 · 테넌트 단위 봉투 암호화는 외부 고객이 키 통제를 요구할 때만 검토 | §9.3 · [`compliance-erase.md`](deploy/docs/compliance-erase.md) · [`object-store-content-ref.md`](deploy/docs/object-store-content-ref.md) · [`backup-restore.md`](deploy/docs/backup-restore.md) |
 | 2026-12-28 | **복구 뒤 재파기 설계 확정** — 파기 기록은 클러스터 밖 S3 전용 버킷에 추가만 · 식별자=`subject_hash` 대조 · 백업 30일 · 파기 기록 90일 · 원래 `request_id`·`approved_at`·`execute_after`로 재실행 | §9.3 · [`compliance-erase.md`](deploy/docs/compliance-erase.md) «백업 복구 뒤 재파기» |
+| 2026-12-28 | **볼륨 저장 암호화 = NPU 67번 서버 LUKS2** — 외부 공개용 NPU 67번 서버를 새로 설치할 때 K3s 설치 전에 적용 · 개발 서버에는 적용하지 않음 · K3s 데이터 디렉터리 전체(`/var/lib/rancher/k3s`)를 LUKS2로 암호화해 `local-path` 볼륨(PostgreSQL · RustFS · NATS JetStream) · etcd · etcd 암호화 키를 함께 보호 · OS 새로 설치 시 디스크 전체 LUKS2도 허용 · 제품 YAML 무변경 · K3s는 암호화 볼륨 마운트 뒤에만 시작 · K3s `--secrets-encryption` 함께 사용 · 재부팅 자동 해제=TPM2(`systemd-cryptenroll`) · TPM2가 없으면 다른 서버의 Tang(Clevis) 또는 수동 해제 · 키 파일을 같은 서버 평문 디스크에 두지 않음 · 복구 키(`--recovery-key`)와 LUKS 헤더 백업은 서버 밖 비밀번호 관리자에 보관(저장소·티켓·메신저 금지) · 자동 해제 실패 시 복구 키로 해제 · 볼륨을 열 수 없으면 `age` 백업으로 새 환경에 복구 · 디스크 암호화·키 보관=human · 적용 뒤 암호화 볼륨 · 세 저장소 동작 · 재부팅 뒤 복구 · etcd 암호화 · 백업 `age` 암호화 확인=TA · `deploy/SETUP.md` 적용·확인 절차는 설치 때 실제 서버 구성에 맞춰 작성 | §9.3 · [`deploy/SETUP.md`](deploy/SETUP.md) «전제» · 위 «외부 공개(추후)» |
 | (M0) | async 콜드 p95 기입 | M0 잔여 |
 
 ---
@@ -521,7 +523,6 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 - [ ] **`memory_audit` 기록** — svc-memory 쓰기 경로
 - [-] **저장 암호화 + 키 파기** — won't-do(2026-12-28) · OpenBao와 사용자별 키 파기를 쓰지 않음
 - [ ] **OpenBao Transit 코드 제거** — PR #129·#130의 Transit 클라이언트 · 첨부 서버 암호화 · `content_ref.enc` 필수 · erase 키 파기 · `encrypted_refs`/`encryption_keys`를 걷어내고 첨부 presign PUT과 직접 파기를 되살림
-- [ ] **볼륨 저장 암호화** — PostgreSQL · RustFS · NATS JetStream 볼륨을 암호화 디스크에 두는 방식 확정과 적용 — [`deploy/SETUP.md`](deploy/SETUP.md) «전제»
 - [ ] **백업 복구 뒤 재파기** — 복구 시점 이후 완료된 요청을 다시 실행(완료 시 사용자 ID를 지우므로 재실행용 식별자 보관 방식부터 결정) · 그 전까지 수동 절차 — [`backup-restore.md`](deploy/docs/backup-restore.md) «개인정보»
   - 2026-12-28 설계 확정: 외부 S3 전용 버킷의 파기 기록(90일) · `subject_hash` 대조 · 백업 30일 · 원래 승인 시각으로 재실행 — [`compliance-erase.md`](deploy/docs/compliance-erase.md) «백업 복구 뒤 재파기»
 - [x] **행 없는 개인 시크릿 방지** — 만들 때는 행을 먼저, 지울 때는 K8s 값을 먼저 처리해 도중에 멈춰도 값만 남지 않음 · 랩 적용 — [`compliance-erase.md`](deploy/docs/compliance-erase.md)
