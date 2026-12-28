@@ -236,7 +236,8 @@ bash deploy/scripts/smoke-memory-audit.sh              # live via pooler: seed m
 | RLS | `FORCE` + `tenant_id::text = current_setting('app.tenant_id', true)` |
 | 시드 월 | smoke가 UTC prev/current/next 월 파티션 ATTACH |
 | TTL | audit 핫 **12개월** — [`docs/memory-ttl-policy.md`](docs/memory-ttl-policy.md) · DROP [`docs/memory-ttl-drop.md`](docs/memory-ttl-drop.md) |
-| Non-goals | soft delete · `memory_items` FK · embeddings · `svc-memory` store 본문 |
+| 기록 | svc-memory store/embed/graph/topic/chat 쓰기와 같은 TX — [`services/memory/DESIGN.md`](../services/memory/DESIGN.md) |
+| Non-goals | soft delete · `memory_items` FK · embeddings · capture/agent 직접 INSERT |
 
 ### memory_nodes / memory_edges + RLS + edge indexes (M1)
 

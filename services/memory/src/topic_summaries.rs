@@ -112,9 +112,22 @@ pub fn upsert_topic_summary<C: PgClient>(
             epi,
         ],
     )?;
-    rows.into_iter()
+    let out = rows
+        .into_iter()
         .next()
-        .ok_or_else(|| StoreError::QueryFailed("topic_changed_meanwhile".into()))
+        .ok_or_else(|| StoreError::QueryFailed("topic_changed_meanwhile".into()))?;
+    crate::audit::record(
+        client,
+        row.episodic_item_id.as_deref(),
+        "topic",
+        json!({
+            "topic_id": row.topic_id,
+            "session_id": row.session_id,
+            "summary_sha256": crate::audit::sha256_hex(&row.summary_text),
+            "turn_count": row.turn_count,
+        }),
+    )?;
+    Ok(out)
 }
 
 #[cfg(test)]

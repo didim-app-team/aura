@@ -8,6 +8,7 @@ use serde_json::Value;
 
 pub mod archive;
 pub mod archive_file;
+pub mod audit;
 pub mod batch_event;
 pub mod batch_payload;
 pub mod capture;

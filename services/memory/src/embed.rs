@@ -206,7 +206,20 @@ fn embed_rows<C: PgClient>(
                 json!(pin.dims),
                 json!(halfvec_literal(v)),
             ];
-            saved += c.query(UPSERT_SQL, &params)?.len();
+            let n = c.query(UPSERT_SQL, &params)?.len();
+            if n > 0 {
+                crate::audit::record(
+                    c,
+                    r["id"].as_str(),
+                    "embed",
+                    json!({
+                        "model_key": pin.model_key,
+                        "dims": pin.dims,
+                        "memory_type": r["memory_type"],
+                    }),
+                )?;
+            }
+            saved += n;
         }
         Ok(saved)
     })?;
@@ -352,6 +365,7 @@ mod tests {
     struct Pg {
         rows: Vec<Value>,
         saved: Vec<String>,
+        audits: usize,
     }
     impl PgClient for Pg {
         fn query(&mut self, sql: &str, p: &[Value]) -> Result<Vec<Value>, StoreError> {
@@ -359,9 +373,16 @@ mod tests {
                 let after = p[2].as_str().unwrap().to_string();
                 return Ok(self.rows.iter().filter(|r| text(r, "id") > after.as_str()).take(BATCH).cloned().collect());
             }
-            if sql.starts_with("INSERT") {
+            if sql.contains("INSERT INTO memory_embeddings") {
                 self.saved.push(p[0].as_str().unwrap().into());
                 return Ok(vec![json!({})]);
+            }
+            if sql.contains("INSERT INTO memory_audit") {
+                self.audits += 1;
+                assert_eq!(p[1], json!("embed"));
+                let blob = serde_json::to_string(p).unwrap();
+                assert!(!blob.contains("ok") && !blob.contains("bad"));
+                return Ok(vec![]);
             }
             Ok(vec![])
         }
@@ -382,6 +403,7 @@ mod tests {
         assert_eq!((out.embedded, out.changed, out.rejected.len()), (128, 0, 2));
         assert_eq!(pg.saved.len(), 128);
         assert!(f.0.borrow().iter().all(|n| *n <= BATCH));
+        assert_eq!(pg.audits, 128);
     }
 
     #[test]

@@ -147,6 +147,21 @@ pub fn insert_chat_messages_pg<C: PgClient>(
             ],
         )?;
     }
+    if !messages.is_empty() {
+        let joined: String = messages.iter().map(|m| m.content.as_str()).collect::<Vec<_>>().join("\n");
+        crate::audit::record(
+            client,
+            None,
+            "chat",
+            json!({
+                "op": "messages_insert",
+                "session_id": session_id,
+                "turn_id": turn_id,
+                "message_count": messages.len(),
+                "messages_sha256": crate::audit::sha256_hex(&joined),
+            }),
+        )?;
+    }
     Ok(())
 }
 
@@ -279,9 +294,22 @@ pub fn upsert_chat_session_pg<C: PgClient>(
             json!(p.summary),
         ],
     )?;
-    rows.into_iter()
+    let out = rows
+        .into_iter()
         .next()
-        .ok_or(StoreError::SessionOwnerMismatch)
+        .ok_or(StoreError::SessionOwnerMismatch)?;
+    crate::audit::record(
+        client,
+        None,
+        "chat",
+        json!({
+            "op": "session_upsert",
+            "session_id": p.session_id,
+            "title_sha256": crate::audit::sha256_hex(p.title),
+            "summary_sha256": crate::audit::sha256_hex(p.summary),
+        }),
+    )?;
+    Ok(out)
 }
 
 const SESSION_OWNER_SQL: &str = "\
@@ -310,7 +338,20 @@ pub fn rename_chat_session_pg<C: PgClient>(
         RENAME_CHAT_SESSION_SQL,
         &[json!(session_id), json!(title), json!(principal_id)],
     )?;
-    Ok(rows.into_iter().next())
+    let out = rows.into_iter().next();
+    if out.is_some() {
+        crate::audit::record(
+            client,
+            None,
+            "chat",
+            json!({
+                "op": "rename",
+                "session_id": session_id,
+                "title_sha256": crate::audit::sha256_hex(title),
+            }),
+        )?;
+    }
+    Ok(out)
 }
 
 pub fn hide_chat_session_pg<C: PgClient>(
@@ -322,7 +363,16 @@ pub fn hide_chat_session_pg<C: PgClient>(
         HIDE_CHAT_SESSION_SQL,
         &[json!(session_id), json!(principal_id)],
     )?;
-    Ok(!rows.is_empty())
+    let ok = !rows.is_empty();
+    if ok {
+        crate::audit::record(
+            client,
+            None,
+            "chat",
+            json!({ "op": "hide", "session_id": session_id }),
+        )?;
+    }
+    Ok(ok)
 }
 
 pub fn get_chat_session_pg<C: PgClient>(
@@ -438,8 +488,12 @@ mod tests {
             ],
         )
         .unwrap();
-        assert_eq!(client.calls.len(), 2);
+        assert_eq!(client.calls.len(), 3); // two inserts + one audit
         assert!(client.calls[0].0.contains("ON CONFLICT"));
+        assert!(client.calls[2].0.contains("INSERT INTO memory_audit"));
+        let audit_blob = serde_json::to_string(&client.calls[2].1).unwrap();
+        assert!(!audit_blob.contains("\"q\""));
+        assert!(!audit_blob.contains("\"a\""));
         assert_eq!(client.calls[0].1[3], json!("turn:r1"));
         assert_eq!(client.calls[0].1[4], json!(0));
         assert_eq!(client.calls[1].1[4], json!(1));
@@ -506,7 +560,21 @@ pub fn resummarize_chat_session_pg<C: PgClient>(
         RESUMMARIZE_CHAT_SESSION_SQL,
         &[json!(session_id), json!(principal_id), json!(title), json!(summary)],
     )?;
-    Ok(rows.into_iter().next())
+    let out = rows.into_iter().next();
+    if out.is_some() {
+        crate::audit::record(
+            client,
+            None,
+            "chat",
+            json!({
+                "op": "resummarize",
+                "session_id": session_id,
+                "title_sha256": crate::audit::sha256_hex(title),
+                "summary_sha256": crate::audit::sha256_hex(summary),
+            }),
+        )?;
+    }
+    Ok(out)
 }
 
 #[cfg(test)]
