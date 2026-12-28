@@ -10,7 +10,7 @@
 
 | 경로 | 역할 |
 |------|------|
-| `src/lib.rs` | `process_next` — 작업 집기(lease) → `begin`(유예·취소 확인) → **Transit 키 파기** → 1·2차 파기 → `verify` → `conclude`. S3·NATS·K8s·Transit은 트레이트 |
+| `src/lib.rs` | `process_next` — 작업 집기(lease) → `begin`(유예·취소 확인) → 1·2차 파기 → `verify` → `conclude`. S3·NATS·K8s는 트레이트 |
 | `src/events.rs` | subject별 소유 필드(`RULES`)와 판정(`Erase`/`Keep`/`Unknown`) |
 | `src/secrets.rs` | 개인 시크릿 K8s 삭제 · 이름 재계산(`personalSecretName`과 같은 값) |
 | `src/streams.rs` | JetStream 순회·삭제 · 깨우기 대기 · 발행 |
@@ -27,7 +27,6 @@
 - 쓰기는 모두 `tx()`를 거친다(임대 연장 + `lease_token` 확인). `with_tenant_tx`를 직접 쓰는 곳은 `begin`뿐이다.
 - 시각 비교는 `created_at`이 아니라 SQL `memory_source_time` / Rust `run_time`(같은 규칙)으로 한다.
 - 요청·보고·로그에 사용자 ID를 새로 적지 않는다.
-- 유예가 끝난 패스는 시크릿·PG보다 앞에서 대상 kid를 파기한다. 실패는 재시도하고, 공유로 남은 업로더 암호문은 `encrypted_refs`다.
 
 ## Commands
 

@@ -1,5 +1,7 @@
 # transit (OpenBao Transit)
 
+> **제거 예정 (2026-12-28):** OpenBao와 사용자별 키 파기를 쓰지 않기로 했다([ARCHITECTURE.md](../../ARCHITECTURE.md) §9.3). 이 코드와 `crates/aura-transit`은 제거 작업에서 함께 지운다. 새로 참조하지 않는다.
+
 계약: [ARCHITECTURE.md](../../ARCHITECTURE.md) §9.3 · [`object-store-content-ref.md`](../../deploy/docs/object-store-content-ref.md) · [`compliance-erase.md`](../../deploy/docs/compliance-erase.md).
 
 **이 문서 범위:** 핫 `content_ref` 암복호와 erase 키 파기에 쓰는 Transit 클라이언트. Node `transit.js` · Python `transit.py` · Rust [`crates/aura-transit`](../../crates/aura-transit).  

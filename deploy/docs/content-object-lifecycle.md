@@ -5,7 +5,7 @@ DDL: [`memory_content_objects.sql`](../sql/memory_content_objects.sql) · [`cont
 GC 알고리즘: [`object-store-orphan-gc.md`](object-store-orphan-gc.md) · 경로: [`object-store-content-ref.md`](object-store-content-ref.md).
 
 **이 문서 범위:** 파일 하나에 대해 "누가 올렸나 · 누가 쓰고 있나 · 언제 지우나"를 어디에 기록하고 누가 지키는지.  
-**Non-goals:** `archive/`·`bundles/` 수명 · 암호화 키 파기([`compliance-erase.md`](compliance-erase.md)).
+**Non-goals:** `archive/`·`bundles/` 수명 · 개인정보 파기([`compliance-erase.md`](compliance-erase.md)).
 
 ---
 

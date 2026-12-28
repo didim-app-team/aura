@@ -25,6 +25,7 @@ agent/mcp async: [`k8s/nats-task-bridge`](k8s/nats-task-bridge/) → Router (`ru
 | 클러스터 권한 | cluster-admin (CRD·NS 생성) |
 | 핀 버전 | NATS image `nats:2.15.3-alpine` · KEDA chart `2.20.2` · Fission `1.27.0` · RustFS `1.0.7` · CNPG chart `0.29.2` · PG major **16** |
 | 시크릿 | 랩 `secrets_ref`=K8s Secret([`docs/secrets-k8s-ref.md`](docs/secrets-k8s-ref.md)) · **etcd encryption at rest** 켜기(운영) |
+| 저장 암호화 | PostgreSQL · RustFS · NATS JetStream 볼륨을 **암호화 디스크**에 둔다(운영 · 클러스터 설정 · 제품 YAML 비포함). 백업 파일은 `age` 암호화 — [ARCHITECTURE §9.3](../ARCHITECTURE.md#93-gdpr--잊힐-권리) |
 
 KEDA는 Fission 1.27이 빌드·검증한 **2.20.x**를 쓴다(2.21로 올리지 말 것).
 업그레이드·보류·poolmgr 완화 정본: [`docs/infra-version-pins.md`](docs/infra-version-pins.md) · [`docs/fission-poolmgr-leak-mitigation.md`](docs/fission-poolmgr-leak-mitigation.md).
@@ -511,11 +512,11 @@ bash deploy/scripts/check-compliance-erase.sh          # compliance.erase static
 | 제품 | **RustFS** (S3-compatible / SigV4 · Apache-2.0); NCP/AWS는 endpoint 스왑 |
 | 버킷 | **`aura-content` 단일** — `refs/` · `archive/` · `bundles/` prefix 공유; Barman=`aura-pg` 분리 |
 | 매니페스트 | [`k8s/rustfs/`](k8s/rustfs/) 단일 노드 · Secret `aura-object-store-creds` · ConfigMap `aura-s3` · 랩 `bootstrap.sh` |
-| 규칙 | >256KB 또는 PII → `content_ref` only · public ACL 금지 · `enc.kid` |
+| 규칙 | >256KB 또는 PII → `content_ref` only · public ACL 금지 · 저장 암호화=볼륨 |
 | 번들 읽기 | agent/mcp 기본 `loadBundle`=Pod LRU→`GetObject` · activate는 캐시 없음 |
 | 고아 GC | grace **90일** · `aura.tasks.memory.object_gc` · live 참조 시 스킵 · 미리보기 `AURA_OBJECT_GC_DRY_RUN=1` |
 | erase | 계획→승인→24시간 유예(취소) `/v1/erasures` · [`docs/compliance-erase.md`](docs/compliance-erase.md) · DDL 순서 control → memory · 탈퇴/해지=[`docs/offboarding.md`](docs/offboarding.md) |
-| Non-goals | CI 라이브 RustFS · SDK 업로드 · live OpenBao destroy CI |
+| Non-goals | CI 라이브 RustFS · SDK 업로드 |
 
 ### memory TTL 정책 + 월 파티션 DROP (M1 수치 · M4 job)
 

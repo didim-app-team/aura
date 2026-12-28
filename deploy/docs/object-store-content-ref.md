@@ -67,11 +67,7 @@ NATS envelope `content_ref` 필드(§8). `null` = 인라인 `payload`만 사용.
   "bucket": "aura-content",
   "key": "tenants/{tenant_id}/refs/{yyyy}/{mm}/{content_id}",
   "size_bytes": 400000,
-  "content_type": "application/octet-stream",
-  "enc": {
-    "alg": "AES-256-GCM",
-    "kid": "tenant:{tenant_id}:user:{user_id}:v1"
-  }
+  "content_type": "application/octet-stream"
 }
 ```
 
@@ -80,9 +76,8 @@ NATS envelope `content_ref` 필드(§8). `null` = 인라인 `payload`만 사용.
 | `scheme` | Y | 고정 `"s3"` |
 | `bucket` | Y | 기본 `aura-content` |
 | `key` | Y | 반드시 `tenants/{tenant_id}/…` 로 시작. 테넌트 교차 키 금지 |
-| `size_bytes` | Y | 암호문 바이트(헤더 제외 시 구현 DESIGN에 명시) |
+| `size_bytes` | Y | 객체 바이트 |
 | `content_type` | N | 기본 `application/octet-stream` |
-| `enc` | Y (핫 PII/본문) | `alg`+`kid`. 평문 업로드 금지(§9.3). 사용자 있는 핫 객체 kid=`tenant:{tenant_id}:user:{user_id}:v{N}` · 사용자 없는 테넌트 객체만 `tenant:{tenant_id}:v{N}` · N은 1부터. 마스터 키 유도 금지. erase=키 파기(crypto-shred) — [`compliance-erase.md`](compliance-erase.md) |
 | URI 단축 | — | 로그용 `s3://{bucket}/{key}` 허용. SoR은 위 JSON |
 
 **256KB 규칙 (V2.1)**
@@ -103,7 +98,8 @@ NATS envelope `content_ref` 필드(§8). `null` = 인라인 `payload`만 사용.
 | 읽기 | `svc-memory` · (필요 시) compliance erase. Agent는 recall 응답만 |
 | 네트워크 | Pod **Egress NetworkPolicy deny-default**; 허용 object store endpoint(`AURA_S3_ENDPOINT`)만 allow (§9.1) |
 | 시크릿 | access key는 Secret+짧은 프로세스 캐시. 로그/OTel/NATS에 평문 키·본문 금지 |
-| 테넌트 | 키 prefix `tenants/{tenant_id}/` + `enc.kid` 테넌트 키. 교차 테넌트 Get은 앱에서 거부 |
+| 테넌트 | 키 prefix `tenants/{tenant_id}/`. 교차 테넌트 Get은 앱에서 거부 |
+| 저장 암호화 | 볼륨 암호화(§9.3). 앱은 객체를 따로 암호화하지 않는다. 개인정보 파기는 객체를 직접 삭제한다 — [`compliance-erase.md`](compliance-erase.md) |
 
 ---
 
@@ -131,6 +127,6 @@ PASS = 본 문서에 RustFS · S3/SigV4 · 256KB ref-only · schema/권한 · AR
 
 ## 참고
 
-- §8 envelope · §9.3 crypto-shred · ROADMAP 결정 로그 (2026-11-28 Object Store = RustFS 단독 · Garage 제거)
+- §8 envelope · §9.3 저장 암호화·파기 · ROADMAP 결정 로그 (2026-11-28 Object Store = RustFS 단독 · Garage 제거)
 - Barman 버킷 분리: [`pg-ha-pitr-topology.md`](pg-ha-pitr-topology.md)
 - wiki: Aura Object Store 제품 페이지 없음(2026-11-19 검색) — 본 L0가 정본

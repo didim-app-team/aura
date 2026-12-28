@@ -74,7 +74,7 @@ grep -Eq '\[x\].*compliance\.erase|\[x\].*erase' "$ROADMAP" || fail "ROADMAP era
 grep -q 'check-compliance-erase' "$SETUP" || fail "SETUP must name check-compliance-erase.sh"
 grep -Eqi 'compliance\.erase|compliance-erase|services/compliance' "$AGENTS" \
   || fail "AGENTS must mention compliance erase"
-grep -Eqi 'crypto-shred|enc\.kid|erase' "$CONTENT_REF" || fail "content-ref doc must mention erase"
+grep -q 'compliance-erase.md' "$CONTENT_REF" || fail "content-ref doc must mention erase"
 
 [[ -f "$ROOT/deploy/docs/offboarding.md" ]] || fail "missing offboarding design"
 node "$ROOT/services/control/erasures.selftest.js" || fail "erasures selftest"

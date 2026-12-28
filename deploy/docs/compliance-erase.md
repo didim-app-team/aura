@@ -105,7 +105,7 @@
 | | `asset_permissions` · `asset_settings` | 에이전트·MCP의 소유자·공유·개인 설정 — 탈퇴의 일 |
 | | `audit_records` | 감사 기록의 행위자. 계정이 있는 동안 바꾸지 않는다 |
 | `not_erased` | `shared_sessions` · `shared_files` | 다른 사용자도 쓰는 대화·파일. 그 대화 안의 본인 메시지·메모리는 지운다 |
-| | `archive_files` · `encrypted_refs` | 기록에 없는 `archive/` 객체(내용을 알 수 없음) · 키 파기 실패 또는 공유로 남은 암호문 |
+| | `archive_files` | 기록에 없는 `archive/` 객체(내용을 알 수 없음) |
 | | 그 밖의 표 이름 | 지우지 못한 행(예: 이름이 규칙과 다른 `personal_secrets`) |
 | `unverifiable` | `unowned_*` | 누구 것인지 기록이 없음(`unowned_archived_items` = 아카이브 안의 행) |
 | | `unidentified_events` | 위 「불명」 메시지(최대 90일 뒤 만료) |
@@ -119,17 +119,34 @@
 
 | 키 | 남는 것 |
 |----|---------|
-| `encryption_keys` | 키 파기는 수행하지만 OpenBao 백업·봉인 키 사본은 이 기능이 검사하지 않는다 |
-| `backups` | PG 백업/WAL. 보존 기간 뒤 만료되며, **복구하면 지운 데이터가 돌아온다** → 복구 뒤 완료된 요청을 다시 실행해야 한다(미구현 · 지금 할 일은 [`backup-restore.md`](backup-restore.md) «개인정보») |
+| `backups` | 백업 파일 · PG 백업/WAL. 보존 기간 뒤 만료되며, **복구하면 지운 데이터가 돌아온다** → 복구 뒤 사용자에게 열기 전에 다시 파기한다(아래 · 미구현) |
 | `logs` | 컨테이너 로그 · OTel |
 | `external_providers` | LLM 제공자 · 외부 MCP가 보관하는 사본 |
 | `bundle_contents` | 번들 zip 안에 적힌 개인정보 |
 
 ---
 
-## 키 파기(crypto-shredding)
+## 키 파기를 쓰지 않는 이유
 
-유예가 끝난 **1차 파기 시작 직후**, 시크릿·PG·archive·파일·NATS보다 **앞에서** 대상 kid를 Transit에서 파기하고 키 캐시를 무효화한다. 사용자 파기는 `tenant:{tenant_id}:user:{user_id}:v{N}`, 테넌트 파기는 `tenant:{tenant_id}:v{N}`와 그 테넌트 사용자 kid. 마스터 키에서 유도한 키는 쓰지 않는다. 파기 뒤 남은 암호문은 복호 불가이므로, 파기에 성공한 뒤 지운 `enc` 참조는 `encrypted_refs`로 세지 않는다. 공유로 남는 첨부가 업로더 user kid면 키 파기 후 열 수 없어 `encrypted_refs`/`residual`에 넣는다. 키 파기 실패는 재시도하고, 끝내 못하면 `encrypted_refs`/`residual`. OpenBao env가 없으면 작업자는 시작하지 못한다. live OpenBao 설치는 ROADMAP `@eric`/M5.
+2026-12-28에 OpenBao Transit과 사용자별 키 파기(crypto-shredding)를 폐기했다(§9.3).
+
+- 운영 저장소는 모두 개별 삭제가 된다. 키 파기는 고칠 수 없는 로그나 장기 보관 저장소에서 효과가 크다.
+- 제대로 하려면 대화·메모리·체크포인트·아카이브·NATS까지 암호화해야 하는데, 메모리 검색의 `tsvector`와 임베딩은 평문이어야 한다.
+- 승인 이후 데이터는 남기므로 승인할 때마다 키를 바꿔야 하고, 키 저장소도 데이터 백업과 따로 운영해야 한다.
+
+저장 암호화는 인프라 계층이 맡는다([`../SETUP.md`](../SETUP.md) «전제»). 코드에 남은 Transit 경로와 `encrypted_refs` · `encryption_keys`는 제거 작업에서 지운다.
+
+## 백업 복구 뒤 재파기 (미구현)
+
+| 항목 | 규칙 |
+|------|------|
+| 파기 기록 | 1차 파기를 시작하기 **전에** 백업과 **분리된 곳**에 남긴다. 복구로 되돌아가지 않아야 하고, 백업 보관 기간보다 오래 둔다 |
+| 내용 | `request_id` · `tenant_id` · `scope` · 대상 식별자 · 기준 시각(`approved_at`) |
+| 대상 식별자 | 후보: 지금의 `subject_hash`를 두고 복구된 DB의 사용자 ID를 같은 방식으로 해시해 맞춘다. 사용자 ID 원문을 새로 보관하지 않는다. **확정 필요** |
+| 실행 | 복구 뒤 사용자에게 열기 **전에** 백업 시점에 끝나지 않았거나 그 뒤에 시작된 파기를 원래 기준 시각으로 다시 실행한다. 이미 실행된 요청이므로 24시간 유예를 다시 두지 않는 방식이 필요하다(DB 제약 `chk_compliance_requests_grace`와 함께 설계) |
+| 실패 | 재파기가 끝나지 않으면 서비스를 열지 않는다 |
+
+구현 전까지의 수동 절차는 [`backup-restore.md`](backup-restore.md) «개인정보».
 
 ---
 

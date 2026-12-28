@@ -8,7 +8,7 @@ Resolve wire: [`svc-control-resolve.md`](svc-control-resolve.md).
 
 **이 문서 범위:** 랩 1차 SoR=`K8s Secret` · ref 형식 · Fission mount · mcp-invoke materialize · RBAC · **etcd encryption at rest** · Admin combobox + write-only upsert.  
 **Non-goals:** OpenBao를 **시크릿 값 SoR**로 도입 · control-admin/resolve **앱 계층 암복호화** · resolve NATS에 평문 secrets · Admin Secret **값 재조회** · Git에 실키 커밋.  
-(`compliance.erase` Transit은 별 트랙 — 값 스토어와 분리.)
+(OpenBao는 Aura 전체에서 쓰지 않는다 — 저장 암호화·파기는 ARCHITECTURE §9.3.)
 
 ---
 

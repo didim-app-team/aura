@@ -125,7 +125,7 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 | 2026-11-17 | **멀티테넌트 HNSW**: 공유 `model_key` + **pgvector ≥0.8 `hnsw.iterative_scan`** 필수; 앱 post-filter 금지. M1 왜곡 테넌트 픽스처 검증. 실패 시 T1 테넌트 해시 파티션 / T2 whale 분리 | 소형 테넌트 전역 Top-K post-filter → Recall 0 |
 | 2026-11-17 | **그래프 순회 방어**: edges out+**in** partial(`valid_until IS NULL`); max_depth=2, per_hop_limit=50, visited, supernode cap. M1 인덱스·한도 수치 고정, M4 구현 | 슈퍼노드 1–2홉 fan-out 폭발 |
 | 2026-11-17 | **테넌트 Fair Queue**: Gateway Token Bucket + max_inflight **필수**(NATS Account와 독립). 상태=NATS KV 권장. SLO 미달 시 F1 테넌트 subject 샤딩 | 공유 AURA_TASKS FIFO → noisy neighbor 기아 |
-| 2026-11-17 | **P2 엔터프라이즈**: 샌드박스(gVisor/Kata)+Egress NP; NATS mTLS·시크릿 TTL 캐시; GDPR content_ref+crypto-shred; **LLM Gateway**; sync Warm p95 < 1–2s; PG Multi-AZ/PITR; MaxDeliver+AURA_DLQ | 1만+/10년 보안·비용·컴플라이언스 |
+| 2026-11-17 | **P2 엔터프라이즈**: 샌드박스(gVisor/Kata)+Egress NP; NATS mTLS·시크릿 TTL 캐시; GDPR content_ref+crypto-shred(2026-12-28 폐기); **LLM Gateway**; sync Warm p95 < 1–2s; PG Multi-AZ/PITR; MaxDeliver+AURA_DLQ | 1만+/10년 보안·비용·컴플라이언스 |
 | (M1) | iterative_scan + **PG HA/RPO/RTO 초안** (활성 임베딩 실값은 2026-11-18 행) | M1에서 고정 (BM25·Pooler 제품은 2026-11-18 확정) |
 | 2026-11-17 | **sync Warm 단일 홉 p95 ≈ 0.6ms** (`smoke-sync-rpc.sh` n=20, Core local). 연쇄 목표 p95 < 1–2s 유지. async 콜드 p95는 별도 기입 | V0.2 스모크 |
 | 2026-11-18 | **PG + Pooler 스모크 계획** 문서화 — [`deploy/docs/pg-pooler-smoke-plan.md`](deploy/docs/pg-pooler-smoke-plan.md) (설치·제품 확정·실측은 M1 V1.1) | M0 권장 체크 |
@@ -197,7 +197,7 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 | 2026-11-19 | **정기 PG 복구 훈련 캘린더 M5 고정** — cadence **quarterly≥1** · soft due_by=분기 말월 1일 UTC · 스택변경 follow-up **≤14일** · mode `cluster` 선호/`lab` 허용 · UI·자동 apply 비채택 · lab-1=2026-Q4 시드 | §9.6 · [`deploy/docs/pg-pitr-drill-calendar.md`](deploy/docs/pg-pitr-drill-calendar.md)·`check-pg-pitr-drill-calendar.sh` · [`services/ops/pitr-drill/calendar.js`](services/ops/pitr-drill/calendar.js) |
 | 2026-11-19 | **NATS mTLS + 시크릿 마스킹/TTL 캐시 M3 고정** — overlay `tls { verify: true }` · `maskSecrets` · `createSecretsCache` TTL≤60s · `aura.events.control.secrets.rotated` 무효화 · live cert 클러스터 CI 필수 아님 | §9.2 · [`deploy/docs/nats-mtls-secrets.md`](deploy/docs/nats-mtls-secrets.md)·`check-nats-mtls-secrets.sh` · `deploy/k8s/nats-mtls/` · [`services/control/`](services/control/) |
 | 2026-11-19 | **OTel (Function·NATS·PG) + 시크릿 마스킹 검증 M4** — `aura.tenant_id`/`session_id`/`run_id` 필수 · attribute 허용 목록 · `maskSecrets` 재사용 · DSN/`db.query.parameter.*` 금지 · Collector live=후속 | §9.2 · [`deploy/docs/otel-function-nats-pg.md`](deploy/docs/otel-function-nats-pg.md)·`check-otel-function-nats-pg.sh` · [`services/otel/`](services/otel/) |
-| 2026-11-19 | **compliance.erase 초안 M4** — KMS=**OpenBao Transit** · kid `tenant:…:vN` / `tenant:…:user:…:vN` · shred→cache invalidate→PG redact→`refs/` Delete · 복호 가능 ciphertext 부재 · pending 24h · live OpenBao=후속 | §9.3 · [`deploy/docs/compliance-erase.md`](deploy/docs/compliance-erase.md)·`check-compliance-erase.sh` · [`services/compliance/`](services/compliance/) · `deploy/k8s/compliance-erase/` |
+| 2026-11-19 | **compliance.erase 초안 M4** — ~~KMS=**OpenBao Transit**~~(2026-12-28 철회) · kid `tenant:…:vN` / `tenant:…:user:…:vN` · shred→cache invalidate→PG redact→`refs/` Delete · 복호 가능 ciphertext 부재 · pending 24h · live OpenBao=후속 | §9.3 · [`deploy/docs/compliance-erase.md`](deploy/docs/compliance-erase.md)·`check-compliance-erase.sh` · [`services/compliance/`](services/compliance/) · `deploy/k8s/compliance-erase/` |
 | 2026-11-19 | **`aura.rpc.control.resolve` 브리지 M3 고정** — Core RR `aura-control-resolve-rr` **replicas≥2** · Warm `MinScale≥2` · queue-group `aura-control-resolve` · Rust Deployment · Pooler SELECT=후속 | [`deploy/docs/control-resolve-bridge.md`](deploy/docs/control-resolve-bridge.md)·`check-control-resolve-bridge.sh` · [`services/control/`](services/control/) |
 | 2026-11-19 | **`agent_checkpoints` 예외 테이블 DDL M3 고정** — 이름=`agent_checkpoints` · FORCE RLS · UNIQUE(tenant,run,seq) · kind turn/tool/final · state JSONB+`content_ref`(256KB+) · writer=`agent_invoke` only · Pooler+`set_config` · writer/resume=후속 | §1 #10·§6.1.2 · [`deploy/docs/agent-checkpoints.md`](deploy/docs/agent-checkpoints.md)·`agent_checkpoints.sql`·`check-agent-checkpoints.sh` |
 | 2026-11-19 | **M3.5 Agent/MCP 본구현 (Node 먼저)** — `runTurn`=`createAgent`(LangChain.js) · Package=`node-builder`+**archive**(literal 폐기) · LLM=`assertFunctionLlmEgress`+Gateway client · `tools/list` 계약 · live NATS RR/stream · mcp-rr Node 워커 · `agent_checkpoints` writer/resume · **후속** python-env(M3.6)·rust-env PoC | [`deploy/docs/agent-invoke-create-agent.md`](deploy/docs/agent-invoke-create-agent.md) · [`deploy/docs/mcp-tools-list.md`](deploy/docs/mcp-tools-list.md) · [`deploy/docs/fission-node-archive.md`](deploy/docs/fission-node-archive.md) · [`deploy/docs/multi-env-followup.md`](deploy/docs/multi-env-followup.md) |
@@ -225,9 +225,10 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 | 2026-12-02 | **sync RPC 상한 스케일** — Core queue-group 브리지 **in-flight** → KEDA **`metrics-api`** · `min≥2` · Prometheus 불필요 · mcp sync Function은 poolmgr(축 분리) | §3.3·§4.2 · [`services/nats-rpc-bridge/DESIGN.md`](services/nats-rpc-bridge/DESIGN.md) · `check-nats-rpc-bridge-scale.sh` |
 | 2026-12-02 | **LLM Gateway 후속(LiteLLM 대비 흡수)** — (1) **response exact-match cache**(Redis 등 · 동일 요청 재호출 절감) · (2) **테넌트 하드 $ budget**+duration reset(관측→차단). semantic cache·LiteLLM 교체·MCP/A2A 게이트웨이 흡수=비채택 | §9.4 · M5 잔여 · [`services/llm-gateway/DESIGN.md`](services/llm-gateway/DESIGN.md) |
 | 2026-12-02 | **LLM 추론 런타임 스케일(방향)** — vLLM · SGLang · ollama 등 **대기 요청수**(waiting/queued)를 KEDA가 보고 스케일. CPU-only·JetStream lag 비채택. 가중치 서빙 제품화는 범위 밖 유지 · 랩/인접 추론 Deployment 시 이 패턴 | §9.4 · 아래 미결정 · 「범위 밖」주석 |
-| 2026-12-22 | **compliance.erase 범위 확정·구현** — 개인정보 파기 ≠ 사용자 탈퇴 ≠ 테넌트 해지 · erase는 계정·에이전트·MCP를 지우거나 이전하지 않고 잔여로 보고 · 남으면 `partial` · 근거는 DB 승인 행(NATS는 깨우기) · 저장 암호화 전까지 직접 삭제(2026-11-19 초안의 OpenBao 선행 단계 대체) | §9.3 · [`deploy/docs/compliance-erase.md`](deploy/docs/compliance-erase.md) · [`deploy/docs/offboarding.md`](deploy/docs/offboarding.md) |
+| 2026-12-22 | **compliance.erase 범위 확정·구현** — 개인정보 파기 ≠ 사용자 탈퇴 ≠ 테넌트 해지 · erase는 계정·에이전트·MCP를 지우거나 이전하지 않고 잔여로 보고 · 남으면 `partial` · 근거는 DB 승인 행(NATS는 깨우기) · 저장 암호화 전까지 직접 삭제(2026-11-19 초안의 OpenBao 선행 단계 대체 · 2026-12-28 직접 삭제로 확정) | §9.3 · [`deploy/docs/compliance-erase.md`](deploy/docs/compliance-erase.md) · [`deploy/docs/offboarding.md`](deploy/docs/offboarding.md) |
 | 2026-12-22 | **compliance.erase 리뷰 반영** — 승인은 등록만, 삭제는 전부 작업자(시크릿 포함 · `delete` 전용 RBAC) · 계획 유효 24시간 ≠ 삭제 유예 24시간 + 취소 · 기준 시각은 저장 시각이 아닌 **요청 시각**(UUIDv7) · 행 단위 보호 · 메시지 소유는 subject별 필드만 · 작업 결과와 잔여 검증 분리 | §9.3 · [`deploy/docs/compliance-erase.md`](deploy/docs/compliance-erase.md) |
 | 2026-12-23 | **샌드박스 기준 변경** — 번들은 내부 직원만 올린다는 전제로 gVisor 필수를 빼고 K8s 권한 축소 + `default` 전체 Egress deny-default + 정적 분석 + 외부 주소 등록제(승인은 후속) · 외부 고객이 올리기 전에 재검토 | [`mcp-bundle-isolation.md`](deploy/docs/mcp-bundle-isolation.md) |
+| 2026-12-28 | **OpenBao · 키 파기 폐기** — 저장 암호화는 인프라 계층(PG·RustFS·JetStream 볼륨 · etcd · 백업) · 파기는 원본 직접 삭제 + 잔여 검증 · 백업은 보관 기간 고정 + 분리된 파기 기록으로 복구 뒤 재파기 · 2026-11-19 OpenBao Transit 결정 철회 · 테넌트 단위 봉투 암호화는 외부 고객이 키 통제를 요구할 때만 검토 | §9.3 · [`compliance-erase.md`](deploy/docs/compliance-erase.md) · [`object-store-content-ref.md`](deploy/docs/object-store-content-ref.md) · [`backup-restore.md`](deploy/docs/backup-restore.md) |
 | (M0) | async 콜드 p95 기입 | M0 잔여 |
 
 ---
@@ -465,7 +466,7 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 - [x] **memory 배치 CronJob only** — consolidate/TTL/archive/object_gc · UTC 일 1회 **one-shot** · 상시 Deployment 없음 · 이미지 **`aura/memory-batch`** — [`deploy/docs/memory-batch-cronjobs.md`](deploy/docs/memory-batch-cronjobs.md)
 - [x] object store 버킷/경로 계약(번들 스토어와 공유 가능) → 결정 로그 ([`object-store-content-ref.md`](deploy/docs/object-store-content-ref.md) · `check-object-store-content-ref.sh`)
 - [x] OTel (Function·NATS·PG) + 시크릿 마스킹 검증 — [`deploy/docs/otel-function-nats-pg.md`](deploy/docs/otel-function-nats-pg.md) · `check-otel-function-nats-pg.sh` · [`services/otel/`](services/otel/) — **정정 2026-12-22:** allowlist·스팬 빌더까지 완료 · 서비스 호출 없음 = [실구현·배선 잔여](#실구현배선-잔여-2026-12-22-코드-대조)
-- [x] `aura.tasks.compliance.erase` — 개인정보 파기 ([`compliance-erase.md`](deploy/docs/compliance-erase.md) · `check-compliance-erase.sh` · [`services/compliance/`](services/compliance/) · `services/control/erasures.js`) — **실구현 2026-12-22**: 관리자 계획→승인→24시간 유예(취소) · PG/`refs/`/JetStream/개인 시크릿 삭제 · 2회 실행 뒤 잔여 검증(보존/미삭제/확인 불가 구분) · 남으면 `.partial` · 작업 이력·이벤트 재발행(`job_runs` · TTL/GC 공용) · **랩 검증**: 임시 DB+실제 Pooler, 일회용 네임스페이스에 실제 이미지·K8s 시크릿·JetStream(10만 메시지) 배포. **제품 DB 미실행** · 키 파기=저장 암호화 도입 뒤 · 계정·자산 정리=[탈퇴·해지](#탈퇴해지)
+- [x] `aura.tasks.compliance.erase` — 개인정보 파기 ([`compliance-erase.md`](deploy/docs/compliance-erase.md) · `check-compliance-erase.sh` · [`services/compliance/`](services/compliance/) · `services/control/erasures.js`) — **실구현 2026-12-22**: 관리자 계획→승인→24시간 유예(취소) · PG/`refs/`/JetStream/개인 시크릿 삭제 · 2회 실행 뒤 잔여 검증(보존/미삭제/확인 불가 구분) · 남으면 `.partial` · 작업 이력·이벤트 재발행(`job_runs` · TTL/GC 공용) · **랩 검증**: 임시 DB+실제 Pooler, 일회용 네임스페이스에 실제 이미지·K8s 시크릿·JetStream(10만 메시지) 배포. **제품 DB 미실행** · 키 파기=폐기(2026-12-28) · 계정·자산 정리=[탈퇴·해지](#탈퇴해지)
 - [x] PG 복구 드릴 1회(PITR) — RPO/RTO 실측 ([`deploy/docs/pg-pitr-drill.md`](deploy/docs/pg-pitr-drill.md) · `check-pg-pitr-drill.sh` · `services/ops/pitr-drill/` · lab-1 RPO≈3.2s · RTO≈3.1s → 예산 ≤5m/≤1h 확정; CNPG/Barman 스케일 재드릴=M5)
 
 **성공 기준**
@@ -517,8 +518,11 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 - [~] **입력 시크릿 토큰 분리** — 외부 공개 전 필수 · 시점과 조건은 「공개 계획」 · **담당: 민경 · 보류**
 - [x] **`aura.events.control.secrets.rotated`** — control-admin이 시크릿을 쓰거나 지울 때 발행 · mcp-invoke 4종이 구독해 캐시를 바로 비움(TTL ≤60s는 유지) · 랩 배포(2026-12-28 · 실제 이벤트 확인은 전) — [`nats-mtls-secrets.md`](deploy/docs/nats-mtls-secrets.md)
 - [ ] **`memory_audit` 기록** — svc-memory 쓰기 경로
-- [ ] **저장 암호화 + 키 파기** — `content_ref.enc` 쓰기 · OpenBao · erase의 키 파기 단계
+- [-] **저장 암호화 + 키 파기** — won't-do(2026-12-28) · OpenBao와 사용자별 키 파기를 쓰지 않음
+- [ ] **OpenBao Transit 코드 제거** — PR #129·#130의 Transit 클라이언트 · 첨부 서버 암호화 · `content_ref.enc` 필수 · erase 키 파기 · `encrypted_refs`/`encryption_keys`를 걷어내고 첨부 presign PUT과 직접 파기를 되살림
+- [ ] **볼륨 저장 암호화** — PostgreSQL · RustFS · NATS JetStream 볼륨을 암호화 디스크에 두는 방식 확정과 적용 — [`deploy/SETUP.md`](deploy/SETUP.md) «전제»
 - [ ] **백업 복구 뒤 재파기** — 복구 시점 이후 완료된 요청을 다시 실행(완료 시 사용자 ID를 지우므로 재실행용 식별자 보관 방식부터 결정) · 그 전까지 수동 절차 — [`backup-restore.md`](deploy/docs/backup-restore.md) «개인정보»
+  - 2026-12-28 설계: 백업과 분리된 파기 기록 · 백업 보관 기간 고정 · 식별자 후보 `subject_hash` 대조 — [`compliance-erase.md`](deploy/docs/compliance-erase.md) «백업 복구 뒤 재파기»
 - [x] **행 없는 개인 시크릿 방지** — 만들 때는 행을 먼저, 지울 때는 K8s 값을 먼저 처리해 도중에 멈춰도 값만 남지 않음 · 랩 적용 — [`compliance-erase.md`](deploy/docs/compliance-erase.md)
 - [ ] **파기 범위 밖 사본** — 로그·OTel 보존 기간 · LLM 제공자/외부 MCP 삭제 요청 · 번들 내부 검사(지금은 결과에 `not_checked`로만 표시)
 - [x] **`agent.invoke.error`에 tenant/session** — task-bridge가 agent·mcp 실패 이벤트에 원본 task의 소유자를 적고 erase가 판정 · 200으로 답한 Python 실패도 error 토픽으로 · `will_retry` — [`deploy/docs/nats-task-bridge.md`](deploy/docs/nats-task-bridge.md)
@@ -593,7 +597,7 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 - [x] Gateway payload `function` 스탬프 live 배선 (`resolve.function` → task) — **정정 2026-12-22:** 구현됨 — `services/gateway/src/lib.rs` `task["function"]` · task-bridge 소비
 - [x] **Overlay `secrets_ref` Secret 이름 combobox** — `GET /v1/secrets` 이름·키 메타 · UI combobox(자유 입력 병행) · 값 노출 금지 · [`secrets-k8s-ref.md`](deploy/docs/secrets-k8s-ref.md)
 - [x] **Admin Secret 쓰기(write-only)** — Create/Rotate drawer → `PUT /v1/secrets/{name}` · merge 시 blank=keep · `secrets_ref` 자동 기입 · 값 재조회 없음 · at-rest=etcd · control-admin SA+RBAC(`deploy/k8s/mcp-secrets` · `control-admin`)
-- [-] **Overlay `secrets_ref` multi-scheme / OpenBao 값 스토어** — won't-do · `compliance.erase` Transit은 별 트랙
+- [-] **Overlay `secrets_ref` multi-scheme / OpenBao 값 스토어** — won't-do · OpenBao는 Aura 전체에서 쓰지 않음(2026-12-28)
 - [x] **번들 입력 항목·개인 시크릿·바인딩** — [`bundle-inputs-user-secrets.md`](deploy/docs/bundle-inputs-user-secrets.md) §11 순서: DDL+스키마 검사 → resolve parity → secrets-resolver ns ref·API 읽기·값 선택 → mcp-invoke 4종+RBAC → control-admin `/v1/me/secrets`·`/v1/me/inputs`·activate 검사 → Admin 입력 항목 편집기 → Chat 프로필·빌더·채팅 전 점검 → 랩 E2E · 후속: agent 번들 입력 · OAuth · `any_of` · global MCP 테넌트 공통 키 · erase 연동 · **Done 2026-12-16** · main `051555f` · GHCR `sha-051555f` · `check-bundle-inputs.sh`+`smoke-bundle-inputs-e2e.sh` PASS · tenant_cd test+qa+aa+prod
 
 **Non-goals:** OIDC/SSO · KV 직접 접속 · Admin→Gateway HTTP · 과금 SPA · Admin Secret **값 재조회** · resolve NATS 평문 secrets · OpenBao를 MCP/agent 시크릿 SoR로 도입.
@@ -869,7 +873,7 @@ Strangler lab: [`deploy/docs/service-rust-strangler-lab.md`](deploy/docs/service
 
 - [x] `memory/capture/rs` · `memory/rs` — PG 금지/가드 · candidates envelope · subject/idempotency (**로컬 패리티**)
 - [x] **Rust Deployment 바이너리** — `aura-memory-capture` · `aura-memory-recall` · batch 4종 + cron · 이미지 `aura/memory-{capture,recall,batch}:local` · **Node memory/compliance 핸들러 삭제** · live sqlx/S3 배선 완료
-- [x] **compliance-erase / control-resolve Rust** — `aura-compliance-erase` · `aura-control-resolve` · 이미지 `:local` · resolve sqlx Pooler DSN 완료 · OpenBao live=후속
+- [x] **compliance-erase / control-resolve Rust** — `aura-compliance-erase` · `aura-control-resolve` · 이미지 `:local` · resolve sqlx Pooler DSN 완료
 - [x] **실 SQL (store)** — `memory_items` INSERT/UPSERT (`store.rs` · GUC+ON CONFLICT · live `SqlxClient`)
 - [x] **실 SQL (embed)** — `memory_embeddings` halfvec UPSERT (`embed.rs` · GUC+ON CONFLICT `(item_id, model_key)` · live `SqlxClient`)
 - [x] **실 SQL** — graph write + consolidate soft_close+insert **완료** (live `SqlxClient`)
@@ -889,7 +893,7 @@ Strangler lab: [`deploy/docs/service-rust-strangler-lab.md`](deploy/docs/service
 **성공 기준**
 
 - **즉시(충족):** subject/envelope/wire 불변 · workspace `cargo test`/`clippy` · platform Deployment Rust cutover(memory/control/compliance 포함) · Object Store 트랙 비포함 · Admin UI/테넌트 createAgent 유지  
-- **후속 없음(본 마일스톤):** Function live canary **실행** · orch Rust Function 이미지/cutover = **won't-do** · memory live Pooler/S3 **완료** · OpenBao live=별 후속
+- **후속 없음(본 마일스톤):** Function live canary **실행** · orch Rust Function 이미지/cutover = **won't-do** · memory live Pooler/S3 **완료**
 
 ---
 
@@ -910,7 +914,7 @@ Strangler lab: [`deploy/docs/service-rust-strangler-lab.md`](deploy/docs/service
 - ~~gVisor vs Kata 최종 선택~~ — **M3 고정:** 기본=`gvisor`(`runsc`) · 고위험=`kata` ([`mcp-bundle-isolation.md`](deploy/docs/mcp-bundle-isolation.md)); 라이브 apply·실측=후속
 - sync 연쇄 p95 최종(1s vs 2s) — **M0 측정**
 - ~~RPO/RTO **드릴 실측으로 초안 교체**~~ — **M4 확정:** 예산 **RPO ≤ 5m · RTO ≤ 1h**(lab-1 ≈3.2s/3.1s 충족) · [`pg-pitr-drill.md`](deploy/docs/pg-pitr-drill.md). ~~CNPG/Barman 스케일 재드릴=M5~~ → **M5 캘린더** [`pg-pitr-drill-calendar.md`](deploy/docs/pg-pitr-drill-calendar.md) (cluster 드릴은 슬롯·Barman live 시)
-- ~~암호화 키 KMS 제품~~ — **M4 고정:** OpenBao Transit (`openbao-transit`); 클라우드 KMS·live apply=`@eric`/M5
+- ~~암호화 키 KMS 제품~~ — **폐기(2026-12-28):** OpenBao Transit 철회 · 저장 암호화는 인프라 계층(§9.3). 외부 고객이 자기 키로 데이터를 통제하길 원하면 테넌트 단위 봉투 암호화(관리형 KMS)를 그때 검토
 - **온디맨드 memory tool** — 턴 시작 inject(요약 슬롯)만 존재. Agent가 유형별 재질의·item 상세를 tool로 보는 경로 미정. 후보: 플랫폼 내장/서명 MCP → NATS `aura.rpc.memory.recall` 재호출 또는 `memory.get`(예산·원문 덤프 금지는 inject와 동일) · **테넌트 번들/MCP의 PG 직접 SELECT 금지** · `mcp_invoke` PG 금지 유지. 마일스톤 배정=후속(M3.5+/M4 후보)
 - ~~외부 RAG를 플랫폼 엔진으로 내장할지~~ — **고정(2026-11-29):** 외부 RAG=제3자 MCP 다수 옵트인 · 카탈로그 [`external_rags/`](external_rags/) · 계약 [`deploy/docs/external-rag-mcp.md`](deploy/docs/external-rag-mcp.md) · recall 비대체
 - ~~**Opik (LLM Agent 관측)**~~ — **Phoenix로 확정(2026-12-23)** · [`agent-observability-phoenix.md`](deploy/docs/agent-observability-phoenix.md). **잔여 미정:** 인젝터 채널·배치 수치(랩 실측). opt-in = `tenant_meta.capture_content`(2026-12-23). Phoenix PG 연결 경로는 transaction Pooler로 확정(2026-12-23 실측)

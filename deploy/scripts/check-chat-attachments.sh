@@ -7,8 +7,7 @@ ok() { echo "OK: $*"; }
 
 DOC="$ROOT/deploy/docs/chat-attachments.md"
 [[ -f "$DOC" ]] || fail "missing $DOC"
-grep -Eq '/v1/attachments' "$DOC" || fail "doc contract"
-grep -Eq 'plaintext_upload_forbidden|content_ref.enc|enc' "$DOC" || fail "doc must require encrypted upload"
+grep -Eq '/v1/attachments/presign|content_ref|refs/' "$DOC" || fail "doc contract"
 [[ -f "$ROOT/services/control/attachments.js" ]] || fail "missing attachments.js"
 [[ -f "$ROOT/services/chat-ui/src/lib/attachments.ts" ]] || fail "missing chat-ui attachments"
 [[ -f "$ROOT/services/chat-ui/src/components/DragOverlay.tsx" ]] || fail "missing DragOverlay"

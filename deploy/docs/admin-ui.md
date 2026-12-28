@@ -19,7 +19,7 @@ ACL CRUD: [`admin-acl-crud.md`](admin-acl-crud.md).
 |------|------|----------|
 | **PostgreSQL** (`tenant_meta` / `source_meta` / `user_meta` / `control_audit`) | Durable SoR · RLS · audit | 쓰기·읽기 정본. `aura-control-admin` HTTP만 |
 | **NATS JetStream KV** (`quota.{tenant_id}`) | Gateway 공유 런타임 상태. **KV get/CAS/reset = Gateway만** | SoR 아님. Phase 2: UI→control-admin HTTP→`aura.rpc.gateway.quota`→Gateway→KV |
-| **프로세스 캐시** (`secrets-cache` TTL≤60s) | OpenBao ref 가속 | UI 비대상 · plaintext 금지 |
+| **프로세스 캐시** (`secrets-cache` TTL≤60s) | `secrets_ref` 가속 | UI 비대상 · plaintext 금지 |
 | **스트림·env·하드코드 정책** | retention / TTL / inject 예산 등 | 인벤토리만 · UI 쓰기 금지 |
 
 **컨트롤 설정을 KV에 두지 않는다. control-admin이 KV를 열지 않는다.**

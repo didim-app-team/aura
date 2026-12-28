@@ -88,8 +88,8 @@ This file provides guidance to AI coding assistants (Claude Code, Codex, Gemini,
 | `deploy/docs/chat-identity-acl.md` | 유저·그룹 · agent 가시성(`private\|group\|tenant\|global`) · platform 카탈로그 · MCP grant · Chat/Admin 경계 | `deploy/docs/` |
 | `deploy/docs/chat-history-memory.md` | `memory_chat_sessions` · hydrate vs checkpoints | `deploy/docs/` |
 | `deploy/docs/chat-favorites.md` | Gallery 즐겨찾기 · `control_favorites` SoR · `/v1/favorites` | `deploy/docs/` |
-| `deploy/docs/chat-attachments.md` | Chat 첨부 · 서버 Transit 암호화 Put · `content_ref.enc` · `input.attachments` · DragOverlay | `deploy/docs/` |
-| `services/transit/` · `crates/aura-transit` | OpenBao Transit 클라이언트(핫 `content_ref` 암복호 · erase 키 파기) | `services/transit/` · `crates/` |
+| `deploy/docs/chat-attachments.md` | Chat 첨부 · `refs/`presign · `input.attachments` · DragOverlay | `deploy/docs/` |
+| `services/transit/` · `crates/aura-transit` | **제거 예정** — OpenBao Transit 클라이언트([ROADMAP 「실구현·배선 잔여」](ROADMAP.md#실구현배선-잔여-2026-12-22-코드-대조)) | `services/transit/` · `crates/` |
 | `deploy/docs/chat-feedback.md` | 👍👎 · `control_chat_feedback` SoR · `/v1/feedback` · audit | `deploy/docs/` |
 | `deploy/docs/chat-self-service.md` | Chat 셀프서비스 · `/v1/me` · visibility/retire · 헤더 유저/로그아웃 | `deploy/docs/` |
 | `deploy/docs/admin-acl-crud.md` | Admin ACL CRUD · principals/groups · agent/MCP grant | `deploy/docs/` |

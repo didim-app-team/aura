@@ -42,8 +42,8 @@ grep -Eqi 'scheme|s3://' "$DOC" || fail "doc must define scheme / s3:// form"
 # Permissions / isolation.
 grep -Eqi 'Egress|NetworkPolicy|allow' "$DOC" \
   || fail "doc must require Egress allowlist to object store"
-grep -Eqi '암호화|encrypt|crypto|AES|kid' "$DOC" \
-  || fail "doc must mention object encryption / kid for crypto-shred"
+grep -q '볼륨 암호화' "$DOC" \
+  || fail "doc must put storage encryption at the volume layer"
 grep -Eqi '공개|public|ACL.*금지|no public' "$DOC" \
   || fail "doc must ban public ACL / anonymous read"
 
