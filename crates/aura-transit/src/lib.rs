@@ -194,8 +194,9 @@ impl HttpTransit {
     }
 
     fn url(&self, path: &str) -> String {
+        // Vault/OpenBao HTTP API: {addr}/v1/{mount}/{path} — same as Node/Python envTransit.
         format!(
-            "{}/{}/{}",
+            "{}/v1/{}/{}",
             self.addr.trim_end_matches('/'),
             self.mount.trim_matches('/'),
             path.trim_start_matches('/')
@@ -380,5 +381,27 @@ mod tests {
         assert!(ten.contains(&"tenant.ten.user.alice.v1".into()));
         assert!(ten.contains(&"tenant.ten.user.bob.v1".into()));
         assert!(!ten.iter().any(|n| n.contains("other")));
+    }
+
+    #[test]
+    fn http_transit_url_matches_vault_api() {
+        let t = HttpTransit {
+            addr: "http://openbao.example:8200/".into(),
+            token: "t".into(),
+            mount: "transit".into(),
+        };
+        // Node/Python envTransit use `{addr}/v1/{mount}/{path}` for the same env.
+        assert_eq!(
+            t.url("encrypt/tenant.ten.user.alice.v1"),
+            "http://openbao.example:8200/v1/transit/encrypt/tenant.ten.user.alice.v1"
+        );
+        assert_eq!(
+            t.url("keys?list=true"),
+            "http://openbao.example:8200/v1/transit/keys?list=true"
+        );
+        assert_eq!(
+            t.url("/decrypt/tenant.ten.v1"),
+            "http://openbao.example:8200/v1/transit/decrypt/tenant.ten.v1"
+        );
     }
 }
