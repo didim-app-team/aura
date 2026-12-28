@@ -8,7 +8,6 @@ const {
   sha256Prefixed,
   presignPut,
   presignPutRef,
-  putRefObject,
   assertRefsUri,
 } = require('./get-object');
 
@@ -168,36 +167,6 @@ async function main() {
   await assert.rejects(
     () => getRefObject(attRef, envOpts({ fetchImpl: async () => ({ status: 404, body: '' }) })),
     /content_ref_missing/,
-  );
-
-  const putBody = Buffer.from('cipher');
-  const put = await putRefObject(
-    envOpts({
-      content_uri: attRef,
-      tenant_id: TENANT,
-      body: putBody,
-      fetchImpl: async (url, init) => {
-        assert.strictEqual(init.method, 'PUT');
-        assert.ok(String(url).endsWith(`/aura-content/tenants/${TENANT}/refs/2026/12/abc`));
-        assert.deepStrictEqual(init.body, putBody);
-        return { status: 200 };
-      },
-    }),
-  );
-  assert.strictEqual(put.size_bytes, putBody.length);
-  await assert.rejects(
-    () =>
-      putRefObject(
-        envOpts({
-          content_uri: `s3://aura-content/tenants/${TENANT}/bundles/mcp/demo/1/mod.js`,
-          tenant_id: TENANT,
-          body: putBody,
-          fetchImpl: async () => {
-            throw new Error('fetch_should_not_run');
-          },
-        }),
-      ),
-    /content_ref_uri_tenant_mismatch/,
   );
 
   console.log('get-object.selftest: PASS');

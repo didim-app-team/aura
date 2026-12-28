@@ -163,7 +163,6 @@ dependencies = [
  "aura-memory",
  "aura-nats",
  "aura-s3",
- "aura-transit",
  "chrono",
  "futures-util",
  "reqwest",
@@ -282,7 +281,6 @@ dependencies = [
  "aura-nats",
  "aura-s3",
  "aura-tenant-tx",
- "aura-transit",
  "axum",
  "bytes",
  "chrono",
@@ -417,16 +415,6 @@ name = "aura-tenant-tx"
 version = "0.1.0"
 dependencies = [
  "thiserror 2.0.21",
-]
-
-[[package]]
-name = "aura-transit"
-version = "0.1.0"
-dependencies = [
- "base64 0.22.1",
- "serde_json",
- "thiserror 2.0.21",
- "ureq",
 ]
 
 [[package]]

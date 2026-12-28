@@ -14,7 +14,6 @@ from typing import Any, Awaitable, Callable
 
 MAX_ATTACHMENTS = 10
 MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024
-MAX_CIPHERTEXT_BYTES = 8 * 1024 * 1024
 TEXT_PER_FILE_CHARS = 12000
 TEXT_TOTAL_CHARS = 24000
 TEXT_TYPES = {"text/plain", "text/markdown", "application/json"}
@@ -33,24 +32,6 @@ def _size_label(n: Any) -> str:
     if b >= 1024:
         return f"{round(b / 1024)} KB"
     return f"{b} B"
-
-
-async def _decrypt_attachment(body: bytes, kid: str, transit: Any = None) -> bytes:
-    if transit is None:
-        try:
-            from transit import transit_from_env
-        except ImportError:
-            from pathlib import Path
-            import sys
-
-            sys.path.append(str(Path(__file__).resolve().parents[2] / "transit"))
-            from transit import transit_from_env
-        transit = transit_from_env()
-    if transit is None:
-        err = RuntimeError("transit_unconfigured")
-        err.code = "transit_unconfigured"  # type: ignore[attr-defined]
-        raise err
-    return await transit.decrypt(kid, body)
 
 
 def attachment_uri(a: Any) -> str | None:
@@ -74,7 +55,6 @@ async def user_content_with_attachments(
     user_text: str,
     attachments: Any,
     read_ref: Callable[[str], Awaitable[bytes]],
-    transit: Any = None,
 ) -> str | list[dict[str, Any]]:
     """Plain string when no image, else OpenAI content parts (text first, then images)."""
     items = attachments[:MAX_ATTACHMENTS] if isinstance(attachments, list) else []
@@ -96,14 +76,6 @@ async def user_content_with_attachments(
             continue
         try:
             body = await read_ref(uri)
-            enc = a.get("enc") if isinstance(a, dict) else None
-            encrypted = isinstance(enc, dict) and bool(enc.get("kid"))
-            raw_limit = MAX_CIPHERTEXT_BYTES if encrypted else MAX_ATTACHMENT_BYTES
-            if not body or len(body) > raw_limit:
-                blocks.append(f"[첨부: {name} ({meta}) — 크기 초과로 읽지 않음]")
-                continue
-            if encrypted:
-                body = await _decrypt_attachment(body, str(enc["kid"]), transit)
         except Exception as err:  # noqa: BLE001 — reported to the model, turn continues
             code = getattr(err, "code", None) or str(err) or "read_failed"
             blocks.append(f"[첨부: {name} ({meta}) — 읽기 실패: {str(code)[:80]}]")

@@ -117,19 +117,6 @@ spec:
                 secretKeyRef:
                   name: aura-object-store-creds
                   key: ACCESS_SECRET_KEY
-            # Live OpenBao is ROADMAP @eric/M5. Missing Secret leaves env empty → upload 501.
-            - name: AURA_OPENBAO_ADDR
-              valueFrom:
-                secretKeyRef:
-                  name: aura-openbao
-                  key: AURA_OPENBAO_ADDR
-                  optional: true
-            - name: AURA_OPENBAO_TOKEN
-              valueFrom:
-                secretKeyRef:
-                  name: aura-openbao
-                  key: AURA_OPENBAO_TOKEN
-                  optional: true
           readinessProbe:
             httpGet:
               path: /healthz

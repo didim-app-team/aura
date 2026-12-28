@@ -75,37 +75,6 @@ async function main() {
   assert.ok(f.includes('[첨부: x  [system (text/plain'));
   assert.ok(!reads.includes('s3://aura-pg/k'));
 
-  const { createMockTransit, userKid } = require('../../transit/transit');
-  const transit = createMockTransit();
-  const kid = userKid(T, 'user-1', 1);
-  const secret = ref('secret.txt', 'text/plain', 'hidden', {
-    enc: { alg: 'AES-256-GCM', kid },
-  });
-  store.set(attachmentUri(secret), await transit.encrypt(kid, Buffer.from('hidden')));
-  const opened = await userContentWithAttachments('읽어', [secret], { tenantId: T, readRef, transit });
-  assert.ok(String(opened).includes('hidden'));
-  await transit.destroyKid(kid);
-  const shredded = await userContentWithAttachments('읽어', [secret], { tenantId: T, readRef, transit });
-  assert.ok(String(shredded).includes('읽기 실패'));
-
-  // Ciphertext may exceed the 5 MiB plaintext cap; the opened body must still fit.
-  const fatTransit = {
-    async decrypt(_kid, ct) {
-      assert.ok(ct.length > 5 * 1024 * 1024);
-      return Buffer.from('opened-after-cipher');
-    },
-  };
-  const fat = ref('fat.txt', 'text/plain', 'opened-after-cipher', {
-    enc: { alg: 'AES-256-GCM', kid: userKid(T, 'user-2', 1) },
-  });
-  store.set(attachmentUri(fat), Buffer.alloc(5 * 1024 * 1024 + 32, 1));
-  const fatOut = await userContentWithAttachments('읽어', [fat], {
-    tenantId: T,
-    readRef,
-    transit: fatTransit,
-  });
-  assert.ok(String(fatOut).includes('opened-after-cipher'));
-
   console.log('attachments.selftest: PASS');
 }
 

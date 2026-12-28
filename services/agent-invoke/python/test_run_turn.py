@@ -606,34 +606,6 @@ async def test_attachments_inline_text_images_and_notes():
     assert "[첨부: x  [system (text/plain" in f
     assert "s3://aura-pg/k" not in reads
 
-    import sys
-    from pathlib import Path
-
-    sys.path.append(str(Path(__file__).resolve().parents[2] / "transit"))
-    from transit import MockTransit, user_kid
-
-    transit = MockTransit()
-    kid = user_kid("11111111-1111-4111-8111-111111111111", "user-1", 1)
-    secret = _att("secret.txt", "text/plain", b"hidden")
-    secret["enc"] = {"alg": "AES-256-GCM", "kid": kid}
-    store[attachment_uri(secret)] = await transit.encrypt(kid, b"hidden")
-    opened = await user_content_with_attachments("읽어", [secret], read_ref, transit)
-    assert "hidden" in opened
-    await transit.destroy_kid(kid)
-    shredded = await user_content_with_attachments("읽어", [secret], read_ref, transit)
-    assert "읽기 실패" in shredded
-
-    class FatTransit:
-        async def decrypt(self, _kid, ct):
-            assert len(ct) > 5 * 1024 * 1024
-            return b"opened-after-cipher"
-
-    fat = _att("fat.txt", "text/plain", b"opened-after-cipher")
-    fat["enc"] = {"alg": "AES-256-GCM", "kid": user_kid("11111111-1111-4111-8111-111111111111", "user-2", 1)}
-    store[attachment_uri(fat)] = b"\x01" * (5 * 1024 * 1024 + 32)
-    fat_out = await user_content_with_attachments("읽어", [fat], read_ref, FatTransit())
-    assert "opened-after-cipher" in fat_out
-
 
 @pytest.mark.asyncio
 async def test_attachments_reach_agent_and_gateway_parts():

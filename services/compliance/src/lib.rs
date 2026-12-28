@@ -36,7 +36,7 @@ const LEASE: &str = "10 minutes";
 
 /// Personal data this feature does not look at. Always listed with the result: even `clean` is not
 /// "every copy in existence is gone".
-pub const NOT_CHECKED: &[&str] = &["encryption_keys", "backups", "logs", "external_providers", "bundle_contents"];
+pub const NOT_CHECKED: &[&str] = &["backups", "logs", "external_providers", "bundle_contents"];
 
 #[derive(Debug, thiserror::Error)]
 pub enum EraseError {
@@ -48,8 +48,6 @@ pub enum EraseError {
     Events(String),
     #[error("secrets:{0}")]
     Secrets(String),
-    #[error("transit:{0}")]
-    Transit(String),
     #[error("{0}")]
     State(&'static str),
 }
@@ -159,7 +157,6 @@ fn texts(rows: &[Value], col: &str) -> Vec<String> {
 #[derive(Debug, Default)]
 struct Tally {
     deleted: BTreeMap<&'static str, usize>,
-    keys_shredded: bool,
 }
 impl Tally {
     fn add(&mut self, what: &'static str, n: usize) {
@@ -205,14 +202,6 @@ fn erase_dependents<C: PgClient>(
 
     files.extend(texts(items, "file"));
     files.extend(texts(&audit, "file"));
-    // After a successful shred the remaining ciphertext cannot be opened, so deleted enc refs are not residual.
-    let encrypted = items.iter().filter(|r| r["encrypted"] == true).count();
-    if encrypted > 0 && !t.keys_shredded {
-        c.query(
-            "UPDATE compliance_requests SET encrypted_refs = encrypted_refs + $2::bigint::int WHERE request_id = $1::uuid",
-            &[json!(req.id), json!(encrypted)],
-        )?;
-    }
     claim_files(c, req, files).map(|_| ())
 }
 
@@ -252,8 +241,7 @@ const GOES_ON: &str = "EXISTS (SELECT 1 FROM memory_chat_messages x WHERE x.sess
 OR EXISTS (SELECT 1 FROM memory_items x WHERE x.session_id = s.session_id) \
 OR EXISTS (SELECT 1 FROM memory_topic_summaries x WHERE x.session_id = s.session_id) \
 OR EXISTS (SELECT 1 FROM agent_checkpoints x WHERE x.session_id = s.session_id)";
-const ITEM_COLS: &str = "id::text AS id, metadata #>> '{content_ref,key}' AS file, \
-(metadata #> '{content_ref,enc}') IS NOT NULL AS encrypted";
+const ITEM_COLS: &str = "id::text AS id, metadata #>> '{content_ref,key}' AS file";
 
 /// One batch of conversations; `false` when none is left.
 fn erase_sessions<C: PgClient>(pg: &mut C, req: &Request, t: &mut Tally) -> Result<bool> {
@@ -466,11 +454,10 @@ fn erase_archive<C: PgClient, S: ArchiveStore>(pg: &mut C, s3: &S, req: &Request
     Ok(())
 }
 
-/// What an archived row points to: (`refs/` key, encrypted).
-fn row_file(row: &Row) -> (Option<String>, bool) {
+/// What an archived row points to: `refs/` key.
+fn row_file(row: &Row) -> Option<String> {
     let meta: Value = archive_file::text(row, "metadata").and_then(|m| serde_json::from_str(m).ok()).unwrap_or_default();
-    let key = meta.pointer("/content_ref/key").and_then(Value::as_str).map(str::to_string);
-    (key, meta.pointer("/content_ref/enc").is_some())
+    meta.pointer("/content_ref/key").and_then(Value::as_str).map(str::to_string)
 }
 
 fn replace_file<C: PgClient, S: ArchiveStore>(
@@ -507,7 +494,7 @@ fn replace_file<C: PgClient, S: ArchiveStore>(
                 &[json!(old), json!(new)],
             )?;
         }
-        let used: BTreeSet<String> = kept.iter().filter_map(|r| row_file(r).0).collect();
+        let used: BTreeSet<String> = kept.iter().filter_map(row_file).collect();
         c.query(
             "DELETE FROM memory_content_refs WHERE ref_kind = 'archive' AND ref_id IN ($1, $2) \
              AND object_key NOT IN (SELECT jsonb_array_elements_text($3::jsonb))",
@@ -516,11 +503,11 @@ fn replace_file<C: PgClient, S: ArchiveStore>(
         c.query("UPDATE memory_archive_files SET state = 'discard' WHERE object_key = $1", &[json!(old)])?;
         let items: Vec<Value> = gone
             .iter()
-            .map(|r| json!({"id": archive_file::text(r, "id"), "encrypted": row_file(r).1}))
+            .map(|r| json!({"id": archive_file::text(r, "id")}))
             .collect();
         erase_dependents(c, req, &items, &[], vec![], t)?;
         // Marked for deletion in small batches by `recheck_shared`.
-        let files: BTreeSet<String> = gone.iter().filter_map(|r| row_file(r).0).collect();
+        let files: BTreeSet<String> = gone.iter().filter_map(row_file).collect();
         c.query(
             "UPDATE compliance_requests SET shared_keys = shared_keys || $2::jsonb WHERE request_id = $1::uuid",
             &[json!(req.id), json!(files)],
@@ -764,56 +751,15 @@ fn erase_events<C: PgClient, E: EventStore>(pg: &mut C, ev: &E, req: &Request, t
     Ok(())
 }
 
-fn shred_keys<C: PgClient, T: aura_transit::Transit>(
-    pg: &mut C,
-    transit: &T,
-    req: &Request,
-    t: &mut Tally,
-) -> Result<()> {
-    match aura_transit::shred_subject(transit, &req.tenant, req.principal.as_deref()) {
-        Ok(_) => {
-            t.keys_shredded = true;
-            Ok(())
-        }
-        Err(e) => {
-            tx(pg, req, |c| {
-                c.query(
-                    "UPDATE compliance_requests SET encrypted_refs = GREATEST(encrypted_refs, 1) WHERE request_id = $1::uuid",
-                    &[json!(req.id)],
-                )
-            })?;
-            Err(EraseError::Transit(e.to_string()))
-        }
-    }
-}
-
-/// Shared files that stay after a user-key shred cannot be opened. Count them as encrypted residual.
-fn note_shared_encrypted<C: PgClient>(pg: &mut C, req: &Request, t: &Tally) -> Result<()> {
-    if !t.keys_shredded || req.principal.is_none() {
-        return Ok(());
-    }
-    tx(pg, req, |c| {
-        c.query(
-            "UPDATE compliance_requests SET encrypted_refs = encrypted_refs + (\
-             SELECT count(DISTINCT k) FROM jsonb_array_elements_text(shared_keys) k) \
-             WHERE request_id = $1::uuid AND encrypted_refs = 0",
-            &[json!(req.id)],
-        )
-    })?;
-    Ok(())
-}
-
 /// One store being down does not stop the others; the pass is then repeated as a whole.
-fn run_pass<C: PgClient, S: ArchiveStore, E: EventStore, K: SecretStore, T: aura_transit::Transit>(
+fn run_pass<C: PgClient, S: ArchiveStore, E: EventStore, K: SecretStore>(
     pg: &mut C,
     s3: &S,
     ev: &E,
     k8s: &K,
-    transit: &T,
     req: &Request,
     t: &mut Tally,
 ) -> Result<()> {
-    let keys = shred_keys(pg, transit, req, t);
     let secrets = erase_secrets(pg, k8s, req, t);
     if req.principal.is_some() {
         tx(pg, req, |c| c.query(NOTE_SHARED_SQL, &[json!(req.id), req.who(), json!(req.cutoff)]))?;
@@ -828,8 +774,7 @@ fn run_pass<C: PgClient, S: ArchiveStore, E: EventStore, K: SecretStore, T: aura
     }
     let files = delete_files(pg, s3, req, t);
     let events = erase_events(pg, ev, req, t);
-    let shared = note_shared_encrypted(pg, req, t);
-    keys.and(secrets).and(files).and(events).and(shared)
+    secrets.and(files).and(events)
 }
 
 /// Objects under `archive/` that no `archived` record describes: nobody can say what is in them.
@@ -857,7 +802,7 @@ fn verify<C: PgClient, S: ObjectStore>(pg: &mut C, s3: &S, req: &Request) -> Res
     let missing = || EraseError::State("counts_missing");
     let rows = tx(pg, req, |c| {
         c.query(
-            "SELECT compliance_erase_counts(NULLIF($1, ''), $2::timestamptz) AS n, encrypted_refs::bigint AS encrypted, \
+            "SELECT compliance_erase_counts(NULLIF($1, ''), $2::timestamptz) AS n, \
              (SELECT count(DISTINCT k) FROM jsonb_array_elements_text(shared_keys) k) AS files, \
              (SELECT count(DISTINCT k) FROM jsonb_array_elements_text(shared_sessions) k) AS sessions, \
              COALESCE((progress ->> 'unidentified')::bigint, 0) AS events, \
@@ -895,7 +840,6 @@ fn verify<C: PgClient, S: ObjectStore>(pg: &mut C, s3: &S, req: &Request) -> Res
             ("shared_sessions", row["sessions"].clone()),
             ("shared_files", row["files"].clone()),
             ("archive_files", json!(archive)),
-            ("encrypted_refs", row["encrypted"].clone()),
         ],
     )?;
     let unverifiable = of("unverifiable", &[("unowned_files", json!(unowned)), ("unidentified_events", row["events"].clone()), ("unowned_archived_items", row["archive_unowned"].clone())])?;
@@ -1010,12 +954,11 @@ not_before = now() + make_interval(secs => $4::bigint::int), report = report || 
 WHERE run_id = $1::uuid AND lease_token = $2::uuid AND state = 'running'";
 
 /// Process one due request. `Ok(None)` = nothing to do; otherwise what happened to it.
-pub fn process_next<C: PgClient, S: ArchiveStore, E: EventStore, K: SecretStore, T: aura_transit::Transit>(
+pub fn process_next<C: PgClient, S: ArchiveStore, E: EventStore, K: SecretStore>(
     pg: &mut C,
     s3: &S,
     ev: &E,
     k8s: &K,
-    transit: &T,
     settle_minutes: i64,
 ) -> Result<Option<String>> {
     let rows = pg.query(CLAIM_RUN_SQL, &[])?;
@@ -1049,7 +992,7 @@ pub fn process_next<C: PgClient, S: ArchiveStore, E: EventStore, K: SecretStore,
     };
 
     let mut tally = Tally::default();
-    let mut result = run_pass(pg, s3, ev, k8s, transit, &req, &mut tally);
+    let mut result = run_pass(pg, s3, ev, k8s, &req, &mut tally);
     let mut report = req.report.clone();
     for (what, n) in &tally.deleted {
         let before = report["execution"]["deleted"][*what].as_u64().unwrap_or(0);

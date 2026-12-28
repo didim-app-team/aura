@@ -20,7 +20,6 @@ CREATE TABLE IF NOT EXISTS compliance_requests (
   -- Worker state, cleared at the end.
   shared_keys     JSONB NOT NULL DEFAULT '[]',   -- files another row still used
   shared_sessions JSONB NOT NULL DEFAULT '[]',   -- conversations with other people
-  encrypted_refs  INTEGER NOT NULL DEFAULT 0,
   progress        JSONB NOT NULL DEFAULT '{}',   -- how far each stream has been read
   requested_by    TEXT NOT NULL,
   approved_by     TEXT,
@@ -42,6 +41,8 @@ CREATE TABLE IF NOT EXISTS compliance_requests (
       AND execute_after >= approved_at + interval '24 hours'))
 );
 CREATE INDEX IF NOT EXISTS idx_compliance_requests_tenant ON compliance_requests (tenant_id, created_at DESC);
+-- Existing rows keep every other column. CREATE TABLE IF NOT EXISTS does not drop leftovers.
+ALTER TABLE compliance_requests DROP COLUMN IF EXISTS encrypted_refs;
 
 -- One active request per subject, and a tenant request excludes every user request of that tenant.
 CREATE OR REPLACE FUNCTION compliance_requests_exclusive() RETURNS trigger LANGUAGE plpgsql AS $$

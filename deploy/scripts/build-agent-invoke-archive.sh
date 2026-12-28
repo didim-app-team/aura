@@ -25,7 +25,6 @@ cp "$ROOT/services/hitl/approval.js" "$STAGE/hitl-approval.js"
 cp "$SRC/a2a-client.js" "$STAGE/"
 cp "$ROOT/services/secrets-resolver/resolve-secrets.js" "$STAGE/"
 cp "$ROOT/services/object-store/get-object.js" "$STAGE/"
-cp "$ROOT/services/transit/transit.js" "$STAGE/"
 cp "$ROOT/services/nats-tls/nats-tls.js" "$STAGE/"
 # Span exporter (agent-observability-phoenix.md §2): trace.js → attributes.js → mask.js
 cp "$ROOT/services/otel/trace.js" "$ROOT/services/otel/attributes.js" "$ROOT/services/otel/mask.js" "$STAGE/"

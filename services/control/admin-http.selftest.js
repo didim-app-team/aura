@@ -3,7 +3,6 @@
 const assert = require('assert');
 const crypto = require('crypto');
 const { createAdminHandlers, CONTENT_IMMUTABLE } = require('./admin-http');
-const { createMockTransit } = require('../transit/transit');
 const { createMemorySecretsStore } = require('./secrets-store');
 
 const TENANT_A = '11111111-1111-4111-8111-111111111111';
@@ -1457,7 +1456,6 @@ async function main() {
   const { dispatch: dispatchAttach } = createAdminHandlers({
     client: store,
     authenticate: () => ({ ok: true, actor: 'ops' }),
-    transit: createMockTransit(),
     objectStore: {
       async getObject() {
         return null;
@@ -1479,9 +1477,6 @@ async function main() {
           },
         };
       },
-      async putRefObject() {
-        return { size_bytes: 1 };
-      },
     },
   });
   const attachAuth = { ...auth, headers: { ...auth.headers, 'x-aura-principal-id': 'attach-user' } };
@@ -1495,36 +1490,17 @@ async function main() {
       size_bytes: 12,
     },
   });
-  assert.strictEqual(attachPre.status, 410);
-  assert.strictEqual(attachPre.body.error, 'plaintext_upload_forbidden');
-  const attachPut = await dispatchAttach({
-    ...attachAuth,
-    method: 'POST',
-    path: '/v1/attachments',
-    body: {
-      name: 'note.txt',
-      content_type: 'text/plain',
-      size_bytes: 12,
-      content_base64: Buffer.from('hello world!').toString('base64'),
-    },
-  });
-  assert.strictEqual(attachPut.status, 200);
-  assert.ok(attachPut.body.content_ref.key.includes('/refs/'));
-  assert.strictEqual(attachPut.body.content_ref.enc.alg, 'AES-256-GCM');
-  assert.ok(!attachPut.body.upload_url);
+  assert.strictEqual(attachPre.status, 200);
+  assert.ok(attachPre.body.content_ref.key.includes('/refs/'));
+  assert.strictEqual(attachPre.body.upload_url, 'https://example.invalid/ref-put');
   assert.deepStrictEqual(store.attachments, [
-    { object_key: attachPut.body.content_ref.key, principal_id: 'attach-user' },
+    { object_key: attachPre.body.content_ref.key, principal_id: 'attach-user' },
   ]);
   const attachBad = await dispatchAttach({
     ...attachAuth,
     method: 'POST',
-    path: '/v1/attachments',
-    body: {
-      name: 'x.bin',
-      content_type: 'application/octet-stream',
-      size_bytes: 1,
-      content_base64: Buffer.from('x').toString('base64'),
-    },
+    path: '/v1/attachments/presign',
+    body: { name: 'x.bin', content_type: 'application/octet-stream', size_bytes: 1 },
   });
   assert.strictEqual(attachBad.status, 400);
 

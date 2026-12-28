@@ -32,7 +32,6 @@ cp "$ROOT/services/secrets-resolver/resolve_secrets.py" "$STAGE/"
 # LLM egress client (archive layout: llm_gateway_client.py next to llm_gateway_model.py)
 cp "$ROOT/services/llm-gateway/clients/client.py" "$STAGE/llm_gateway_client.py"
 cp "$ROOT/services/object-store/get_object.py" "$STAGE/"
-cp "$ROOT/services/transit/transit.py" "$STAGE/"
 cp "$ROOT/services/nats-tls/nats_tls.py" "$STAGE/"
 # Span exporter (agent-observability-phoenix.md §2)
 cp "$ROOT/services/otel/python/aura_otel.py" "$ROOT/services/otel/python/aura_otel_trace.py" "$STAGE/"
