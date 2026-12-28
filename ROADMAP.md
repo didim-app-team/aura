@@ -229,6 +229,7 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 | 2026-12-22 | **compliance.erase 리뷰 반영** — 승인은 등록만, 삭제는 전부 작업자(시크릿 포함 · `delete` 전용 RBAC) · 계획 유효 24시간 ≠ 삭제 유예 24시간 + 취소 · 기준 시각은 저장 시각이 아닌 **요청 시각**(UUIDv7) · 행 단위 보호 · 메시지 소유는 subject별 필드만 · 작업 결과와 잔여 검증 분리 | §9.3 · [`deploy/docs/compliance-erase.md`](deploy/docs/compliance-erase.md) |
 | 2026-12-23 | **샌드박스 기준 변경** — 번들은 내부 직원만 올린다는 전제로 gVisor 필수를 빼고 K8s 권한 축소 + `default` 전체 Egress deny-default + 정적 분석 + 외부 주소 등록제(승인은 후속) · 외부 고객이 올리기 전에 재검토 | [`mcp-bundle-isolation.md`](deploy/docs/mcp-bundle-isolation.md) |
 | 2026-12-28 | **OpenBao · 키 파기 폐기** — 저장 암호화는 인프라 계층(PG·RustFS·JetStream 볼륨 · etcd · 백업) · 파기는 원본 직접 삭제 + 잔여 검증 · 백업은 보관 기간 고정 + 분리된 파기 기록으로 복구 뒤 재파기 · 2026-11-19 OpenBao Transit 결정 철회 · 테넌트 단위 봉투 암호화는 외부 고객이 키 통제를 요구할 때만 검토 | §9.3 · [`compliance-erase.md`](deploy/docs/compliance-erase.md) · [`object-store-content-ref.md`](deploy/docs/object-store-content-ref.md) · [`backup-restore.md`](deploy/docs/backup-restore.md) |
+| 2026-12-28 | **복구 뒤 재파기 설계 확정** — 파기 기록은 클러스터 밖 S3 전용 버킷에 추가만 · 식별자=`subject_hash` 대조 · 백업 30일 · 파기 기록 90일 · 원래 `request_id`·`approved_at`·`execute_after`로 재실행 | §9.3 · [`compliance-erase.md`](deploy/docs/compliance-erase.md) «백업 복구 뒤 재파기» |
 | (M0) | async 콜드 p95 기입 | M0 잔여 |
 
 ---
@@ -522,7 +523,7 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 - [ ] **OpenBao Transit 코드 제거** — PR #129·#130의 Transit 클라이언트 · 첨부 서버 암호화 · `content_ref.enc` 필수 · erase 키 파기 · `encrypted_refs`/`encryption_keys`를 걷어내고 첨부 presign PUT과 직접 파기를 되살림
 - [ ] **볼륨 저장 암호화** — PostgreSQL · RustFS · NATS JetStream 볼륨을 암호화 디스크에 두는 방식 확정과 적용 — [`deploy/SETUP.md`](deploy/SETUP.md) «전제»
 - [ ] **백업 복구 뒤 재파기** — 복구 시점 이후 완료된 요청을 다시 실행(완료 시 사용자 ID를 지우므로 재실행용 식별자 보관 방식부터 결정) · 그 전까지 수동 절차 — [`backup-restore.md`](deploy/docs/backup-restore.md) «개인정보»
-  - 2026-12-28 설계: 백업과 분리된 파기 기록 · 백업 보관 기간 고정 · 식별자 후보 `subject_hash` 대조 — [`compliance-erase.md`](deploy/docs/compliance-erase.md) «백업 복구 뒤 재파기»
+  - 2026-12-28 설계 확정: 외부 S3 전용 버킷의 파기 기록(90일) · `subject_hash` 대조 · 백업 30일 · 원래 승인 시각으로 재실행 — [`compliance-erase.md`](deploy/docs/compliance-erase.md) «백업 복구 뒤 재파기»
 - [x] **행 없는 개인 시크릿 방지** — 만들 때는 행을 먼저, 지울 때는 K8s 값을 먼저 처리해 도중에 멈춰도 값만 남지 않음 · 랩 적용 — [`compliance-erase.md`](deploy/docs/compliance-erase.md)
 - [ ] **파기 범위 밖 사본** — 로그·OTel 보존 기간 · LLM 제공자/외부 MCP 삭제 요청 · 번들 내부 검사(지금은 결과에 `not_checked`로만 표시)
 - [x] **`agent.invoke.error`에 tenant/session** — task-bridge가 agent·mcp 실패 이벤트에 원본 task의 소유자를 적고 erase가 판정 · 200으로 답한 Python 실패도 error 토픽으로 · `will_retry` — [`deploy/docs/nats-task-bridge.md`](deploy/docs/nats-task-bridge.md)
