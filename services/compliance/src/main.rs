@@ -2,6 +2,7 @@
 //! `--once` processes what is due and exits.
 
 use aura_compliance_erase::{process_next, secrets::K8s, streams::Nats, SETTLE_MINUTES};
+use aura_transit::HttpTransit;
 use aura_memory::job_runs;
 use aura_memory::object_gc::BUCKET;
 use aura_memory::s3_env::s3_env_from_env;
@@ -21,11 +22,12 @@ fn round(settle: i64) -> Result<Nats, String> {
     let s3 = s3_env_from_env().ok_or("AURA_S3_ENDPOINT / ACCESS_KEY_ID / ACCESS_SECRET_KEY required")?;
     let s3 = S3Client::new(&s3.endpoint, &s3.region, &s3.access_key_id, &s3.secret_access_key, BUCKET);
     let k8s = K8s::from_env()?;
+    let transit = HttpTransit::from_env().map_err(|e| e.to_string())?;
     let mut pg = match open_pg_client().map_err(|e| e.to_string())? {
         OpenClient::Live(c) => c,
         OpenClient::Lab(_) => return Err("AURA_DATABASE_PASSWORD required".into()),
     };
-    while let Some(line) = process_next(&mut pg, &s3, &nats, &k8s, settle).map_err(|e| e.to_string())? {
+    while let Some(line) = process_next(&mut pg, &s3, &nats, &k8s, &transit, settle).map_err(|e| e.to_string())? {
         eprintln!("aura-compliance-erase {line}");
     }
     job_runs::publish_pending(&mut pg, &nats)?;

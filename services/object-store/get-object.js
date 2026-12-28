@@ -257,6 +257,42 @@ async function getRefObject(uri, opts) {
   return fetchAuraKey(key, o, 'content_ref_missing');
 }
 
+/**
+ * Server-side Put of a `refs/` object. Chat attachments are encrypted before this call.
+ * @param {{ content_uri: string, tenant_id?: string, tenantId?: string, body: Buffer, content_type?: string, fetchImpl?: Function, env?: object }} opts
+ */
+async function putRefObject(opts) {
+  const o = opts || {};
+  const tenantId = o.tenant_id || o.tenantId;
+  const key = assertRefsUri(o.content_uri, tenantId);
+  const cred = creds(o);
+  if (!cred.endpoint || !cred.region || !cred.accessKeyId || !cred.secretAccessKey) {
+    throw fail('object_store_unconfigured', 500);
+  }
+  const fetchImpl = o.fetchImpl || global.fetch;
+  if (typeof fetchImpl !== 'function') {
+    throw fail('object_store_unconfigured', 500);
+  }
+  const body = Buffer.isBuffer(o.body) ? o.body : Buffer.from(o.body || []);
+  const payloadHash = crypto.createHash('sha256').update(body).digest('hex');
+  const base = String(cred.endpoint).replace(/\/$/, '');
+  const url = new URL(`${base}/aura-content/${encodeKey(key)}`);
+  const headers = signRequest('PUT', url, cred, payloadHash, {
+    'content-type': o.content_type || 'application/octet-stream',
+  });
+  let res;
+  try {
+    res = await fetchImpl(url.toString(), { method: 'PUT', headers, body });
+  } catch (_) {
+    throw fail('object_store_put_failed', 502);
+  }
+  const status = res && res.status != null ? Number(res.status) : 200;
+  if (status >= 300) {
+    throw fail('object_store_put_failed', 502);
+  }
+  return { key, size_bytes: body.length };
+}
+
 async function fetchAuraKey(key, o, missingCode) {
   const cred = creds(o);
   if (!cred.endpoint || !cred.region || !cred.accessKeyId || !cred.secretAccessKey) {
@@ -293,6 +329,7 @@ module.exports = {
   assertRefsUri,
   getObject,
   getRefObject,
+  putRefObject,
   authorizePut,
   presignPut,
   presignPutRef,

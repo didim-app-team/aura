@@ -26,6 +26,8 @@ ok() { echo "OK: $*"; }
 
 # The database approval is the only authority, and "done" needs an empty residual list.
 grep -q 'request_not_approved' "$LIB" || fail "worker must refuse unapproved requests"
+grep -q 'shred_keys' "$LIB" || fail "worker must shred Transit keys before the first pass"
+grep -q 'aura-transit' "$ROOT/services/compliance/Cargo.toml" || fail "erase worker must depend on aura-transit"
 grep -q '(not_erased.is_empty() && unverifiable.is_empty(), retained.is_empty())' "$LIB" || fail "verdict must come from the residual counts"
 # Approval only schedules; the grace period is enforced by the database and by the worker.
 ! grep -Eq "control_user_secrets|DELETE FROM (memory|control)_" "$ROOT/services/control/erasures.js" || fail "control-admin must not erase"

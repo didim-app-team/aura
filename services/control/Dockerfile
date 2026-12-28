@@ -39,6 +39,7 @@ COPY services/control/admin-entrypoint.js \
      services/control/eval-k8s.js ./
 COPY services/nats-tls/nats-tls.js /app/services/nats-tls/nats-tls.js
 COPY services/object-store/get-object.js /app/services/object-store/get-object.js
+COPY services/transit/transit.js /app/services/transit/transit.js
 COPY services/object-store/bundle-zip.js /app/services/object-store/bundle-zip.js
 USER node
 EXPOSE 8080

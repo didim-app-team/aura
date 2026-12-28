@@ -92,7 +92,7 @@ function isChatUserPath(method, path) {
   if (p === '/v1/chat/sessions' || p.startsWith('/v1/chat/sessions/')) return true;
   if (p === '/v1/favorites' || p.startsWith('/v1/favorites/')) return true;
   if (p === '/v1/feedback' || p.startsWith('/v1/feedback/')) return true;
-  if (p === '/v1/attachments/presign' && m === 'POST') return true;
+  if ((p === '/v1/attachments/presign' || p === '/v1/attachments') && m === 'POST') return true;
   if (p === '/v1/sources' && (m === 'GET' || m === 'POST')) return true;
   const sourceOne = p.match(/^\/v1\/sources\/([^/]+)(?:\/(activate|publish|retire|visibility|overlays))?$/);
   if (sourceOne) {

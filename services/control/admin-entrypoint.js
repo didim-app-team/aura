@@ -10,7 +10,9 @@ const {
   getObject,
   presignPut,
   presignPutRef,
+  putRefObject,
 } = require('../object-store/get-object');
+const { transitFromEnv } = require('../transit/transit');
 
 const { Pool } = require('pg');
 const { createAdminServer } = require('./admin-server');
@@ -70,6 +72,9 @@ function buildObjectStore() {
     },
     presignPutRef(opts) {
       return presignPutRef(opts);
+    },
+    async putRefObject(opts) {
+      return putRefObject(opts);
     },
   };
 }
@@ -148,6 +153,7 @@ async function main() {
   const server = createAdminServer({
     client: pool,
     objectStore: buildObjectStore(),
+    transit: transitFromEnv(),
     authenticate: buildAuthenticate(),
     secretsStore: createSecretsStoreFromEnv(),
     inputSecretsStore: createInputSecretsStoreFromEnv(),

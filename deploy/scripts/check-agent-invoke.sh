@@ -75,6 +75,10 @@ grep -q 'aura-agent-pg' "$ROOT/deploy/k8s/agent-invoke/function.yaml" \
   || fail "agent-invoke Function must mount aura-agent-pg"
 grep -q 'aura-agent-pg' "$ROOT/deploy/k8s/agent-invoke-py/function.yaml" \
   || fail "agent-invoke-py Function must mount aura-agent-pg"
+grep -q 'aura-openbao' "$ROOT/deploy/k8s/agent-invoke/function.yaml" \
+  || fail "agent-invoke Function must mount aura-openbao"
+grep -q 'aura-openbao' "$ROOT/deploy/k8s/agent-invoke-py/function.yaml" \
+  || fail "agent-invoke-py Function must mount aura-openbao"
 bash "$ROOT/deploy/scripts/smoke-a2a-live.sh" || fail "smoke-a2a-live.sh failed"
 
 MQT="$K8S_DIR/mqt.yaml"

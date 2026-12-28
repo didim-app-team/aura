@@ -76,7 +76,7 @@ ACL 평가: [`src/acl.rs`](src/acl.rs) · DDL [`deploy/sql/control_acl.sql`](../
 | secrets | `GET /v1/secrets` 이름·키 메타 · `PUT /v1/secrets/{name}` write-only · injectable `secretsStore`(live=K8s) · audit `secret.upsert` · 성공 쓰기/`/v1/me/secrets` 생성·로테이션·삭제 뒤 `aura.events.control.secrets.rotated` 발행(payload ref/id만 · `secrets-rotated.js`) |
 | audit | `GET /v1/audit` · limit·cursor·`action`(optional) · RLS SELECT |
 | favorites | `GET/PUT/DELETE /v1/favorites` · `control_favorites` · principal 스코프([`chat-favorites.md`](../../deploy/docs/chat-favorites.md)) |
-| attachments | `POST /v1/attachments/presign` · `refs/` SigV4 PUT · 소유자 기록 `control_attachments`([`chat-attachments.md`](../../deploy/docs/chat-attachments.md)) |
+| attachments | `POST /v1/attachments` 서버 Transit 암호화 후 `refs/` Put · `content_ref.enc` · 옛 presign은 `410` · 소유자 기록 `control_attachments`([`chat-attachments.md`](../../deploy/docs/chat-attachments.md)) |
 | erasures | `GET/POST /v1/erasures` · `GET /v1/erasures/{id}` · `POST /v1/erasures/{id}/approve`·`/cancel` · ops만 · 승인은 `job_runs` 등록만(24시간 유예 · 삭제는 전부 작업자) · audit에는 `request_id`만([`compliance-erase.md`](../../deploy/docs/compliance-erase.md)) |
 | feedback | `GET/PUT/DELETE /v1/feedback` · `control_chat_feedback` + audit([`chat-feedback.md`](../../deploy/docs/chat-feedback.md)) |
 | tenants | `tenant_meta` ∪ DISTINCT · POST(`display_name`, `id?` 자동 UUID) · PATCH rename · PATCH `{capture_content: bool}`(원문 기록 opt-in · audit `tenant.capture_content` · [`agent-observability-phoenix.md`](../../deploy/docs/agent-observability-phoenix.md) §4) |

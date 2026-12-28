@@ -4,6 +4,7 @@
 use aura_compliance_erase::events::{EventStore, Message};
 use aura_compliance_erase::secrets::{personal_secret_name, SecretStore};
 use aura_compliance_erase::{process_next, DONE_SUBJECT, ERROR_SUBJECT, PARTIAL_SUBJECT};
+use aura_transit::MockTransit;
 use aura_memory::archive::{run_archive, ArchiveStore};
 use aura_memory::archive_file::{decode, text};
 use aura_memory::object_gc::ObjectStore;
@@ -145,12 +146,13 @@ struct T {
     s3: S3,
     ev: Events,
     k8s: K8s,
+    transit: MockTransit,
 }
 impl T {
     fn new() -> Self {
         let mut c = pg();
         c.query("DELETE FROM job_runs", &[]).unwrap();
-        Self { c, id: tenant_id(), s3: S3::default(), ev: Events::default(), k8s: K8s::default() }
+        Self { c, id: tenant_id(), s3: S3::default(), ev: Events::default(), k8s: K8s::default(), transit: MockTransit::new() }
     }
     fn q(&mut self, sql: &str) -> Vec<Value> {
         self.try_q(sql).unwrap_or_else(|e| panic!("{sql}: {e}"))
@@ -263,7 +265,7 @@ impl T {
         Ok(r)
     }
     fn step(&mut self) -> Option<String> {
-        process_next(&mut self.c, &self.s3, &self.ev, &self.k8s, 0).unwrap()
+        process_next(&mut self.c, &self.s3, &self.ev, &self.k8s, &self.transit, 0).unwrap()
     }
     fn result(&mut self, r: &str) -> Value {
         self.q(&format!("SELECT status, verification, report, principal_id FROM compliance_requests WHERE request_id = '{r}'"))[0].clone()
@@ -556,7 +558,7 @@ fn tenant_and_user_requests_exclude_each_other() {
         let go = |user: Option<&'static str>| {
             let id = id.clone();
             std::thread::spawn(move || {
-                let mut t = T { c: pg(), id, s3: S3::default(), ev: Events::default(), k8s: K8s::default() };
+                let mut t = T { c: pg(), id, s3: S3::default(), ev: Events::default(), k8s: K8s::default(), transit: MockTransit::new() };
                 t.request_at(user, "approved", 0).is_ok()
             })
         };
@@ -687,7 +689,7 @@ fn user_erase_takes_the_rows_out_of_the_archive() {
     assert_eq!(t.n("memory_nodes WHERE name = 'Old Alice'"), 0);
     assert_eq!((t.n("memory_archive_files"), t.n("memory_archive_files WHERE state = 'archived'")), (2, 2));
     let v = t.result(&r)["report"].clone();
-    assert_eq!(v["verification"]["not_erased"], json!({"shared_files": 1, "shared_sessions": 1}), "{v}");
+    assert_eq!(v["verification"]["not_erased"], json!({"encrypted_refs": 1, "shared_files": 1, "shared_sessions": 1}), "{v}");
     assert_eq!(v["verification"]["unverifiable"], json!({"unowned_archived_items": 2}));
     assert_eq!(v["execution"]["deleted"]["memory_items"], 2 + 8);
 }

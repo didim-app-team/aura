@@ -5,13 +5,13 @@
 매니페스트: [`deploy/k8s/rustfs/`](../../deploy/k8s/rustfs/)(후속) · 이관 [`object-store-rustfs-migration.md`](../../deploy/docs/object-store-rustfs-migration.md).
 
 **이 문서 범위:** `aura-content` 번들 `GetObject` · Function Pod LRU · **테넌트 zip 해제**(`bundle-zip`).  
-**Non-goals:** `content_ref` 업로드 SDK · `PutObject` · 서명 알고리즘 검증 · Barman 버킷 `aura-pg` · NCP/AWS 전환 · CI 라이브 object-store · Garage 재도입.
+**Non-goals:** 브라우저 `content_ref` presign PUT · 서명 알고리즘 검증 · Barman 버킷 `aura-pg` · NCP/AWS 전환 · CI 라이브 object-store · Garage 재도입.
 
 ---
 
 ## 리더
 
-`get-object.js` / `get_object.py`. `GetObject`만. fetch는 주입하고, 없으면 env의 S3 endpoint(RustFS)로 읽는다. 번들은 `getObject`(`tenants/{t}/bundles/`), Chat 첨부는 `getRefObject`/`get_ref_object`(키가 `tenants/{t}/refs/`로 시작할 때만 · agent-invoke가 사용 · [`chat-attachments.md`](../../deploy/docs/chat-attachments.md) "에이전트 읽기").
+`get-object.js` / `get_object.py`. fetch는 주입하고, 없으면 env의 S3 endpoint(RustFS)로 읽는다. 번들은 `getObject`(`tenants/{t}/bundles/`), Chat 첨부는 `getRefObject`/`get_ref_object`(키가 `tenants/{t}/refs/`로 시작할 때만 · agent-invoke가 사용 · [`chat-attachments.md`](../../deploy/docs/chat-attachments.md) "에이전트 읽기"). control-admin 첨부 업로드는 `putRefObject`로 암호문을 `refs/`에 올린다.
 
 | 조건 | 결과 |
 |------|------|

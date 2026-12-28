@@ -31,7 +31,7 @@ co-located bake ≠ Admin Chat 기능.
 | 도구 선택 | ACL로 보이는 MCP만(외부 RAG=MCP) · Key/연결테스트=Admin |
 | History | `memory_chat_sessions` 목록·rename·hide·제목 다시 만들기 · 원문+조각 `memory_chat_messages` · hydrate=라이브와 같은 화면 복원(도구 카드·A2UI · A2UI 보기 전용 · 없으면 요약+recent) |
 | Favorites | `control_favorites` list/star/unstar · Gallery 토글 |
-| 첨부 | `POST /v1/attachments/presign` · DragOverlay · invoke `input.attachments` |
+| 첨부 | `POST /v1/attachments` · DragOverlay · invoke `input.attachments` |
 | 셀프서비스 | `/v1/me`·groups · owner visibility/retire · 헤더 로그아웃 · **local** 비밀번호 변경(`POST /auth/password`) |
 | 시크릿 | chat-ui **비포함** · Admin 안내만 |
 | 스택 | Tailwind 4 · zustand · zod · RHF · lucide · cva · `react-markdown` · **Pretendard=`pretendard` npm 로컬**(CDN 금지) |

@@ -69,6 +69,8 @@ bash "$ROOT/deploy/scripts/apply-sandbox-egress.sh"
 bash "$ROOT/deploy/scripts/ensure-agent-checkpoint-dsn.sh"
 # The Functions mount ConfigMap aura-hitl and do not start without it. Keeps an existing key and flag.
 AURA_NS="$AURA_NS" bash "$ROOT/deploy/scripts/ensure-hitl-signing.sh"
+# Fission Secret is required even while OpenBao values are empty (placeholder).
+AURA_NS="$AURA_NS" bash "$ROOT/deploy/scripts/ensure-openbao-function-secret.sh"
 kubectl apply -f "$ROOT/deploy/k8s/agent-invoke/function.yaml"
 kubectl apply -f "$ROOT/deploy/k8s/agent-invoke-py/function.yaml"
 

@@ -105,7 +105,7 @@
 | | `asset_permissions` · `asset_settings` | 에이전트·MCP의 소유자·공유·개인 설정 — 탈퇴의 일 |
 | | `audit_records` | 감사 기록의 행위자. 계정이 있는 동안 바꾸지 않는다 |
 | `not_erased` | `shared_sessions` · `shared_files` | 다른 사용자도 쓰는 대화·파일. 그 대화 안의 본인 메시지·메모리는 지운다 |
-| | `archive_files` · `encrypted_refs` | 기록에 없는 `archive/` 객체(내용을 알 수 없음) · 파기할 키 없음 |
+| | `archive_files` · `encrypted_refs` | 기록에 없는 `archive/` 객체(내용을 알 수 없음) · 키 파기 실패 또는 공유로 남은 암호문 |
 | | 그 밖의 표 이름 | 지우지 못한 행(예: 이름이 규칙과 다른 `personal_secrets`) |
 | `unverifiable` | `unowned_*` | 누구 것인지 기록이 없음(`unowned_archived_items` = 아카이브 안의 행) |
 | | `unidentified_events` | 위 「불명」 메시지(최대 90일 뒤 만료) |
@@ -119,7 +119,7 @@
 
 | 키 | 남는 것 |
 |----|---------|
-| `encryption_keys` | 키 파기 — 저장 암호화가 없어 파기할 키도 없다 |
+| `encryption_keys` | 키 파기는 수행하지만 OpenBao 백업·봉인 키 사본은 이 기능이 검사하지 않는다 |
 | `backups` | PG 백업/WAL. 보존 기간 뒤 만료되며, **복구하면 지운 데이터가 돌아온다** → 복구 뒤 완료된 요청을 다시 실행해야 한다(미구현 · 지금 할 일은 [`backup-restore.md`](backup-restore.md) «개인정보») |
 | `logs` | 컨테이너 로그 · OTel |
 | `external_providers` | LLM 제공자 · 외부 MCP가 보관하는 사본 |
@@ -129,7 +129,7 @@
 
 ## 키 파기(crypto-shredding)
 
-§9.3은 암호화 키 파기를 요구하지만 **지금은 파기할 키가 없다.** OpenBao가 설치돼 있지 않고 암호화된 참조(`content_ref.enc`)도 없다. 그래서 평문을 직접 지우며, "키를 파기했다"고 보고하지 않는다. `enc`가 붙은 참조를 지우면 `encrypted_refs`로 세어 `residual`이 된다. 저장 암호화가 들어올 때 키 파기 단계를 1차 파기 **앞에** 넣는다(kid 형식: `tenant:{tenant_id}:user:{user_id}:v{N}` · 마스터 키에서 유도한 키는 금지).
+유예가 끝난 **1차 파기 시작 직후**, 시크릿·PG·archive·파일·NATS보다 **앞에서** 대상 kid를 Transit에서 파기하고 키 캐시를 무효화한다. 사용자 파기는 `tenant:{tenant_id}:user:{user_id}:v{N}`, 테넌트 파기는 `tenant:{tenant_id}:v{N}`와 그 테넌트 사용자 kid. 마스터 키에서 유도한 키는 쓰지 않는다. 파기 뒤 남은 암호문은 복호 불가이므로, 파기에 성공한 뒤 지운 `enc` 참조는 `encrypted_refs`로 세지 않는다. 공유로 남는 첨부가 업로더 user kid면 키 파기 후 열 수 없어 `encrypted_refs`/`residual`에 넣는다. 키 파기 실패는 재시도하고, 끝내 못하면 `encrypted_refs`/`residual`. OpenBao env가 없으면 작업자는 시작하지 못한다. live OpenBao 설치는 ROADMAP `@eric`/M5.
 
 ---
 

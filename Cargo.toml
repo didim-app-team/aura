@@ -10,6 +10,7 @@ members = [
   "crates/aura-nats-smoke",
   "crates/aura-js-worker",
   "crates/aura-s3",
+  "crates/aura-transit",
   "services/nats-rpc-bridge",
   "services/nats-task-bridge",
   "services/gateway",
@@ -30,6 +31,7 @@ default-members = [
   "crates/aura-nats-smoke",
   "crates/aura-js-worker",
   "crates/aura-s3",
+  "crates/aura-transit",
   "services/nats-rpc-bridge",
   "services/nats-task-bridge",
   "services/gateway",
@@ -51,6 +53,7 @@ aura-envelope = { path = "crates/aura-envelope" }
 aura-nats = { path = "crates/aura-nats" }
 aura-js-worker = { path = "crates/aura-js-worker" }
 aura-s3 = { path = "crates/aura-s3" }
+aura-transit = { path = "crates/aura-transit" }
 aura-memory = { path = "services/memory" }
 aura-tenant-tx = { path = "crates/aura-tenant-tx" }
 aura-otel = { path = "crates/aura-otel" }

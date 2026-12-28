@@ -46,6 +46,7 @@ Gateway · LLM Gateway · NATS · Pooler · `svc-control`은 테넌트 코드를
 | K8s API (fetcher · 입력 시크릿 읽기) | `apply-sandbox-egress.sh`가 클러스터 주소로 생성 |
 | 클러스터 **안의** MCP·엔진 (`didimrag-engine` · `sql-mcp`) | `networkpolicy-mcp-targets.yaml` — 대상마다 규칙 하나 |
 | Pooler 5432 (체크포인트) | `networkpolicy-checkpoint-pooler.yaml` |
+| OpenBao Transit 8200 (첨부 복호) | `networkpolicy-openbao.yaml` — live 설치는 ROADMAP `@eric`/M5. 라벨 `app.kubernetes.io/name=aura-openbao` |
 
 막히는 것: PG primary · `control-admin` · Gateway · NATS 모니터링 · 메타데이터 주소 · 사설 IP · 프록시를 거치지 않는 외부 접속. Pooler 5432는 체크포인트용으로 연다.
 
