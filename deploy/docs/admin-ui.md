@@ -242,7 +242,7 @@ append-only · FORCE RLS. activate / retire / overlay upsert·DELETE / source.cr
 | 규칙 | 내용 |
 |------|------|
 | Bundles | runtime 분기 · **Download scaffold** · Entrypoint selector: **`aura:createAgent`**=플랫폼 cfg 시드·무업로드 · **`aura:a2a`**(agent only)=`a2a_endpoint` 시드·무업로드 · Agent Card로 endpoint 채움 · **`aura:streamableHttp`**(mcp only)=`transport`/`mcp_endpoint` 시드·무업로드 · **`main:factory`**=Upload→zip `config.defaults.json` · Custom · Config pretty JSON · **`?from=`** · overlay copy |
-| Sources | status·kind 필터 · 이름 검색(부분 일치) · **이름 클릭 = 상세 Drawer** · **Timeline = `⋯` 메뉴** · **Create → `/bundles`** · **New version → `/bundles?from={id}`** |
+| Sources | status·kind 필터 · 이름 검색(부분 일치) · **이름 클릭 = 상세 Drawer** · **Timeline = `⋯` 메뉴 → Drawer** · **Create → `/bundles`** · **New version → `/bundles?from={id}`** |
 | Sources 상세 Drawer | 읽기 전용 · 열 때마다 `GET /v1/sources/{id}` · 기본 정보 · Config(키·값) · 입력 항목(선언) · 외부 주소(`egress_hosts`) · 시크릿 입력 항목은 `secret_refs` 참조 이름만(같은 키의 `config` 값 숨김) · `catalog: platform` 행은 목록 기본 정보와 안내만 |
 | Overlays | 목록 중심 · New/Edit **drawer** · Delete는 ConfirmDialog 유지 |
 | Tool policies | MCP 선택 → `tools/list`(annotations 힌트) 옆에서 도구별 모드·등급 · 유효 모드 미리보기 · platform 행 읽기 전용 ([`hitl-approval.md`](hitl-approval.md) §3.6) |

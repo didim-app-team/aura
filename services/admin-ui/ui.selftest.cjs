@@ -79,6 +79,21 @@ assert.ok(!/id="retire-reason"/.test(sourcesPage), 'no always-visible retire rea
 assert.ok(/formatApiError/.test(sourcesPage), 'sources uses formatApiError');
 assert.ok(/filter-status|statusFilter/.test(sourcesPage), 'sources status filter');
 assert.ok(/Timeline|source-versions/.test(sourcesPage), 'sources version timeline');
+{
+  const timelineDrawer = (sourcesPage.match(/<Drawer[\s\S]*?<\/Drawer>/g) || []).find((d) =>
+    d.includes('Timeline · ')
+  );
+  assert.ok(timelineDrawer, 'sources timeline opens in a Drawer');
+  assert.ok(/onClose=\{\(\) => setTimeline\(null\)\}/.test(timelineDrawer), 'timeline Drawer closes');
+  assert.ok(/versions\.data/.test(timelineDrawer), 'timeline Drawer lists versions');
+  assert.strictEqual((sourcesPage.match(/<Card>/g) || []).length, 1, 'no timeline Card below the sources table');
+  assert.ok(!/<CardTitle>\s*Timeline/.test(sourcesPage), 'timeline is not a Card');
+  assert.ok(/label: 'Timeline', onSelect: \(\) => setTimeline\(/.test(sourcesPage), 'timeline opens from the row menu');
+  assert.ok(
+    /versions\.isError \? \([\s\S]*?formatApiError\(versions\.error\)[\s\S]*?\) : [\s\S]*?Loading…[\s\S]*?No versions\./.test(timelineDrawer),
+    'timeline Drawer shows error, loading, or empty state exclusively'
+  );
+}
 
 const auditPage = fs.readFileSync(
   path.join(root, 'src/features/audit/audit-page.tsx'),
