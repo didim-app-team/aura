@@ -79,6 +79,10 @@ echo "== login token key + approval key =="
 AURA_NS="$AURA_NS" bash "$ROOT/deploy/scripts/ensure-hmac-secret.sh"
 kubectl -n "$AURA_NS" patch deploy aura-gateway --type strategic -p '{"spec":{"template":{"spec":{"containers":[{"name":"gateway","env":[{"name":"AURA_HITL_SIGNING_KEY","valueFrom":{"secretKeyRef":{"name":"aura-hitl-signing","key":"AURA_HITL_SIGNING_KEY","optional":true}}}]}]}}}}'
 
+# Pin retags images only. OpenBao Transit env is on the control-admin manifest.
+echo "== control-admin manifest (AURA_OPENBAO_*) =="
+kubectl apply -k "$ROOT/deploy/k8s/control-admin"
+
 echo "== pin workloads to tag ${TAG} =="
 while IFS='|' read -r kind name container leaf; do
   [[ -n "$kind" ]] || continue

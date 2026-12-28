@@ -85,7 +85,7 @@ co-located bake ≠ Admin Chat 기능.
 | `/` | admin-ui ops SPA |
 | `/chat/` | chat-ui SPA (`base: '/chat/'`) |
 | `/auth/` 또는 `/oauth2/` | 엣지 AuthN |
-| `/v1/` | `aura-control-admin` |
+| `/v1/` | `aura-control-admin` · `client_max_body_size 8m` (첨부 JSON) |
 | `/agent/` | `aura-gateway` (`proxy_buffering off` · SSE/WS) |
 | `/healthz` | nginx 200 |
 
