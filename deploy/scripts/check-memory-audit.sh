@@ -29,4 +29,17 @@ if grep -Eq "set_config\(\s*'app\.tenant_id'\s*,[^,]+,\s*false\s*\)|SET[[:space:
 fi
 
 ok "memory_audit.sql RANGE(created_at) + FORCE RLS"
+
+AUDIT_RS="$ROOT/services/memory/src/audit.rs"
+[[ -f "$AUDIT_RS" ]] || fail "missing $AUDIT_RS"
+grep -q 'INSERT INTO memory_audit' "$AUDIT_RS" || fail "audit.rs must INSERT INTO memory_audit"
+grep -q "current_setting('app.tenant_id', true)" "$AUDIT_RS" || fail "audit INSERT must use transaction-local GUC"
+for f in store.rs embed.rs graph.rs topic_summaries.rs chat_history.rs facts.rs; do
+  grep -q 'audit::record' "$ROOT/services/memory/src/$f" || fail "$f must record memory_audit"
+done
+grep -q 'content_sha256' "$AUDIT_RS" || fail "audit detail must hash content"
+if grep -E 'json!\(\s*\{[^}]*"content":' "$AUDIT_RS"; then
+  fail "audit detail must not store original content"
+fi
+ok "svc-memory write modules record memory_audit"
 echo "check-memory-audit: PASS"

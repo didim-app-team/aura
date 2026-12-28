@@ -417,6 +417,25 @@ mod tests {
             .calls
             .iter()
             .any(|(sql, _)| sql.contains("COMMIT")));
+        let audits: Vec<_> = client
+            .calls
+            .iter()
+            .filter(|(sql, _)| sql.contains("INSERT INTO memory_audit"))
+            .collect();
+        assert!(!audits.is_empty(), "persist writes must leave memory_audit rows");
+        for (_, params) in &audits {
+            let blob = serde_json::to_string(params).unwrap();
+            assert!(!blob.contains("User plans Tokyo trip"), "{blob}");
+            assert!(!blob.contains("Travel: User plans Tokyo trip"), "{blob}");
+        }
+        let actions: Vec<&str> = audits
+            .iter()
+            .filter_map(|(_, p)| p.get(1).and_then(|v| v.as_str()))
+            .collect();
+        assert!(actions.contains(&"store"));
+        assert!(actions.contains(&"graph"));
+        assert!(actions.contains(&"topic"));
+        assert!(actions.contains(&"chat"));
     }
 
     #[test]

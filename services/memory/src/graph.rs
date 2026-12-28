@@ -43,7 +43,15 @@ RETURNING e.id";
 /// `fact`: `{subject, predicate, object}` of the item that was closed.
 pub fn expire_fact_edge<C: PgClient>(c: &mut C, tenant_id: &str, session_id: &Value, fact: &Value) -> Result<(), StoreError> {
     let params = [json!(tenant_id), session_id.clone(), fact["subject"].clone(), fact["predicate"].clone(), fact["object"].clone()];
-    c.query(EXPIRE_FACT_EDGE_SQL, &params)?;
+    let rows = c.query(EXPIRE_FACT_EDGE_SQL, &params)?;
+    for row in &rows {
+        crate::audit::record(
+            c,
+            None,
+            "graph",
+            json!({ "op": "edge_expire", "edge_id": row.get("id").cloned().unwrap_or(Value::Null) }),
+        )?;
+    }
     Ok(())
 }
 
@@ -451,6 +459,17 @@ pub fn write_graph_in_tx<C: PgClient>(
             .and_then(|v| v.as_str())
             .unwrap_or("")
             .to_string();
+        crate::audit::record(
+            client,
+            ent.item_id.as_deref(),
+            "graph",
+            json!({
+                "op": "node_upsert",
+                "entity_type": ent.entity_type,
+                "name_sha256": crate::audit::sha256_hex(&ent.name),
+                "node_id": id,
+            }),
+        )?;
         id_by_key.insert(node_key(&ent.entity_type, &ent.name), id.clone());
         nodes_out.push(json!({
             "id": id,
@@ -481,6 +500,17 @@ pub fn write_graph_in_tx<C: PgClient>(
                 .and_then(|v| v.as_str())
                 .unwrap_or("")
                 .to_string();
+            crate::audit::record(
+                client,
+                None,
+                "graph",
+                json!({
+                    "op": "node_upsert",
+                    "entity_type": t,
+                    "name_sha256": crate::audit::sha256_hex(n),
+                    "node_id": id,
+                }),
+            )?;
             id_by_key.insert(k, id.clone());
             nodes_out.push(json!({
                 "id": id,
@@ -512,8 +542,21 @@ pub fn write_graph_in_tx<C: PgClient>(
             json!(e.valid_until),
         ];
         let rows = client.query(INSERT_EDGE_SQL, &params)?;
+        let edge_id = rows.first().and_then(|r| r.get("id")).cloned().unwrap_or(Value::Null);
+        crate::audit::record(
+            client,
+            None,
+            "graph",
+            json!({
+                "op": "edge_insert",
+                "relation_type": e.relation_type,
+                "edge_id": edge_id,
+                "source_node_id": src,
+                "target_node_id": tgt,
+            }),
+        )?;
         edges_out.push(json!({
-            "id": rows.first().and_then(|r| r.get("id")).cloned().unwrap_or(Value::Null),
+            "id": edge_id,
             "source_node_id": src,
             "target_node_id": tgt,
             "relation_type": e.relation_type,
@@ -523,6 +566,14 @@ pub fn write_graph_in_tx<C: PgClient>(
     let mut expired_out = Vec::new();
     for id in &extraction.expire_edge_ids {
         let rows = client.query(EXPIRE_EDGE_SQL, &[json!(id)])?;
+        if !rows.is_empty() {
+            crate::audit::record(
+                client,
+                None,
+                "graph",
+                json!({ "op": "edge_expire", "edge_id": id }),
+            )?;
+        }
         expired_out.push(json!({
             "id": id,
             "valid_until": rows.first().and_then(|r| r.get("valid_until")).cloned().unwrap_or(Value::Null)
@@ -658,12 +709,25 @@ mod tests {
         assert_eq!(client.calls[0].0, "BEGIN");
         assert!(client.calls[1].0.contains("set_config('app.tenant_id'"));
         assert!(client.calls[1].0.contains(", true)"));
-        assert!(client.calls[2].0.contains("INSERT INTO memory_nodes"));
-        assert!(client.calls[3].0.contains("INSERT INTO memory_nodes"));
-        assert!(client.calls[4].0.contains("INSERT INTO memory_edges"));
-        assert!(client.calls[5].0.contains("UPDATE memory_edges"));
-        assert!(client.calls[5].0.contains("valid_until = now()"));
-        assert_eq!(client.calls[6].0, "COMMIT");
+        assert!(client.calls.iter().any(|(s, _)| s.contains("INSERT INTO memory_nodes")));
+        assert!(client.calls.iter().any(|(s, _)| s.contains("INSERT INTO memory_edges")));
+        assert!(client
+            .calls
+            .iter()
+            .any(|(s, _)| s.contains("UPDATE memory_edges") && s.contains("valid_until = now()")));
+        let audits: Vec<_> = client
+            .calls
+            .iter()
+            .filter(|(s, _)| s.contains("INSERT INTO memory_audit"))
+            .collect();
+        assert_eq!(audits.len(), 4); // 2 nodes + 1 edge + 1 expire
+        for (_, params) in &audits {
+            let blob = serde_json::to_string(params).unwrap();
+            assert!(!blob.contains("Alice"), "{blob}");
+            assert!(!blob.contains("Acme"), "{blob}");
+            assert_eq!(params[1], json!("graph"));
+        }
+        assert_eq!(client.calls.last().unwrap().0, "COMMIT");
     }
 
     #[test]

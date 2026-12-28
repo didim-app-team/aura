@@ -28,9 +28,36 @@ Summarizer: [`src/summarizer.rs`](src/summarizer.rs) — 턴 전사(질문+답�
 
 ---
 
+## `memory_audit` 기록
+
+DDL·월 RANGE·RLS·12개월 DROP은 이미 있다. 이 절은 **기록 액션**(L0에 목록 없음 · 티켓 `985612de`). 코드: [`src/audit.rs`](src/audit.rs).
+
+| action | 쓰기 |
+|--------|------|
+| `store` | `memory_items` UPSERT · episodic replace · fact close / supersede / metadata |
+| `embed` | `memory_embeddings` UPSERT (실제 저장된 행만) |
+| `graph` | node UPSERT · edge INSERT · edge expire |
+| `topic` | `memory_topic_summaries` UPSERT |
+| `chat` | session upsert · message insert · rename/hide/resummarize |
+
+| 항목 | 규칙 |
+|------|------|
+| 시점 | 그 쓰기와 **같은** `with_tenant_tx`. 쓰기 실패면 감사도 ROLLBACK |
+| GUC | `set_config('app.tenant_id', $1, true)` 만. `tenant_id`는 `current_setting('app.tenant_id', true)::uuid` |
+| `detail` | 해시·길이·id·`content_ref`만. **원문·요약 본문·시크릿·임베딩 벡터·엔티티 이름 금지** |
+| store | `item_id` · `memory_type` · `op` · `content_sha256` · `content_len` · `content_ref`(있으면, GC live hit) |
+| embed | `item_id` · `model_key` · `dims` · `memory_type` |
+| graph | `op` · `entity_type` · `name_sha256` · `relation_type` · node/edge id |
+| topic/chat | `topic_id`/`session_id` · `summary_sha256` · `message_count` · `messages_sha256` |
+| 멱등 | 재배달 UPSERT는 append-only라 감사 행이 더 남을 수 있음 |
+
+**Non-goals (이 슬라이스):** capture/agent 직접 INSERT · recall 읽기 · TTL 파티션 DROP · archive 행 삭제 · object_gc · 퇴역 promote.
+
+---
+
 ## Store 모듈 (Deployment 퇴역)
 
-코드: `services/memory/src/store.rs` · `handle_store_request` · capture in-process.  
+코드: `services/memory/src/store.rs` · `handle_store_request` · capture in-process. 성공 쓰기는 같은 TX에서 `memory_audit` (`action=store`).  
 단독 topic `aura.tasks.memory.store` / `deploy/k8s/memory-store` Deployment **제거**.
 
 | 항목 | 규칙 |

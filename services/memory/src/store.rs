@@ -379,6 +379,7 @@ pub fn upsert_item_in_tx<C: PgClient>(
         json!(item.created_at),
     ];
     let rows = client.query(UPSERT_MEMORY_ITEM_SQL, &params)?;
+    crate::audit::record_store(client, item, "upsert")?;
     Ok(stored(item, &rows))
 }
 
@@ -406,7 +407,11 @@ pub fn replace_episodic_in_tx<C: PgClient>(
         json!(item.principal_id),
     ];
     let rows = client.query(REPLACE_EPISODIC_SQL, &params)?;
-    Ok((!rows.is_empty()).then(|| stored(item, &rows)))
+    if rows.is_empty() {
+        return Ok(None);
+    }
+    crate::audit::record_store(client, item, "replace")?;
+    Ok(Some(stored(item, &rows)))
 }
 
 /// Upsert one memory_items row under tenant GUC.
@@ -427,27 +432,7 @@ pub fn store_items<C: PgClient>(
     with_tenant_tx(client, tenant_id, |c| {
         let mut out = Vec::with_capacity(items.len());
         for item in items {
-            let meta = item.resolved_metadata();
-            let params = vec![
-                json!(item.id),
-                json!(tenant_id),
-                json!(item.memory_type),
-                json!(item.resolved_content()),
-                meta,
-                json!(item.session_id),
-                json!(item.principal_id),
-                json!(item.agent_id),
-                json!(item.run_id),
-                json!(item.source_event_id),
-                json!(item.created_at),
-            ];
-            let rows = c.query(UPSERT_MEMORY_ITEM_SQL, &params)?;
-            out.push(json!({
-                "id": item.id,
-                "memory_type": item.memory_type,
-                "status": "accepted",
-                "has_tsv": rows.first().and_then(|r| r.get("has_tsv")).cloned().unwrap_or(json!(true))
-            }));
+            out.push(upsert_item_in_tx(c, tenant_id, item)?);
         }
         Ok(out)
     })
@@ -500,7 +485,11 @@ mod tests {
         assert!(!client.calls[1].0.contains(", false)"));
         assert!(client.calls[2].0.contains("INSERT INTO memory_items"));
         assert!(client.calls[2].0.contains("ON CONFLICT"));
-        assert_eq!(client.calls[3].0, "COMMIT");
+        assert!(client.calls[3].0.contains("INSERT INTO memory_audit"));
+        let audit_blob = serde_json::to_string(&client.calls[3].1).unwrap();
+        assert!(!audit_blob.contains("hello"), "audit must not store original text");
+        assert_eq!(client.calls[3].1[1], json!("store"));
+        assert_eq!(client.calls[4].0, "COMMIT");
     }
 
     #[test]

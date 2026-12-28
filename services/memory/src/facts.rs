@@ -93,6 +93,16 @@ pub fn find_fact<C: PgClient>(c: &mut C, scope: Scope, triple: &Value, turn: Opt
     let mut params = scope.params();
     params.extend([json!(verbalization(triple)), fact_parts(triple), json!(turn)]);
     let rows = c.query(&sql, &params)?;
+    for row in &rows {
+        if let Some(id) = row["id"].as_str() {
+            crate::audit::record(
+                c,
+                Some(id),
+                "store",
+                json!({ "op": "fact_meta", "memory_type": "semantic" }),
+            )?;
+        }
+    }
     let valid = rows.iter().find(|r| r["valid"] == true).and_then(|r| r["id"].as_str());
     Ok(match valid {
         Some(id) => Known::Valid(id.to_string()),
@@ -140,6 +150,14 @@ pub fn close_replaced<C: PgClient>(
     params.extend([triple["subject"].clone(), triple["predicate"].clone(), triple["object"].clone(), ids.clone(), json!(turn)]);
     let closed = c.query(&sql, &params)?;
     for row in &closed {
+        if let Some(id) = row["id"].as_str() {
+            crate::audit::record(
+                c,
+                Some(id),
+                "store",
+                json!({ "op": "close", "memory_type": "semantic" }),
+            )?;
+        }
         expire_fact_edge(c, scope.tenant_id, &row["session_id"], &row["fact"])?;
     }
     Ok(closed.first().and_then(|r| r["id"].as_str()).map(str::to_string))
@@ -151,6 +169,12 @@ pub fn link_replaced<C: PgClient>(c: &mut C, tenant_id: &str, id: &str, old: &st
         "UPDATE memory_items SET supersedes_id = $3::uuid \
          WHERE tenant_id = $1::uuid AND id = $2::uuid AND memory_type = 'semantic' RETURNING id",
         &[json!(tenant_id), json!(id), json!(old)],
+    )?;
+    crate::audit::record(
+        c,
+        Some(id),
+        "store",
+        json!({ "op": "supersede", "memory_type": "semantic", "supersedes_id": old }),
     )?;
     Ok(())
 }
