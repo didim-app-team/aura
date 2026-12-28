@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from datetime import datetime, timezone
 
+import runner
 from runner import example_text, run_experiment, sse_text
 
 
@@ -155,3 +156,39 @@ def test_custom_geval_metric_is_accepted():
     }
     run_experiment(spec, phoenix=phoenix, gateway=FakeGateway(), token="tok", measure=measure)
     assert phoenix.evals[0]["name"] == "Correctness"
+
+
+def test_invoke_starts_the_trace_it_reports(monkeypatch):
+    requests = []
+
+    class Reply:
+        def __init__(self, body):
+            self.body = body
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            return False
+
+        def read(self):
+            return self.body
+
+    def fake_urlopen(req, timeout):
+        requests.append(req)
+        if req.full_url.endswith("/events"):
+            return Reply(b'data: {"type":"TEXT_MESSAGE_CONTENT","delta":"ok"}\n')
+        return Reply(b'{"run_id":"r1"}')
+
+    monkeypatch.setattr(runner, "urlopen", fake_urlopen)
+    gateway = runner.HttpGateway("http://gw")
+    call = {"agent": "a", "version": "1", "text": "hi", "session_id": "s", "token": "tok"}
+    first, second = gateway.invoke(**call), gateway.invoke(**call)
+
+    # The Gateway continues the caller's trace, so the id sent is the id of the run's trace.
+    version, trace_id, span_id, flags = requests[0].get_header("Traceparent").split("-")
+    assert (version, flags) == ("00", "01")
+    assert first["trace_id"] == trace_id
+    assert len(trace_id) == 32 and int(trace_id, 16)
+    assert len(span_id) == 16 and int(span_id, 16)
+    assert first["trace_id"] != second["trace_id"]

@@ -187,7 +187,14 @@ class HttpGateway:
         self.base = base.rstrip("/")
 
     def invoke(self, *, agent: str, version: str, text: str, session_id: str, token: str) -> dict[str, Any]:
-        headers = {"authorization": f"Bearer {token}", "content-type": "application/json", **job_auth_headers()}
+        # The Gateway continues the caller's trace, so the run's trace id is the one chosen here.
+        trace_id = uuid.uuid4().hex
+        headers = {
+            "authorization": f"Bearer {token}",
+            "content-type": "application/json",
+            "traceparent": f"00-{trace_id}-{uuid.uuid4().hex[:16]}-01",
+            **job_auth_headers(),
+        }
         payload = json.dumps(
             {"agent": agent, "version": version, "stream": True, "session_id": session_id, "input": {"text": text}}
         ).encode()
@@ -202,7 +209,7 @@ class HttpGateway:
         )
         with urlopen(sse, timeout=180) as resp:
             text_out, error = sse_text(resp.read().decode())
-        return {"text": text_out, "error": error, "trace_id": started.get("trace_id"), "run_id": run_id}
+        return {"text": text_out, "error": error, "trace_id": trace_id, "run_id": run_id}
 
 
 def phoenix_headers() -> dict[str, str]:
