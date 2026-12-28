@@ -149,7 +149,7 @@ function ToolChip({
       </button>
       {inputHint ? (
         <p className="mt-1 text-[11px] text-[var(--aura-chat-danger)]">
-          {inputHint} — 상단 메뉴 → 시크릿 관리 또는 에이전트 설정에서 연결하세요.
+          {inputHint}
         </p>
       ) : null}
       {open && hasDetail ? (

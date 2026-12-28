@@ -61,7 +61,7 @@ Admin의 **Scan active bundles**는 선택한 테넌트의 활성 번들을 하�
 | `didimrag` | 없음 | 클러스터 안 주소만 사용 |
 | `gcalendar` · `gdrive` · `gmail` · `notion` · `slack` · `tavily` | 없음 | 외부 주소가 모두 `register.example.json`에 있다. 등록하지 않으면 경고 1~2건 |
 | `agent-nodejs` · `agent-python` | 없음 | |
-| `mcp-nodejs` | `unregistered_host` `openapi.naver.com` | 정상 경고 — 등록하면 사라진다 |
+| `mcp-nodejs` | `unregistered_host` `naverapihub.apigw.ntruss.com` | 정상 경고 — 등록하면 사라진다 |
 | `mcp-python` | `unregistered_host` `api.open-meteo.com` | 정상 경고 — 등록하면 사라진다 |
 
 다듬은 오탐: `slack` 테스트의 `xoxb-lab-token-123`(단어를 이은 가짜 값) → 무작위로 보이는 값만 키로 본다. 설명문 속 URL(`notion`)과 테스트 파일의 주소·패키지는 처음부터 세지 않는다. 이 표는 `bundle-scan.selftest.js`가 매번 확인한다.

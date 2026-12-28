@@ -51,6 +51,7 @@ ok "aura-control-admin Ready · base=$ADMIN_BASE"
 
 STAGE=$(mktemp -d)
 cp "$ZIP_DIR/mcp-nodejs.zip" "$STAGE/mcp-nodejs.zip"
+cp "$ZIP_DIR/mcp-nodejs/config.schema.json" "$STAGE/mcp-nodejs.schema.json"
 cp "$ZIP_DIR/mcp-python.zip" "$STAGE/mcp-python.zip"
 cp "$ZIP_DIR/agent-nodejs.zip" "$STAGE/agent-nodejs.zip"
 cp "$ZIP_DIR/agent-python.zip" "$STAGE/agent-python.zip"
@@ -65,6 +66,7 @@ kubectl -n "$NS" wait --for=condition=Ready "pod/$POD" --timeout=90s >/dev/null
 
 kubectl -n "$NS" cp "$STAGE/register.js" "$POD:/tmp/register.js"
 kubectl -n "$NS" cp "$STAGE/mcp-nodejs.zip" "$POD:/tmp/mcp-nodejs.zip"
+kubectl -n "$NS" cp "$STAGE/mcp-nodejs.schema.json" "$POD:/tmp/mcp-nodejs.schema.json"
 kubectl -n "$NS" cp "$STAGE/mcp-python.zip" "$POD:/tmp/mcp-python.zip"
 kubectl -n "$NS" cp "$STAGE/agent-nodejs.zip" "$POD:/tmp/agent-nodejs.zip"
 kubectl -n "$NS" cp "$STAGE/agent-python.zip" "$POD:/tmp/agent-python.zip"

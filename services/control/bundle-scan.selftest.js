@@ -262,7 +262,7 @@ function repositoryBundles() {
     }
   }
   assert.deepStrictEqual(got, {
-    'mcp-nodejs': ['unregistered_host:openapi.naver.com:443'],
+    'mcp-nodejs': ['unregistered_host:naverapihub.apigw.ntruss.com:443'],
     'mcp-python': ['unregistered_host:api.open-meteo.com:443'],
   });
 }

@@ -48,11 +48,11 @@ echo만으로는 tool schema·외부 HTTPS·에러 경로를 배우기 어렵다
 | | mcp-nodejs | mcp-python |
 |--|------------|------------|
 | tool | `naver_search` | `weather` |
-| API | `openapi.naver.com` Search | `api.open-meteo.com` forecast |
+| API | `naverapihub.apigw.ntruss.com` Search | `api.open-meteo.com` forecast |
 | 시크릿 | `{ client_id, client_secret }` / `NAVER_*` env · 입력 항목(secret)=공통 Secret 키 또는 사용자 시크릿 | 없음 (`secrets` 자리만) |
 | `config.schema.json` | `client_id`·`client_secret`(secret) · `service` · `display` | `forecast_days` · `timezone` (일반 항목) |
 | HTTP 클라이언트 | `fetch` | **stdlib `urllib`** (`httpx` **미도입** — 공유 Function 핀 확대 보류) |
-| Egress 등록 | `openapi.naver.com` | `api.open-meteo.com` |
+| Egress 등록 | `naverapihub.apigw.ntruss.com` | `api.open-meteo.com` |
 | 오프라인 테스트 | mock `fetchImpl` | mock `fetch_impl` |
 
 공통 제약: Egress deny-default · 비root · zip에 deps 금지 · **`mcp_invoke` PG 금지** · [`mcp-bundle-isolation.md`](mcp-bundle-isolation.md) · [`egress-block-verify.md`](egress-block-verify.md).  

@@ -46,7 +46,7 @@ Admin Bundles 기본 entrypoint=`aura:createAgent`(플랫폼 LLM cfg · **zip �
 
 | MCP source name | version | 비고 |
 |-----------------|---------|------|
-| `naver-search` | `1` | Bundles: kind=`mcp` · runtime=`nodejs` · 그 zip의 README대로 등록 · 시크릿 입력 항목 `client_id`·`client_secret` 연결 · egress `openapi.naver.com` |
+| `naver-search` | `1` | Bundles: kind=`mcp` · runtime=`nodejs` · 그 zip의 README대로 등록 · 시크릿 입력 항목 `client_id`·`client_secret` 연결 · egress `naverapihub.apigw.ntruss.com` |
 | `weather` | `1` | Bundles: kind=`mcp` · runtime=`python` · 그 zip의 README대로 등록 · egress `api.open-meteo.com` |
 
 (이 agent zip만 단독 등록해도 pending→active는 된다. tool 호출은 위 MCP+egress+서명 없이는 실패한다.)
@@ -89,6 +89,6 @@ agent 자체 시크릿이 없으면 생략. Naver 키는 **MCP `naver-search`의
 
 ### 4) 라이브 호출 전
 
-1. 위 두 MCP `active` + egress(`openapi.naver.com`, `api.open-meteo.com`).
+1. 위 두 MCP `active` + egress(`naverapihub.apigw.ntruss.com`, `api.open-meteo.com`).
 2. `sig_uri`는 등록할 때 서버가 채운다. 서명이 아니라 등록 표시다([`object-store/DESIGN.md`](../../services/object-store/DESIGN.md)).
 3. invoke: agent=`research-agent-py`, version=`1`.

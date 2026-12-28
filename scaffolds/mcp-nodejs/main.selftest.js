@@ -2,6 +2,7 @@
 
 const assert = require('assert');
 const { factory } = require('./main');
+const { SERVICES } = require('./lib/naver-search');
 
 async function main() {
   const calls = [];
@@ -44,10 +45,10 @@ async function main() {
   assert.strictEqual(ran.items.length, 1);
   assert.strictEqual(ran.items[0].title, 'Aura MCP');
   assert.strictEqual(calls.length, 1);
-  assert.match(calls[0].url, /openapi\.naver\.com\/v1\/search\/news\.json/);
+  assert.match(calls[0].url, /^https:\/\/naverapihub\.apigw\.ntruss\.com\/search\/v1\/news\?/);
   assert.match(calls[0].url, /query=aura/);
-  assert.strictEqual(calls[0].init.headers['X-Naver-Client-Id'], 'id-lab');
-  assert.strictEqual(calls[0].init.headers['X-Naver-Client-Secret'], 'sec-lab');
+  assert.strictEqual(calls[0].init.headers['X-NCP-APIGW-API-KEY-ID'], 'id-lab');
+  assert.strictEqual(calls[0].init.headers['X-NCP-APIGW-API-KEY'], 'sec-lab');
 
   const missing = await factory({ fetchImpl }, null).runTool({
     tool: 'naver_search',
@@ -59,6 +60,26 @@ async function main() {
   const badTool = await mcp.runTool({ tool: 'nope', input: {} });
   assert.strictEqual(badTool.ok, false);
   assert.strictEqual(badTool.error, 'unknown_tool');
+
+  // API HUB has no book/shop/doc search: refused here, no request is sent.
+  const gone = await mcp.runTool({ tool: 'naver_search', input: { query: 'x', service: 'shop' } });
+  assert.strictEqual(gone.error, 'service_invalid');
+  assert.strictEqual(calls.length, 1);
+
+  // The API's reason reaches the caller (e.g. a search type not enabled for the Application).
+  const refuse = (body) =>
+    factory(
+      { fetchImpl: async () => ({ ok: false, status: 401, json: async () => body }) },
+      { client_id: 'a', client_secret: 'b' },
+    ).runTool({ tool: 'naver_search', input: { query: 'x' } });
+  assert.deepStrictEqual(await refuse({ error: { errorCode: 401, message: 'not enabled' } }), {
+    ok: false, error: 'upstream_error', status: 401, service: 'webkr', message: 'not enabled',
+  });
+  assert.strictEqual((await refuse({ errorCode: 'SE01', errorMessage: 'bad query' })).message, 'bad query');
+  assert.strictEqual((await refuse(null)).message, undefined);
+
+  const options = require('./config.schema.json').find((i) => i.name === 'service').options;
+  assert.deepStrictEqual([...options].sort(), [...SERVICES].sort());
 
   const noQuery = await mcp.runTool({ tool: 'naver_search', input: {} });
   assert.strictEqual(noQuery.ok, false);

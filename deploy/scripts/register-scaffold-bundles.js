@@ -132,6 +132,8 @@ async function registerOne(spec) {
     runtime: spec.runtime,
     config: spec.config || {},
     egress_hosts: spec.egress_hosts,
+    inputs: spec.inputs,
+    secret_refs: spec.secret_refs,
   });
   // 409 here means someone registered this version after the lookup: do not call that a success.
   if (created.status >= 400) {
@@ -170,8 +172,13 @@ async function main() {
       name: 'naver-search',
       version: V,
       runtime: 'nodejs',
-      config: { service: 'webkr', display: '10' },
-      egress_hosts: ['openapi.naver.com:443'],
+      config: { service: 'webkr', display: 10 },
+      inputs: JSON.parse(fs.readFileSync(path.join(DIR, 'mcp-nodejs.schema.json'), 'utf8')),
+      secret_refs: {
+        client_id: 'k8s:secret/aura-naver-search#client_id',
+        client_secret: 'k8s:secret/aura-naver-search#client_secret',
+      },
+      egress_hosts: ['naverapihub.apigw.ntruss.com:443'],
     },
     {
       zip: 'mcp-python.zip',

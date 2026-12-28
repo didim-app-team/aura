@@ -205,7 +205,7 @@ export function parseInputText(
 
 const TOOL_ERROR_TEXT: Record<string, string> = {
   inputs_required: '이 도구에 필요한 값이 비어 있어요',
-  secrets_personal_unresolved: '등록한 개인 시크릿을 찾을 수 없어요 — 시크릿 관리에서 다시 연결하세요',
+  secrets_personal_unresolved: '등록한 개인 시크릿을 찾을 수 없어요',
   secrets_unresolved: '관리자 시크릿을 찾을 수 없어요 — 관리자에게 문의하세요',
 };
 
@@ -216,7 +216,11 @@ const TOOL_ERROR_TEXT: Record<string, string> = {
 export function inputErrorText(error: unknown, inputs?: unknown): string | null {
   if (typeof error !== 'string' || !TOOL_ERROR_TEXT[error]) return null;
   const names = Array.isArray(inputs) ? inputs.filter((x) => typeof x === 'string') : [];
-  return names.length ? `${TOOL_ERROR_TEXT[error]}: ${names.join(', ')}` : TOOL_ERROR_TEXT[error];
+  const text = names.length ? `${TOOL_ERROR_TEXT[error]}: ${names.join(', ')}` : TOOL_ERROR_TEXT[error];
+  // An administrator's Secret is not something the user can connect.
+  return error === 'secrets_unresolved'
+    ? text
+    : `${text} — 상단 메뉴 → 시크릿 관리 또는 에이전트 설정에서 연결하세요.`;
 }
 
 /** Tool result (object or JSON text) → input error text, or null. */
