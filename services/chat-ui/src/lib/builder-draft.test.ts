@@ -86,6 +86,7 @@ const draft: AgentSource = {
     tools: refs,
     owner_principal_id: 'me',
     model: 'm-1',
+    icon: 'chart',
     sub_agents: [{ name: 'helper', version: '1' }],
   },
 };
@@ -180,14 +181,25 @@ describe('restoreDraft', () => {
 
   it('restores every builder field', () => {
     expect(r.name).toBe('회의록 도우미');
+    expect(r.icon).toBe('chart');
     expect(r.form).toEqual({
       goal: '회의 정리',
       instructions: '짧게 쓴다.',
       temperature: 0.3,
       tools: ['notion@1', 'weather@2', 'gone@0.9'],
       visibility: 'group',
+      icon: 'chart',
       approvals: { 'notion@1': ['send'], 'gone@0.9': ['*'] },
     });
+  });
+
+  it('counts an icon change', () => {
+    const formFp = draftFingerprint({ ...r.form, icon: 'email' }, {}, r.refs);
+    expect(builderCloseAction({ blocked: false, name: r.name, appliedFp: r.fingerprint, formFp })).toBe('confirm-changes');
+    const fresh = draftFingerprint({ ...empty, icon: 'email' }, {}, []);
+    expect(builderCloseAction({ blocked: false, name: '', appliedFp: null, formFp: fresh })).toBe('confirm-unsaved');
+    expect(draftFingerprint({ ...empty, icon: 'default' }, {}, [])).toBe(emptyFp);
+    expect(canResumeDraft(withConfig({ icon: 'custom' }), 'me')).toBe(false);
   });
 
   it('stays clean when the panels load their overlays', () => {
@@ -231,6 +243,7 @@ describe('restoreDraft', () => {
         name: draft.name,
         version: 'v2',
         displayName: r.name,
+        icon: r.icon,
         goal: '새 목표',
         systemPrompt: '새 지시',
         temperature: 1,
@@ -242,6 +255,7 @@ describe('restoreDraft', () => {
     expect(f.calls[0].body.config).toEqual({
       owner_principal_id: 'me',
       model: 'm-1',
+      icon: 'chart',
       sub_agents: [{ name: 'helper', version: '1' }],
       display_name: '회의록 도우미',
       goal: '새 목표',

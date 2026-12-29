@@ -6,7 +6,9 @@
 //! "The work was done" (`execution`) and "nothing is left" (`verification`) are separate results; the
 //! second comes from counting, never from "no error happened".
 
+pub mod erase_log;
 pub mod events;
+pub mod reerase;
 pub mod secrets;
 pub mod streams;
 
@@ -17,6 +19,7 @@ use aura_memory::object_gc::{live_refs, ObjectStore, LOCK_KEYS_SQL};
 use aura_memory::store::{with_tenant_tx, PgClient, StoreError};
 use aura_s3::S3Error;
 use chrono::{DateTime, Utc};
+use erase_log::{EraseLog, Record};
 use events::{read_facts, EventStore, Owners, Subject, Verdict};
 use secrets::{personal_secret_name, SecretStore};
 use serde_json::{json, Map, Value};
@@ -33,6 +36,8 @@ const MAX_ATTEMPTS: i64 = 8;
 const BATCH: usize = 200;
 /// Renewed in every transaction, so it only runs out when the worker is gone.
 const LEASE: &str = "10 minutes";
+/// Until the erase log takes the record again.
+const LOG_RETRY_SECS: i64 = 120;
 
 /// Personal data this feature does not look at. Always listed with the result: even `clean` is not
 /// "every copy in existence is gone".
@@ -48,6 +53,8 @@ pub enum EraseError {
     Events(String),
     #[error("secrets:{0}")]
     Secrets(String),
+    #[error("erase_log:{0}")]
+    Log(String),
     #[error("{0}")]
     State(&'static str),
 }
@@ -64,6 +71,9 @@ pub struct Request {
     pub pass: i64,
     pub report: Value,
     envelope: Value,
+    record: Record,
+    /// When the restored backup was made: restored files carry the restore time.
+    restored: Option<DateTime<Utc>>,
     run_id: String,
     /// Changes with every claim: see `tx`.
     lease: String,
@@ -582,7 +592,8 @@ fn each_file<S: ObjectStore>(s3: &S, req: &Request, mut f: impl FnMut(Vec<String
     let mut token = None;
     loop {
         let page = s3.list(&req.refs_prefix(), None, token.as_deref())?;
-        f(page.objects.into_iter().filter(|o| o.last_modified < cutoff).map(|o| o.key).collect())?;
+        let seen = |t: DateTime<Utc>| req.restored.map_or(t, |r| t.min(r));
+        f(page.objects.into_iter().filter(|o| seen(o.last_modified) < cutoff).map(|o| o.key).collect())?;
         token = page.next;
         if token.is_none() {
             return Ok(());
@@ -864,7 +875,7 @@ enum Begin {
 fn begin<C: PgClient>(pg: &mut C, run_id: &str, lease: &str, tenant: &str, id: &str) -> Result<Begin> {
     let rows = with_tenant_tx(pg, tenant, |c| {
         let rows = c.query(
-            "SELECT scope, principal_id, status, pass, report, approved_at, origin, origin_ref, subject_hash, \
+            "SELECT scope, principal_id, status, pass, report, approved_at, execute_after, origin, origin_ref, subject_hash, \
              CEIL(EXTRACT(EPOCH FROM execute_after - now()))::bigint AS wait \
              FROM compliance_requests WHERE request_id = $1::uuid FOR UPDATE",
             &[json!(id)],
@@ -893,6 +904,11 @@ fn begin<C: PgClient>(pg: &mut C, run_id: &str, lease: &str, tenant: &str, id: &
     if (r["scope"] == "tenant") != principal.is_none() {
         return Err(EraseError::State("request_subject_invalid"));
     }
+    let record = Record::parse(&json!({
+        "request_id": id, "tenant_id": tenant, "scope": r["scope"], "subject_hash": r["subject_hash"],
+        "approved_at": r["approved_at"], "execute_after": r["execute_after"],
+    }))
+    .map_err(|_| EraseError::State("erase_log_record_invalid"))?;
     Ok(Begin::Go(Box::new(Request {
         id: id.to_string(),
         tenant: tenant.to_string(),
@@ -901,6 +917,8 @@ fn begin<C: PgClient>(pg: &mut C, run_id: &str, lease: &str, tenant: &str, id: &
         pass: r["pass"].as_i64().unwrap_or(0),
         report: if r["report"].is_object() { r["report"].clone() } else { json!({}) },
         envelope: json!({"scope": r["scope"], "origin": r["origin"], "origin_ref": r["origin_ref"], "subject_hash": r["subject_hash"]}),
+        record,
+        restored: None,
         run_id: run_id.to_string(),
         lease: lease.to_string(),
     })))
@@ -954,14 +972,37 @@ not_before = now() + make_interval(secs => $4::bigint::int), report = report || 
 WHERE run_id = $1::uuid AND lease_token = $2::uuid AND state = 'running'";
 
 /// Process one due request. `Ok(None)` = nothing to do; otherwise what happened to it.
-pub fn process_next<C: PgClient, S: ArchiveStore, E: EventStore, K: SecretStore>(
+pub fn process_next<C: PgClient, S: ArchiveStore, E: EventStore, K: SecretStore, L: EraseLog>(
     pg: &mut C,
     s3: &S,
     ev: &E,
     k8s: &K,
+    log: &L,
     settle_minutes: i64,
 ) -> Result<Option<String>> {
     let rows = pg.query(CLAIM_RUN_SQL, &[])?;
+    process(pg, (s3, ev, k8s, log), rows, settle_minutes, None)
+}
+
+/// Only this job run, and only when it is due.
+fn process_run<C: PgClient, S: ArchiveStore, E: EventStore, K: SecretStore, L: EraseLog>(
+    pg: &mut C,
+    stores: (&S, &E, &K, &L),
+    run_id: &str,
+    restored: DateTime<Utc>,
+) -> Result<Option<String>> {
+    let sql = CLAIM_RUN_SQL.replace("WHERE job = 'compliance.erase'", "WHERE job = 'compliance.erase' AND run_id = $1::uuid");
+    let rows = pg.query(&sql, &[json!(run_id)])?;
+    process(pg, stores, rows, 0, Some(restored))
+}
+
+fn process<C: PgClient, S: ArchiveStore, E: EventStore, K: SecretStore, L: EraseLog>(
+    pg: &mut C,
+    (s3, ev, k8s, log): (&S, &E, &K, &L),
+    rows: Vec<Value>,
+    settle_minutes: i64,
+    restored: Option<DateTime<Utc>>,
+) -> Result<Option<String>> {
     let Some(run) = rows.first() else { return Ok(None) };
     let text = |v: &Value| v.as_str().unwrap_or("").to_string();
     let (run_id, lease) = (text(&run["run_id"]), text(&run["lease"]));
@@ -969,7 +1010,7 @@ pub fn process_next<C: PgClient, S: ArchiveStore, E: EventStore, K: SecretStore>
     let attempts = run["attempts"].as_i64().unwrap_or(1);
     let requeue = |attempts: i64, secs: i64, note: Value| [json!(run_id), json!(lease), json!(attempts), json!(secs), note];
 
-    let req = match begin(pg, &run_id, &lease, &tenant, &id) {
+    let mut req = match begin(pg, &run_id, &lease, &tenant, &id) {
         Ok(Begin::Go(r)) => *r,
         Ok(Begin::Cancelled) => {
             pg.query(
@@ -990,6 +1031,13 @@ pub fn process_next<C: PgClient, S: ArchiveStore, E: EventStore, K: SecretStore>
         }
         Err(e) => return Err(e), // the lease expires and the run is picked up again
     };
+
+    req.restored = restored;
+    // Before the first deletion: a backup restored later must know about this request.
+    if let Err(e) = log.append(&req.record) {
+        pg.query(REQUEUE_SQL, &requeue(attempts - 1, LOG_RETRY_SECS, json!({"last_error": format!("erase_log:{e}")})))?;
+        return Ok(Some(format!("{id} waits for the erase log: {e}")));
+    }
 
     let mut tally = Tally::default();
     let mut result = run_pass(pg, s3, ev, k8s, &req, &mut tally);
@@ -1040,4 +1088,88 @@ pub fn process_next<C: PgClient, S: ArchiveStore, E: EventStore, K: SecretStore>
         c.query(REQUEUE_SQL, &requeue(attempts, secs, error.map_or(json!({}), |e| json!({"last_error": e}))))
     })?;
     Ok(Some(line))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use aura_s3::{Object, Page};
+    use erase_log::fake::{record, Log};
+    use events::Message;
+
+    /// Any use means the erasure started.
+    struct Untouched;
+    impl ObjectStore for Untouched {
+        fn list(&self, _: &str, _: Option<&str>, _: Option<&str>) -> std::result::Result<Page, S3Error> {
+            panic!("erasure started")
+        }
+        fn head(&self, _: &str) -> std::result::Result<Option<Object>, S3Error> {
+            panic!("erasure started")
+        }
+        fn delete_if_match(&self, _: &str, _: &str) -> std::result::Result<(), S3Error> {
+            panic!("erasure started")
+        }
+    }
+    impl ArchiveStore for Untouched {
+        fn put(&self, _: &str, _: &[u8]) -> std::result::Result<(), S3Error> {
+            panic!("erasure started")
+        }
+        fn get(&self, _: &str) -> std::result::Result<Vec<u8>, S3Error> {
+            panic!("erasure started")
+        }
+    }
+    impl EventStore for Untouched {
+        fn streams(&self) -> &'static [&'static str] {
+            panic!("erasure started")
+        }
+        fn last_seq(&self, _: &str) -> std::result::Result<u64, String> {
+            panic!("erasure started")
+        }
+        fn read(&self, _: &str, _: u64, _: u64) -> std::result::Result<(Vec<Message>, Option<u64>), String> {
+            panic!("erasure started")
+        }
+        fn delete(&self, _: &str, _: u64) -> std::result::Result<(), String> {
+            panic!("erasure started")
+        }
+    }
+    impl SecretStore for Untouched {
+        fn delete(&self, _: &str) -> std::result::Result<(), String> {
+            panic!("erasure started")
+        }
+    }
+
+    struct Pg {
+        r: Record,
+        requeued: Vec<Value>,
+    }
+    impl PgClient for Pg {
+        fn query(&mut self, sql: &str, p: &[Value]) -> std::result::Result<Vec<Value>, StoreError> {
+            let r = &self.r;
+            Ok(match sql {
+                CLAIM_RUN_SQL => vec![json!({"run_id": "run", "lease": "l", "attempts": 3,
+                    "ref": {"tenant_id": r.tenant_id, "request_id": r.request_id}})],
+                REQUEUE_SQL => {
+                    self.requeued = p.to_vec();
+                    vec![]
+                }
+                s if s.starts_with("SELECT scope, principal_id") => vec![json!({"scope": "user", "principal_id": "alice",
+                    "status": "approved", "pass": 0, "report": {}, "approved_at": r.approved_at.to_rfc3339(),
+                    "execute_after": r.execute_after.to_rfc3339(), "origin": "manual", "subject_hash": r.subject_hash, "wait": 0})],
+                s if s.starts_with("UPDATE job_runs SET lease_until") => panic!("erasure started"),
+                _ => vec![],
+            })
+        }
+    }
+
+    #[test]
+    fn nothing_is_erased_while_the_erase_log_cannot_be_written() {
+        let r = record("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "11111111-1111-4111-8111-111111111111", Some("alice"), 30);
+        let mut pg = Pg { r, requeued: vec![] };
+        let log = Log::default();
+        log.down.set(true);
+        let line = process_next(&mut pg, &Untouched, &Untouched, &Untouched, &log, 0).unwrap().unwrap();
+        assert!(line.contains("waits for the erase log"), "{line}");
+        assert_eq!(pg.requeued[2], json!(2), "the retry does not use up an attempt");
+        assert_eq!(pg.requeued[3], json!(LOG_RETRY_SECS));
+    }
 }

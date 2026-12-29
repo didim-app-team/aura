@@ -28,6 +28,7 @@ co-located bake ≠ Admin Chat 기능.
 | 셸 | **Gallery** · **CreateAgentModal** · **Chat** · History 사이드바 |
 | 카탈로그 | `GET /v1/sources` ACL 필터 · `kind=agent` · `status=active` · 기본 `ephemeral=false` |
 | 빌더 쓰기 | `POST /v1/sources`(`aura:createAgent` · `ephemeral=true`) → activate → 테스트 → publish(+visibility) · `config.tools`=`[{server, version}]`(선택 MCP · 턴마다 `tools/list`로 확장) · 도구를 고르지 않으면 `config.tools=[]`(키를 빼면 invoke가 레거시 `mcp_tool`을 붙임) · `temperature` 0..2 · `name`=자동 slug(소유자 번들 하나) · 사용자 입력 이름=`config.display_name`(겹쳐도 됨 · 화면은 `display_name ?? name`) — [`bundle-identity.md`](bundle-identity.md) |
+| 에이전트 아이콘 | 이름 옆 아이콘 → 선택 팝업 · `config.icon`=기본 목록의 파일 stem(`calendar` `chart` `default` `docu` `edit` `email` `file` `folder` `hr` `news` `presentaion` `report` `search`) · 없거나 목록 밖=`default` · 갤러리 카드·에이전트 설정·History가 같은 아이콘 · 표시 전용(invoke는 읽지 않음) · 업로드·URL 없음 · 목록 요약과 게시 후 변경=[`chat-self-service.md`](chat-self-service.md) «게시 후 아이콘 변경» |
 | 도구 선택 | ACL로 보이는 MCP만(외부 RAG=MCP) · Key/연결테스트=Admin |
 | History | `memory_chat_sessions` 목록·rename·hide·제목 다시 만들기 · 원문+조각 `memory_chat_messages` · hydrate=라이브와 같은 화면 복원(도구 카드·A2UI · A2UI 보기 전용 · 없으면 요약+recent) |
 | Favorites | `control_favorites` list/star/unstar · Gallery 토글 |
@@ -48,6 +49,7 @@ co-located bake ≠ Admin Chat 기능.
 | 갤러리 | 기본 `ephemeral=false` · 초안 필터=owner ephemeral |
 | 갤러리 히어로 | 상단 제목·입력창의 대상 = 볼 수 있는 agent 중 **가장 먼저 등록(배포)된 것**(`created_at` 최소 · 초안 제외 · 초안뿐이면 초안 중 최초) — `heroAgent` · 목록 API 순서(`kind, name`)를 쓰지 않는다 |
 | 갤러리 등록순 | `created_at` 오래된 것부터 (`byRegistered`) |
+| 대체된 버전 | 아이콘 변경으로 대체된 이전 버전은 갤러리에 없다. 새 버전은 대체한 첫 버전의 `created_at`으로 히어로·등록순 자리를 지킨다 |
 | 저장(노출) | `POST …/publish` → `ephemeral=false` (+ visibility) |
 | TTL | `created_at + 7d` && ephemeral → CronJob retire |
 
@@ -63,13 +65,13 @@ co-located bake ≠ Admin Chat 기능.
 | 저장되지 않은 입력(첫 적용 전 · 적용 후 변경) | 유실 경고 확인창. 이전에 저장한 초안이 있으면 그 초안은 남는다고 알림 |
 | 입력이 모두 저장됨 | 갤러리 «초안» 필터에서 카드를 눌러 다시 여는 방법을 확인창으로 안내 |
 
-확인창의 취소 · ESC · 바깥 클릭은 입력을 유지한 채 빌더로 돌아간다.
+확인창의 취소 · ESC · 바깥 클릭은 입력을 유지한 채 빌더로 돌아간다. 아이콘 선택 팝업 안의 ESC · 바깥 클릭은 그 팝업만 닫는다. 아이콘 변경도 입력 변경으로 본다.
 
-**이어쓰기:** 소유자가 자기 초안 카드를 누르면 상세(`GET /v1/sources/:id`)를 읽은 뒤 빌더를 저장된 상태로 연다. 조회에 실패하면 오류를 알리고 열지 않는다. 테스트 대화는 복원하지 않는다.
+**이어쓰기:** 소유자가 자기 초안 카드를 누르면 상세(`GET /v1/sources/:id`)를 읽은 뒤 아이콘을 포함한 입력을 복원해 빌더를 저장된 상태로 연다. 조회에 실패하면 오류를 알리고 열지 않는다. 테스트 대화는 복원하지 않는다.
 
 | 항목 | 규칙 |
 |------|------|
-| 대상 | active · ephemeral · 내 소유 · `aura:createAgent`. 빌더가 손실 없이 옮길 수 없는 초안(nodejs 외 runtime · `inputs`/`secret_refs`/`egress_hosts` · `global` 공개 · 서버 단위 `{server, version, overlay_id?, approval_required?}` 밖의 도구 형식)과 남의 초안은 기존처럼 채팅을 연다 |
+| 대상 | active · ephemeral · 내 소유 · `aura:createAgent`. 빌더가 손실 없이 옮길 수 없는 초안(nodejs 외 runtime · `inputs`/`secret_refs`/`egress_hosts` · `global` 공개 · 허용 목록 밖의 `icon` · 서버 단위 `{server, version, overlay_id?, approval_required?}` 밖의 도구 형식)과 남의 초안은 기존처럼 채팅을 연다 |
 | 수정 | 바꾸지 않으면 그 초안으로 테스트·배포한다. 고쳐 적용하면 같은 slug의 새 ephemeral 버전을 만들고, 폼 밖의 config 키(`model` · `sub_agents` 등)는 그대로 옮긴다 |
 | 이전 버전 | 새 버전 활성화 뒤 빌더가 직전에 쓰던 버전이 아직 초안이면 retire한다(새 빌더에서도 같음). 실패하면 이전 카드가 남는다. 이 규칙 전에 쌓인 중복은 자동으로 지우지 않는다 |
 | `overlay_id` | 저장된 값을 유지한다. 패널이 처음 읽은 값은 변경으로 세지 않고, 저장된 값이 없을 때만 다음 재적용에 붙인다. 패널에서 값을 저장해 연결이 바뀌면 변경이다 |

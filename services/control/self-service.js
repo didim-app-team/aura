@@ -5,6 +5,7 @@
  */
 
 const { withTenantTx } = require('./tenant-tx');
+const { agentAclFromRows } = require('./acl-enforce');
 
 function requirePrincipal(principalId) {
   const value = principalId != null ? String(principalId).trim() : '';
@@ -257,6 +258,114 @@ async function setSourceVisibility(client, tenantId, principalId, sourceId, body
   }
 }
 
+/** Display-only agent icons = file stems in services/chat-ui/src/assets/icons/agent/card. */
+const AGENT_ICONS = new Set([
+  'calendar', 'chart', 'default', 'docu', 'edit', 'email', 'file',
+  'folder', 'hr', 'news', 'presentaion', 'report', 'search',
+]);
+const SOURCE_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function parseConfig(v) {
+  if (typeof v === 'string') {
+    try {
+      v = JSON.parse(v);
+    } catch {
+      return null;
+    }
+  }
+  return v && typeof v === 'object' ? v : null;
+}
+
+const replacedIds = (config) =>
+  Array.isArray(config && config.replaces)
+    ? config.replaces.filter((id) => typeof id === 'string' && SOURCE_ID_RE.test(id))
+    : [];
+const nonEmpty = (v) => {
+  const x = parseConfig(v);
+  return Boolean(x && Object.keys(x).length);
+};
+const refuse = (status, error) => ({ error: { status, body: { error } } });
+
+/** `inherit_from` request shape (chat-self-service.md «게시 후 아이콘 변경»). */
+function checkInheritRequest(body, principalId) {
+  const config = parseConfig(body.config) || {};
+  if (
+    !principalId ||
+    typeof body.inherit_from !== 'string' ||
+    !SOURCE_ID_RE.test(body.inherit_from) ||
+    body.kind !== 'agent' ||
+    body.entrypoint !== 'aura:createAgent' ||
+    body.runtime === 'custom' ||
+    body.ephemeral === true ||
+    body.inputs != null ||
+    body.secret_refs != null ||
+    body.egress_hosts != null
+  ) {
+    return refuse(400, 'inherit_invalid').error;
+  }
+  return AGENT_ICONS.has(config.icon) ? null : refuse(400, 'icon_invalid').error;
+}
+
+/**
+ * Inside the INSERT transaction: the config of the version that replaces `fromId`.
+ * Only `icon` and `replaces` differ from the stored one.
+ */
+async function inheritedConfig(c, tenantId, { fromId, principalId, name, runtime, icon, prior }) {
+  const res = await c.query(
+    `SELECT id::text AS id, kind, name, runtime, entrypoint, status, ephemeral, config, inputs, secret_refs, egress_hosts
+       FROM source_meta WHERE tenant_id = $1::uuid AND id = $2::uuid LIMIT 1`,
+    [tenantId, fromId]
+  );
+  const row = res.rows && res.rows[0];
+  if (!row || row.kind !== 'agent' || row.name !== name) return refuse(404, 'source_not_found');
+  if ((await resolveOwner(c, tenantId, fromId)) !== principalId) return refuse(403, 'forbidden');
+  if (row.status !== 'active' || row.ephemeral === true) return refuse(409, 'inherit_not_published');
+  if (row.entrypoint !== 'aura:createAgent' || row.runtime !== runtime) return refuse(409, 'inherit_unsupported');
+  const stored = parseConfig(row.config) || {};
+  const acl = await c.query(
+    `SELECT resource_kind, visibility, owner_principal, group_id::text AS group_id
+       FROM control_source_acl
+      WHERE tenant_id = $1::uuid AND source_meta_id = $2::uuid AND resource_kind = 'agent'`,
+    [tenantId, fromId]
+  );
+  const overlays = await c.query(
+    `SELECT id FROM user_meta WHERE tenant_id = $1::uuid AND source_meta_id = $2::uuid LIMIT 1`,
+    [tenantId, fromId]
+  );
+  if (
+    nonEmpty(row.inputs) ||
+    nonEmpty(row.secret_refs) ||
+    nonEmpty(row.egress_hosts) ||
+    (overlays.rows || []).length ||
+    agentAclFromRows(acl.rows || [], stored).visibility === 'global'
+  ) {
+    return refuse(409, 'inherit_unsupported');
+  }
+  const id = String(row.id);
+  if ((prior || []).some((p) => p.status === 'active' && replacedIds(parseConfig(p.config)).includes(id))) {
+    return refuse(409, 'inherit_superseded');
+  }
+  return { config: { ...stored, icon, replaces: [...replacedIds(stored), id] } };
+}
+
+/** Access and favorites are keyed by version id; carry them to the replacing version. */
+async function inheritVersionState(c, tenantId, fromId, toId) {
+  await c.query(
+    `INSERT INTO control_source_acl (tenant_id, source_meta_id, resource_kind, visibility, owner_principal, group_id, principal_id)
+     SELECT tenant_id, $3::uuid, resource_kind, visibility, owner_principal, group_id, principal_id
+       FROM control_source_acl
+      WHERE tenant_id = $1::uuid AND source_meta_id = $2::uuid AND resource_kind = 'agent'`,
+    [tenantId, fromId, toId]
+  );
+  await c.query(
+    `INSERT INTO control_favorites (tenant_id, principal_id, source_meta_id, created_at)
+     SELECT tenant_id, principal_id, $3::uuid, created_at
+       FROM control_favorites
+      WHERE tenant_id = $1::uuid AND source_meta_id = $2::uuid`,
+    [tenantId, fromId, toId]
+  );
+}
+
 /** Summarize config fields for list responses (no full config dump). */
 function summarizeSourceForList(row) {
   if (!row || typeof row !== 'object') return row;
@@ -287,6 +396,11 @@ function summarizeSourceForList(row) {
     if (typeof config.display_name === 'string' && config.display_name.trim()) {
       out.display_name = config.display_name.trim();
     }
+    if (row.kind === 'agent') {
+      if (AGENT_ICONS.has(config.icon)) out.icon = config.icon;
+      const replaces = replacedIds(config);
+      if (replaces.length) out.replaces = replaces;
+    }
   }
   return out;
 }
@@ -299,4 +413,7 @@ module.exports = {
   resolveOwner,
   summarizeSourceForList,
   requirePrincipal,
+  checkInheritRequest,
+  inheritedConfig,
+  inheritVersionState,
 };

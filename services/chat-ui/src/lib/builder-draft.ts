@@ -1,4 +1,5 @@
 /** Builder close guard and draft resume — deploy/docs/chat-ui.md «빌더 종료와 초안 이어쓰기». */
+import { agentIcon, isAgentIcon, type AgentIcon } from './agent-icon';
 import { agentDisplayName } from './agent-name';
 import {
   buildToolRefs,
@@ -152,6 +153,7 @@ export function canResumeDraft(a: AgentSource, principalId: string): boolean {
   const c = a.config ?? {};
   if (!['goal', 'system_prompt', 'display_name'].every((k) => optional(c[k], 'string'))) return false;
   if (!optional(c.temperature, 'number')) return false;
+  if (c.icon != null && !isAgentIcon(c.icon)) return false;
   if (c.tools == null) return true;
   return (
     Array.isArray(c.tools) &&
@@ -175,20 +177,26 @@ export async function resolveDraftSelection(
   return canResumeDraft(draft, opts.principalId) ? { kind: 'resume', draft } : { kind: 'chat' };
 }
 
-const FORM_KEYS = ['goal', 'system_prompt', 'temperature', 'tools', 'visibility', 'display_name'];
+const FORM_KEYS = ['goal', 'system_prompt', 'temperature', 'tools', 'visibility', 'display_name', 'icon', 'replaces'];
 
 export function restoreDraft(draft: AgentSource): {
   name: string;
+  icon: AgentIcon;
   form: AgentFormValues;
   refs: McpToolRef[];
   baseConfig: Record<string, unknown>;
   fingerprint: string;
 } {
   const config = draft.config ?? {};
-  const form = formFromAgentConfig({ ...config, visibility: draft.visibility ?? config.visibility });
+  const icon = agentIcon(draft);
+  const form = {
+    ...formFromAgentConfig({ ...config, visibility: draft.visibility ?? config.visibility }),
+    icon,
+  };
   const refs = Array.isArray(config.tools) ? (config.tools as McpToolRef[]) : [];
   return {
     name: agentDisplayName(draft),
+    icon,
     form,
     refs,
     baseConfig: Object.fromEntries(Object.entries(config).filter(([k]) => !FORM_KEYS.includes(k))),

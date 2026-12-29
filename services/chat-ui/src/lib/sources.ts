@@ -1,6 +1,7 @@
 /** Catalog client for /v1/sources (agents · MCP). */
 import { apiErrorFromHttp, apiErrorFromNetwork } from './api-error';
 import { normalizeVisibility, type Visibility } from './acl-filters';
+import { isAgentIcon, normalizeAgentIcon } from './agent-icon';
 
 export type AgentSource = {
   id: string;
@@ -20,6 +21,14 @@ export type AgentSource = {
   catalog?: 'tenant' | 'platform';
   /** Row registration time (ISO) — gallery 등록순 · hero agent. */
   createdAt?: string;
+  /** First registration among the versions this one replaced. */
+  registeredAt?: string;
+  /** Display icon stem (`config.icon`). */
+  icon?: string;
+  /** Ids of the versions this one replaced. */
+  replaces?: string[];
+  /** Replaced versions that are still active. */
+  replacedIds?: string[];
   runtime?: string;
   entrypoint?: string;
   /** Has inputs, secret refs or egress hosts (single-source read only). */
@@ -56,6 +65,8 @@ function mapAgentRow(r: Record<string, unknown>): AgentSource {
     r.catalog === 'platform' || r.catalog === 'tenant'
       ? r.catalog
       : undefined;
+  const icon = config.icon ?? r.icon;
+  const replaces = config.replaces ?? r.replaces;
   return {
     id: String(r.id ?? `${r.name}@${r.version}`),
     name: String(r.name),
@@ -75,6 +86,8 @@ function mapAgentRow(r: Record<string, unknown>): AgentSource {
         : undefined,
     description: descriptionRaw || undefined,
     catalog,
+    icon: isAgentIcon(icon) ? icon : undefined,
+    replaces: Array.isArray(replaces) ? replaces.map(String) : undefined,
     runtime: typeof r.runtime === 'string' ? r.runtime : undefined,
     entrypoint: typeof r.entrypoint === 'string' ? r.entrypoint : undefined,
     hasBundleExtras: [r.inputs, r.secret_refs, r.egress_hosts].some(hasEntries) || undefined,
@@ -137,7 +150,7 @@ export async function listActiveAgents(
       sources?: Array<Record<string, unknown>>;
     };
     const rows = Array.isArray(body.sources) ? body.sources : [];
-    return rows
+    const list = rows
       .filter(
         (r) =>
           r.kind === 'agent' &&
@@ -155,6 +168,19 @@ export async function listActiveAgents(
           goal: r.goal,
         }),
       );
+    // The list also holds retired rows: a replacement keeps its predecessor's place in the gallery.
+    return list.map((a) => {
+      if (!a.replaces?.length) return a;
+      const old = rows
+        .filter((r) => a.replaces!.includes(String(r.id)))
+        .map(mapAgentRow)
+        .filter((o) => o.name === a.name && o.catalog === a.catalog && o.ownerPrincipalId === a.ownerPrincipalId);
+      const times = [a, ...old]
+        .map((o) => o.createdAt)
+        .filter((t): t is string => Boolean(t) && Number.isFinite(Date.parse(t!)))
+        .sort((x, y) => Date.parse(x) - Date.parse(y));
+      return { ...a, registeredAt: times[0] };
+    });
   } catch (err) {
     throw apiErrorFromNetwork(err);
   }
@@ -204,6 +230,7 @@ export type CreateAgentBody = {
   name: string;
   /** User-facing name → `config.display_name` (may repeat across users). */
   displayName?: string;
+  icon?: string;
   version: string;
   systemPrompt?: string;
   goal?: string;
@@ -220,8 +247,6 @@ export type CreateAgentBody = {
 export async function createCreateAgentSource(
   opts: ListAgentsOpts & { body: CreateAgentBody },
 ): Promise<{ ok: true; source: AgentSource } | { ok: false; error: string }> {
-  const base = baseUrl(opts.sourcesBase);
-  const fetchImpl = opts.fetchImpl ?? fetch;
   const b = opts.body;
   const config: Record<string, unknown> = { ...b.baseConfig };
   const promptParts = [b.goal, b.systemPrompt].filter(Boolean);
@@ -234,7 +259,42 @@ export async function createCreateAgentSource(
   if (b.visibility) config.visibility = b.visibility;
   if (b.goal) config.goal = b.goal;
   if (b.displayName?.trim()) config.display_name = b.displayName.trim();
+  config.icon = normalizeAgentIcon(b.icon);
 
+  return postSource(opts, {
+    kind: 'agent',
+    name: b.name,
+    version: b.version,
+    entrypoint: 'aura:createAgent',
+    runtime: 'nodejs',
+    ephemeral: b.ephemeral !== false,
+    config,
+  });
+}
+
+/** New published version of `agent` with another icon; the server copies the rest. */
+export function createReplacementSource(
+  opts: ListAgentsOpts & { agent: AgentSource; version: string; icon: string },
+) {
+  return postSource(opts, {
+    kind: 'agent',
+    name: opts.agent.name,
+    version: opts.version,
+    entrypoint: 'aura:createAgent',
+    runtime: opts.agent.runtime ?? 'nodejs',
+    ephemeral: false,
+    inherit_from: opts.agent.id,
+    config: { icon: normalizeAgentIcon(opts.icon) },
+  });
+}
+
+async function postSource(
+  opts: ListAgentsOpts,
+  payload: { config: Record<string, unknown> } & Record<string, unknown>,
+): Promise<{ ok: true; source: AgentSource } | { ok: false; error: string }> {
+  const base = baseUrl(opts.sourcesBase);
+  const fetchImpl = opts.fetchImpl ?? fetch;
+  const { config } = payload;
   try {
     const res = await fetchImpl(`${base}/sources`, {
       method: 'POST',
@@ -242,15 +302,7 @@ export async function createCreateAgentSource(
         ...headers(opts),
         'content-type': 'application/json',
       },
-      body: JSON.stringify({
-        kind: 'agent',
-        name: b.name,
-        version: b.version,
-        entrypoint: 'aura:createAgent',
-        runtime: 'nodejs',
-        ephemeral: b.ephemeral !== false,
-        config,
-      }),
+      body: JSON.stringify(payload),
     });
     const body = (await res.json().catch(() => ({}))) as {
       source?: Record<string, unknown>;

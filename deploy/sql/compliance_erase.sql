@@ -230,4 +230,34 @@ LANGUAGE sql STABLE AS $$
         SELECT 1 FROM memory_edges e WHERE e.source_node_id = n.id OR e.target_node_id = n.id))))
 $$;
 
+-- After a restore: who `hash` = sha256(request_id || ':' || user) names among every column that
+-- compliance_erase_sessions and compliance_erase_counts read as a user id. Keep the lists together.
+-- The same request's own row may still hold the id when a half-done erasure removed the rest.
+CREATE OR REPLACE FUNCTION compliance_erase_subject(request uuid, hash text) RETURNS text
+LANGUAGE sql STABLE AS $$
+  SELECT who FROM (
+    SELECT principal_id AS who FROM memory_chat_sessions
+    UNION SELECT principal_id FROM memory_chat_messages
+    UNION SELECT principal_id FROM memory_items
+    UNION SELECT principal_id FROM agent_checkpoints
+    UNION SELECT principal_id FROM memory_archive_subjects
+    UNION SELECT principal_id FROM control_chat_feedback
+    UNION SELECT principal_id FROM control_favorites
+    UNION SELECT principal_id FROM control_attachments
+    UNION SELECT principal_id FROM control_user_secrets
+    UNION SELECT principal_id FROM control_principals
+    UNION SELECT principal_id FROM local_auth_credentials
+    UNION SELECT principal_id FROM control_group_members
+    UNION SELECT principal_id FROM control_source_acl
+    UNION SELECT owner_principal FROM control_source_acl
+    UNION SELECT principal_id FROM user_meta
+    UNION SELECT owner_principal FROM user_meta
+    UNION SELECT actor FROM control_audit
+    UNION SELECT resource_id FROM control_audit
+    UNION SELECT principal_id FROM compliance_requests WHERE request_id = request
+  ) s
+  WHERE who <> '' AND encode(sha256(convert_to(request::text || ':' || who, 'UTF8')), 'hex') = hash
+  LIMIT 1
+$$;
+
 COMMIT;
