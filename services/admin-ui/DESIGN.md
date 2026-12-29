@@ -30,6 +30,8 @@ API: [`../control/DESIGN.md`](../control/DESIGN.md) 관리 HTTP · 이미지 `au
 
 Sources: **이름 클릭 = 상세 Drawer** · **Timeline = `⋯` 메뉴 → Drawer**(`md` · 목록 스크롤 위치와 무관하게 현재 화면에 표시). 상세는 `lib/source-detail.ts`가 표시용으로 변환한다. 값은 Config 섹션, 입력 항목 섹션은 선언과 시크릿 참조만 담는다. 캐시를 남기지 않아(`gcTime: 0`) 다시 열면 최신 `egress_hosts`를 읽는다.
 
+Audit 표는 Sources와 같이 `th`/`td` 오른쪽 여백(`[&_td]:pr-4 [&_th]:pr-4`, 마지막 열 제외)으로 열을 구분한다. `at`는 API ISO 원문을 그대로 보여 준다.
+
 ---
 
 ## 스택
