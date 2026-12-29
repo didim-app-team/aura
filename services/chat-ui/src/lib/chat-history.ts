@@ -77,6 +77,8 @@ export type HydratedMessage = {
   parts: unknown[];
   /** epoch ms (undefined when the server sent no timestamp) */
   createdAt?: number;
+  /** Run that produced this turn (server `turn_id` = `turn:<run_id>`). */
+  runId?: string;
 };
 
 export type HydrateResult = {
@@ -96,11 +98,16 @@ function parseHydratedMessages(raw: unknown): HydratedMessage[] {
     const parts = Array.isArray(r.parts) ? (r.parts as unknown[]) : [];
     if (!text && parts.length === 0) continue;
     const ms = typeof r.created_at === 'string' ? Date.parse(r.created_at) : NaN;
+    const runId =
+      typeof r.turn_id === 'string' && r.turn_id.startsWith('turn:')
+        ? r.turn_id.slice('turn:'.length)
+        : '';
     out.push({
       role: r.role,
       text,
       parts,
       ...(Number.isFinite(ms) ? { createdAt: ms } : {}),
+      ...(runId ? { runId } : {}),
     });
   }
   return out;

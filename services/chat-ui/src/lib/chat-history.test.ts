@@ -113,7 +113,7 @@ describe('hydrateChatHistory', () => {
             recent_turns: ['x'],
             messages: [
               { role: 'user', content: '서울 날씨', created_at: '2026-12-15T23:48:00Z' },
-              { role: 'assistant', content: '맑아요', parts: [{ type: 'text', text: '맑아요' }], created_at: '2026-12-15T23:48:05Z' },
+              { role: 'assistant', content: '맑아요', parts: [{ type: 'text', text: '맑아요' }], turn_id: 'turn:run-1', created_at: '2026-12-15T23:48:05Z' },
               { role: 'tool', content: '{}' },
               { role: 'assistant' },
               { role: 'assistant', content: '', parts: [] },
@@ -124,7 +124,7 @@ describe('hydrateChatHistory', () => {
     });
     expect(h?.messages).toEqual([
       { role: 'user', text: '서울 날씨', parts: [], createdAt: Date.parse('2026-12-15T23:48:00Z') },
-      { role: 'assistant', text: '맑아요', parts: [{ type: 'text', text: '맑아요' }], createdAt: Date.parse('2026-12-15T23:48:05Z') },
+      { role: 'assistant', text: '맑아요', parts: [{ type: 'text', text: '맑아요' }], createdAt: Date.parse('2026-12-15T23:48:05Z'), runId: 'run-1' },
     ]);
   });
 

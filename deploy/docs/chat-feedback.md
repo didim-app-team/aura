@@ -26,6 +26,8 @@ DDL: [`../sql/control_chat_feedback.sql`](../sql/control_chat_feedback.sql).
 `control_chat_feedback`: `tenant_id`, `principal_id`, `session_id`, `message_id`, `run_id?`, `agent_name?`, `agent_version?`, `rating`∈{`up`,`down`}, FORCE RLS(`app.tenant_id`).  
 `UNIQUE(tenant_id, principal_id, message_id)`.
 
+Chat은 답변 하나를 `message_id = "turn:" + run_id`로 저장한다(`run_id` = 그 답변을 만든 run). Chat History의 `turn_id`와 같은 값이라 대화를 다시 열어도 표시와 취소가 맞는다. 답변당 한 번만 투표하고, run을 모르는 메시지(요약 복원)에는 버튼을 띄우지 않는다. 이 규칙 이전의 행은 `message_id`가 화면 임시 값이고 `run_id`가 다른 답변의 것일 수 있다.
+
 ---
 
 ## Chat API (live)

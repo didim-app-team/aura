@@ -7,6 +7,14 @@ export type FeedbackItem = {
   rating: FeedbackRating;
 };
 
+/**
+ * Feedback key of one answer. Same value as its `turn_id` in Chat History, so a vote
+ * still matches after the conversation is reopened.
+ */
+export function feedbackKey(runId: string): string {
+  return `turn:${runId}`;
+}
+
 type Opts = {
   tenantId: string;
   principalId: string;
@@ -110,16 +118,16 @@ export async function clearFeedback(
 export async function toggleFeedback(
   opts: Opts & {
     sessionId: string;
-    messageId: string;
+    /** Run that produced the voted answer (not the latest run on screen). */
+    runId: string;
     next: FeedbackRating | null;
-    previous: FeedbackRating | null;
-    runId?: string | null;
     agentName?: string;
     agentVersion?: string;
   },
 ): Promise<boolean> {
+  const messageId = feedbackKey(opts.runId);
   if (opts.next == null) {
-    return clearFeedback(opts);
+    return clearFeedback({ ...opts, messageId });
   }
-  return upsertFeedback({ ...opts, rating: opts.next });
+  return upsertFeedback({ ...opts, messageId, rating: opts.next });
 }

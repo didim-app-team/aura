@@ -54,30 +54,26 @@ describe('feedback client', () => {
     expect(methods).toEqual(['PUT', 'DELETE']);
   });
 
-  it('toggle clears when next is null', async () => {
-    const methods: string[] = [];
-    const fetchImpl: typeof fetch = async (_input, init) => {
-      methods.push(String(init?.method ?? 'GET'));
+  it('stores and clears a vote under the run of the answer it was given on', async () => {
+    const calls: Array<{ method: string; url: string; body: unknown }> = [];
+    const fetchImpl: typeof fetch = async (input, init) => {
+      calls.push({
+        method: String(init?.method ?? 'GET'),
+        url: String(input),
+        body: init?.body ? JSON.parse(String(init.body)) : null,
+      });
       return new Response('{}', { status: 200 });
     };
-    await toggleFeedback({
-      tenantId: 't1',
-      principalId: 'u1',
-      sessionId: 's1',
-      messageId: 'm1',
-      next: null,
-      previous: 'up',
-      fetchImpl,
-    });
-    await toggleFeedback({
-      tenantId: 't1',
-      principalId: 'u1',
-      sessionId: 's1',
-      messageId: 'm1',
-      next: 'down',
-      previous: null,
-      fetchImpl,
-    });
-    expect(methods).toEqual(['DELETE', 'PUT']);
+    const opts = { tenantId: 't1', principalId: 'u1', sessionId: 's1', fetchImpl };
+    await toggleFeedback({ ...opts, runId: 'run-a', next: 'down' });
+    await toggleFeedback({ ...opts, runId: 'run-a', next: null });
+    expect(calls).toEqual([
+      {
+        method: 'PUT',
+        url: '/v1/feedback',
+        body: { session_id: 's1', message_id: 'turn:run-a', rating: 'down', run_id: 'run-a' },
+      },
+      { method: 'DELETE', url: '/v1/feedback/turn%3Arun-a', body: null },
+    ]);
   });
 });
