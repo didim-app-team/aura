@@ -43,7 +43,7 @@ DDL: [`../sql/control_acl.sql`](../sql/control_acl.sql) (`control_principals` ·
 
 `GET /v1/sources` 목록은 config 전문 대신 `visibility` · `owner_principal_id` · `goal` · `display_name` 요약 필드를 노출한다.
 
-UI 위치: 공개범위 변경·retire(삭제)는 갤러리 카드가 아니라 채팅 헤더 ⋮ → **에이전트 설정**(빌더 편집 모드)에서 owner만 한다. 삭제는 확인 다이얼로그를 거친다.
+UI 위치: 공개범위 변경·retire(삭제)는 갤러리 카드가 아니라 채팅 헤더 ⋮ → **에이전트 설정**(빌더 편집 모드)에서 owner만 한다. 삭제는 확인 다이얼로그를 거친다. 빌더에서 이어 쓰는 내 초안은 «초안» 카드로 연 빌더 상단 «삭제»에서 지우고, 공개범위는 그 빌더에서 바꿔 새 버전으로 적용한다([`chat-ui.md`](chat-ui.md) «빌더 종료와 초안 이어쓰기»).
 
 ---
 
