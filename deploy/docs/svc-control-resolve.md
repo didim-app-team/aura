@@ -117,7 +117,7 @@ PRIMARY KEY `(overlay_id, key)`. `CHECK`로 `value` / `user_secret_id` / `secret
   "type": "control.resolve.done",
   "source": { "id": "…", "tenant_id": "…", "kind": "mcp", "name": "notion", "version": "1.0.0",
               "entrypoint": "main:factory", "function": null, "bundle_uri": "s3://…", "checksum": "sha256:…",
-              "sig_uri": null, "config": {}, "runtime": "nodejs", "status": "active", "created_at": "…" },
+              "sig_uri": null, "config": {}, "runtime": "nodejs", "status": "active", "ephemeral": false, "created_at": "…" },
   "user": { "id": "…", "principal_id": "team-fin", "visibility": "group", "updated_at": "…" },
   "cfg": {},
   "runtime": "nodejs",

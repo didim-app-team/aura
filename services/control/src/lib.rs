@@ -116,6 +116,9 @@ fn public_source(source: &Value) -> Value {
         "config": source.get("config").cloned().unwrap_or_else(|| json!({})),
         "runtime": runtime,
         "status": source.get("status"),
+        "ephemeral": (source.get("ephemeral").and_then(|v| v.as_bool()).unwrap_or(false)
+            || source.get("ephemeral").and_then(|v| v.as_str()) == Some("t")),
+
         "created_at": source.get("created_at"),
     })
 }
