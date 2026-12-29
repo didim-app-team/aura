@@ -31,6 +31,9 @@ const {
   listMyGroups,
   setSourceVisibility,
   summarizeSourceForList,
+  checkInheritRequest,
+  inheritedConfig,
+  inheritVersionState,
 } = require('./self-service');
 const {
   listPrincipals,
@@ -1029,6 +1032,11 @@ async function createSource(
   if (!['nodejs', 'python', 'custom'].includes(runtime)) {
     return { status: 400, body: { error: 'runtime_invalid' } };
   }
+  const inheritFrom = body.inherit_from != null ? body.inherit_from : null;
+  if (inheritFrom !== null) {
+    const bad = checkInheritRequest(body, principalId);
+    if (bad) return bad;
+  }
   // Bundle input items (bundle-inputs-user-secrets.md §1 · §5.2) — every kind/runtime;
   // secret / user_editable only where the executor picks values (§1.1).
   let inputs = null;
@@ -1075,7 +1083,9 @@ async function createSource(
     if (!body[k]) return { status: 400, body: { error: `${k}_required` } };
   }
 
-  const config = body.config && typeof body.config === 'object' ? { ...body.config } : {};
+  let config = body.config && typeof body.config === 'object' ? { ...body.config } : {};
+  // Only the server records which versions a new one replaces.
+  if (isUser) delete config.replaces;
   if (rejectPlatformKeysInConfig(config)) {
     return { status: 400, body: { error: 'runtime_in_config_forbidden' } };
   }
@@ -1164,7 +1174,7 @@ async function createSource(
     const row = await withTenantTx(client, tenantId, async (c) => {
       // Bundle identity (bundle-identity.md §2): same name = same lineage, checked in the INSERT TX.
       const prior = await c.query(
-        `SELECT config FROM source_meta
+        `SELECT config, status FROM source_meta
           WHERE tenant_id = $1::uuid AND kind = $2 AND name = $3`,
         [tenantId, body.kind, body.name]
       );
@@ -1174,6 +1184,18 @@ async function createSource(
         prior: prior.rows || [],
       });
       if (identityErr) return { __http: identityErr };
+      if (inheritFrom !== null) {
+        const inherited = await inheritedConfig(c, tenantId, {
+          fromId: inheritFrom,
+          principalId: String(principalId),
+          name: body.name,
+          runtime,
+          icon: config.icon,
+          prior: prior.rows,
+        });
+        if (inherited.error) return { __http: inherited.error };
+        config = inherited.config;
+      }
       const id = body.id || crypto.randomUUID();
       const ephemeral = body.ephemeral === true;
       const ins = await c.query(
@@ -1200,6 +1222,7 @@ async function createSource(
           egressHosts == null ? null : JSON.stringify(egressHosts),
         ]
       );
+      if (inheritFrom !== null) await inheritVersionState(c, tenantId, inheritFrom, id);
       await insertAudit(c, {
         tenantId,
         actor,

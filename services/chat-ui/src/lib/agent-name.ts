@@ -37,10 +37,11 @@ export function agentLabelByName(sources: Named[]): (name: string) => string {
   return (name) => map.get(name) ?? name;
 }
 
-type Registered = { id: string; createdAt?: string; ephemeral?: boolean };
+type Registered = { id: string; createdAt?: string; registeredAt?: string; ephemeral?: boolean };
 
 function createdMs(a: Registered): number {
-  const t = a.createdAt ? Date.parse(a.createdAt) : NaN;
+  const at = a.registeredAt ?? a.createdAt;
+  const t = at ? Date.parse(at) : NaN;
   return Number.isFinite(t) ? t : Number.POSITIVE_INFINITY;
 }
 

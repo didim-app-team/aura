@@ -78,7 +78,7 @@ import {
   type AgentSource,
 } from '@/lib/sources';
 import { buildInvokeMessages } from '@/lib/conversation-history';
-import { activeAgentVersion } from '@/lib/agent-version';
+import { activeAgentVersion, agentIconForHistory, collapseReplacedAgents, replaceAgentIcon } from '@/lib/agent-version';
 import { useChatSettings } from '@/stores/settings';
 
 type View = 'gallery' | 'chat';
@@ -142,6 +142,7 @@ export function App() {
   const historyTimersRef = useRef<number[]>([]);
   const hasAgent = Boolean(agentName && agentVersion);
   const agentLabel = useMemo(() => agentLabelByName(agents), [agents]);
+  const agentIconOf = useMemo(() => agentIconForHistory(agents), [agents]);
   const currentAgent = useMemo(
     () =>
       agents.find((a) => a.name === agentName && a.version === agentVersion) ??
@@ -259,7 +260,7 @@ export function App() {
         adminBearer,
         includeEphemeral: true,
       });
-      setAgents(list);
+      setAgents(collapseReplacedAgents(list));
     } catch (err) {
       setAgents([]);
       reportApiError(err);
@@ -281,7 +282,7 @@ export function App() {
     })
       .then((list) => {
         if (cancelled) return;
-        setAgents(list);
+        setAgents(collapseReplacedAgents(list));
         setAgentsLoaded(true);
       })
       .catch((err) => {
@@ -651,27 +652,57 @@ export function App() {
       window.alert('소속 그룹이 없어 그룹 공개로 설정할 수 없습니다.');
       return false;
     }
-    const ok = await setAgentVisibility({
-      tenantId,
-      principalId,
-      adminBearer,
-      sourceId: agent.id,
-      visibility,
-      groupId: visibility === 'group' ? myGroups[0]?.id : undefined,
-    });
-    if (ok) void refreshAgents();
-    return ok;
+    // Hidden older versions follow, so narrowing access does not expose them.
+    for (const sourceId of [...(agent.replacedIds ?? []), agent.id]) {
+      const ok = await setAgentVisibility({
+        tenantId,
+        principalId,
+        adminBearer,
+        sourceId,
+        visibility,
+        groupId: visibility === 'group' ? myGroups[0]?.id : undefined,
+      });
+      if (!ok) return false;
+    }
+    void refreshAgents();
+    return true;
+  }
+
+  /** null = saved on a new version · string = message to show in the builder. */
+  async function onSaveAgentIcon(agent: AgentSource, icon: string): Promise<string | null> {
+    const res = await replaceAgentIcon({ tenantId, principalId, adminBearer, agent, icon });
+    if (!res.ok) {
+      if (res.error === 'inherit_unsupported') return '이 에이전트는 관리자 설정이 있어 아이콘을 바꿀 수 없어요.';
+      if (res.error === 'inherit_superseded' || res.error === 'inherit_not_published') {
+        void refreshAgents();
+        return '에이전트가 이미 변경되었어요. 새로고침한 뒤 다시 시도해 주세요.';
+      }
+      return '아이콘을 변경하지 못했습니다.';
+    }
+    const [list, favs] = await Promise.all([
+      listActiveAgents({ tenantId, principalId, adminBearer, includeEphemeral: true })
+        .then(collapseReplacedAgents)
+        .catch(() => null),
+      listFavorites({ tenantId, principalId, adminBearer }).catch(() => null),
+    ]);
+    setAgents((prev) => list ?? prev.map((a) => (a.id === agent.id ? res.agent : a)));
+    if (favs) setFavorites(favs);
+    if (agent.name === agentName && agent.version === agentVersion) setAgentVersion(res.agent.version);
+    setSettingsAgent((cur) =>
+      cur?.id === agent.id ? (list?.find((a) => a.id === res.agent.id) ?? res.agent) : cur,
+    );
+    return null;
   }
 
   /** null = deleted · string = message to show in the builder. */
   async function onDeleteAgent(agent: AgentSource): Promise<string | null> {
-    const res = await retireOwnedAgent({
-      tenantId,
-      principalId,
-      adminBearer,
-      sourceId: agent.id,
-    });
-    if (!res.ok) return retireErrorMessage(res);
+    // Hidden older versions go first, or one of them would take this card's place.
+    for (const sourceId of [...(agent.replacedIds ?? []), agent.id]) {
+      const res = await retireOwnedAgent({ tenantId, principalId, adminBearer, sourceId });
+      if (!res.ok && !(sourceId !== agent.id && res.error === 'status_not_active')) {
+        return retireErrorMessage(res);
+      }
+    }
     void refreshAgents();
     if (agent.name === agentName && agent.version === agentVersion) goGallery();
     return null;
@@ -787,6 +818,7 @@ export function App() {
         onSidebarSearchChange={setSidebarSearch}
         history={history}
         agentLabel={agentLabel}
+        agentIcon={agentIconOf}
         onSelectHistory={(item) => {
           void (async () => {
             setAgentName(item.agentName);
@@ -1056,6 +1088,7 @@ export function App() {
           settingsAgent ? () => onToggleFavorite(settingsAgent.id) : undefined
         }
         onSaveVisibility={onSaveAgentVisibility}
+        onSaveIcon={onSaveAgentIcon}
         onDelete={onDeleteAgent}
         onClose={() => setSettingsAgent(null)}
       />

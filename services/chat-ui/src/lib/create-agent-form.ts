@@ -1,5 +1,6 @@
 /** CreateAgent form fingerprint — dirty → new ephemeral version (DESIGN.md). */
 
+import { normalizeAgentIcon } from './agent-icon';
 import type { McpToolRef } from './sources';
 
 export type CreateAgentFormSlice = {
@@ -8,6 +9,7 @@ export type CreateAgentFormSlice = {
   temperature: number;
   tools: string[];
   visibility: string;
+  icon?: string;
   /** MCP version id → my overlay id (attached to cfg.tools[]). */
   overlays?: Record<string, string>;
   /** `name@version` → tools that ask before running (['*'] = all) → cfg.tools[].approval_required. */
@@ -22,6 +24,7 @@ export function createAgentFormFingerprint(f: CreateAgentFormSlice): string {
     temperature: Number(f.temperature),
     tools,
     visibility: f.visibility,
+    icon: normalizeAgentIcon(f.icon),
     overlays: Object.entries(f.overlays ?? {}).sort(([a], [b]) => a.localeCompare(b)),
     approvals: Object.entries(f.approvals ?? {})
       .filter(([, names]) => names.length > 0)

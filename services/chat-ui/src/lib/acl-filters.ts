@@ -27,6 +27,7 @@ export type GalleryAgent = {
   ownerPrincipalId?: string;
   favorite?: boolean;
   goal?: string;
+  icon?: string;
   description?: string;
   catalog?: 'tenant' | 'platform';
   config?: Record<string, unknown>;

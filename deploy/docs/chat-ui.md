@@ -28,6 +28,7 @@ co-located bake ≠ Admin Chat 기능.
 | 셸 | **Gallery** · **CreateAgentModal** · **Chat** · History 사이드바 |
 | 카탈로그 | `GET /v1/sources` ACL 필터 · `kind=agent` · `status=active` · 기본 `ephemeral=false` |
 | 빌더 쓰기 | `POST /v1/sources`(`aura:createAgent` · `ephemeral=true`) → activate → 테스트 → publish(+visibility) · `config.tools`=`[{server, version}]`(선택 MCP · 턴마다 `tools/list`로 확장) · 도구를 고르지 않으면 `config.tools=[]`(키를 빼면 invoke가 레거시 `mcp_tool`을 붙임) · `temperature` 0..2 · `name`=자동 slug(소유자 번들 하나) · 사용자 입력 이름=`config.display_name`(겹쳐도 됨 · 화면은 `display_name ?? name`) — [`bundle-identity.md`](bundle-identity.md) |
+| 에이전트 아이콘 | 이름 옆 아이콘 → 선택 팝업 · `config.icon`=기본 목록의 파일 stem(`calendar` `chart` `default` `docu` `edit` `email` `file` `folder` `hr` `news` `presentaion` `report` `search`) · 없거나 목록 밖=`default` · 갤러리 카드·에이전트 설정·History가 같은 아이콘 · 표시 전용(invoke는 읽지 않음) · 업로드·URL 없음 · 목록 요약과 게시 후 변경=[`chat-self-service.md`](chat-self-service.md) «게시 후 아이콘 변경» |
 | 도구 선택 | ACL로 보이는 MCP만(외부 RAG=MCP) · Key/연결테스트=Admin |
 | History | `memory_chat_sessions` 목록·rename·hide·제목 다시 만들기 · 원문+조각 `memory_chat_messages` · hydrate=라이브와 같은 화면 복원(도구 카드·A2UI · A2UI 보기 전용 · 없으면 요약+recent) |
 | Favorites | `control_favorites` list/star/unstar · Gallery 토글 |
@@ -48,6 +49,7 @@ co-located bake ≠ Admin Chat 기능.
 | 갤러리 | 기본 `ephemeral=false` · 초안 필터=owner ephemeral |
 | 갤러리 히어로 | 상단 제목·입력창의 대상 = 볼 수 있는 agent 중 **가장 먼저 등록(배포)된 것**(`created_at` 최소 · 초안 제외 · 초안뿐이면 초안 중 최초) — `heroAgent` · 목록 API 순서(`kind, name`)를 쓰지 않는다 |
 | 갤러리 등록순 | `created_at` 오래된 것부터 (`byRegistered`) |
+| 대체된 버전 | 아이콘 변경으로 대체된 이전 버전은 갤러리에 없다. 새 버전은 대체한 첫 버전의 `created_at`으로 히어로·등록순 자리를 지킨다 |
 | 저장(노출) | `POST …/publish` → `ephemeral=false` (+ visibility) |
 | TTL | `created_at + 7d` && ephemeral → CronJob retire |
 

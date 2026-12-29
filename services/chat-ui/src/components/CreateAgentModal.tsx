@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Globe, Lock, Star, Users, X } from 'lucide-react';
-import cardUrl from '@/assets/icons/agent/card/default.svg';
+import { Globe, Lock, Pencil, Star, Users, X } from 'lucide-react';
 import commentsUrl from '@/assets/icons/agent/chat/comments.svg';
+import { AgentIconPicker } from '@/components/AgentIconPicker';
 import { Composer } from '@/components/Composer';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { MessageThread, type ChatMessage } from '@/components/MessageThread';
@@ -20,7 +20,9 @@ import {
   mcpToolKey,
   toggleMcpToolKey,
 } from '@/lib/create-agent-form';
+import { agentIcon, agentIconUrl, type AgentIcon } from '@/lib/agent-icon';
 import { agentDisplayName, agentSlug } from '@/lib/agent-name';
+import { canReplaceAgentIcon } from '@/lib/agent-version';
 import { newId } from '@/lib/id';
 import { formatChatError } from '@/lib/settings';
 import {
@@ -48,7 +50,7 @@ export type CreateAgentModalProps = {
   onPublished?: (agent: { name: string; version: string; id: string }) => void;
   /**
    * Edit mode: an existing published agent. Definition fields are read-only
-   * (a change would be a new version); only owner visibility + delete apply.
+   * (a change would be a new version); only owner icon, visibility + delete apply.
    */
   agent?: AgentSource;
   favorite?: boolean;
@@ -58,6 +60,8 @@ export type CreateAgentModalProps = {
     agent: AgentSource,
     visibility: OwnerVisibility,
   ) => Promise<boolean>;
+  /** Owner icon change (a new version) — resolves null when saved, else the message to show. */
+  onSaveIcon?: (agent: AgentSource, icon: AgentIcon) => Promise<string | null>;
   /** Owner retire — resolves null when deleted, else the message to show. */
   onDelete?: (agent: AgentSource) => Promise<string | null>;
 };
@@ -86,7 +90,7 @@ function LockedBadge() {
   );
 }
 
-function AgentAvatar({ size = 'md' }: { size?: 'sm' | 'md' }) {
+function AgentAvatar({ icon, size = 'md' }: { icon: AgentIcon; size?: 'sm' | 'md' }) {
   return (
     <span
       className={cn(
@@ -95,7 +99,7 @@ function AgentAvatar({ size = 'md' }: { size?: 'sm' | 'md' }) {
       )}
       aria-hidden
     >
-      <img src={cardUrl} alt="" className={size === 'sm' ? 'size-5' : 'size-6'} />
+      <img src={agentIconUrl(icon)} data-agent-icon={icon} alt="" className={size === 'sm' ? 'size-5' : 'size-6'} />
     </span>
   );
 }
@@ -161,6 +165,7 @@ export function CreateAgentModal({
   favorite = false,
   onToggleFavorite,
   onSaveVisibility,
+  onSaveIcon,
   onDelete,
 }: CreateAgentModalProps) {
   const editing = Boolean(editAgent);
@@ -168,6 +173,10 @@ export function CreateAgentModal({
     editAgent && principalId && editAgent.ownerPrincipalId === principalId,
   );
   const [name, setName] = useState('');
+  const [icon, setIcon] = useState<AgentIcon>('default');
+  const [savedIcon, setSavedIcon] = useState<AgentIcon>('default');
+  const [iconPickerOpen, setIconPickerOpen] = useState(false);
+  const [replaceable, setReplaceable] = useState(false);
   const [goal, setGoal] = useState('');
   const [instructions, setInstructions] = useState('');
   const [temperature, setTemperature] = useState(1);
@@ -207,6 +216,7 @@ export function CreateAgentModal({
     temperature,
     tools,
     visibility,
+    icon,
     overlays: overlayIds,
     approvals,
   });
@@ -232,8 +242,11 @@ export function CreateAgentModal({
     setAgentVersion('');
     setAppliedFp(null);
     setOverlayIds({});
+    setIconPickerOpen(false);
+    setReplaceable(false);
     if (!editAgent) {
       setName('');
+      setIcon('default');
       setGoal('');
       setInstructions('');
       setTemperature(1);
@@ -256,12 +269,18 @@ export function CreateAgentModal({
       setApprovals(f.approvals ?? {});
       setVisibility(f.visibility);
       setSavedVisibility(f.visibility);
+      const stored = agentIcon({ icon: editAgent.icon, config: cfg });
+      setIcon(stored);
+      setSavedIcon(stored);
     };
     apply(editAgent.config);
     let cancelled = false;
     void getSource({ tenantId, adminBearer, sourceId: editAgent.id }).then(
       (full) => {
-        if (!cancelled && full?.config) apply(full.config);
+        if (!cancelled && full?.config) {
+          apply(full.config);
+          setReplaceable(canReplaceAgentIcon(full));
+        }
       },
     );
     return () => {
@@ -338,6 +357,7 @@ export function CreateAgentModal({
       body: {
         name: n,
         displayName: name.trim() || undefined,
+        icon,
         version: v,
         goal: goal.trim() || undefined,
         systemPrompt: instructions.trim() || undefined,
@@ -460,13 +480,24 @@ export function CreateAgentModal({
   }
 
   async function onSaveEdit() {
-    if (!editAgent || !onSaveVisibility) return;
+    if (!editAgent) return;
     setSaving(true);
     setError(null);
     try {
-      const ok = await onSaveVisibility(editAgent, visibility);
-      if (ok) setSavedVisibility(visibility);
-      else setError('공개 범위를 변경하지 못했습니다.');
+      // Visibility first: the new version inherits it.
+      if (visibility !== savedVisibility && onSaveVisibility) {
+        const ok = await onSaveVisibility(editAgent, visibility);
+        if (!ok) {
+          setError('공개 범위를 변경하지 못했습니다.');
+          return;
+        }
+        setSavedVisibility(visibility);
+      }
+      if (icon !== savedIcon && onSaveIcon) {
+        const err = await onSaveIcon(editAgent, icon);
+        if (err) setError(err);
+        else setSavedIcon(icon);
+      }
     } finally {
       setSaving(false);
     }
@@ -488,7 +519,8 @@ export function CreateAgentModal({
 
   const visibilityEditable = !editing || (isOwner && Boolean(onSaveVisibility));
   const definitionLocked = editing;
-  const editDirty = editing && visibility !== savedVisibility;
+  const iconEditable = !editing || (isOwner && Boolean(onSaveIcon) && replaceable);
+  const editDirty = editing && (visibility !== savedVisibility || icon !== savedIcon);
 
   function onOverlayId(srcId: string, overlayId: string | null) {
     setOverlayIds((prev) => {
@@ -522,7 +554,7 @@ export function CreateAgentModal({
       >
         <header className="flex items-center justify-between border-b border-[var(--aura-chat-border)] px-4 py-3">
           <div className="flex min-w-0 items-center gap-2">
-            {editing ? <AgentAvatar size="sm" /> : null}
+            {editing ? <AgentAvatar icon={icon} size="sm" /> : null}
             <h2 className="truncate text-lg font-semibold text-[var(--aura-chat-ink)]">
               {editing ? editAgent!.name : '에이전트 만들기'}
             </h2>
@@ -559,7 +591,7 @@ export function CreateAgentModal({
                     삭제
                   </Button>
                 ) : null}
-                {visibilityEditable ? (
+                {visibilityEditable || iconEditable ? (
                   <Button
                     type="button"
                     size="sm"
@@ -602,7 +634,24 @@ export function CreateAgentModal({
                 {definitionLocked ? <LockedBadge /> : <RequiredBadge />}
               </label>
               <div className="flex items-center gap-3">
-                <AgentAvatar />
+                {iconEditable ? (
+                  <button
+                    type="button"
+                    className="relative shrink-0 rounded-full outline-none focus-visible:ring-2 focus-visible:ring-[var(--aura-chat-accent)]"
+                    aria-label="아이콘 선택"
+                    aria-haspopup="dialog"
+                    title="아이콘 선택"
+                    disabled={saving}
+                    onClick={() => setIconPickerOpen(true)}
+                  >
+                    <AgentAvatar icon={icon} />
+                    <span className="absolute -bottom-0.5 -right-0.5 flex size-4 items-center justify-center rounded-full bg-[var(--aura-chat-accent)] text-white">
+                      <Pencil className="size-2.5" aria-hidden />
+                    </span>
+                  </button>
+                ) : (
+                  <AgentAvatar icon={icon} />
+                )}
                 <input
                   className="h-10 min-w-0 flex-1 rounded-lg border border-[var(--aura-chat-border-strong)] bg-white px-3 text-sm outline-none focus:ring-2 focus:ring-[var(--aura-chat-accent)] disabled:bg-[#EEEFF2] disabled:text-[var(--aura-chat-muted)]"
                   placeholder="새 에이전트"
@@ -904,6 +953,16 @@ export function CreateAgentModal({
           </div>
         </div>
       </div>
+      {iconPickerOpen ? (
+        <AgentIconPicker
+          value={icon}
+          onSelect={(next) => {
+            setIcon(next);
+            setIconPickerOpen(false);
+          }}
+          onClose={() => setIconPickerOpen(false)}
+        />
+      ) : null}
       <ConfirmDialog
         open={confirm === 'deploy'}
         title="에이전트 배포"

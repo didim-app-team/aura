@@ -26,6 +26,7 @@ function memoryDb() {
   const acl = [];
   const overlays = [];
   const items = [];
+  const favorites = [];
   const byId = (p) => sources.filter((s) => s.tenant_id === p[0] && s.id === p[1]);
   return {
     async query(text, p = []) {
@@ -50,7 +51,15 @@ function memoryDb() {
         return rows(hit.map((s) => ({ id: s.id, status: s.status })));
       } else if (/DELETE FROM control_source_acl/.test(q)) {
         for (let i = acl.length - 1; i >= 0; i -= 1) if (acl[i].source_meta_id === p[1]) acl.splice(i, 1);
-      } else if (/INSERT INTO control_source_acl/.test(q)) {
+      } else if (/INSERT INTO control_source_acl .* SELECT/.test(q)) {
+        acl.filter((a) => a.source_meta_id === p[1]).forEach((a) => acl.push({ ...a, source_meta_id: p[2] }));
+      } else if (/INSERT INTO control_favorites .* SELECT/.test(q)) {
+        favorites.filter((f) => f.source_meta_id === p[1]).forEach((f) => favorites.push({ ...f, source_meta_id: p[2] }));
+      } else if (/INSERT INTO control_favorites/.test(q)) {
+        favorites.push({ principal_id: p[1], source_meta_id: p[2] });
+        return rows([{ source_meta_id: p[2] }]);
+      } else if (/FROM control_favorites/.test(q)) return rows(favorites.filter((f) => f.principal_id === p[1]));
+      else if (/INSERT INTO control_source_acl/.test(q)) {
         const mcp = /'mcp'/.test(q);
         acl.push({
           source_meta_id: p[1], resource_kind: mcp ? 'mcp' : 'agent', visibility: p[2],
@@ -156,7 +165,41 @@ async function scenario(client) {
     assert.deepStrictEqual(own.body.overlays.map((o) => o.principal_id), ['other']);
     assert.ok(!own.text.includes('value of owner'));
     assert.strictEqual((await expect(200, 'ops', 'GET', `${at}/overlays`)).body.overlays.length, 2);
+    const inherit = (from, version, extra = {}) => ({
+      kind: 'agent', name: from.name, version, entrypoint: 'aura:createAgent', runtime: 'nodejs',
+      inherit_from: from.id, config: { icon: 'chart', system_prompt: 'changed', visibility: 'tenant' }, ...extra,
+    });
+    // An overlay belongs to one version and cannot move along.
+    assert.strictEqual((await expect(409, 'owner', 'POST', '/v1/sources', inherit(mine, '2'))).body.error, 'inherit_unsupported');
     await expect(200, 'owner', 'POST', `${at}/retire`, { reason: 'done' });
+
+    // Icon change after publishing: a new version with the same definition, group access and favorites.
+    const v1 = await made('owner', agent({ icon: 'news', replaces: [mine.id] }, { ephemeral: false }));
+    assert.ok(!('replaces' in v1.config));
+    await expect(409, 'owner', 'POST', '/v1/sources', inherit(v1, '2'));
+    await expect(200, 'owner', 'POST', `/v1/sources/${v1.id}/activate`);
+    await expect(200, 'owner', 'PUT', `/v1/sources/${v1.id}/visibility`, { visibility: 'group', group_id: GROUP });
+    await expect(200, 'member', 'PUT', `/v1/favorites/${v1.id}`);
+    await expect(409, 'member', 'POST', '/v1/sources', inherit(v1, '2'));
+    await expect(404, 'member', 'POST', '/v1/sources', inherit(v1, '2', { name: `${run}-stolen` }));
+    await expect(400, 'owner', 'POST', '/v1/sources', inherit(v1, '2', { inherit_from: 'nope' }));
+    await expect(400, 'owner', 'POST', '/v1/sources', inherit(v1, '2', { ephemeral: true }));
+    await expect(400, 'owner', 'POST', '/v1/sources', inherit(v1, '2', { config: { icon: 'https://x.test/a.svg' } }));
+    await expect(400, 'ops', 'POST', '/v1/sources', inherit(v1, '2'));
+    const v2 = await made('owner', inherit(v1, '2'));
+    assert.deepStrictEqual(v2.config, { system_prompt: PROMPT, owner_principal_id: 'owner', visibility: 'group', icon: 'chart', replaces: [v1.id] });
+    assert.strictEqual(v2.ephemeral, false);
+    assert.strictEqual((await expect(200, 'owner', 'GET', `/v1/sources/${v1.id}`)).body.source.config.icon, 'news');
+    await expect(200, 'owner', 'POST', `/v1/sources/${v2.id}/activate`);
+    const listed = (await expect(200, 'member', 'GET', '/v1/sources')).body.sources.find((s) => s.id === v2.id);
+    assert.strictEqual(listed.icon, 'chart');
+    assert.deepStrictEqual(listed.replaces, [v1.id]);
+    assert.strictEqual(listed.config, undefined);
+    await expect(404, 'other', 'GET', `/v1/sources/${v2.id}`);
+    assert.ok((await expect(200, 'member', 'GET', '/v1/favorites')).body.favorites.some((f) => f.source_meta_id === v2.id));
+    assert.strictEqual((await expect(409, 'owner', 'POST', '/v1/sources', inherit(v1, '3'))).body.error, 'inherit_superseded');
+    const v3 = await made('owner', inherit(v2, '3'));
+    assert.deepStrictEqual(v3.config.replaces, [v1.id, v2.id]);
 
     // The owner is the caller, whatever the request says.
     for (const config of [{ owner_principal_id: 'other' }, { ownerPrincipalId: 'other' }, { owner: 'other' }]) {
