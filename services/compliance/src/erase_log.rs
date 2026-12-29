@@ -1,6 +1,7 @@
 //! The erase log: one object per request in a bucket outside the cluster, apart from the backups.
 //! Written before anything is erased, so that a restore can erase it again (compliance-erase.md «백업 복구 뒤 재파기»).
-//! Holds no user id. The worker's account cannot delete; the bucket's lifecycle expires objects.
+//! Holds no user id. The worker's account cannot delete, or on R2 a bucket lock forbids it;
+//! the bucket's lifecycle expires objects.
 
 use aura_memory::object_gc::BUCKET;
 use aura_s3::{S3Client, S3Error};
@@ -108,7 +109,8 @@ impl EraseLog for S3Client {
         let body = r.to_json().to_string();
         match self.put_if_absent(&key, body.as_bytes()) {
             Ok(()) => Ok(()),
-            Err(S3Error::Status(412)) => {
+            // 409: a Cloudflare R2 bucket lock protects the existing object.
+            Err(S3Error::Status(412 | 409)) => {
                 let there = decode(&key, &self.get(&key).map_err(|e| e.to_string())?)?;
                 if there == *r { Ok(()) } else { Err("erase_log_conflict".into()) }
             }
@@ -244,6 +246,87 @@ mod tests {
         let mut hash = v;
         hash["subject_hash"] = json!("h");
         assert!(Record::parse(&hash).is_err());
+    }
+
+    /// Runs the real `S3Client` `append` against a local server that answers PUT and GET as told.
+    /// Returns the result and the requests received.
+    fn append_over_http(r: &Record, put: u16, get: u16, there: &str) -> (Result<(), String>, Vec<String>) {
+        use std::io::{Read, Write};
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::Arc;
+
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = l.local_addr().unwrap();
+        let (done, there) = (Arc::new(AtomicBool::new(false)), there.to_string());
+        let stop = done.clone();
+        let server = std::thread::spawn(move || {
+            let mut seen = Vec::new();
+            loop {
+                let (mut c, _) = l.accept().unwrap();
+                if stop.load(Ordering::SeqCst) {
+                    return seen;
+                }
+                let (mut req, mut buf) = (Vec::new(), [0u8; 4096]);
+                loop {
+                    let n = c.read(&mut buf).unwrap();
+                    assert!(n > 0, "client closed before the request was complete");
+                    req.extend_from_slice(&buf[..n]);
+                    let Some(end) = req.windows(4).position(|w| w == b"\r\n\r\n") else { continue };
+                    let head = String::from_utf8_lossy(&req[..end]).to_lowercase();
+                    let len = head
+                        .lines()
+                        .find_map(|l| l.strip_prefix("content-length:"))
+                        .map_or(0, |v| v.trim().parse::<usize>().unwrap());
+                    if req.len() >= end + 4 + len {
+                        break;
+                    }
+                }
+                let req = String::from_utf8(req).unwrap();
+                let (status, body) = if req.starts_with("PUT ") { (put, "") } else { (get, there.as_str()) };
+                write!(c, "HTTP/1.1 {status} X\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).unwrap();
+                seen.push(req);
+            }
+        });
+        let out = S3Client::new(&format!("http://{addr}"), "us-east-1", "k", "s", "b").append(r);
+        done.store(true, Ordering::SeqCst);
+        std::net::TcpStream::connect(addr).unwrap();
+        (out, server.join().unwrap())
+    }
+
+    #[test]
+    fn append_compares_an_existing_object_after_412_or_409() {
+        let r = fake::record(R, T, Some("alice"), 30);
+        let other = fake::record(R, T, Some("bob"), 30);
+        for status in [412, 409] {
+            let (out, seen) = append_over_http(&r, status, 200, &r.to_json().to_string());
+            assert_eq!(out, Ok(()), "{status}");
+            assert_eq!(seen.len(), 2);
+            assert!(seen[0].starts_with(&format!("PUT /b/{} ", r.key())));
+            assert!(seen[0].to_lowercase().contains("if-none-match: *"));
+            assert!(seen[1].starts_with(&format!("GET /b/{} ", r.key())));
+
+            let (out, _) = append_over_http(&r, status, 200, &other.to_json().to_string());
+            assert_eq!(out, Err("erase_log_conflict".into()), "{status}");
+
+            for missing in [404, 403] {
+                let (out, _) = append_over_http(&r, status, missing, "");
+                assert_eq!(out, Err(format!("s3_status:{missing}")), "{status}");
+            }
+            let (out, _) = append_over_http(&r, status, 200, "not json");
+            assert_eq!(out, Err("erase_log_invalid:json".into()), "{status}");
+        }
+    }
+
+    #[test]
+    fn append_reads_nothing_after_other_answers() {
+        let r = fake::record(R, T, Some("alice"), 30);
+        let same = r.to_json().to_string();
+        let (out, seen) = append_over_http(&r, 200, 200, &same);
+        assert_eq!((out, seen.len()), (Ok(()), 1));
+        for status in [400, 403, 404, 429, 500] {
+            let (out, seen) = append_over_http(&r, status, 200, &same);
+            assert_eq!((out, seen.len()), (Err(format!("s3_status:{status}")), 1));
+        }
     }
 
     #[test]

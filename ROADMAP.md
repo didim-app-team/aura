@@ -20,7 +20,7 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 - [x] **Node 런타임 버전 고정** — **랩 적용(2026-12-23)** · `node-env`·`node-builder` `1.35` + digest(Node 22.22.3) · `latest`는 CI가 거부(`check-image-pins.sh`) — [`infra-version-pins.md`](deploy/docs/infra-version-pins.md)
 - [x] **긴 실행의 중복 방지** — **랩 적용(2026-12-23)** · 시작되지 않은 것이 확실한 task만 다시 시도하고, 결과를 모르면 실행하지 않고 실패로 알림. 보장 범위 — [`nats-task-bridge.md`](deploy/docs/nats-task-bridge.md) «실패 분류»
 - [x] **에이전트 DB 계정 분리** — **랩 적용(2026-12-23)** · agent-invoke가 `agent_checkpoints`에 추가·읽기만 하는 전용 계정으로 접속 — [`agent-checkpoints.md`](deploy/docs/agent-checkpoints.md#db-계정)
-- [~] **백업 기반** — 암호화 백업·빈 환경 복구 스크립트와 안내서는 구현, 임시 환경에서 복구 확인 · **저장 장소 미정 · 자동 백업은 꺼 둠 · 실제 백업은 아직 없음** — [`backup-restore.md`](deploy/docs/backup-restore.md) · **담당: 민경**
+- [~] **백업 기반** — 암호화 백업·빈 환경 복구 스크립트와 안내서는 구현, 임시 환경에서 복구 확인 · **저장 장소=Cloudflare R2 버킷 준비(2026-12-29) · 자동 백업은 꺼 둠 · 실제 백업은 아직 없음** — [`backup-restore.md`](deploy/docs/backup-restore.md) · **담당: 민경**
 
 **완료 항목 재확인 (2026-12-23)** — `[x]` 항목을 코드·랩과 대조해 찾은 문제다. 아래 내용이 다른 절의 `[x]`보다 우선한다. **담당: 민경** · 별도 표시가 없으면 착수 전.
 
@@ -232,6 +232,7 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 | 2026-12-28 | **OpenBao · 키 파기 폐기** — 저장 암호화는 인프라 계층(PG·RustFS·JetStream 볼륨 · etcd · 백업) · 파기는 원본 직접 삭제 + 잔여 검증 · 백업은 보관 기간 고정 + 분리된 파기 기록으로 복구 뒤 재파기 · 2026-11-19 OpenBao Transit 결정 철회 · 테넌트 단위 봉투 암호화는 외부 고객이 키 통제를 요구할 때만 검토 | §9.3 · [`compliance-erase.md`](deploy/docs/compliance-erase.md) · [`object-store-content-ref.md`](deploy/docs/object-store-content-ref.md) · [`backup-restore.md`](deploy/docs/backup-restore.md) |
 | 2026-12-28 | **복구 뒤 재파기 설계 확정** — 파기 기록은 클러스터 밖 S3 전용 버킷에 추가만 · 식별자=`subject_hash` 대조 · 백업 30일 · 파기 기록 90일 · 원래 `request_id`·`approved_at`·`execute_after`로 재실행 | §9.3 · [`compliance-erase.md`](deploy/docs/compliance-erase.md) «백업 복구 뒤 재파기» |
 | 2026-12-28 | **볼륨 저장 암호화 = NPU 67번 서버 LUKS2** — 외부 공개용 NPU 67번 서버를 새로 설치할 때 K3s 설치 전에 적용 · 개발 서버에는 적용하지 않음 · K3s 데이터 디렉터리 전체(`/var/lib/rancher/k3s`)를 LUKS2로 암호화해 `local-path` 볼륨(PostgreSQL · RustFS · NATS JetStream) · etcd · etcd 암호화 키를 함께 보호 · OS 새로 설치 시 디스크 전체 LUKS2도 허용 · 제품 YAML 무변경 · K3s는 암호화 볼륨 마운트 뒤에만 시작 · K3s `--secrets-encryption` 함께 사용 · 재부팅 자동 해제=TPM2(`systemd-cryptenroll`) · TPM2가 없으면 다른 서버의 Tang(Clevis) 또는 수동 해제 · 키 파일을 같은 서버 평문 디스크에 두지 않음 · 복구 키(`--recovery-key`)와 LUKS 헤더 백업은 서버 밖 비밀번호 관리자에 보관(저장소·티켓·메신저 금지) · 자동 해제 실패 시 복구 키로 해제 · 볼륨을 열 수 없으면 `age` 백업으로 새 환경에 복구 · 디스크 암호화·키 보관=human · 적용 뒤 암호화 볼륨 · 세 저장소 동작 · 재부팅 뒤 복구 · etcd 암호화 · 백업 `age` 암호화 확인=TA · `deploy/SETUP.md` 적용·확인 절차는 설치 때 실제 서버 구성에 맞춰 작성 | §9.3 · [`deploy/SETUP.md`](deploy/SETUP.md) «전제» · 위 «외부 공개(추후)» |
+| 2026-12-29 | **백업 · 파기 기록 저장소 = Cloudflare R2** — 버킷과 토큰을 따로 둠 · R2는 버킷 정책이 없고 읽기·쓰기 토큰에 삭제 권한이 포함되므로 파기 기록의 삭제·덮어쓰기는 보관 기간(90일)과 같은 bucket lock으로 차단 | §9.3 · [`compliance-erase.md`](deploy/docs/compliance-erase.md) «파기 기록 버킷» |
 | (M0) | async 콜드 p95 기입 | M0 잔여 |
 
 ---
@@ -525,7 +526,8 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 - [ ] **OpenBao Transit 코드 제거** — PR #129·#130의 Transit 클라이언트 · 첨부 서버 암호화 · `content_ref.enc` 필수 · erase 키 파기 · `encrypted_refs`/`encryption_keys`를 걷어내고 첨부 presign PUT과 직접 파기를 되살림
 - [x] **백업 복구 뒤 재파기** — 복구 시점 이후 완료된 요청을 다시 실행(완료 시 사용자 ID를 지우므로 재실행용 식별자 보관 방식부터 결정) · 그 전까지 수동 절차 — [`backup-restore.md`](deploy/docs/backup-restore.md) «개인정보»
   - 2026-12-28 설계 확정: 외부 S3 전용 버킷의 파기 기록(90일) · `subject_hash` 대조 · 백업 30일 · 원래 승인 시각으로 재실행 · 기록에 없는 활성 요청은 취소 — [`compliance-erase.md`](deploy/docs/compliance-erase.md) «백업 복구 뒤 재파기»
-  - 2026-12-28 구현: 파기 기록 선기록 · `restore-reerase.sh` · 복구 뒤 개방 차단 · 백업 `--keep-days` 30 · 배포는 전용 버킷 준비 뒤
+  - 2026-12-28 구현: 파기 기록 선기록 · `restore-reerase.sh` · 복구 뒤 개방 차단 · 백업 `--keep-days` 30
+  - 2026-12-29 Cloudflare R2에 백업 · 파기 기록 버킷과 랩 Secret `aura/aura-erase-log` 준비 · 파기 기록은 90일 bucket lock으로 삭제·덮어쓰기 차단 · lock이 돌려주는 409도 기존 기록을 비교해 처리
 - [x] **행 없는 개인 시크릿 방지** — 만들 때는 행을 먼저, 지울 때는 K8s 값을 먼저 처리해 도중에 멈춰도 값만 남지 않음 · 랩 적용 — [`compliance-erase.md`](deploy/docs/compliance-erase.md)
 - [ ] **파기 범위 밖 사본** — 로그·OTel 보존 기간 · LLM 제공자/외부 MCP 삭제 요청 · 번들 내부 검사(지금은 결과에 `not_checked`로만 표시)
 - [x] **`agent.invoke.error`에 tenant/session** — task-bridge가 agent·mcp 실패 이벤트에 원본 task의 소유자를 적고 erase가 판정 · 200으로 답한 Python 실패도 error 토픽으로 · `will_retry` — [`deploy/docs/nats-task-bridge.md`](deploy/docs/nats-task-bridge.md)

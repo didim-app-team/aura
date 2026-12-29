@@ -29,6 +29,7 @@
 - 쓰기는 모두 `tx()`를 거친다(임대 연장 + `lease_token` 확인). `with_tenant_tx`를 직접 쓰는 곳은 `begin`과 재파기의 취소·재등록뿐이다.
 - 시각 비교는 `created_at`이 아니라 SQL `memory_source_time` / Rust `run_time`(같은 규칙)으로 한다.
 - 요청·보고·로그에 사용자 ID를 새로 적지 않는다.
+- 파기 기록 PUT이 412 또는 409(Cloudflare R2 bucket lock)를 받으면 `append`가 기존 객체를 읽어 내용이 같을 때만 성공한다. 다르면 `erase_log_conflict`, 읽기 실패와 그 밖의 상태 코드는 오류다. `aura-s3`는 상태 코드를 바꾸지 않는다. R2는 버킷 전용 토큰과 보관 기간과 같은 bucket lock을 쓴다([`compliance-erase.md`](../../deploy/docs/compliance-erase.md) «파기 기록 버킷»).
 
 ## Commands
 

@@ -141,7 +141,7 @@
 | 항목 | 규칙 |
 |------|------|
 | 파기 기록 | 1차 파기를 시작하기 **전에** 남긴다. 쓰지 못하면 파기를 시작하지 않고 재시도한다 |
-| 저장 위치 | 클러스터 밖 S3의 **전용 버킷**(백업 버킷과 별개 · 제품 RustFS 금지). 요청마다 객체 하나를 추가만 하고, 작업자 계정에는 삭제 권한을 주지 않는다 |
+| 저장 위치 | 클러스터 밖 S3의 **전용 버킷**(백업 버킷과 별개 · 제품 RustFS 금지). 요청마다 객체 하나를 추가만 하고, 작업자 계정에는 삭제 권한을 주지 않는다. Cloudflare R2에서는 버킷 전용 토큰을 쓰고 삭제·덮어쓰기를 bucket lock으로 막는다 |
 | 내용 | `request_id` · `tenant_id` · `scope` · `subject_hash` · `approved_at`(기준 시각) · `execute_after` |
 | 대상 식별자 | 기존 `subject_hash`. 복구된 DB에서 `compliance_erase_counts`가 사용자 ID로 보는 모든 컬럼의 값을 같은 방식으로 해시해 맞춘다. 일치하는 값이 없으면 그 백업에 대상 데이터가 없으므로 건너뛴다. 사용자 ID 원문은 기록에 두지 않는다 |
 | 보관 기간 | 백업 **30일** · 파기 기록 **90일**. 백업 보관 기간을 늘리면 파기 기록도 그보다 길게 늘린다 |
@@ -151,14 +151,18 @@
 | 기록에 없는 활성 요청 | 파기 기록을 모두 읽은 뒤, 재파기를 시작하기 전에 복구된 DB의 **모든 테넌트**에서 기록에 없는 `approved` · `running` 요청과 그 `compliance.erase` job run을 취소한다. 백업 뒤에 취소된 요청이 되살아나 실행되지 않게 한다. 필요한 파기는 운영자가 서비스를 연 뒤 다시 요청·승인한다 |
 | 실패 | 파기 기록을 읽지 못하거나 재파기가 끝나지 않으면 서비스를 열지 않는다 |
 
-전용 버킷은 백업 저장 장소와 함께 정한다. 버킷이 준비되기 전에는 이 기능을 배포하지 않는다. 복구 절차는 [`backup-restore.md`](backup-restore.md) «개인정보».
+전용 버킷은 백업 저장 장소와 함께 준비한다. 랩은 2026-12-29에 Cloudflare R2로 준비했다. 새 환경에서도 버킷과 Secret을 먼저 준비한 뒤 이 기능을 배포한다. 복구 절차는 [`backup-restore.md`](backup-restore.md) «개인정보».
 
 ### 파기 기록 버킷
 
-- 객체 이름은 `erase-log/<tenant_id>/<request_id>.json`이다. 작업자는 요청을 `running`으로 바꾼 직후, 무엇이든 지우기 전에 `If-None-Match: *`로 쓴다. 이미 있으면 읽어서 내용이 같을 때만 계속한다.
+- 객체 이름은 `erase-log/<tenant_id>/<request_id>.json`이다. 작업자는 요청을 `running`으로 바꾼 직후, 무엇이든 지우기 전에 `If-None-Match: *`로 쓴다. 2차 파기와 재파기 때도 다시 쓴다. 이미 있으면 저장소가 412 또는 409(R2 bucket lock)로 답하고, 작업자는 기존 객체를 읽어 내용이 같을 때만 계속한다. 내용이 다르면(`erase_log_conflict`) 시작하지 않고, 기존 객체를 읽을 수 없어도 마찬가지다.
 - 쓰지 못하면 요청을 `running`으로 둔 채 2분 뒤 다시 시도한다. 이 재시도는 8회 한도에 들지 않는다.
-- 작업자 계정 권한은 `s3:PutObject` · `s3:GetObject` · `s3:ListBucket`이다. `s3:DeleteObject`는 주지 않는다. 버킷 정책으로 `If-None-Match` 없는 PUT을 거부하면 덮어쓰기도 막힌다.
-- 90일 만료는 버킷 lifecycle 규칙으로 둔다. 기간을 바꾸면 `AURA_ERASE_LOG_RETENTION_DAYS`도 같은 값으로 맞춘다.
+- 작업자 계정 권한은 `s3:PutObject` · `s3:GetObject` · `s3:ListBucket`이다. `s3:DeleteObject`는 주지 않는다. 버킷 정책으로 `If-None-Match` 없는 PUT을 거부하면 덮어쓰기도 막힌다. 아래 R2 구성은 이 방식 대신 쓴다.
+- **Cloudflare R2** — 엔드포인트는 `https://<account-id>.r2.cloudflarestorage.com`, region은 `us-east-1`이다. 이 버킷 하나에만 묶인 Object Read & Write 토큰을 주고 백업 버킷 토큰과 나눈다.
+  - R2에는 버킷 정책이 없고 이 토큰은 삭제도 할 수 있다. 그래서 보관 기간과 같은 **90일 bucket lock**(`erase-log/` 또는 버킷 전체)을 걸어 삭제와 덮어쓰기를 막는다. lock이 lifecycle보다 짧으면 그 사이에 기록을 지울 수 있다.
+  - lock이 걸린 기존 객체에 다시 쓰면 R2는 412 대신 409를 돌려준다. 작업자는 둘을 같이 처리한다.
+  - `erase-log/` 아래에 시험용 객체를 쓰지 않는다. 형식이 틀린 객체 하나가 재파기 전체를 막고, lock 기간에는 지울 수 없다.
+- 90일 만료는 버킷 lifecycle 규칙으로 둔다. 기간을 바꾸면 `AURA_ERASE_LOG_RETENTION_DAYS`와 R2 bucket lock도 같은 값으로 맞춘다.
 - 설정은 Secret `aura/aura-erase-log`에 둔다([`erase-log.example.yaml`](../k8s/compliance-erase/erase-log.example.yaml)). 설정이 없거나 제품 RustFS · 클러스터 내부 주소 · `aura-content` · 백업 버킷(`AURA_BACKUP_S3_BUCKET`)을 가리키면 작업자는 요청을 집지 않고 30초마다 오류를 남긴다.
 
 ### 재파기 실행
