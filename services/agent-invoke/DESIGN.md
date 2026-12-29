@@ -118,6 +118,6 @@ node services/agent-invoke/nodejs/a2a-client.selftest.js
 bash deploy/scripts/smoke-a2a-live.sh
 node services/agent-invoke/nodejs/transcript-parts.selftest.js
 node services/agent-invoke/nodejs/attachments.selftest.js
-(cd services/agent-invoke/python && ../../.venv/bin/pytest test_run_control.py -q)
+(cd services/agent-invoke/python && ../../.venv/bin/pytest test_attachments.py test_run_control.py -q)
 # aura-agent-invoke-orch (rs/) removed — SoR = Node/Python Function
 ```

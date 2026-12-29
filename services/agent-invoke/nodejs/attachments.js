@@ -3,9 +3,9 @@
 /**
  * Chat attachments (`input.attachments[]` content_ref meta) → the user message the model reads.
  * Bytes come from the object store under the caller's tenant only (`getRefObject`); they never
- * travel on NATS. Text-like files are inlined (capped), images become image parts, anything else
- * (PDF, read failures) is named in one line so the model knows it was attached but unreadable.
- * Contract: deploy/docs/chat-attachments.md "에이전트 읽기".
+ * travel on NATS. Text-like files and PDF text layers are inlined (capped), images become image
+ * parts, anything else (read failures) is named in one line so the model knows it was attached
+ * but unreadable. Contract: deploy/docs/chat-attachments.md "에이전트 읽기".
  */
 
 const MAX_ATTACHMENTS = 10;
@@ -14,9 +14,15 @@ const TEXT_PER_FILE_CHARS = 12000;
 const TEXT_TOTAL_CHARS = 24000;
 const TEXT_TYPES = new Set(['text/plain', 'text/markdown', 'application/json']);
 const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp']);
-/** PDF is accepted for upload but not extracted yet — say so, so the model does not call it broken. */
-const PDF_NOTE =
-  '파일은 정상 첨부됐지만 이 에이전트는 아직 PDF 본문을 읽지 못함. 필요한 부분을 텍스트로 붙여 달라고 안내할 것';
+const PDF_EMPTY = '텍스트를 추출할 수 없음';
+const PDF_ENCRYPTED = '암호가 걸려 본문을 읽을 수 없음';
+const PDF_DAMAGED = 'PDF가 손상되어 본문을 읽을 수 없음';
+
+let pdfjsPromise;
+function loadPdfJs() {
+  if (!pdfjsPromise) pdfjsPromise = import('pdfjs-dist/legacy/build/pdf.mjs');
+  return pdfjsPromise;
+}
 
 function sizeLabel(n) {
   const b = Number(n) || 0;
@@ -38,6 +44,47 @@ function safeName(a, i) {
   return n.slice(0, 200) || `attachment-${i + 1}`;
 }
 
+/** @returns {Promise<{ text: string } | { error: string }>} */
+async function extractPdfText(bytes) {
+  try {
+    const pdfjs = await loadPdfJs();
+    const data = Uint8Array.from(Buffer.from(bytes));
+    const doc = await pdfjs.getDocument({
+      data,
+      verbosity: 0,
+      disableWorker: true,
+      isEvalSupported: false,
+      useSystemFonts: true,
+    }).promise;
+    const parts = [];
+    for (let i = 1; i <= doc.numPages; i += 1) {
+      const page = await doc.getPage(i);
+      const content = await page.getTextContent();
+      parts.push(content.items.map((it) => (it && it.str) || '').join(' '));
+    }
+    const text = parts.join('\n').replace(/\u0000/g, '').trim();
+    if (!text) return { error: PDF_EMPTY };
+    return { text };
+  } catch (err) {
+    const name = err && err.name;
+    const msg = String((err && err.message) || '');
+    if (name === 'PasswordException' || /password/i.test(msg)) return { error: PDF_ENCRYPTED };
+    return { error: PDF_DAMAGED };
+  }
+}
+
+function appendCappedText(blocks, name, meta, text, textBudget) {
+  const cap = Math.min(TEXT_PER_FILE_CHARS, textBudget);
+  if (cap <= 0) {
+    blocks.push(`[첨부: ${name} (${meta}) — 첨부 본문 한도를 넘어 생략]`);
+    return textBudget;
+  }
+  const cut = text.length > cap;
+  const body = cut ? text.slice(0, cap) : text;
+  blocks.push(`[첨부: ${name} (${meta})${cut ? ` — 앞 ${cap}자만` : ''}]\n<<<\n${body}\n>>>`);
+  return textBudget - body.length;
+}
+
 /**
  * @param {string} userText
  * @param {unknown} attachments input.attachments
@@ -56,11 +103,7 @@ async function userContentWithAttachments(userText, attachments, deps) {
     const type = a && typeof a.content_type === 'string' ? a.content_type : '';
     const uri = attachmentUri(a);
     const meta = `${type || 'unknown'}, ${sizeLabel(a && a.size_bytes)}`;
-    const readable = TEXT_TYPES.has(type) || IMAGE_TYPES.has(type);
-    if (uri && type === 'application/pdf') {
-      blocks.push(`[첨부: ${name} (${meta}) — ${PDF_NOTE}]`);
-      continue;
-    }
+    const readable = TEXT_TYPES.has(type) || IMAGE_TYPES.has(type) || type === 'application/pdf';
     if (!uri || !readable) {
       blocks.push(`[첨부: ${name} (${meta}) — 이 형식은 본문을 읽을 수 없음]`);
       continue;
@@ -85,18 +128,18 @@ async function userContentWithAttachments(userText, attachments, deps) {
       });
       continue;
     }
-    let text = Buffer.from(bytes).toString('utf8');
-    const cap = Math.min(TEXT_PER_FILE_CHARS, textBudget);
-    if (cap <= 0) {
-      blocks.push(`[첨부: ${name} (${meta}) — 첨부 본문 한도를 넘어 생략]`);
-      continue;
+    let text;
+    if (type === 'application/pdf') {
+      const extracted = await extractPdfText(bytes);
+      if (extracted.error) {
+        blocks.push(`[첨부: ${name} (${meta}) — ${extracted.error}]`);
+        continue;
+      }
+      text = extracted.text;
+    } else {
+      text = Buffer.from(bytes).toString('utf8');
     }
-    const cut = text.length > cap;
-    if (cut) text = text.slice(0, cap);
-    textBudget -= text.length;
-    blocks.push(
-      `[첨부: ${name} (${meta})${cut ? ` — 앞 ${cap}자만` : ''}]\n<<<\n${text}\n>>>`,
-    );
+    textBudget = appendCappedText(blocks, name, meta, text, textBudget);
   }
   const text = [userText, ...blocks].filter(Boolean).join('\n\n');
   if (!images.length) return text;

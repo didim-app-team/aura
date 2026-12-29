@@ -20,13 +20,13 @@ scaffold 쪽 `package.json` / `requirements.txt` 는 위 핀의 **미러**(로�
 ## 요약 (현재 미러)
 
 ### agent · nodejs
-`langchain` · `@langchain/core` · `nats` · `pg` · `zod`
+`langchain` · `@langchain/core` · `nats` · `pg` · `pdfjs-dist` · `zod`
 
 ### mcp · nodejs
 `nats`
 
 ### agent · python
-`fastapi` · `langchain` · `langchain-core` · `nats-py` · `psycopg[binary]` (+ 로컬 `pytest`)
+`fastapi` · `langchain` · `langchain-core` · `nats-py` · `psycopg[binary]` · `pypdf` (+ 로컬 `pytest`)
 
 ### mcp · python
 `fastapi` · `nats-py` · `cryptography`(플랫폼 승인 증명 검증용) (+ 로컬 `pytest`) · PG 금지(Node `mcp`와 동일)
