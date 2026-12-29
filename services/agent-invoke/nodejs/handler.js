@@ -718,7 +718,8 @@ async function runInvoke(task, deps) {
 
     const capturePublish = d.publishCapture;
     const evalTurn = task.principal && task.principal.id === 'aura-eval';
-    if (!evalTurn && typeof capturePublish === 'function') {
+    const ephemeralTurn = source && source.ephemeral === true;
+    if (!evalTurn && !ephemeralTurn && typeof capturePublish === 'function') {
       const text =
         (task.input && typeof task.input.text === 'string' && task.input.text) ||
         (turnOut && turnOut.text) ||

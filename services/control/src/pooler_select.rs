@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 /// source_meta active row — matches `pooler-lookup.js` column list.
 /// Space before each `\` — Rust line-cont skips next-line indent (else `created_atFROM`).
 pub const SELECT_SOURCE_META_SQL: &str = "SELECT id, tenant_id, kind, name, version, entrypoint, function, bundle_uri, \
-                checksum, sig_uri, config, runtime, status, inputs, secret_refs, created_at \
+                checksum, sig_uri, config, runtime, status, ephemeral, inputs, secret_refs, created_at \
            FROM source_meta \
           WHERE tenant_id = $1::uuid \
             AND kind = $2 AND name = $3 AND version = $4 \
@@ -146,6 +146,10 @@ fn map_source(row: &Value) -> Value {
         "config": row.get("config").cloned().unwrap_or_else(|| json!({})),
         "runtime": row.get("runtime").cloned().unwrap_or_else(|| json!("nodejs")),
         "status": row.get("status").cloned().unwrap_or(Value::Null),
+        "ephemeral": json!(
+            (row.get("ephemeral").and_then(|v| v.as_bool()).unwrap_or(false)
+                || row.get("ephemeral").and_then(|v| v.as_str()) == Some("t"))
+        ),
         "inputs": row.get("inputs").cloned().unwrap_or(Value::Null),
         "secret_refs": row.get("secret_refs").cloned().unwrap_or(Value::Null),
         "created_at": row.get("created_at").cloned().unwrap_or(Value::Null),
@@ -428,6 +432,7 @@ mod tests {
     fn select_sql_constants_preserve_token_boundaries() {
         assert!(SELECT_SOURCE_META_SQL.contains("FROM source_meta"));
         assert!(SELECT_SOURCE_META_SQL.contains("status = 'active'"));
+        assert!(SELECT_SOURCE_META_SQL.contains("ephemeral"));
         assert!(SELECT_USER_META_BY_ID_SQL.contains("FROM user_meta"));
         assert!(SELECT_USER_META_BY_ID_SQL.contains("id = $2::uuid"));
         assert!(SELECT_USER_META_BY_ID_SQL.contains("source_meta_id = $3::uuid"));

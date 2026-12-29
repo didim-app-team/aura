@@ -48,6 +48,7 @@ fn row_to_source(row: &PgRow) -> Result<Value, PoolerSelectError> {
             .try_get::<String, _>("runtime")
             .unwrap_or_else(|_| "nodejs".into()),
         "status": row_opt_str(row, "status"),
+        "ephemeral": row.try_get::<bool, _>("ephemeral").unwrap_or(false),
         "inputs": row_opt_json(row, "inputs"),
         "secret_refs": row_opt_json(row, "secret_refs"),
         "created_at": created_at.map(|t| t.to_rfc3339()),

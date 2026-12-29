@@ -29,18 +29,38 @@ const EMBED_TIMEOUT: Duration = Duration::from_secs(1);
 /// Hot window = `ttl::SHORT_TERM_HOT_DAYS`: the monthly partition is dropped only 14 days after the
 /// month ends, so rows up to ~45 days old still exist and must be filtered here.
 const RECALL_SHORT_TERM_SQL: &str = r#"
-SELECT id::text AS id,
-       memory_type::text AS memory_type,
-       content,
-       session_id,
-       created_at
-  FROM memory_items
- WHERE memory_type = 'short_term'
-   AND valid_until IS NULL
-   AND created_at > now() - interval '14 days'
-   AND session_id = $1
-   AND (principal_id IS NULL OR principal_id = $3)
- ORDER BY created_at DESC
+SELECT i.id::text AS id,
+       i.memory_type::text AS memory_type,
+       i.content,
+       i.session_id,
+       i.created_at
+  FROM memory_items i
+ WHERE i.memory_type = 'short_term'
+   AND i.valid_until IS NULL
+   AND i.created_at > now() - interval '14 days'
+   AND i.session_id = $1
+   AND (i.principal_id IS NULL OR i.principal_id = $3)
+   AND (i.session_id IS NULL OR NOT EXISTS (
+     SELECT 1 FROM memory_chat_sessions m
+     WHERE m.session_id = i.session_id
+       AND EXISTS (
+         SELECT 1 FROM source_meta src
+         WHERE src.kind = 'agent'
+           AND src.name = m.agent_name
+           AND src.version = m.agent_version
+           AND (
+             src.ephemeral = true
+             OR COALESCE((
+               SELECT min(msg.created_at) FROM memory_chat_messages msg
+               WHERE msg.session_id = m.session_id
+             ), m.updated_at) < (
+               SELECT min(aud.at) FROM control_audit aud
+               WHERE aud.action = 'source.publish' AND aud.resource_id = src.id::text
+             )
+           )
+       )
+   ))
+ ORDER BY i.created_at DESC
  LIMIT $2
 "#;
 
@@ -63,6 +83,26 @@ SELECT i.id::text AS id,
          ($2::text IS NOT NULL AND i.principal_id = $2)
       OR ($3::text IS NOT NULL AND i.session_id = $3 AND i.principal_id IS NULL)
        )
+   AND (i.session_id IS NULL OR NOT EXISTS (
+     SELECT 1 FROM memory_chat_sessions m
+     WHERE m.session_id = i.session_id
+       AND EXISTS (
+         SELECT 1 FROM source_meta src
+         WHERE src.kind = 'agent'
+           AND src.name = m.agent_name
+           AND src.version = m.agent_version
+           AND (
+             src.ephemeral = true
+             OR COALESCE((
+               SELECT min(msg.created_at) FROM memory_chat_messages msg
+               WHERE msg.session_id = m.session_id
+             ), m.updated_at) < (
+               SELECT min(aud.at) FROM control_audit aud
+               WHERE aud.action = 'source.publish' AND aud.resource_id = src.id::text
+             )
+           )
+       )
+   ))
  ORDER BY ts_rank_cd(i.content_tsv, q.tsq) DESC, i.created_at DESC
  LIMIT $4
 "#;
@@ -90,6 +130,26 @@ SELECT i.id::text AS id, i.memory_type::text AS memory_type, i.content, i.sessio
          ($4::text IS NOT NULL AND i.principal_id = $4)
       OR ($5::text IS NOT NULL AND i.session_id = $5 AND i.principal_id IS NULL)
        )
+   AND (i.session_id IS NULL OR NOT EXISTS (
+     SELECT 1 FROM memory_chat_sessions m
+     WHERE m.session_id = i.session_id
+       AND EXISTS (
+         SELECT 1 FROM source_meta src
+         WHERE src.kind = 'agent'
+           AND src.name = m.agent_name
+           AND src.version = m.agent_version
+           AND (
+             src.ephemeral = true
+             OR COALESCE((
+               SELECT min(msg.created_at) FROM memory_chat_messages msg
+               WHERE msg.session_id = m.session_id
+             ), m.updated_at) < (
+               SELECT min(aud.at) FROM control_audit aud
+               WHERE aud.action = 'source.publish' AND aud.resource_id = src.id::text
+             )
+           )
+       )
+   ))
  ORDER BY e.embedding::halfvec({dims}) <=> $1::halfvec({dims})
  LIMIT {VECTOR_LIMIT}
 "#
@@ -616,6 +676,9 @@ mod tests {
     fn bm25_recall_applies_the_episodic_hot_window() {
         let window = format!("interval '{} months'", crate::ttl::EPISODIC_HOT_MONTHS);
         assert!(RECALL_BM25_SQL.contains(&format!("i.memory_type <> 'episodic' OR i.created_at > now() - {window}")));
+        assert!(RECALL_BM25_SQL.contains("src.ephemeral = true"));
+        assert!(RECALL_BM25_SQL.contains("source.publish"));
+        assert!(RECALL_SHORT_TERM_SQL.contains("src.ephemeral = true"));
     }
 
     #[test]

@@ -44,7 +44,7 @@ co-located bake ≠ Admin Chat 기능.
 | 규칙 | 값 |
 |------|-----|
 | 컬럼 | `source_meta.ephemeral BOOLEAN NOT NULL DEFAULT false` |
-| 테스트 | INSERT `ephemeral=true` → activate → AG-UI |
+| 테스트 | INSERT `ephemeral=true` → activate → AG-UI. 테스트 턴은 History·memory capture에 남기지 않는다. 창 안 이어가기는 invoke `messages`(최근 12텍스트) |
 | 갤러리 | 기본 `ephemeral=false` · 초안 필터=owner ephemeral |
 | 갤러리 히어로 | 상단 제목·입력창의 대상 = 볼 수 있는 agent 중 **가장 먼저 등록(배포)된 것**(`created_at` 최소 · 초안 제외 · 초안뿐이면 초안 중 최초) — `heroAgent` · 목록 API 순서(`kind, name`)를 쓰지 않는다 |
 | 갤러리 등록순 | `created_at` 오래된 것부터 (`byRegistered`) |
@@ -108,7 +108,7 @@ WS /agent/v1/runs/:run_id/ws   (권장)
 ```
 
 **시간대:** 모든 invoke가 `forwardedProps.timezone`에 브라우저의 IANA 시간대를 싣는다(`ag-ui-client` · 에이전트의 현재 시각 블록용 — [`agent-inject-contract.md`](agent-inject-contract.md) «현재 시각»).  
-**대화 이력:** invoke body 최상위 `messages` = 현재 스레드의 이전 턴(user·assistant **텍스트만**) + 현재 user 입력(AG-UI `RunAgentInput` 규약 · Gateway pass-through). 같은 세션 스레드일 때만 · 최근 **12**개 · **메인 채팅과 빌더 테스트 창 모두**. 에이전트가 LLM 대화 이력으로 쓴다(메모리 recall은 별도 system 슬롯 · 이력이 있으면 이번 세션 요약 블록은 생략 — [`agent-inject-contract.md`](agent-inject-contract.md) «시스템 프롬프트 조립»).  
+**대화 이력:** invoke body 최상위 `messages` = 현재 스레드의 이전 턴(user·assistant **텍스트만**) + 현재 user 입력(AG-UI `RunAgentInput` 규약 · Gateway pass-through). 같은 세션 스레드일 때만 · 최근 **12**개 · **메인 채팅과 빌더 테스트 창 모두**. 에이전트가 LLM 대화 이력으로 쓴다(메모리 recall은 별도 system 슬롯 · 이력이 있으면 이번 세션 요약 블록은 생략 — [`agent-inject-contract.md`](agent-inject-contract.md) «시스템 프롬프트 조립»). 배포 전 빌더 테스트 대화는 사이드바 History에 나오지 않고, 이후 다른 대화의 recall에도 쓰이지 않는다. 배포 뒤 메인 채팅만 History에 남는다.  
 Stop = cancel(+Abort). 채팅 UX = HITL · 툴 카드 · frontend tools · `after_seq` · 👍👎 · 첨부 · **messageId 버블** · **STATE_SNAPSHOT 패널**.  
 **끝나지 못한 실행:** `RUN_ERROR` · 종료 이벤트 없이 끊긴 스트림 · 사용자 중단은 답변 끝에 안내 문장(`notice`)으로 표시하고, 실행 중이던 도구 카드는 «결과 없음»으로 닫는다. 문장은 오류 코드로 고르며(`lib/run-error.ts`) **오류 원문은 화면에 내지 않는다**. `CUSTOM tools.unavailable`은 쓰지 못한 도구 서버를 표시하고, `CUSTOM answer.truncated`는 답이 길이 한도에서 끝났음을 표시한다(둘 다 기록에서 다시 열어도 같음). 안내 문장은 대화 이력으로 보내지 않는다.  
 **도구 승인 카드:** `hitl.request`(reason=`tool_call`)는 도구·인자·등급·만료 카운트다운을 보여 주고 승인/편집 후 승인/거부를 `hitl.resume`으로 보낸다. 빌더 MCP 도구 목록에 유효 모드 배지와 «실행 전 승인» 토글(조임만) — [`hitl-approval.md`](hitl-approval.md) §3.6 · §4.3.1.  
