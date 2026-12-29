@@ -198,6 +198,11 @@ async function setSourceVisibility(client, tenantId, principalId, sourceId, body
         }
       }
       if (!config || typeof config !== 'object' || Array.isArray(config)) config = {};
+      if (isEditDraft({ config })) {
+        const err = new Error('edit_draft');
+        err.code = 'EDIT_DRAFT';
+        throw err;
+      }
       config.visibility = visibility;
       config.owner_principal_id = owner || pid.value;
 
@@ -251,6 +256,9 @@ async function setSourceVisibility(client, tenantId, principalId, sourceId, body
     if (err.code === 'SOURCE_NOT_AGENT') {
       return { status: 400, body: { error: 'source_not_agent' } };
     }
+    if (err.code === 'EDIT_DRAFT') {
+      return { status: 409, body: { error: 'edit_draft' } };
+    }
     if (err.code === 'FORBIDDEN') {
       return { status: 403, body: { error: 'forbidden' } };
     }
@@ -303,7 +311,47 @@ function checkInheritRequest(body, principalId) {
   ) {
     return refuse(400, 'inherit_invalid').error;
   }
+  if (body.inherit_change != null) return null; // checked by agent-versions.js
   return AGENT_ICONS.has(config.icon) ? null : refuse(400, 'icon_invalid').error;
+}
+
+/** One writer per lineage at a time, until the transaction ends. */
+async function lockLineage(c, tenantId, name) {
+  await c.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`${tenantId}|agent|${name}`]);
+}
+
+const LINEAGE_SQL = `SELECT id::text AS id, kind, name, version, runtime, entrypoint, status, ephemeral, config,
+              inputs, secret_refs, egress_hosts, created_at
+         FROM source_meta WHERE tenant_id = $1::uuid AND kind = $2 AND name = $3`;
+const lineageRows = async (c, tenantId, name) => (await c.query(LINEAGE_SQL, [tenantId, 'agent', name])).rows || [];
+const wasDeployed = (r) => (r.status === 'active' || r.status === 'retired') && r.ephemeral !== true && !isEditDraft(r);
+const isSuperseded = (rows, id) =>
+  (rows || []).some((p) => wasDeployed(p) && replacedIds(parseConfig(p.config)).includes(String(id)));
+const isEditDraft = (row) => {
+  const config = parseConfig(row && row.config);
+  return Boolean(config && typeof config.edit_of === 'string');
+};
+
+/** Why a published version cannot be carried to a new one, or its access. */
+async function replaceability(c, tenantId, row) {
+  if (row.entrypoint !== 'aura:createAgent' || row.runtime === 'custom') return { reason: 'unsupported_kind' };
+  const stored = parseConfig(row.config) || {};
+  const acl = await c.query(
+    `SELECT resource_kind, visibility, owner_principal, group_id::text AS group_id
+       FROM control_source_acl
+      WHERE tenant_id = $1::uuid AND source_meta_id = $2::uuid AND resource_kind = 'agent'`,
+    [tenantId, String(row.id)]
+  );
+  const overlays = await c.query(
+    `SELECT id FROM user_meta WHERE tenant_id = $1::uuid AND source_meta_id = $2::uuid LIMIT 1`,
+    [tenantId, String(row.id)]
+  );
+  const { visibility } = agentAclFromRows(acl.rows || [], stored);
+  if (visibility === 'global') return { reason: 'global' };
+  if (nonEmpty(row.inputs) || nonEmpty(row.secret_refs) || nonEmpty(row.egress_hosts) || (overlays.rows || []).length) {
+    return { reason: 'admin_settings' };
+  }
+  return { visibility };
 }
 
 /**
@@ -317,34 +365,14 @@ async function inheritedConfig(c, tenantId, { fromId, principalId, name, runtime
     [tenantId, fromId]
   );
   const row = res.rows && res.rows[0];
-  if (!row || row.kind !== 'agent' || row.name !== name) return refuse(404, 'source_not_found');
+  if (!row || row.kind !== 'agent' || row.name !== name || isEditDraft(row)) return refuse(404, 'source_not_found');
   if ((await resolveOwner(c, tenantId, fromId)) !== principalId) return refuse(403, 'forbidden');
-  if (row.status !== 'active' || row.ephemeral === true) return refuse(409, 'inherit_not_published');
-  if (row.entrypoint !== 'aura:createAgent' || row.runtime !== runtime) return refuse(409, 'inherit_unsupported');
-  const stored = parseConfig(row.config) || {};
-  const acl = await c.query(
-    `SELECT resource_kind, visibility, owner_principal, group_id::text AS group_id
-       FROM control_source_acl
-      WHERE tenant_id = $1::uuid AND source_meta_id = $2::uuid AND resource_kind = 'agent'`,
-    [tenantId, fromId]
-  );
-  const overlays = await c.query(
-    `SELECT id FROM user_meta WHERE tenant_id = $1::uuid AND source_meta_id = $2::uuid LIMIT 1`,
-    [tenantId, fromId]
-  );
-  if (
-    nonEmpty(row.inputs) ||
-    nonEmpty(row.secret_refs) ||
-    nonEmpty(row.egress_hosts) ||
-    (overlays.rows || []).length ||
-    agentAclFromRows(acl.rows || [], stored).visibility === 'global'
-  ) {
-    return refuse(409, 'inherit_unsupported');
-  }
   const id = String(row.id);
-  if ((prior || []).some((p) => p.status === 'active' && replacedIds(parseConfig(p.config)).includes(id))) {
-    return refuse(409, 'inherit_superseded');
-  }
+  if (wasDeployed(row) && isSuperseded(prior, id)) return refuse(409, 'inherit_superseded');
+  if (row.status !== 'active' || row.ephemeral === true) return refuse(409, 'inherit_not_published');
+  if (row.runtime !== runtime) return refuse(409, 'inherit_unsupported');
+  if ((await replaceability(c, tenantId, row)).reason) return refuse(409, 'inherit_unsupported');
+  const { restored_from: _r, ...stored } = parseConfig(row.config) || {};
   return { config: { ...stored, icon, replaces: [...replacedIds(stored), id] } };
 }
 
@@ -416,4 +444,14 @@ module.exports = {
   checkInheritRequest,
   inheritedConfig,
   inheritVersionState,
+  AGENT_ICONS,
+  SOURCE_ID_RE,
+  parseConfig,
+  replacedIds,
+  lockLineage,
+  lineageRows,
+  wasDeployed,
+  isSuperseded,
+  isEditDraft,
+  replaceability,
 };

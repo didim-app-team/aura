@@ -8,7 +8,7 @@
 
 const { withTenantTx } = require('./tenant-tx');
 const { enforceFromEnv, filterSourcesForPrincipal } = require('./acl-enforce');
-const { resolveOwner } = require('./self-service');
+const { resolveOwner, isEditDraft } = require('./self-service');
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const NOT_FOUND = { status: 404, body: { error: 'source_not_found' } };
@@ -37,7 +37,8 @@ async function checkRead(client, tenantId, principalId, sourceId) {
   if (!UUID_RE.test(sourceId)) return NOT_FOUND;
   return withTenantTx(client, tenantId, async (c) => {
     const found = await loadSource(c, tenantId, sourceId);
-    if (!found) return NOT_FOUND;
+    // A saved edit is read through its base version only (agent-versions.js).
+    if (!found || isEditDraft(found.row)) return NOT_FOUND;
     if (found.owner && found.owner === principalId) return null;
     const acl = await c.query(
       `SELECT source_meta_id::text AS source_meta_id, resource_kind, visibility, owner_principal,

@@ -79,7 +79,7 @@ import {
 } from '@/lib/sources';
 import { resolveDraftSelection } from '@/lib/builder-draft';
 import { buildInvokeMessages } from '@/lib/conversation-history';
-import { activeAgentVersion, agentIconForHistory, collapseReplacedAgents, replaceAgentIcon } from '@/lib/agent-version';
+import { activeAgentVersion, agentIconForHistory, collapseReplacedAgents, latestAgentVersion, replaceAgentIcon } from '@/lib/agent-version';
 import { useChatSettings } from '@/stores/settings';
 
 type View = 'gallery' | 'chat';
@@ -456,7 +456,7 @@ export function App() {
     if (!override && version !== agentVersion) setAgentVersion(version);
     const sid = override?.sessionId ?? sessionId;
     const invokeAttachments = toInvokeAttachments(attachments);
-    if ((!text && invokeAttachments.length === 0) || busy || !agent || !version)
+    if ((!text && invokeAttachments.length === 0) || busy || busyRef.current || !agent || !version)
       return;
     setError(null);
     setInput('');
@@ -502,10 +502,18 @@ export function App() {
     setAbort(ac);
     handledToolsRef.current = new Set();
     try {
+      // The owner may have redeployed from another page since this list was loaded.
+      const latest = await latestAgentVersion({ tenantId, principalId, adminBearer, agents, name: agent, version });
+      if (ac.signal.aborted) return;
+      if (latest.agents) adoptAgents(latest.agents);
+      if (latest.version !== version) {
+        setAgentVersion(latest.version);
+        setHistory((rows) => rows.map((r) => (r.sessionId === sid ? { ...r, agentVersion: latest.version } : r)));
+      }
       for await (const y of client.run(
         {
           agent,
-          version,
+          version: latest.version,
           text: text || displayText,
           sessionId: sid,
           messages: invokeMessages,
@@ -584,6 +592,33 @@ export function App() {
       sessionId: sid,
     });
   }
+
+  /** Take a list read in the background; favorites follow a replaced version. */
+  function adoptAgents(list: AgentSource[]) {
+    const known = new Set(agents.map((a) => a.id));
+    setAgents(list);
+    if (list.some((a) => a.replaces?.length && !known.has(a.id))) {
+      void listFavorites({ tenantId, principalId, adminBearer }).then(setFavorites).catch(() => {});
+    }
+  }
+
+  useEffect(() => {
+    if (!tenantId || !principalId || !agentsLoaded) return;
+    function onBack() {
+      if (document.visibilityState !== 'visible' || busyRef.current) return;
+      void latestAgentVersion({ tenantId, principalId, adminBearer, agents, name: agentName, version: agentVersion }).then(
+        (latest) => {
+          if (!latest.agents || busyRef.current) return;
+          adoptAgents(latest.agents);
+          if (latest.version !== agentVersion) {
+            setAgentVersion((v) => (v === agentVersion ? latest.version : v));
+          }
+        },
+      );
+    }
+    document.addEventListener('visibilitychange', onBack);
+    return () => document.removeEventListener('visibilitychange', onBack);
+  }, [tenantId, principalId, adminBearer, agents, agentsLoaded, agentName, agentVersion]);
 
   useEffect(() => {
     function onVis() {
@@ -699,19 +734,26 @@ export function App() {
       }
       return '아이콘을 변경하지 못했습니다.';
     }
+    await onAgentReplaced(agent, res.agent);
+    return null;
+  }
+
+  /** Move this page to the version that replaced `agent` (`next` null = replaced elsewhere). */
+  async function onAgentReplaced(agent: AgentSource, next: AgentSource | null): Promise<void> {
     const [list, favs] = await Promise.all([
       listActiveAgents({ tenantId, principalId, adminBearer, includeEphemeral: true })
         .then(collapseReplacedAgents)
         .catch(() => null),
       listFavorites({ tenantId, principalId, adminBearer }).catch(() => null),
     ]);
-    setAgents((prev) => list ?? prev.map((a) => (a.id === agent.id ? res.agent : a)));
+    const now = next
+      ? (list?.find((a) => a.id === next.id) ?? next)
+      : list?.find((a) => a.name === agent.name && a.version === activeAgentVersion(list, agent.name, agent.version));
+    if (!now) return;
+    setAgents((prev) => list ?? prev.map((a) => (a.id === agent.id ? now : a)));
     if (favs) setFavorites(favs);
-    if (agent.name === agentName && agent.version === agentVersion) setAgentVersion(res.agent.version);
-    setSettingsAgent((cur) =>
-      cur?.id === agent.id ? (list?.find((a) => a.id === res.agent.id) ?? res.agent) : cur,
-    );
-    return null;
+    if (agent.name === agentName && agent.version === agentVersion) setAgentVersion(now.version);
+    setSettingsAgent((cur) => (cur?.id === agent.id ? now : cur));
   }
 
   /** null = deleted · string = message to show in the builder. */
@@ -1118,6 +1160,7 @@ export function App() {
         }
         onSaveVisibility={onSaveAgentVisibility}
         onSaveIcon={onSaveAgentIcon}
+        onReplaced={onAgentReplaced}
         onDelete={onDeleteAgent}
         onClose={() => setSettingsAgent(null)}
       />

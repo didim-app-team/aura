@@ -34,6 +34,8 @@ const {
   checkInheritRequest,
   inheritedConfig,
   inheritVersionState,
+  lockLineage,
+  isEditDraft,
 } = require('./self-service');
 const {
   listPrincipals,
@@ -97,6 +99,8 @@ const CONTENT_IMMUTABLE = new Set([
  * @param {(buf: Buffer, opts: object) => Promise<object>} [opts.scanBundle] static bundle scan (bundle-static-scan.md)
  * @param {object} [opts.bundleScanRules] rule → { action: 'warn'|'deny' }
  */
+const agentVersions = require('./agent-versions');
+
 function createAdminHandlers(opts = {}) {
   const client = opts.client;
   if (!client || typeof client.query !== 'function') {
@@ -542,7 +546,12 @@ function createAdminHandlers(opts = {}) {
     if (method === 'GET' && sourceGet) {
       const sourceId = decodeURIComponent(sourceGet[1]);
       const denied = isUser && (await checkRead(client, tenantId, selfPrincipal, sourceId));
-      return denied || getSource(client, tenantId, sourceId);
+      if (denied) return denied;
+      const got = await getSource(client, tenantId, sourceId);
+      if (got.status === 200 && req.query && req.query.include === 'versions') {
+        got.body.versions = await agentVersions.agentVersions(client, tenantId, selfPrincipal, sourceId);
+      }
+      return got;
     }
 
     // Overlays before /:kind/:name — otherwise GET .../:uuid/overlays is stolen as versions list.
@@ -1024,10 +1033,12 @@ async function createSource(
   if (!['agent', 'mcp'].includes(body.kind)) {
     return { status: 400, body: { error: 'kind_invalid' } };
   }
+  const changing = body.inherit_change != null;
   if (isUser) {
-    const denied = checkUserRegistration(body, principalId);
+    const denied = checkUserRegistration(changing ? { ...body, config: {} } : body, principalId);
     if (denied) return denied;
   }
+  if (changing) return changeAgentVersion(client, tenantId, actor, body, principalId);
   const runtime = body.runtime || 'nodejs';
   if (!['nodejs', 'python', 'custom'].includes(runtime)) {
     return { status: 400, body: { error: 'runtime_invalid' } };
@@ -1086,6 +1097,7 @@ async function createSource(
   let config = body.config && typeof body.config === 'object' ? { ...body.config } : {};
   // Only the server records which versions a new one replaces.
   if (isUser) delete config.replaces;
+  if (createAgent) for (const k of agentVersions.SERVER_KEYS) delete config[k];
   if (rejectPlatformKeysInConfig(config)) {
     return { status: 400, body: { error: 'runtime_in_config_forbidden' } };
   }
@@ -1172,6 +1184,7 @@ async function createSource(
 
   try {
     const row = await withTenantTx(client, tenantId, async (c) => {
+      if (inheritFrom !== null) await lockLineage(c, tenantId, String(body.name));
       // Bundle identity (bundle-identity.md §2): same name = same lineage, checked in the INSERT TX.
       const prior = await c.query(
         `SELECT config, status FROM source_meta
@@ -1244,6 +1257,31 @@ async function createSource(
   }
 }
 
+async function changeAgentVersion(client, tenantId, actor, body, principalId) {
+  if (!['nodejs', 'python'].includes(body.runtime || 'nodejs')) return { status: 400, body: { error: 'runtime_invalid' } };
+  if (!body.name) return { status: 400, body: { error: 'name_required' } };
+  const deferRetire = String(tenantId) === String(platformTenantIdFromEnv());
+  const out = await agentVersions.changeAgent(client, tenantId, actor, body, principalId, {
+    marker: (name, version) => ({
+      bundle_uri: createAgentBundleUri('agent', name, version),
+      checksum: createAgentChecksum('agent', name, version),
+    }),
+    audit: insertAudit,
+    candidatesSql: RETIRE_AGENT_CANDIDATES_SQL,
+    deferRetire,
+  });
+  if (deferRetire && out.status === 201 && out.body.kept) {
+    const kept = [];
+    for (const id of out.body.kept) {
+      const r = await retireSource(client, tenantId, actor, id, { reason: `agent_${body.inherit_change.action}` }, { allowForce: false })
+        .catch(() => ({ status: 500 }));
+      if (r.status !== 200 && r.body?.error !== 'status_not_active') kept.push(id);
+    }
+    out.body.kept = kept;
+  }
+  return out;
+}
+
 async function loadTenantSourceList(client, tenantId, includeEphemeral, principalId, enforce) {
   return withTenantTx(client, tenantId, async (c) => {
     const res = await c.query(
@@ -1256,7 +1294,7 @@ async function loadTenantSourceList(client, tenantId, includeEphemeral, principa
              ORDER BY kind, name, created_at DESC`,
       [tenantId]
     );
-    let list = res.rows || [];
+    let list = (res.rows || []).filter((r) => !isEditDraft(r));
     const ids = list.map((r) => r.id).filter(Boolean);
     const aclBySourceId = {};
     if (ids.length > 0) {
@@ -1522,6 +1560,8 @@ async function activateSource(client, objectStore, tenantId, actor, sourceId, au
     if (row.status !== 'pending') {
       return { status: 409, body: { error: 'status_not_pending' } };
     }
+    const stale = await agentVersions.checkReplacementActivation(c, tenantId, row);
+    if (stale) return stale;
     const missingAdmin = adminValueMissing(
       jsonField(row.inputs, null),
       jsonField(row.config, {}),
