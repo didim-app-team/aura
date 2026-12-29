@@ -70,6 +70,7 @@ AG-UI / A2UI / HITL·툴 카드 **스키마 변경 없음**.
 | `src/lib/agent-icon.ts` · `src/components/AgentIconPicker.tsx` | 아이콘 allowlist·`default` 폴백·SVG 매핑 / 아이콘 선택 팝업 |
 | `src/lib/agent-version.ts` | `activeAgentVersion` · `collapseReplacedAgents`(대체된 버전 숨김 · 첫 등록 시각 유지) · `replaceAgentIcon`(게시 후 아이콘 변경 순서 — [`chat-self-service.md`](../../deploy/docs/chat-self-service.md)) · `latestAgentVersion`(전송 직전 목록 재조회) |
 | `src/lib/agent-edit.ts` · `src/components/AgentEditPanel.tsx` | 게시 후 수정 클라이언트(`inherit_change` · `include=versions`)·검증·안내 문구 / `useAgentEdit` 상태와 상태·이력·확인 UI([`chat-ui.md`](../../deploy/docs/chat-ui.md) «게시된 에이전트 수정») |
+| `src/lib/builder-draft.ts` | 빌더 저장 상태·종료 판정 · 초안 이어쓰기 대상 판별·복원 · 저장된 도구 ref/`overlay_id` 유지 · 대체된 초안 retire |
 | `src/lib/time-format.ts` | 사이드바 "N분 전" · 메시지 헤더 시각 |
 | `src/lib/remember-login.ts` | 로그인 "아이디 저장"(tenant+username만 · 비밀번호 저장 금지) |
 | `src/stores/settings.ts` | zustand |
@@ -77,8 +78,8 @@ AG-UI / A2UI / HITL·툴 카드 **스키마 변경 없음**.
 | `src/components/ChangePasswordForm.tsx` | 본인 비밀번호 변경 |
 | `src/components/shell/*` | ChatShell · AppSidebar(가운데 로고 · 기록 아바타+상대시간 · hover ⋯ 이름 바꾸기/숨기기) · AppHeader(채팅: 제목 ⋮[에이전트 설정·즐겨찾기] + 테두리형 새 채팅) |
 | `src/components/Gallery.tsx` | 히어로·필터칩·정렬 메뉴·카드(설명·초안/공개범위 배지)·즐겨찾기 — 공개범위 변경·삭제는 카드에 두지 않음 |
-| `src/components/CreateAgentModal.tsx` | 스플릿 빌더+테스트 · MCP 선택 · 창의성 · 공유 및 권한 카드 · 배포 확인 · 아이콘 선택 · **편집 모드**(`agent` prop: owner 이름·목표·지시사항·아이콘 수정과 재배포 · 창의성·도구 변경불가 · 공개범위 저장·삭제 · ☆) |
-| `src/components/ConfirmDialog.tsx` | 배포·삭제 확인 다이얼로그 |
+| `src/components/CreateAgentModal.tsx` | 스플릿 빌더+테스트 · MCP 선택 · 창의성 · 공유 및 권한 카드 · 배포 확인 · 아이콘 선택 · **편집 모드**(`agent` prop: owner 이름·목표·지시사항·아이콘 수정과 재배포 · 창의성·도구 변경불가 · 공개범위 저장·삭제 · ☆) · **초안 이어쓰기**(`draft` prop: 상세 조회가 끝난 초안) · 저장 상태 표시 · 종료 확인 |
+| `src/components/ConfirmDialog.tsx` | 배포·삭제·빌더 종료 확인 다이얼로그 |
 | `src/components/ToolApprovalPanel.tsx` · `src/lib/tool-approval.ts` | 빌더 도구별 유효 모드 배지·«실행 전 승인» → `cfg.tools[].approval_required` ([`hitl-approval.md`](../../deploy/docs/hitl-approval.md) §3.5) |
 | `src/components/MessageThread.tsx` | 어시스턴트=말풍선 없음(로고+시각) · 유저=연회색 버블 · 툴=알약 칩(클릭 시 입력/결과) · HITL(번들 요청=`HitlForm` · 도구 승인=`ApprovalCard.tsx`) · A2UI(`restored` 메시지는 보기 전용 · 버튼 비활성) · 👍👎 |
 | `src/components/StatePanel.tsx` | `STATE_SNAPSHOT` wholesale JSON 패널 |
@@ -94,6 +95,15 @@ AG-UI / A2UI / HITL·툴 카드 **스키마 변경 없음**.
 4. 재연결: `subscribeRun(runId, afterSeq)` — GET `/events`만 (새 invoke 금지).  
 5. Frontend tool: `status === 'complete'`만.  
 6. Lab Settings: `isChatLabMode`일 때만 `LAB_DEFAULTS`/SettingsDrawer.
+
+### 빌더 종료와 초안 이어쓰기
+
+사용자에게 보이는 규칙은 [`chat-ui.md`](../../deploy/docs/chat-ui.md) «빌더 종료와 초안 이어쓰기».
+
+1. 네 종료 경로는 `requestClose` 하나로 모인다. 판정은 `builderCloseAction`(빈 폼 = 이름 없음 + 초기 fingerprint). 배포·삭제 성공은 `onClose`를 직접 부른다. 아이콘 선택 팝업이 열려 있으면 그 팝업만 닫힌다. 편집 모드는 기존 동작을 유지한다.
+2. `App`은 내 소유 ephemeral 카드일 때만 상세를 조회하고(`resolveDraftSelection`), 대상이면 `draft` prop으로 빌더를 연다. 그래서 빌더가 요약 값으로 열리는 구간이 없다.
+3. 아이콘을 포함해 복원한 값의 fingerprint를 `appliedFp`로 둔다. fingerprint의 overlay는 `name@version` 키이고, overlay·승인은 선택된 도구만 센다.
+4. 폼 밖 config 키는 `createCreateAgentSource`의 `baseConfig`로 새 버전에 옮긴다.
 
 ---
 

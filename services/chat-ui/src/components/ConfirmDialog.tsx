@@ -7,6 +7,9 @@ export type ConfirmDialogProps = {
   title: string;
   message: string;
   confirmLabel?: string;
+  cancelLabel?: string;
+  /** Start on cancel so a stray Enter does not discard input. */
+  focusCancel?: boolean;
   /** Red confirm button for destructive actions (delete). */
   destructive?: boolean;
   busy?: boolean;
@@ -14,12 +17,14 @@ export type ConfirmDialogProps = {
   onCancel: () => void;
 };
 
-/** Small centered confirm (배포 · 삭제). Stacks above the builder modal. */
+/** Small centered confirm (배포 · 삭제 · 빌더 종료). Stacks above the builder modal. */
 export function ConfirmDialog({
   open,
   title,
   message,
   confirmLabel = '확인',
+  cancelLabel = '닫기',
+  focusCancel = false,
   destructive = false,
   busy = false,
   onConfirm,
@@ -81,16 +86,17 @@ export function ConfirmDialog({
             type="button"
             variant="outline"
             size="sm"
+            autoFocus={focusCancel}
             disabled={busy}
             onClick={onCancel}
           >
-            닫기
+            {cancelLabel}
           </Button>
           <Button
             type="button"
             size="sm"
             variant={destructive ? 'destructive' : 'default'}
-            autoFocus
+            autoFocus={!focusCancel}
             disabled={busy}
             onClick={onConfirm}
           >

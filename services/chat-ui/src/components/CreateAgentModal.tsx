@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Globe, Lock, Pencil, Star, Users, X } from 'lucide-react';
 import commentsUrl from '@/assets/icons/agent/chat/comments.svg';
 import { AgentEditConfirm, AgentEditStatus, AgentHistory, useAgentEdit } from '@/components/AgentEditPanel';
@@ -14,8 +14,19 @@ import { buildInvokeMessages } from '@/lib/conversation-history';
 import { toastMessageForApiError } from '@/lib/api-error';
 import { visibilityPreview } from '@/lib/acl-filters';
 import {
+  applyOverlayReport,
+  builderCloseAction,
+  builderSaveState,
+  draftSlice,
+  draftToolRefs,
+  restoreDraft,
+  retireSupersededDraft,
+  unlistedToolRefs,
+  type BuilderSaveState,
+  type OverlayReports,
+} from '@/lib/builder-draft';
+import {
   createAgentFormFingerprint,
-  buildToolRefs,
   formFromAgentConfig,
   isMcpToolSelected,
   mcpToolKey,
@@ -35,6 +46,7 @@ import {
   mcpToolDescription,
   publishSource,
   type AgentSource,
+  type McpToolRef,
 } from '@/lib/sources';
 import { cn } from '@/lib/utils';
 
@@ -47,7 +59,10 @@ export type CreateAgentModalProps = {
   adminBearer?: string;
   /** Login token for test-chat runs; absent in lab mode. */
   gatewayToken?: string;
-  onClose: () => void;
+  /** `draftsChanged` = a draft version was created while open. */
+  onClose: (draftsChanged?: boolean) => void;
+  /** Resume mode: my saved draft, with its full config already loaded. */
+  draft?: AgentSource;
   onPublished?: (agent: { name: string; version: string; id: string }) => void;
   /**
    * Edit mode: an existing published agent. The owner edits name, goal, instructions and icon
@@ -113,6 +128,53 @@ const VISIBILITY_OPTIONS: { value: OwnerVisibility; label: string }[] = [
   { value: 'tenant', label: '전체(테넌트) 공개' },
 ];
 
+const SAVE_STATE: Record<BuilderSaveState, { label: string; hint: string; className: string }> = {
+  unsaved: {
+    label: '저장 전',
+    hint: "필수항목을 채우고 '입력정보 적용'을 눌러야 초안으로 저장됩니다.",
+    className: 'bg-[#F0F0F0] text-[var(--aura-chat-muted)]',
+  },
+  saving: {
+    label: '저장 중',
+    hint: '초안을 저장하고 있습니다…',
+    className: 'bg-[#EEF1FE] text-[var(--aura-chat-accent)]',
+  },
+  saved: {
+    label: '초안 저장됨',
+    hint: "갤러리의 '초안' 필터에서 다시 열 수 있습니다.",
+    className: 'bg-[#DCFCE7] text-[var(--aura-chat-success)]',
+  },
+  changed: {
+    label: '저장되지 않은 변경 있음',
+    hint: "'입력정보 적용'을 눌러야 변경 내용이 초안에 저장됩니다.",
+    className: 'bg-[#FEF9C3] text-[#854D0E]',
+  },
+};
+
+const DRAFT_LOCATION = "갤러리 목록 위의 '초안' 필터를 누른 뒤 카드를 선택하면 이어서 작업할 수 있습니다.";
+
+const CLOSE_CONFIRM = {
+  'confirm-unsaved': {
+    title: '저장하지 않고 닫을까요?',
+    message: "작성한 내용이 아직 저장되지 않았습니다. 지금 닫으면 입력한 내용이 사라집니다. 보관하려면 '입력정보 적용'을 먼저 눌러 주세요.",
+    confirmLabel: '저장하지 않고 닫기',
+    destructive: true,
+  },
+  'confirm-changes': {
+    title: '변경 내용을 저장하지 않고 닫을까요?',
+    message: `저장되지 않은 변경 내용은 사라집니다. 이전에 저장한 초안은 남아 있으며, ${DRAFT_LOCATION}`,
+    confirmLabel: '저장하지 않고 닫기',
+    destructive: true,
+  },
+  'confirm-saved': {
+    title: '작성 화면을 닫을까요?',
+    message: `작성한 내용은 초안으로 저장되어 있습니다. ${DRAFT_LOCATION}`,
+    confirmLabel: '닫기',
+    destructive: false,
+  },
+};
+type CloseConfirm = keyof typeof CLOSE_CONFIRM;
+
 function ToolSelectCard({
   tool,
   checked,
@@ -163,6 +225,7 @@ export function CreateAgentModal({
   adminBearer,
   gatewayToken,
   onClose,
+  draft,
   onPublished,
   agent: editAgent,
   favorite = false,
@@ -173,8 +236,9 @@ export function CreateAgentModal({
   onDelete,
 }: CreateAgentModalProps) {
   const editing = Boolean(editAgent);
+  const owned = editAgent ?? draft;
   const isOwner = Boolean(
-    editAgent && principalId && editAgent.ownerPrincipalId === principalId,
+    owned && principalId && owned.ownerPrincipalId === principalId,
   );
   const [name, setName] = useState('');
   const [icon, setIcon] = useState<AgentIcon>('default');
@@ -187,11 +251,22 @@ export function CreateAgentModal({
   const [visibility, setVisibility] = useState<OwnerVisibility>('private');
   const [savedVisibility, setSavedVisibility] =
     useState<OwnerVisibility>('private');
-  const [confirm, setConfirm] = useState<'deploy' | 'delete' | null>(null);
+  const [confirm, setConfirm] = useState<'deploy' | 'delete' | CloseConfirm | null>(null);
   const [tools, setTools] = useState<string[]>([]);
   const [mcpOptions, setMcpOptions] = useState<AgentSource[]>([]);
   const [approvals, setApprovals] = useState<Record<string, string[]>>({});
-  const [overlayIds, setOverlayIds] = useState<Record<string, string>>({});
+  const [overlays, setOverlays] = useState<OverlayReports>({});
+  /** Tool refs of the saved version; a ref too, because the panels keep their first callback. */
+  const [savedRefs, setSavedRefsState] = useState<McpToolRef[]>([]);
+  const savedRefsRef = useRef<McpToolRef[]>([]);
+  const setSavedRefs = (refs: McpToolRef[]) => {
+    savedRefsRef.current = refs;
+    setSavedRefsState(refs);
+  };
+  const [baseConfig, setBaseConfig] = useState<Record<string, unknown> | undefined>();
+  const [mcpLoaded, setMcpLoaded] = useState(false);
+  const [persisting, setPersisting] = useState(false);
+  const [justSaved, setJustSaved] = useState(false);
   const [sourceId, setSourceId] = useState<string | null>(null);
   const [agentName, setAgentName] = useState('');
   const [agentVersion, setAgentVersion] = useState('');
@@ -227,17 +302,22 @@ export function CreateAgentModal({
     [tenantId, principalId, gatewayToken],
   );
 
-  const formFp = createAgentFormFingerprint({
-    goal,
-    instructions,
-    temperature,
-    tools,
-    visibility,
-    icon,
-    overlays: overlayIds,
-    approvals,
-  });
+  const form = { goal, instructions, temperature, tools, visibility, icon, approvals };
+  const formFp = createAgentFormFingerprint(draftSlice(form, overlays, savedRefs));
   const dirty = appliedFp == null || formFp !== appliedFp;
+  const closeBlocked = busy || saving || persisting;
+  const saveState = builderSaveState({ saving: persisting, appliedFp, formFp });
+
+  function requestClose() {
+    if (editing) {
+      if (!edit.busy) onClose();
+      return;
+    }
+    if (confirm || iconPickerOpen) return;
+    const action = builderCloseAction({ blocked: closeBlocked, name, appliedFp, formFp });
+    if (action === 'close') onClose(justSaved);
+    else if (action !== 'blocked') setConfirm(action);
+  }
 
   const canApply =
     Boolean(name.trim()) &&
@@ -258,11 +338,32 @@ export function CreateAgentModal({
     setAgentName('');
     setAgentVersion('');
     setAppliedFp(null);
-    setOverlayIds({});
     setIconPickerOpen(false);
     setReplaceable(false);
     setHistoryTab(false);
     setVisibilityTouched(false);
+    setOverlays({});
+    setSavedRefs([]);
+    setBaseConfig(undefined);
+    setJustSaved(false);
+    if (draft) {
+      const d = restoreDraft(draft);
+      setName(d.name);
+      setIcon(d.icon);
+      setGoal(d.form.goal);
+      setInstructions(d.form.instructions);
+      setTemperature(d.form.temperature);
+      setTools(d.form.tools);
+      setApprovals(d.form.approvals ?? {});
+      setVisibility(d.form.visibility);
+      setSavedRefs(d.refs);
+      setBaseConfig(d.baseConfig);
+      setSourceId(draft.id);
+      setAgentName(draft.name);
+      setAgentVersion(draft.version);
+      setAppliedFp(d.fingerprint);
+      return;
+    }
     if (!editAgent) {
       setName('');
       setIcon('default');
@@ -305,19 +406,22 @@ export function CreateAgentModal({
     return () => {
       cancelled = true;
     };
-  }, [open, editAgent?.id]);
+  }, [open, editAgent?.id, draft?.id]);
 
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
+    setMcpLoaded(false);
     listActiveMcpSources({ tenantId, adminBearer })
       .then((rows) => {
         if (cancelled) return;
         setMcpOptions(rows);
+        setMcpLoaded(true);
       })
       .catch((err) => {
         if (cancelled) return;
         setMcpOptions([]);
+        setMcpLoaded(true);
         setError(toastMessageForApiError(err));
       });
     return () => {
@@ -334,14 +438,18 @@ export function CreateAgentModal({
     [mcpOptions],
   );
 
+  const missingTools = mcpLoaded ? unlistedToolRefs(mcpOptions, tools, savedRefs) : [];
+
+  const requestCloseRef = useRef(requestClose);
+  requestCloseRef.current = requestClose;
   useEffect(() => {
     if (!open) return;
     function onKey(e: KeyboardEvent) {
-      if (e.key === 'Escape' && !busy && !saving && !confirm && !editBusy) onClose();
+      if (e.key === 'Escape' && !busy && !saving && !confirm && !editBusy) requestCloseRef.current();
     }
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [open, busy, saving, confirm, editBusy, onClose]);
+  }, [open, busy, saving, confirm, editBusy]);
 
   if (!open) return null;
 
@@ -367,9 +475,19 @@ export function CreateAgentModal({
         sessionId,
       };
     }
+    setPersisting(true);
+    try {
+      return await persistDraft();
+    } finally {
+      setPersisting(false);
+    }
+  }
+
+  async function persistDraft() {
     // Lineage key stays fixed for this draft; the typed name is display-only (bundle-identity.md §2.1).
     const n = agentName || agentSlug(name);
     const v = `0.0.1-${Date.now().toString(36)}`;
+    const refs = draftToolRefs(mcpOptions, tools, overlays, approvals, savedRefs);
     const created = await createCreateAgentSource({
       tenantId,
       adminBearer,
@@ -381,7 +499,8 @@ export function CreateAgentModal({
         goal: goal.trim() || undefined,
         systemPrompt: instructions.trim() || undefined,
         temperature,
-        tools: buildToolRefs(mcpOptions, tools, overlayIds, approvals),
+        tools: refs,
+        baseConfig,
         visibility,
         ephemeral: true,
       },
@@ -403,8 +522,17 @@ export function CreateAgentModal({
     setSourceId(created.source.id);
     setAgentName(created.source.name);
     setAgentVersion(created.source.version);
-    setAppliedFp(formFp);
+    setAppliedFp(createAgentFormFingerprint(draftSlice(form, {}, refs)));
+    setSavedRefs(refs);
+    // Reports that arrived during the save stay; the ones written are now in `refs`.
+    setOverlays((cur) =>
+      Object.fromEntries(Object.entries(cur).filter(([k, o]) => overlays[k] !== o)),
+    );
+    setJustSaved(true);
     setSessionId(sid);
+    if (sourceId) {
+      await retireSupersededDraft({ tenantId, principalId, adminBearer, sourceId });
+    }
     return {
       name: created.source.name,
       version: created.source.version,
@@ -425,7 +553,7 @@ export function CreateAgentModal({
 
   async function onSend() {
     const text = input.trim();
-    if (!text || busy) return;
+    if (!text || busy || persisting) return;
     setError(null);
     setInput('');
     const agent = await ensureEphemeralActive();
@@ -528,11 +656,14 @@ export function CreateAgentModal({
   }
 
   async function onConfirmDelete() {
-    if (!editAgent || !onDelete) return;
+    const target =
+      editAgent ??
+      (draft && sourceId ? { ...draft, id: sourceId, name: agentName, version: agentVersion } : null);
+    if (!target || !onDelete) return;
     setSaving(true);
     setError(null);
     try {
-      const err = await onDelete(editAgent);
+      const err = await onDelete(target);
       setConfirm(null);
       if (!err) onClose();
       else setError(err);
@@ -549,14 +680,13 @@ export function CreateAgentModal({
   const editDirty = editing && (visibility !== savedVisibility || (!revising && icon !== savedIcon));
   const shownIcon = revising ? edit.content.icon : icon;
 
-  function onOverlayId(srcId: string, overlayId: string | null) {
-    setOverlayIds((prev) => {
-      if ((prev[srcId] ?? null) === overlayId) return prev;
-      const next = { ...prev };
-      if (overlayId) next[srcId] = overlayId;
-      else delete next[srcId];
-      return next;
-    });
+  const closeConfirm = confirm && confirm in CLOSE_CONFIRM ? CLOSE_CONFIRM[confirm as CloseConfirm] : null;
+
+  function overlayReporter(t: AgentSource) {
+    return (_srcId: string, overlayId: string | null, byUser: boolean) => {
+      const saved = savedRefsRef.current;
+      setOverlays((prev) => applyOverlayReport(prev, saved, mcpToolKey(t), overlayId, byUser));
+    };
   }
 
   function toggleTool(t: AgentSource) {
@@ -568,7 +698,7 @@ export function CreateAgentModal({
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
       role="presentation"
       onMouseDown={(e) => {
-        if (e.target === e.currentTarget && !busy && !saving && !edit.busy) onClose();
+        if (e.target === e.currentTarget && !busy && !saving && !edit.busy) requestClose();
       }}
     >
       <div
@@ -630,26 +760,54 @@ export function CreateAgentModal({
                 ) : null}
               </>
             ) : (
-              <Button
-                type="button"
-                size="sm"
-                disabled={saving || (!canApply && !sourceId)}
-                onClick={() => setConfirm('deploy')}
-              >
-                에이전트 배포
-              </Button>
+              <>
+                {draft && isOwner && onDelete ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={closeBlocked}
+                    onClick={() => setConfirm('delete')}
+                  >
+                    삭제
+                  </Button>
+                ) : null}
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={saving || persisting || (!canApply && !sourceId)}
+                  onClick={() => setConfirm('deploy')}
+                >
+                  에이전트 배포
+                </Button>
+              </>
             )}
             <button
               type="button"
               className="rounded-md p-1.5 text-[var(--aura-chat-muted)] hover:bg-[#F0F0F0] hover:text-[var(--aura-chat-ink)]"
               aria-label="닫기"
-              disabled={busy || saving || edit.busy}
-              onClick={onClose}
+              disabled={closeBlocked || edit.busy}
+              onClick={requestClose}
             >
               <X className="size-4" />
             </button>
           </div>
         </header>
+        {editing ? null : (
+          <div
+            className="flex flex-wrap items-center gap-2 border-b border-[var(--aura-chat-border)] px-4 py-2 text-xs"
+            role="status"
+            data-save-state={saveState}
+          >
+            <span className={cn('shrink-0 rounded px-1.5 py-0.5 font-medium', SAVE_STATE[saveState].className)}>
+              {SAVE_STATE[saveState].label}
+            </span>
+            <span className="text-[var(--aura-chat-muted)]">
+              {saveState === 'saved' && justSaved ? '초안을 저장했습니다. ' : ''}
+              {SAVE_STATE[saveState].hint}
+            </span>
+          </div>
+        )}
         <div className="grid min-h-0 flex-1 grid-cols-1 overflow-hidden md:grid-cols-2">
           <form
             className="flex flex-col gap-4 overflow-y-auto border-b border-[var(--aura-chat-border)] p-4 md:border-b-0 md:border-r"
@@ -834,7 +992,7 @@ export function CreateAgentModal({
                                 adminBearer={adminBearer}
                                 server={t.name}
                                 sourceId={t.id}
-                                onOverlayId={onOverlayId}
+                                onOverlayId={overlayReporter(t)}
                               />
                             ) : null}
                             {isMcpToolSelected(tools, t) ? (
@@ -885,7 +1043,7 @@ export function CreateAgentModal({
                                 adminBearer={adminBearer}
                                 server={t.name}
                                 sourceId={t.id}
-                                onOverlayId={onOverlayId}
+                                onOverlayId={overlayReporter(t)}
                               />
                             ) : null}
                             {isMcpToolSelected(tools, t) ? (
@@ -909,19 +1067,42 @@ export function CreateAgentModal({
                   </div>
                 </div>
               )}
+              {missingTools.length ? (
+                <div className="mt-4 flex flex-col gap-2">
+                  <p className="text-xs font-medium text-[var(--aura-chat-ink)]">
+                    목록에 없는 도구 (초안에 저장된 버전)
+                  </p>
+                  {missingTools.map((ref) => {
+                    const t: AgentSource = {
+                      id: `${ref.server}@${ref.version}`,
+                      name: ref.server,
+                      version: ref.version,
+                      status: 'unavailable',
+                      kind: 'mcp',
+                      description: '지금 선택할 수 있는 목록에 없습니다. 해제하지 않으면 저장된 설정이 유지됩니다.',
+                    };
+                    return <ToolSelectCard key={t.id} tool={t} checked onToggle={() => toggleTool(t)} />;
+                  })}
+                </div>
+              ) : null}
               <p className="mt-3 text-[11px] text-[var(--aura-chat-muted)]">
                 도구가 요구하는 API 키는 내 시크릿에서 골라 연결해요(프로필 → 시크릿 관리).
                 필수 값이 비어 있어도 배포는 되지만, 실행 시 도구가 오류를 돌려줘요.
               </p>
             </section>
             <div className="mt-auto flex justify-between gap-2 pt-2">
-              <Button type="button" variant="outline" onClick={onClose}>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={!editing && closeBlocked}
+                onClick={requestClose}
+              >
                 닫기
               </Button>
               {editing ? null : (
                 <Button
                   type="button"
-                  disabled={!canApply}
+                  disabled={!canApply || persisting}
                   onClick={() => void onApply()}
                 >
                   입력정보 적용 &gt;&gt;
@@ -1033,11 +1214,29 @@ export function CreateAgentModal({
       <ConfirmDialog
         open={confirm === 'delete'}
         title="에이전트 삭제"
-        message={`「${editAgent?.name ?? ''}」을(를) 삭제하시겠습니까? 삭제한 에이전트는 갤러리에서 사라집니다.`}
+        message={
+          draft
+            ? `「${name}」 초안을 삭제하시겠습니까? 삭제한 초안은 다시 열 수 없습니다.`
+            : `「${editAgent?.name ?? ''}」을(를) 삭제하시겠습니까? 삭제한 에이전트는 갤러리에서 사라집니다.`
+        }
         confirmLabel="삭제"
         destructive
         busy={saving}
         onConfirm={() => void onConfirmDelete()}
+        onCancel={() => setConfirm(null)}
+      />
+      <ConfirmDialog
+        open={closeConfirm != null}
+        title={closeConfirm?.title ?? ''}
+        message={closeConfirm?.message ?? ''}
+        confirmLabel={closeConfirm?.confirmLabel}
+        cancelLabel="계속 작성"
+        destructive={closeConfirm?.destructive}
+        focusCancel
+        onConfirm={() => {
+          setConfirm(null);
+          onClose(justSaved);
+        }}
         onCancel={() => setConfirm(null)}
       />
     </div>
