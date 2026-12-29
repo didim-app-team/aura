@@ -24,7 +24,7 @@ export type McpInputsPanelProps = {
   /** Called after any binding change (e.g. to re-run the pre-chat check). */
   onChanged?: () => void;
   /** My overlay id for this MCP version (null until first save) — the builder attaches it to cfg.tools[]. */
-  onOverlayId?: (sourceId: string, overlayId: string | null) => void;
+  onOverlayId?: (sourceId: string, overlayId: string | null, saved: boolean) => void;
   /** Show only items that still block (pre-chat check). */
   onlyNeeded?: boolean;
 };
@@ -51,7 +51,7 @@ export function McpInputsPanel(props: McpInputsPanelProps) {
     try {
       const view = await getMyInputs({ ...opts, sourceId });
       setItems(view.items);
-      onOverlayId?.(sourceId, view.overlayId);
+      onOverlayId?.(sourceId, view.overlayId, false);
       if (view.items.some((i) => i.secret)) setSecrets(await listMySecrets(opts));
     } catch (e) {
       setItems([]);
@@ -74,7 +74,7 @@ export function McpInputsPanel(props: McpInputsPanelProps) {
         items: { [name]: binding },
       });
       setItems(next.items);
-      onOverlayId?.(sourceId, next.overlayId);
+      onOverlayId?.(sourceId, next.overlayId, true);
       onChanged?.();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
