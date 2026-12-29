@@ -240,13 +240,15 @@ export type CreateAgentBody = {
   reasoning?: string;
   ephemeral?: boolean;
   visibility?: Visibility;
+  /** Config keys of a resumed draft that the form does not edit. */
+  baseConfig?: Record<string, unknown>;
 };
 
 export async function createCreateAgentSource(
   opts: ListAgentsOpts & { body: CreateAgentBody },
 ): Promise<{ ok: true; source: AgentSource } | { ok: false; error: string }> {
   const b = opts.body;
-  const config: Record<string, unknown> = {};
+  const config: Record<string, unknown> = { ...b.baseConfig };
   const promptParts = [b.goal, b.systemPrompt].filter(Boolean);
   if (promptParts.length) config.system_prompt = promptParts.join('\n\n');
   if (b.model) config.model = b.model;

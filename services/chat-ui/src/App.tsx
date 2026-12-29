@@ -77,6 +77,7 @@ import {
   listActiveAgents,
   type AgentSource,
 } from '@/lib/sources';
+import { resolveDraftSelection } from '@/lib/builder-draft';
 import { buildInvokeMessages } from '@/lib/conversation-history';
 import { activeAgentVersion, agentIconForHistory, collapseReplacedAgents, replaceAgentIcon } from '@/lib/agent-version';
 import { useChatSettings } from '@/stores/settings';
@@ -119,6 +120,9 @@ export function App() {
   const [activeRunId, setActiveRunId] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
+  /** My saved draft resumed in the builder. */
+  const [resumeDraft, setResumeDraft] = useState<AgentSource | null>(null);
+  const selectSeqRef = useRef(0);
   /** Existing agent shown in the builder's edit mode (header ⋮ → 에이전트 설정). */
   const [settingsAgent, setSettingsAgent] = useState<AgentSource | null>(null);
   const [reasoning, setReasoning] = useState('');
@@ -376,6 +380,22 @@ export function App() {
     if (Array.isArray(rOpts) && rOpts[0]) setReasoning(String(rOpts[0]));
     else if (typeof rOpts === 'string') setReasoning(rOpts);
     else setReasoning('');
+  }
+
+  /** My builder drafts reopen in the builder; everything else opens the chat. */
+  async function onSelectCard(a: AgentSource) {
+    const seq = ++selectSeqRef.current;
+    const pick = await resolveDraftSelection({ tenantId, principalId, adminBearer, agent: a });
+    if (seq !== selectSeqRef.current) return;
+    if (pick.kind === 'error') {
+      setError('초안을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.');
+    } else if (pick.kind === 'resume') {
+      setError(null);
+      setResumeDraft(pick.draft);
+      setCreateOpen(true);
+    } else {
+      await selectAgent(a);
+    }
   }
 
   async function onAttachFiles(files: File[]) {
@@ -928,8 +948,11 @@ export function App() {
             principalId={principalId}
             favorites={favorites}
             onToggleFavorite={onToggleFavorite}
-            onSelect={(a) => void selectAgent(a)}
-            onCreate={() => setCreateOpen(true)}
+            onSelect={(a) => void onSelectCard(a)}
+            onCreate={() => {
+              selectSeqRef.current++;
+              setCreateOpen(true);
+            }}
             heroInput={heroInput}
             onHeroInputChange={setHeroInput}
             onHeroSend={onHeroSend}
@@ -1062,7 +1085,13 @@ export function App() {
         principalId={principalId}
         adminBearer={adminBearer}
         gatewayToken={gatewayToken}
-        onClose={() => setCreateOpen(false)}
+        draft={resumeDraft ?? undefined}
+        onDelete={onDeleteAgent}
+        onClose={(draftsChanged) => {
+          setCreateOpen(false);
+          setResumeDraft(null);
+          if (draftsChanged) void refreshAgents();
+        }}
         onPublished={(a) => {
           void refreshAgents().then(() =>
             selectAgent({
