@@ -526,6 +526,48 @@ async function main() {
   assert.strictEqual(ovMcpCalls[1].action, 'call');
   assert.strictEqual(ovMcpCalls[1].overlay_id, 'ov-123');
 
+  // Chat "no tools" is cfg.tools=[] → bind none. Missing key stays legacy mcp_tool.
+  const noToolsSeen = [];
+  const noToolsOut = await createAgentRunTurn(
+    baseCtx({
+      cfg: { system_prompt: 'plain', tools: [] },
+      mcpTool,
+      agent: 'no-tools',
+    }),
+    {
+      createAgent: (args) => {
+        noToolsSeen.push(args);
+        return {
+          async invoke() {
+            return { content: 'answered-without-tools' };
+          },
+        };
+      },
+    },
+  );
+  assert.deepStrictEqual(nonA2ui(noToolsSeen[0]), []);
+  assert.strictEqual(noToolsOut.text, 'answered-without-tools');
+
+  const legacySeen = [];
+  await createAgentRunTurn(
+    baseCtx({
+      cfg: { system_prompt: 'legacy' },
+      mcpTool,
+      agent: 'legacy',
+    }),
+    {
+      createAgent: (args) => {
+        legacySeen.push(args);
+        return {
+          async invoke() {
+            return { content: 'legacy-ok' };
+          },
+        };
+      },
+    },
+  );
+  assert.deepStrictEqual(nonA2ui(legacySeen[0]), ['mcp_tool']);
+
   console.log('OK: run-turn-create-agent.selftest');
 }
 

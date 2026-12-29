@@ -217,7 +217,8 @@ export async function createCreateAgentSource(
   if (promptParts.length) config.system_prompt = promptParts.join('\n\n');
   if (b.model) config.model = b.model;
   if (b.temperature != null) config.temperature = b.temperature;
-  if (b.tools?.length) config.tools = b.tools;
+  // Always persist the allowlist. Missing key makes invoke attach legacy mcp_tool.
+  config.tools = Array.isArray(b.tools) ? b.tools : [];
   if (b.reasoning) config.reasoning = b.reasoning;
   if (b.visibility) config.visibility = b.visibility;
   if (b.goal) config.goal = b.goal;

@@ -290,7 +290,7 @@ describe('createCreateAgentSource', () => {
     ]);
   });
 
-  it('omits tools when none are selected', async () => {
+  it('stores tools: [] when none are selected (invoke treats missing key as legacy mcp_tool)', async () => {
     let sent: Record<string, unknown> | null = null;
     await createCreateAgentSource({
       tenantId: 't1',
@@ -304,7 +304,7 @@ describe('createCreateAgentSource', () => {
     });
     const config = (sent as unknown as { config: Record<string, unknown> })
       .config;
-    expect('tools' in config).toBe(false);
+    expect(config.tools).toEqual([]);
     expect('display_name' in config).toBe(false);
   });
 
