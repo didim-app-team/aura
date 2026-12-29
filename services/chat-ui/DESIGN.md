@@ -85,7 +85,7 @@ AG-UI / A2UI / HITL·툴 카드 **스키마 변경 없음**.
 
 ### ephemeral 테스트 경로
 
-1. 폼 적용/테스트: `POST /v1/sources` (`aura:createAgent`, `ephemeral=true`) → activate → Gateway.  
+1. 폼 적용/테스트: `POST /v1/sources` (`aura:createAgent`, `ephemeral=true`) → activate → Gateway. 도구를 고르지 않으면 `config.tools=[]`를 저장한다(키 생략 금지 · invoke `[]`=도구 없음).  
 2. **Publish:** visibility + `ephemeral=false`.  
 3. cfg 변경(dirty fingerprint): **새 version** + ephemeral (캐시 hit 금지).  
 4. 재연결: `subscribeRun(runId, afterSeq)` — GET `/events`만 (새 invoke 금지).  
