@@ -27,6 +27,8 @@ export type AgentSource = {
   icon?: string;
   /** Ids of the versions this one replaced. */
   replaces?: string[];
+  /** `version` of the replaced versions, retired ones included. */
+  replacedVersions?: string[];
   /** Replaced versions that are still active. */
   replacedIds?: string[];
   runtime?: string;
@@ -37,7 +39,7 @@ export type AgentSource = {
 
 const hasEntries = (v: unknown) => Boolean(v && typeof v === 'object' && Object.keys(v).length);
 
-function mapAgentRow(r: Record<string, unknown>): AgentSource {
+export function mapAgentRow(r: Record<string, unknown>): AgentSource {
   const config =
     r.config && typeof r.config === 'object'
       ? (r.config as Record<string, unknown>)
@@ -116,7 +118,7 @@ export type ListAgentsOpts = {
   includeEphemeral?: boolean;
 };
 
-function headers(opts: {
+export function headers(opts: {
   tenantId: string;
   principalId?: string;
   adminBearer?: string;
@@ -130,7 +132,7 @@ function headers(opts: {
   };
 }
 
-function baseUrl(sourcesBase?: string): string {
+export function baseUrl(sourcesBase?: string): string {
   return (sourcesBase ?? '/v1').replace(/\/$/, '');
 }
 
@@ -179,7 +181,7 @@ export async function listActiveAgents(
         .map((o) => o.createdAt)
         .filter((t): t is string => Boolean(t) && Number.isFinite(Date.parse(t!)))
         .sort((x, y) => Date.parse(x) - Date.parse(y));
-      return { ...a, registeredAt: times[0] };
+      return { ...a, registeredAt: times[0], replacedVersions: old.map((o) => o.version) };
     });
   } catch (err) {
     throw apiErrorFromNetwork(err);

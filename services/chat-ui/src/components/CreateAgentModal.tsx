@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Globe, Lock, Pencil, Star, Users, X } from 'lucide-react';
 import commentsUrl from '@/assets/icons/agent/chat/comments.svg';
+import { AgentEditConfirm, AgentEditStatus, AgentHistory, useAgentEdit } from '@/components/AgentEditPanel';
 import { AgentIconPicker } from '@/components/AgentIconPicker';
 import { Composer } from '@/components/Composer';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
@@ -49,8 +50,8 @@ export type CreateAgentModalProps = {
   onClose: () => void;
   onPublished?: (agent: { name: string; version: string; id: string }) => void;
   /**
-   * Edit mode: an existing published agent. Definition fields are read-only
-   * (a change would be a new version); only owner icon, visibility + delete apply.
+   * Edit mode: an existing published agent. The owner edits name, goal, instructions and icon
+   * into a new version; creativity and tools stay read-only.
    */
   agent?: AgentSource;
   favorite?: boolean;
@@ -62,6 +63,8 @@ export type CreateAgentModalProps = {
   ) => Promise<boolean>;
   /** Owner icon change (a new version) — resolves null when saved, else the message to show. */
   onSaveIcon?: (agent: AgentSource, icon: AgentIcon) => Promise<string | null>;
+  /** After a redeploy or restore; `next` null = this version is stale. */
+  onReplaced?: (prev: AgentSource, next: AgentSource | null) => Promise<void>;
   /** Owner retire — resolves null when deleted, else the message to show. */
   onDelete?: (agent: AgentSource) => Promise<string | null>;
 };
@@ -166,6 +169,7 @@ export function CreateAgentModal({
   onToggleFavorite,
   onSaveVisibility,
   onSaveIcon,
+  onReplaced,
   onDelete,
 }: CreateAgentModalProps) {
   const editing = Boolean(editAgent);
@@ -200,6 +204,19 @@ export function CreateAgentModal({
   const [abort, setAbort] = useState<AbortController | null>(null);
   const [sessionId, setSessionId] = useState(() => `sess-${newId()}`);
   const [saving, setSaving] = useState(false);
+  const [historyTab, setHistoryTab] = useState(false);
+  const [visibilityTouched, setVisibilityTouched] = useState(false);
+  const edit = useAgentEdit({
+    open,
+    agent: editAgent,
+    tenantId,
+    principalId,
+    adminBearer,
+    shared: visibilityTouched || visibility !== savedVisibility ? visibility !== 'private' : undefined,
+    beforeDeploy: saveVisibility,
+    onReplaced,
+  });
+  const editBusy = edit.busy || edit.confirm != null;
 
   const client = useMemo(
     () =>
@@ -244,6 +261,8 @@ export function CreateAgentModal({
     setOverlayIds({});
     setIconPickerOpen(false);
     setReplaceable(false);
+    setHistoryTab(false);
+    setVisibilityTouched(false);
     if (!editAgent) {
       setName('');
       setIcon('default');
@@ -318,11 +337,11 @@ export function CreateAgentModal({
   useEffect(() => {
     if (!open) return;
     function onKey(e: KeyboardEvent) {
-      if (e.key === 'Escape' && !busy && !saving && !confirm) onClose();
+      if (e.key === 'Escape' && !busy && !saving && !confirm && !editBusy) onClose();
     }
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [open, busy, saving, confirm, onClose]);
+  }, [open, busy, saving, confirm, editBusy, onClose]);
 
   if (!open) return null;
 
@@ -479,21 +498,26 @@ export function CreateAgentModal({
     }
   }
 
+  async function saveVisibility(): Promise<boolean> {
+    if (!editAgent || visibility === savedVisibility || !onSaveVisibility) return true;
+    const ok = await onSaveVisibility(editAgent, visibility);
+    if (!ok) {
+      setError('공개 범위를 변경하지 못했습니다.');
+      return false;
+    }
+    setSavedVisibility(visibility);
+    setVisibilityTouched(true);
+    return true;
+  }
+
   async function onSaveEdit() {
     if (!editAgent) return;
     setSaving(true);
     setError(null);
     try {
       // Visibility first: the new version inherits it.
-      if (visibility !== savedVisibility && onSaveVisibility) {
-        const ok = await onSaveVisibility(editAgent, visibility);
-        if (!ok) {
-          setError('공개 범위를 변경하지 못했습니다.');
-          return;
-        }
-        setSavedVisibility(visibility);
-      }
-      if (icon !== savedIcon && onSaveIcon) {
+      if (!(await saveVisibility())) return;
+      if (!revising && icon !== savedIcon && onSaveIcon) {
         const err = await onSaveIcon(editAgent, icon);
         if (err) setError(err);
         else setSavedIcon(icon);
@@ -519,8 +543,11 @@ export function CreateAgentModal({
 
   const visibilityEditable = !editing || (isOwner && Boolean(onSaveVisibility));
   const definitionLocked = editing;
-  const iconEditable = !editing || (isOwner && Boolean(onSaveIcon) && replaceable);
-  const editDirty = editing && (visibility !== savedVisibility || icon !== savedIcon);
+  const revising = Boolean(edit.versions);
+  const textLocked = editing && !revising;
+  const iconEditable = !editing || revising || (edit.unavailable && isOwner && Boolean(onSaveIcon) && replaceable);
+  const editDirty = editing && (visibility !== savedVisibility || (!revising && icon !== savedIcon));
+  const shownIcon = revising ? edit.content.icon : icon;
 
   function onOverlayId(srcId: string, overlayId: string | null) {
     setOverlayIds((prev) => {
@@ -541,7 +568,7 @@ export function CreateAgentModal({
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
       role="presentation"
       onMouseDown={(e) => {
-        if (e.target === e.currentTarget && !busy && !saving) onClose();
+        if (e.target === e.currentTarget && !busy && !saving && !edit.busy) onClose();
       }}
     >
       <div
@@ -554,7 +581,7 @@ export function CreateAgentModal({
       >
         <header className="flex items-center justify-between border-b border-[var(--aura-chat-border)] px-4 py-3">
           <div className="flex min-w-0 items-center gap-2">
-            {editing ? <AgentAvatar icon={icon} size="sm" /> : null}
+            {editing ? <AgentAvatar icon={shownIcon} size="sm" /> : null}
             <h2 className="truncate text-lg font-semibold text-[var(--aura-chat-ink)]">
               {editing ? editAgent!.name : '에이전트 만들기'}
             </h2>
@@ -585,7 +612,7 @@ export function CreateAgentModal({
                     type="button"
                     size="sm"
                     variant="outline"
-                    disabled={saving}
+                    disabled={saving || edit.busy}
                     onClick={() => setConfirm('delete')}
                   >
                     삭제
@@ -595,10 +622,10 @@ export function CreateAgentModal({
                   <Button
                     type="button"
                     size="sm"
-                    disabled={saving || !editDirty}
+                    disabled={saving || edit.busy || !editDirty}
                     onClick={() => void onSaveEdit()}
                   >
-                    변경 저장
+                    {revising ? '공개범위 저장' : '변경 저장'}
                   </Button>
                 ) : null}
               </>
@@ -616,7 +643,7 @@ export function CreateAgentModal({
               type="button"
               className="rounded-md p-1.5 text-[var(--aura-chat-muted)] hover:bg-[#F0F0F0] hover:text-[var(--aura-chat-ink)]"
               aria-label="닫기"
-              disabled={busy || saving}
+              disabled={busy || saving || edit.busy}
               onClick={onClose}
             >
               <X className="size-4" />
@@ -628,10 +655,11 @@ export function CreateAgentModal({
             className="flex flex-col gap-4 overflow-y-auto border-b border-[var(--aura-chat-border)] p-4 md:border-b-0 md:border-r"
             onSubmit={(e) => e.preventDefault()}
           >
+            <AgentEditStatus edit={edit} disabled={saving || busy} />
             <section className="rounded-xl border border-[var(--aura-chat-border)] bg-[var(--aura-chat-bg)] p-4">
               <label className="mb-2 flex items-center text-sm font-medium text-[var(--aura-chat-ink)]">
                 에이전트 이름
-                {definitionLocked ? <LockedBadge /> : <RequiredBadge />}
+                {textLocked ? <LockedBadge /> : <RequiredBadge />}
               </label>
               <div className="flex items-center gap-3">
                 {iconEditable ? (
@@ -644,47 +672,50 @@ export function CreateAgentModal({
                     disabled={saving}
                     onClick={() => setIconPickerOpen(true)}
                   >
-                    <AgentAvatar icon={icon} />
+                    <AgentAvatar icon={shownIcon} />
                     <span className="absolute -bottom-0.5 -right-0.5 flex size-4 items-center justify-center rounded-full bg-[var(--aura-chat-accent)] text-white">
                       <Pencil className="size-2.5" aria-hidden />
                     </span>
                   </button>
                 ) : (
-                  <AgentAvatar icon={icon} />
+                  <AgentAvatar icon={shownIcon} />
                 )}
                 <input
                   className="h-10 min-w-0 flex-1 rounded-lg border border-[var(--aura-chat-border-strong)] bg-white px-3 text-sm outline-none focus:ring-2 focus:ring-[var(--aura-chat-accent)] disabled:bg-[#EEEFF2] disabled:text-[var(--aura-chat-muted)]"
                   placeholder="새 에이전트"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  disabled={definitionLocked || Boolean(sourceId)}
+                  aria-label="에이전트 이름"
+                  value={revising ? edit.content.displayName : name}
+                  onChange={(e) => (revising ? edit.update({ displayName: e.target.value }) : setName(e.target.value))}
+                  disabled={textLocked || Boolean(sourceId)}
                 />
               </div>
             </section>
             <section className="rounded-xl border border-[var(--aura-chat-border)] bg-[var(--aura-chat-bg)] p-4">
               <label className="mb-2 flex items-center text-sm font-medium text-[var(--aura-chat-ink)]">
                 목표
-                {definitionLocked ? <LockedBadge /> : <RequiredBadge />}
+                {textLocked ? <LockedBadge /> : <RequiredBadge />}
               </label>
               <textarea
                 className="min-h-[88px] w-full rounded-lg border border-[var(--aura-chat-border-strong)] bg-white px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-[var(--aura-chat-accent)] disabled:bg-[#EEEFF2] disabled:text-[var(--aura-chat-muted)]"
                 placeholder="이 에이전트의 목표를 상세히 설명해주세요."
-                disabled={definitionLocked}
-                value={goal}
-                onChange={(e) => setGoal(e.target.value)}
+                aria-label="목표"
+                disabled={textLocked}
+                value={revising ? edit.content.goal : goal}
+                onChange={(e) => (revising ? edit.update({ goal: e.target.value }) : setGoal(e.target.value))}
               />
             </section>
             <section className="rounded-xl border border-[var(--aura-chat-border)] bg-[var(--aura-chat-bg)] p-4">
               <label className="mb-2 flex items-center text-sm font-medium text-[var(--aura-chat-ink)]">
                 지시사항
-                {definitionLocked ? <LockedBadge /> : <RequiredBadge />}
+                {textLocked ? <LockedBadge /> : <RequiredBadge />}
               </label>
               <textarea
                 className="min-h-[120px] w-full rounded-lg border border-[var(--aura-chat-border-strong)] bg-white px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-[var(--aura-chat-accent)] disabled:bg-[#EEEFF2] disabled:text-[var(--aura-chat-muted)]"
                 placeholder="에이전트가 따라야 할 지시사항을 입력하세요."
-                disabled={definitionLocked}
-                value={instructions}
-                onChange={(e) => setInstructions(e.target.value)}
+                aria-label="지시사항"
+                disabled={textLocked}
+                value={revising ? edit.content.instructions : instructions}
+                onChange={(e) => (revising ? edit.update({ instructions: e.target.value }) : setInstructions(e.target.value))}
               />
             </section>
             <section className="rounded-xl border border-[var(--aura-chat-border)] bg-[var(--aura-chat-bg)] p-4">
@@ -899,11 +930,35 @@ export function CreateAgentModal({
             </div>
           </form>
           <div className="flex min-h-[320px] flex-col bg-[var(--aura-chat-bg)] p-4">
+            {revising ? (
+              <div className="mb-2 flex gap-2" role="tablist">
+                {([[false, '테스트'], [true, '변경 이력']] as const).map(([tab, label]) => (
+                  <Button
+                    key={label}
+                    type="button"
+                    size="sm"
+                    role="tab"
+                    aria-selected={historyTab === tab}
+                    variant={historyTab === tab ? 'default' : 'outline'}
+                    onClick={() => setHistoryTab(tab)}
+                  >
+                    {label}
+                  </Button>
+                ))}
+              </div>
+            ) : null}
+            {revising && historyTab ? <AgentHistory edit={edit} disabled={saving || busy} /> : (
+            <>
             <div className="mb-2">
               <p className="text-sm font-medium text-[var(--aura-chat-ink)]">
                 에이전트 테스트
                 {!editing && agentName ? ` · ${agentName}@${agentVersion}` : ''}
               </p>
+              {revising && edit.canDeploy ? (
+                <p className="mt-1 text-xs text-[var(--aura-chat-accent)]">
+                  ※ 테스트는 현재 배포된 버전으로 진행돼요. 수정한 내용은 재배포한 뒤 반영됩니다.
+                </p>
+              ) : null}
               {editing ? null : (
                 <p className="mt-1 text-xs text-[var(--aura-chat-accent)]">
                   ※ 입력 정보 변경 시 &apos;입력 정보 적용&apos; 버튼을 반드시
@@ -950,19 +1005,23 @@ export function CreateAgentModal({
                 />
               </div>
             </div>
+            </>
+            )}
           </div>
         </div>
       </div>
       {iconPickerOpen ? (
         <AgentIconPicker
-          value={icon}
+          value={shownIcon}
           onSelect={(next) => {
-            setIcon(next);
+            if (revising) edit.update({ icon: next });
+            else setIcon(next);
             setIconPickerOpen(false);
           }}
           onClose={() => setIconPickerOpen(false)}
         />
       ) : null}
+      <AgentEditConfirm edit={edit} />
       <ConfirmDialog
         open={confirm === 'deploy'}
         title="에이전트 배포"

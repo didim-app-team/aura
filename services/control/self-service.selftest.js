@@ -192,6 +192,13 @@ async function main() {
   assert.ok(!('replaces' in sum({ replaces: 'x' })));
   assert.ok(!('replaces' in sum({ replaces: [GID] }, 'mcp')));
 
+  // Saved edits of a published agent last seven days.
+  const { draftView } = require('./agent-versions');
+  const saved = [{ id: 'd', name: 'bot', created_at: new Date(0), config: { edit_of: GID, edit_seq: 1, goal: 'g', system_prompt: 'g\n\ni' } }];
+  assert.strictEqual(draftView(saved, GID, 7 * 86400000 - 1).instructions, 'i');
+  assert.strictEqual(draftView(saved, GID, 7 * 86400000), null);
+  assert.strictEqual(draftView(saved, 'other', 0), null);
+
   console.log('self-service.selftest: PASS');
 }
 

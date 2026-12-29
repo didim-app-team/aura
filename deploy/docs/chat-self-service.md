@@ -72,6 +72,53 @@ UI 위치: 아이콘·공개범위 변경·retire(삭제)는 갤러리 카드가
 
 ---
 
+## 게시 후 수정 · 이력 · 복원
+
+owner는 게시된 에이전트의 이름·목표·지시사항·아이콘을 같은 slug의 새 버전으로 바꾼다. 대상 조건과 ACL·즐겨찾기 승계는 «게시 후 아이콘 변경»과 같다. 구현: [`agent-versions.js`](../../services/control/agent-versions.js).
+
+### 쓰기 — `POST /v1/sources` + `inherit_from` + `inherit_change`
+
+`inherit_from`=기준(현재 배포) 버전 id. `inherit_change`가 없으면 위의 아이콘 변경 흐름이다.
+
+| `inherit_change.action` | 읽는 필드 | 결과 |
+|---|---|---|
+| `save` | `display_name` · `goal` · `instructions` · `icon?` | 수정본 저장. 배포된 동작은 그대로 |
+| `discard` | — | 수정본 버리기 |
+| `deploy` | `save`와 같음 | 새 버전으로 교체 |
+| `restore` | `restore_from` | 그 버전의 내용으로 새 버전 교체 |
+
+- 세 텍스트는 앞뒤 공백을 지운 뒤 비어 있으면 `400 <필드>_required`(생성 화면과 같은 검증). `icon`이 없으면 현재 값을 둔다. 그 밖의 키와 요청 `config`·`id`·`version`·`reason`은 무시하고 id·version은 서버가 정한다.
+- 서버는 저장된 config의 `display_name`·`goal`·`system_prompt`·`icon`만 바꾼다. 목표와 지시사항이 현재와 같으면 `goal`·`system_prompt`를 그대로 두고, 다르면 `goal + "\n\n" + 지시사항`으로 만든다.
+- 복원은 대상 버전의 네 키를 원문 그대로 옮기고(없던 키는 지움) `config.restored_from`을 남긴다. 대상은 현재 버전의 `replaces`에 있는 같은 계보의 배포됐던 버전이어야 한다(`409 restore_invalid`). 공개범위와 나머지 설정은 현재 버전을 따른다.
+- `replaces`·`restored_from`·`edit_of`·`edit_seq`·`edit_discarded`는 서버만 기록한다. 일반 `aura:createAgent` 등록에서는 버린다.
+
+### 교체와 동시성
+
+- 계보(`tenant, kind, name`)별 `pg_advisory_xact_lock`으로 직렬화한다. 기준 버전을 이미 대체한 버전이 있으면 `409 inherit_superseded`. 기존 아이콘 흐름도 activate 때 같은 잠금 안에서 다시 확인한다.
+- `deploy`·`restore`는 한 TX에서 INSERT(`pending`, `ephemeral=false`) → `active` → ACL·즐겨찾기 복사 → 이전 버전 `retired`. 실패하면 전부 롤백된다. `source.publish`는 없다. audit `reason`에는 동작 이름만 남긴다.
+- 다른 에이전트가 고정한 이전 버전은 active로 남고 응답 `kept`에 실린다. platform 테넌트 행은 다른 테넌트의 의존을 확인해야 하므로 커밋 뒤 기존 retire 절차로 정리한다.
+
+### 수정본
+
+- 같은 slug의 `pending` 행(`config.edit_of`=기준 id · `edit_seq` · `visibility=private`)에 수정 항목만 저장한다. ACL·즐겨찾기를 복사하지 않고, activate(`409 edit_draft`)와 공개범위 변경을 거부한다. 실행 경로와 이름 기준 조회는 active만 보므로 영향이 없다.
+- `GET /v1/sources`에서 항상 빠진다. 사용자가 그 행을 직접 조회하면 ACL 적용 여부와 관계없이 404다. owner는 아래 `versions.draft`로만 읽는다.
+- 기준 버전마다 `edit_seq`가 가장 큰 행 하나가 유효하다. `discard`는 내용 없는 `edit_discarded` 행을 더한다. 기준 버전이 교체되면 이전 수정본은 무효다.
+- 저장 후 7일이 지나면 돌려주지 않는다. 행은 다른 `source_meta` 행처럼 남는다.
+
+### 읽기 — `GET /v1/sources/:id?include=versions`
+
+응답에 `versions`가 붙는다.
+
+| 호출자 | `versions` |
+|---|---|
+| owner 아님 | `{ editable: false, reason }` — `not_owner` · `no_owner` |
+| owner, 수정 불가 | `{ editable: false, reason }` — `not_published` · `superseded` · `unsupported_kind` · `admin_settings` · `global` |
+| owner | `{ editable: true, shared, draft_ttl_days, draft, history }` |
+
+`history`는 최신순이며 항목은 `{ id, version, revision, deployed_at, current, changed, restored_from, display_name, goal, instructions, icon }`이다. 현재 버전과 `replaces`로 이어진 배포됐던 행(active·retired, non-ephemeral, 같은 소유자)만 넣는다. `revision`은 계보에서 오래된 순 1부터, `deployed_at`은 `source.publish` → `source.activate` audit 시각 → `created_at`, `changed`는 직전 항목과 달라진 필드 이름이다. `draft`=`{ id, saved_at, expires_at, display_name, goal, instructions, icon }` 또는 `null`.
+
+---
+
 ## Commands
 
 ```bash

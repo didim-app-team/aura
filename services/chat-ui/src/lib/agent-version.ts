@@ -3,6 +3,7 @@ import { retireOwnedAgent } from '@/lib/self-service';
 import {
   activateSource,
   createReplacementSource,
+  listActiveAgents,
   type AgentSource,
   type ListAgentsOpts,
 } from '@/lib/sources';
@@ -20,8 +21,26 @@ export function activeAgentVersion(agents: AgentSource[], name: string, version:
   if (!name || agents.length === 0) return version;
   if (agents.some((a) => a.name === name && a.version === version)) return version;
   const same = agents.filter((a) => a.name === name);
+  const heir = same.find((a) => a.replacedVersions?.includes(version));
+  if (heir) return heir.version;
   const next = same.find((a) => !a.ephemeral) ?? same[0];
   return next ? next.version : version;
+}
+
+/**
+ * The version to send to now: another user may have replaced it since this page loaded the list.
+ * `agents` is null when the list could not be read; the known list decides then.
+ */
+export async function latestAgentVersion(
+  opts: ListAgentsOpts & { agents: AgentSource[]; name: string; version: string },
+): Promise<{ version: string; agents: AgentSource[] | null }> {
+  const { agents, name, version, ...auth } = opts;
+  try {
+    const fresh = collapseReplacedAgents(await listActiveAgents({ ...auth, includeEphemeral: true }));
+    return { version: activeAgentVersion(fresh, name, version), agents: fresh };
+  } catch {
+    return { version: activeAgentVersion(agents, name, version), agents: null };
+  }
 }
 
 export function sameLineage(a: AgentSource, b: AgentSource): boolean {
