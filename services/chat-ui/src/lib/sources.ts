@@ -20,7 +20,13 @@ export type AgentSource = {
   catalog?: 'tenant' | 'platform';
   /** Row registration time (ISO) — gallery 등록순 · hero agent. */
   createdAt?: string;
+  runtime?: string;
+  entrypoint?: string;
+  /** Has inputs, secret refs or egress hosts (single-source read only). */
+  hasBundleExtras?: boolean;
 };
+
+const hasEntries = (v: unknown) => Boolean(v && typeof v === 'object' && Object.keys(v).length);
 
 function mapAgentRow(r: Record<string, unknown>): AgentSource {
   const config =
@@ -69,6 +75,9 @@ function mapAgentRow(r: Record<string, unknown>): AgentSource {
         : undefined,
     description: descriptionRaw || undefined,
     catalog,
+    runtime: typeof r.runtime === 'string' ? r.runtime : undefined,
+    entrypoint: typeof r.entrypoint === 'string' ? r.entrypoint : undefined,
+    hasBundleExtras: [r.inputs, r.secret_refs, r.egress_hosts].some(hasEntries) || undefined,
   };
 }
 
@@ -204,6 +213,8 @@ export type CreateAgentBody = {
   reasoning?: string;
   ephemeral?: boolean;
   visibility?: Visibility;
+  /** Config keys of a resumed draft that the form does not edit. */
+  baseConfig?: Record<string, unknown>;
 };
 
 export async function createCreateAgentSource(
@@ -212,7 +223,7 @@ export async function createCreateAgentSource(
   const base = baseUrl(opts.sourcesBase);
   const fetchImpl = opts.fetchImpl ?? fetch;
   const b = opts.body;
-  const config: Record<string, unknown> = {};
+  const config: Record<string, unknown> = { ...b.baseConfig };
   const promptParts = [b.goal, b.systemPrompt].filter(Boolean);
   if (promptParts.length) config.system_prompt = promptParts.join('\n\n');
   if (b.model) config.model = b.model;
