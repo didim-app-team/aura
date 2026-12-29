@@ -61,6 +61,8 @@ const source = {
   assert.strictEqual(baseDone.cfg.root_page, 'base');
   assert.strictEqual(baseDone.secret_refs.token, 'k8s:secret/aura-mcp-secrets/notion-admin#token');
   assert.strictEqual(baseDone.bindings, undefined);
+  assert.strictEqual(baseDone.source.ephemeral, false);
+  assert.ok(baseCalls.some(([t]) => /FROM source_meta/.test(t) && /ephemeral/.test(t)), 'resolve SELECT includes ephemeral');
 
   // 2) overlay_id specified (private, owner == caller) -> merges user_meta_items.
   const ovCalls = [];

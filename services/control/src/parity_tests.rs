@@ -108,6 +108,17 @@ fn build_resolve_response_wire_and_no_secrets() {
     assert_eq!(done["runtime"], "nodejs");
     assert!(done.get("secrets").is_none());
     assert!(!done.to_string().contains("sk-"));
+    assert_eq!(done["source"]["ephemeral"], false);
+
+    let eph = build_resolve_response(
+        &json!({
+            "id":"s","tenant_id":"t","kind":"agent","name":"draft","version":"0.0.1-x",
+            "bundle_uri":"u","checksum":"c","config":{},"status":"active",
+            "ephemeral": true
+        }),
+        None,
+    );
+    assert_eq!(eph["source"]["ephemeral"], true);
 
     let retired = build_resolve_response(&json!({
         "status":"retired","config":{},"kind":"agent","name":"n","version":"1",

@@ -578,14 +578,15 @@ async def test_attachments_inline_text_images_and_notes():
     assert await user_content_with_attachments("hi", None, read_ref) == "hi"
     note = _att("note.md", "text/markdown", b"# m\nok")
     store[attachment_uri(note)] = b"# m\nok"
-    pdf = _att("spec.pdf", "application/pdf", b"x")
+    pdf = _att("spec.pdf", "application/pdf", b"%PDF-1.4\nnot a pdf")
+    store[attachment_uri(pdf)] = b"%PDF-1.4\nnot a pdf"
     gone = _att("gone.txt", "text/plain", b"x")
     out = await user_content_with_attachments("요약해줘", [note, pdf, gone], read_ref)
     assert out.startswith("요약해줘\n\n[첨부: note.md (text/markdown")
     assert "<<<\n# m\nok\n>>>" in out
-    assert "[첨부: spec.pdf (application/pdf, 1 B) — 파일은 정상 첨부됐지만 이 에이전트는 아직 PDF 본문을 읽지 못함" in out
+    assert "[첨부: spec.pdf (application/pdf," in out and "PDF가 손상되어 본문을 읽을 수 없음]" in out
     assert "[첨부: gone.txt (text/plain, 1 B) — 읽기 실패: content_ref_missing]" in out
-    assert attachment_uri(pdf) not in reads
+    assert attachment_uri(pdf) in reads
 
     png = _att("a.png", "image/png", b"PNG")
     store[attachment_uri(png)] = b"PNG"

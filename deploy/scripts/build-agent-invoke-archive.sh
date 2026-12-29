@@ -65,6 +65,8 @@ PY
     else
       npm install --omit=dev --no-audit --no-fund
     fi
+    # pdfjs-dist lists optional native canvas; text extraction does not use it.
+    rm -rf node_modules/@napi-rs
     [[ -d node_modules ]] || { echo "FAIL: npm install produced no node_modules" >&2; exit 1; }
     INCLUDE_NM=1
   fi

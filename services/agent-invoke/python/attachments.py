@@ -1,14 +1,15 @@
 """Chat attachments (`input.attachments[]` content_ref meta) → the user message the model reads.
 
 Parity with nodejs/attachments.js. Bytes come from the object store under the caller's tenant only
-(`get_ref_object`); they never travel on NATS. Text-like files are inlined (capped), images become
-image parts, anything else (PDF, read failures) is named in one line.
+(`get_ref_object`); they never travel on NATS. Text-like files and PDF text layers are inlined
+(capped), images become image parts, anything else is named in one line.
 Contract: deploy/docs/chat-attachments.md "에이전트 읽기".
 """
 
 from __future__ import annotations
 
 import base64
+import io
 import re
 from typing import Any, Awaitable, Callable
 
@@ -18,8 +19,9 @@ TEXT_PER_FILE_CHARS = 12000
 TEXT_TOTAL_CHARS = 24000
 TEXT_TYPES = {"text/plain", "text/markdown", "application/json"}
 IMAGE_TYPES = {"image/png", "image/jpeg", "image/webp"}
-# PDF is accepted for upload but not extracted yet — say so, so the model does not call it broken.
-PDF_NOTE = "파일은 정상 첨부됐지만 이 에이전트는 아직 PDF 본문을 읽지 못함. 필요한 부분을 텍스트로 붙여 달라고 안내할 것"
+PDF_EMPTY = "텍스트를 추출할 수 없음"
+PDF_ENCRYPTED = "암호가 걸려 본문을 읽을 수 없음"
+PDF_DAMAGED = "PDF가 손상되어 본문을 읽을 수 없음"
 
 
 def _size_label(n: Any) -> str:
@@ -51,6 +53,50 @@ def _safe_name(a: Any, i: int) -> str:
     return n[:200] or f"attachment-{i + 1}"
 
 
+def _extract_pdf_text(body: bytes) -> tuple[str | None, str | None]:
+    """Return (text, None) or (None, one-line error)."""
+    try:
+        from pypdf import PdfReader
+        from pypdf.errors import FileNotDecryptedError, PdfReadError
+    except Exception:  # noqa: BLE001 — missing extractor is a damaged/unreadable file for this turn
+        return None, PDF_DAMAGED
+    try:
+        reader = PdfReader(io.BytesIO(body))
+        if reader.is_encrypted:
+            try:
+                unlocked = reader.decrypt("")
+            except Exception:  # noqa: BLE001
+                return None, PDF_ENCRYPTED
+            if not unlocked:
+                return None, PDF_ENCRYPTED
+        parts = [(page.extract_text() or "") for page in reader.pages]
+        text = "\n".join(parts).replace("\x00", "").strip()
+        if not text:
+            return None, PDF_EMPTY
+        return text, None
+    except FileNotDecryptedError:
+        return None, PDF_ENCRYPTED
+    except PdfReadError:
+        return None, PDF_DAMAGED
+    except Exception as err:  # noqa: BLE001 — turn continues with a one-line note
+        msg = str(err).lower()
+        if "password" in msg or "decrypt" in msg:
+            return None, PDF_ENCRYPTED
+        return None, PDF_DAMAGED
+
+
+def _append_capped(blocks: list[str], name: str, meta: str, text: str, budget: int) -> int:
+    cap = min(TEXT_PER_FILE_CHARS, budget)
+    if cap <= 0:
+        blocks.append(f"[첨부: {name} ({meta}) — 첨부 본문 한도를 넘어 생략]")
+        return budget
+    cut = len(text) > cap
+    body = text[:cap] if cut else text
+    suffix = f" — 앞 {cap}자만" if cut else ""
+    blocks.append(f"[첨부: {name} ({meta}){suffix}]\n<<<\n{body}\n>>>")
+    return budget - len(body)
+
+
 async def user_content_with_attachments(
     user_text: str,
     attachments: Any,
@@ -68,10 +114,7 @@ async def user_content_with_attachments(
         ctype = a.get("content_type") if isinstance(a, dict) and isinstance(a.get("content_type"), str) else ""
         uri = attachment_uri(a)
         meta = f"{ctype or 'unknown'}, {_size_label(a.get('size_bytes') if isinstance(a, dict) else 0)}"
-        if uri and ctype == "application/pdf":
-            blocks.append(f"[첨부: {name} ({meta}) — {PDF_NOTE}]")
-            continue
-        if not uri or (ctype not in TEXT_TYPES and ctype not in IMAGE_TYPES):
+        if not uri or (ctype not in TEXT_TYPES and ctype not in IMAGE_TYPES and ctype != "application/pdf"):
             blocks.append(f"[첨부: {name} ({meta}) — 이 형식은 본문을 읽을 수 없음]")
             continue
         try:
@@ -92,17 +135,15 @@ async def user_content_with_attachments(
                 }
             )
             continue
-        text = bytes(body).decode("utf-8", errors="replace")
-        cap = min(TEXT_PER_FILE_CHARS, budget)
-        if cap <= 0:
-            blocks.append(f"[첨부: {name} ({meta}) — 첨부 본문 한도를 넘어 생략]")
+        if ctype == "application/pdf":
+            text, err = _extract_pdf_text(bytes(body))
+            if err:
+                blocks.append(f"[첨부: {name} ({meta}) — {err}]")
+                continue
+            budget = _append_capped(blocks, name, meta, text or "", budget)
             continue
-        cut = len(text) > cap
-        if cut:
-            text = text[:cap]
-        budget -= len(text)
-        suffix = f" — 앞 {cap}자만" if cut else ""
-        blocks.append(f"[첨부: {name} ({meta}){suffix}]\n<<<\n{text}\n>>>")
+        text = bytes(body).decode("utf-8", errors="replace")
+        budget = _append_capped(blocks, name, meta, text, budget)
     joined = "\n\n".join(x for x in [user_text, *blocks] if x)
     if not images:
         return joined

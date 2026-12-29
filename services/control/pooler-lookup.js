@@ -38,7 +38,7 @@ function createPoolerLookup(client) {
     return withTenantTx(client, tenantId, async (c) => {
       const srcRes = await c.query(
         `SELECT id, tenant_id, kind, name, version, entrypoint, function, bundle_uri,
-                checksum, sig_uri, config, runtime, status, inputs, secret_refs, created_at
+                checksum, sig_uri, config, runtime, status, ephemeral, inputs, secret_refs, created_at
            FROM source_meta
           WHERE tenant_id = $1::uuid
             AND kind = $2 AND name = $3 AND version = $4
@@ -100,6 +100,7 @@ function mapSource(row) {
     config: row.config || {},
     runtime: row.runtime || 'nodejs',
     status: row.status,
+    ephemeral: row.ephemeral === true || row.ephemeral === 't',
     inputs: Array.isArray(row.inputs) ? row.inputs : null,
     secret_refs: row.secret_refs && typeof row.secret_refs === 'object' ? row.secret_refs : null,
     created_at:

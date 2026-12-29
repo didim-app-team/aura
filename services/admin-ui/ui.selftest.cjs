@@ -79,6 +79,21 @@ assert.ok(!/id="retire-reason"/.test(sourcesPage), 'no always-visible retire rea
 assert.ok(/formatApiError/.test(sourcesPage), 'sources uses formatApiError');
 assert.ok(/filter-status|statusFilter/.test(sourcesPage), 'sources status filter');
 assert.ok(/Timeline|source-versions/.test(sourcesPage), 'sources version timeline');
+{
+  const timelineDrawer = (sourcesPage.match(/<Drawer[\s\S]*?<\/Drawer>/g) || []).find((d) =>
+    d.includes('Timeline · ')
+  );
+  assert.ok(timelineDrawer, 'sources timeline opens in a Drawer');
+  assert.ok(/onClose=\{\(\) => setTimeline\(null\)\}/.test(timelineDrawer), 'timeline Drawer closes');
+  assert.ok(/versions\.data/.test(timelineDrawer), 'timeline Drawer lists versions');
+  assert.strictEqual((sourcesPage.match(/<Card>/g) || []).length, 1, 'no timeline Card below the sources table');
+  assert.ok(!/<CardTitle>\s*Timeline/.test(sourcesPage), 'timeline is not a Card');
+  assert.ok(/label: 'Timeline', onSelect: \(\) => setTimeline\(/.test(sourcesPage), 'timeline opens from the row menu');
+  assert.ok(
+    /versions\.isError \? \([\s\S]*?formatApiError\(versions\.error\)[\s\S]*?\) : [\s\S]*?Loading…[\s\S]*?No versions\./.test(timelineDrawer),
+    'timeline Drawer shows error, loading, or empty state exclusively'
+  );
+}
 
 const auditPage = fs.readFileSync(
   path.join(root, 'src/features/audit/audit-page.tsx'),
@@ -86,6 +101,26 @@ const auditPage = fs.readFileSync(
 );
 assert.ok(/action: appliedAction|action:/.test(auditPage), 'audit sends action query');
 assert.ok(/resourceLink|\/sources\?focus=|\/overlays\?source=/.test(auditPage), 'audit deep links');
+assert.ok(
+  /\[&_td\]:pr-4/.test(auditPage) && /\[&_th\]:pr-4/.test(auditPage),
+  'audit table column gap matches Sources th/td right padding'
+);
+assert.ok(
+  /\[&_td:last-child\]:pr-0/.test(auditPage),
+  'audit table last column excludes right padding'
+);
+assert.ok(/\{row\.at\}/.test(auditPage), 'audit at stays the API ISO string');
+assert.ok(/pr-4/.test(design) && /Audit 표/.test(design), 'DESIGN documents Audit table column gap');
+{
+  const adminUiDoc = fs.readFileSync(
+    path.join(root, '../../deploy/docs/admin-ui.md'),
+    'utf8'
+  );
+  assert.ok(
+    /Audit[\s\S]*pr-4|열 간격/.test(adminUiDoc) || /열 간격은 Sources/.test(adminUiDoc),
+    'admin-ui.md documents Audit table column gap'
+  );
+}
 
 const confirmDialog = fs.readFileSync(
   path.join(root, 'src/components/confirm-dialog.tsx'),

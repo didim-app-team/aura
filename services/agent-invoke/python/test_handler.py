@@ -275,6 +275,44 @@ async def test_eval_principal_skips_capture(fixtures):
     assert captures == []
 
 
+@pytest.mark.asyncio
+async def test_ephemeral_source_skips_capture(fixtures):
+    captures = []
+
+    async def resolve(_req):
+        return {
+            "runtime": "python",
+            "cfg": {},
+            "source": {"entrypoint": "aura:createAgent", "ephemeral": True},
+        }
+
+    async def publish_capture(env):
+        captures.append(env)
+
+    out = await invoke_once(fixtures["valid"], {"resolve": resolve, "publish_capture": publish_capture})
+    assert out["ok"] is True
+    assert captures == []
+
+
+@pytest.mark.asyncio
+async def test_published_source_still_captures(fixtures):
+    captures = []
+
+    async def resolve(_req):
+        return {
+            "runtime": "python",
+            "cfg": {},
+            "source": {"entrypoint": "aura:createAgent", "ephemeral": False},
+        }
+
+    async def publish_capture(env):
+        captures.append(env)
+
+    out = await invoke_once(fixtures["valid"], {"resolve": resolve, "publish_capture": publish_capture})
+    assert out["ok"] is True
+    assert len(captures) == 1
+
+
 async def _json_request(payload: dict, headers: list[tuple[bytes, bytes]] | None = None) -> Request:
     body = json.dumps(payload).encode("utf-8")
 

@@ -23,9 +23,9 @@ const RULES = Object.freeze({
 
 /** scaffolds/ALLOWED_PACKAGES.md as import names. bundle-scan.selftest.js compares it with the platform pins. */
 const ALLOWED_PACKAGES = Object.freeze({
-  'agent-nodejs': ['langchain', '@langchain/core', 'nats', 'pg', 'zod'],
+  'agent-nodejs': ['langchain', '@langchain/core', 'nats', 'pg', 'pdfjs-dist', 'zod'],
   'mcp-nodejs': ['nats'],
-  'agent-python': ['fastapi', 'langchain', 'langchain_core', 'nats', 'psycopg'],
+  'agent-python': ['fastapi', 'langchain', 'langchain_core', 'nats', 'psycopg', 'pypdf'],
   'mcp-python': ['fastapi', 'nats', 'cryptography'],
 });
 

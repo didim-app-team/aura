@@ -257,12 +257,23 @@ async def _write_final_checkpoint(d: dict[str, Any], task: dict[str, Any], text:
         print(f"agent-invoke: checkpoint write failed: {exc}", file=sys.stderr, flush=True)
 
 
-async def _publish_capture(
-    d: dict[str, Any], task: dict[str, Any], answer: str, parts: list[dict[str, Any]] | None = None
-) -> None:
-    """Turn end → aura.tasks.memory.capture (parity with Node). Never fails the turn."""
+def _skip_memory_capture(task: dict[str, Any], resolved: Any) -> bool:
     principal = task.get("principal") if isinstance(task.get("principal"), dict) else {}
     if principal.get("id") == "aura-eval":
+        return True
+    source = resolved.get("source") if isinstance(resolved, dict) and isinstance(resolved.get("source"), dict) else {}
+    return source.get("ephemeral") is True
+
+
+async def _publish_capture(
+    d: dict[str, Any],
+    task: dict[str, Any],
+    answer: str,
+    parts: list[dict[str, Any]] | None = None,
+    resolved: Any = None,
+) -> None:
+    """Turn end → aura.tasks.memory.capture (parity with Node). Never fails the turn."""
+    if _skip_memory_capture(task, resolved):
         return
     pub = d.get("publish_capture") or d.get("publishCapture")
     if not callable(pub):
@@ -689,7 +700,7 @@ async def _invoke(task: dict[str, Any], deps: dict[str, Any] | None = None) -> d
             await _finish_stream(
                 stream=stream, publish=publish, seen=seen, run_id=task["run_id"], task=task, turn=turn
             )
-            await _publish_capture(d, task, turn["text"], seen["transcript"].snapshot())
+            await _publish_capture(d, task, turn["text"], seen["transcript"].snapshot(), resolved)
             return _done_body(task, turn["text"])
 
         from bundle_turn import open_agent_turn
@@ -735,7 +746,7 @@ async def _invoke(task: dict[str, Any], deps: dict[str, Any] | None = None) -> d
                 turn=turn if isinstance(turn, dict) else None,
             )
             await _write_final_checkpoint(d, task, text or "")
-            await _publish_capture(d, task, text or "", seen["transcript"].snapshot())
+            await _publish_capture(d, task, text or "", seen["transcript"].snapshot(), resolved)
             return _done_body(task, text or "")
 
         run_turn = d.get("run_turn")
@@ -760,7 +771,7 @@ async def _invoke(task: dict[str, Any], deps: dict[str, Any] | None = None) -> d
                     turn={"text": text, "toolResult": result.get("toolResult")},
                 )
                 await _write_final_checkpoint(d, task, text)
-                await _publish_capture(d, task, text, seen["transcript"].snapshot())
+                await _publish_capture(d, task, text, seen["transcript"].snapshot(), resolved)
                 return result
 
         from run_turn import run_agent_turn
@@ -810,7 +821,7 @@ async def _invoke(task: dict[str, Any], deps: dict[str, Any] | None = None) -> d
             turn=turn if isinstance(turn, dict) else None,
         )
         await _write_final_checkpoint(d, task, text or "")
-        await _publish_capture(d, task, text or "", seen["transcript"].snapshot())
+        await _publish_capture(d, task, text or "", seen["transcript"].snapshot(), resolved)
         return _done_body(task, text or "")
     except Exception as err:
         # Whatever the cancel surfaced as, it is the reason.

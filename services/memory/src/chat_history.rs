@@ -7,6 +7,50 @@ use serde_json::{json, Value};
 /// `principal_id` of a conversation whose first turn named no user. The next user to come owns it.
 pub const NO_OWNER: &str = "unknown";
 
+/// Leftover builder-test conversations: the agent version is still ephemeral, or the
+/// first transcript time is before `source.publish`. `updated_at` is only a fallback
+/// when the session has no messages — capture can land after publish.
+pub const EXCLUDE_BUILDER_TEST_SESSION_SQL: &str = "\
+NOT EXISTS (\
+SELECT 1 FROM source_meta src \
+WHERE src.kind = 'agent' \
+AND src.name = memory_chat_sessions.agent_name \
+AND src.version = memory_chat_sessions.agent_version \
+AND (\
+src.ephemeral = true \
+OR COALESCE((\
+SELECT min(msg.created_at) FROM memory_chat_messages msg \
+WHERE msg.session_id = memory_chat_sessions.session_id\
+), memory_chat_sessions.updated_at) < (\
+SELECT min(aud.at) FROM control_audit aud \
+WHERE aud.action = 'source.publish' AND aud.resource_id = src.id::text\
+)\
+)\
+)";
+
+/// Recall/graph items whose `session_id` is a leftover builder-test conversation.
+pub const EXCLUDE_BUILDER_TEST_ITEM_SQL: &str = "\
+(i.session_id IS NULL OR NOT EXISTS (\
+SELECT 1 FROM memory_chat_sessions m \
+WHERE m.session_id = i.session_id \
+AND EXISTS (\
+SELECT 1 FROM source_meta src \
+WHERE src.kind = 'agent' \
+AND src.name = m.agent_name \
+AND src.version = m.agent_version \
+AND (\
+src.ephemeral = true \
+OR COALESCE((\
+SELECT min(msg.created_at) FROM memory_chat_messages msg \
+WHERE msg.session_id = m.session_id\
+), m.updated_at) < (\
+SELECT min(aud.at) FROM control_audit aud \
+WHERE aud.action = 'source.publish' AND aud.resource_id = src.id::text\
+)\
+)\
+)\
+))";
+
 /// The owner never changes. No row comes back when the conversation is someone else's.
 pub const UPSERT_CHAT_SESSION_SQL: &str = "\
 INSERT INTO memory_chat_sessions (\
@@ -24,34 +68,119 @@ INSERT INTO memory_chat_sessions (\
 WHERE memory_chat_sessions.principal_id IN ('unknown', EXCLUDED.principal_id) \
 RETURNING session_id, title, summary, principal_id, agent_name, agent_version, updated_at";
 
-pub const LIST_CHAT_SESSIONS_SQL: &str = "\
-SELECT session_id, title, summary, principal_id, agent_name, agent_version, updated_at \
-FROM memory_chat_sessions \
-WHERE principal_id = $1 AND hidden_at IS NULL \
-ORDER BY updated_at DESC \
-LIMIT 200";
+pub const LIST_CHAT_SESSIONS_SQL: &str = concat!(
+    "SELECT session_id, title, summary, principal_id, agent_name, agent_version, updated_at ",
+    "FROM memory_chat_sessions ",
+    "WHERE principal_id = $1 AND hidden_at IS NULL AND ",
+    "NOT EXISTS (",
+    "SELECT 1 FROM source_meta src ",
+    "WHERE src.kind = 'agent' ",
+    "AND src.name = memory_chat_sessions.agent_name ",
+    "AND src.version = memory_chat_sessions.agent_version ",
+    "AND (",
+    "src.ephemeral = true ",
+    "OR COALESCE((",
+    "SELECT min(msg.created_at) FROM memory_chat_messages msg ",
+    "WHERE msg.session_id = memory_chat_sessions.session_id",
+    "), memory_chat_sessions.updated_at) < (",
+    "SELECT min(aud.at) FROM control_audit aud ",
+    "WHERE aud.action = 'source.publish' AND aud.resource_id = src.id::text",
+    ")",
+    ")",
+    ") ",
+    "ORDER BY updated_at DESC ",
+    "LIMIT 200"
+);
 
-pub const RENAME_CHAT_SESSION_SQL: &str = "\
-UPDATE memory_chat_sessions SET title = $2, updated_at = now() \
-WHERE session_id = $1 AND principal_id = $3 AND hidden_at IS NULL \
-RETURNING session_id, title, summary, principal_id, agent_name, agent_version, updated_at";
+pub const RENAME_CHAT_SESSION_SQL: &str = concat!(
+    "UPDATE memory_chat_sessions SET title = $2, updated_at = now() ",
+    "WHERE session_id = $1 AND principal_id = $3 AND hidden_at IS NULL AND ",
+    "NOT EXISTS (",
+    "SELECT 1 FROM source_meta src ",
+    "WHERE src.kind = 'agent' ",
+    "AND src.name = memory_chat_sessions.agent_name ",
+    "AND src.version = memory_chat_sessions.agent_version ",
+    "AND (",
+    "src.ephemeral = true ",
+    "OR COALESCE((",
+    "SELECT min(msg.created_at) FROM memory_chat_messages msg ",
+    "WHERE msg.session_id = memory_chat_sessions.session_id",
+    "), memory_chat_sessions.updated_at) < (",
+    "SELECT min(aud.at) FROM control_audit aud ",
+    "WHERE aud.action = 'source.publish' AND aud.resource_id = src.id::text",
+    ")",
+    ")",
+    ") ",
+    "RETURNING session_id, title, summary, principal_id, agent_name, agent_version, updated_at"
+);
 
-pub const HIDE_CHAT_SESSION_SQL: &str = "\
-UPDATE memory_chat_sessions SET hidden_at = now(), updated_at = now() \
-WHERE session_id = $1 AND principal_id = $2 AND hidden_at IS NULL \
-RETURNING session_id";
+pub const HIDE_CHAT_SESSION_SQL: &str = concat!(
+    "UPDATE memory_chat_sessions SET hidden_at = now(), updated_at = now() ",
+    "WHERE session_id = $1 AND principal_id = $2 AND hidden_at IS NULL AND ",
+    "NOT EXISTS (",
+    "SELECT 1 FROM source_meta src ",
+    "WHERE src.kind = 'agent' ",
+    "AND src.name = memory_chat_sessions.agent_name ",
+    "AND src.version = memory_chat_sessions.agent_version ",
+    "AND (",
+    "src.ephemeral = true ",
+    "OR COALESCE((",
+    "SELECT min(msg.created_at) FROM memory_chat_messages msg ",
+    "WHERE msg.session_id = memory_chat_sessions.session_id",
+    "), memory_chat_sessions.updated_at) < (",
+    "SELECT min(aud.at) FROM control_audit aud ",
+    "WHERE aud.action = 'source.publish' AND aud.resource_id = src.id::text",
+    ")",
+    ")",
+    ") ",
+    "RETURNING session_id"
+);
 
-pub const GET_CHAT_SESSION_SQL: &str = "\
-SELECT session_id, title, summary, principal_id, agent_name, agent_version, updated_at \
-FROM memory_chat_sessions \
-WHERE session_id = $1 AND principal_id = $2 AND hidden_at IS NULL \
-LIMIT 1";
+pub const GET_CHAT_SESSION_SQL: &str = concat!(
+    "SELECT session_id, title, summary, principal_id, agent_name, agent_version, updated_at ",
+    "FROM memory_chat_sessions ",
+    "WHERE session_id = $1 AND principal_id = $2 AND hidden_at IS NULL AND ",
+    "NOT EXISTS (",
+    "SELECT 1 FROM source_meta src ",
+    "WHERE src.kind = 'agent' ",
+    "AND src.name = memory_chat_sessions.agent_name ",
+    "AND src.version = memory_chat_sessions.agent_version ",
+    "AND (",
+    "src.ephemeral = true ",
+    "OR COALESCE((",
+    "SELECT min(msg.created_at) FROM memory_chat_messages msg ",
+    "WHERE msg.session_id = memory_chat_sessions.session_id",
+    "), memory_chat_sessions.updated_at) < (",
+    "SELECT min(aud.at) FROM control_audit aud ",
+    "WHERE aud.action = 'source.publish' AND aud.resource_id = src.id::text",
+    ")",
+    ")",
+    ") ",
+    "LIMIT 1"
+);
 
 /// Owner-only title/summary rewrite from the whole transcript (resummarize).
-pub const RESUMMARIZE_CHAT_SESSION_SQL: &str = "\
-UPDATE memory_chat_sessions SET title = $3, summary = $4 \
-WHERE session_id = $1 AND principal_id = $2 AND hidden_at IS NULL \
-RETURNING session_id, title, summary, principal_id, agent_name, agent_version, updated_at";
+pub const RESUMMARIZE_CHAT_SESSION_SQL: &str = concat!(
+    "UPDATE memory_chat_sessions SET title = $3, summary = $4 ",
+    "WHERE session_id = $1 AND principal_id = $2 AND hidden_at IS NULL AND ",
+    "NOT EXISTS (",
+    "SELECT 1 FROM source_meta src ",
+    "WHERE src.kind = 'agent' ",
+    "AND src.name = memory_chat_sessions.agent_name ",
+    "AND src.version = memory_chat_sessions.agent_version ",
+    "AND (",
+    "src.ephemeral = true ",
+    "OR COALESCE((",
+    "SELECT min(msg.created_at) FROM memory_chat_messages msg ",
+    "WHERE msg.session_id = memory_chat_sessions.session_id",
+    "), memory_chat_sessions.updated_at) < (",
+    "SELECT min(aud.at) FROM control_audit aud ",
+    "WHERE aud.action = 'source.publish' AND aud.resource_id = src.id::text",
+    ")",
+    ")",
+    ") ",
+    "RETURNING session_id, title, summary, principal_id, agent_name, agent_version, updated_at"
+);
 
 /// Recent topic heads as hydrate “turns” (not AG-UI verbatim).
 pub const LIST_RECENT_TURNS_SQL: &str = "\
@@ -532,6 +661,12 @@ mod tests {
     fn sql_mentions_table() {
         assert!(UPSERT_CHAT_SESSION_SQL.contains("memory_chat_sessions"));
         assert!(LIST_CHAT_SESSIONS_SQL.contains("hidden_at IS NULL"));
+        assert!(LIST_CHAT_SESSIONS_SQL.contains("src.ephemeral = true"));
+        assert!(LIST_CHAT_SESSIONS_SQL.contains("source.publish"));
+        assert!(GET_CHAT_SESSION_SQL.contains("src.ephemeral = true"));
+        assert!(GET_CHAT_SESSION_SQL.contains("source.publish"));
+        assert!(EXCLUDE_BUILDER_TEST_SESSION_SQL.contains("src.ephemeral = true"));
+        assert!(EXCLUDE_BUILDER_TEST_ITEM_SQL.contains("source.publish"));
     }
 }
 

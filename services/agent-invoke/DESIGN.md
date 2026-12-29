@@ -20,7 +20,7 @@ MCP: [`../mcp-invoke/DESIGN.md`](../mcp-invoke/DESIGN.md).
 | 스트림 | `aura.stream.<run_id>` = **AG-UI + `seq`** (`ag-ui-emit` / `ag_ui_emit`; 레거시 `token`/`tool.*` 호출은 변환) |
 | 제어 | 턴 중 exact `aura.control.<run_id>` 구독 — `cancel` / `hitl.resume` / `tool_result` / `a2ui.action` · 턴 종료 시 abort로 구독 해지 (메시지 없이도 pump 종료 — 없으면 응답 미반환) · `cancel`은 진행 중인 LLM 호출을 끊고, 그 뒤에는 도구를 실행하지 않으며, 런은 항상 `RUN_ERROR code=cancelled`로 끝난다. **이미 보낸 도구 호출은 되돌리지 못한다** — Node/Python 동일 |
 | 실패 표시 | LLM 오류(비-2xx · 답이 없는 200 · 끊긴 스트림 · 연결 실패)는 빈 답이 아니라 `RUN_ERROR`다. 스트림에는 `message`=`code`(`llm_unavailable` · `llm_rate_limited` · `llm_budget_exceeded` · `llm_request_rejected` · `llm_stream_interrupted` · `llm_invalid_response` · `agent_step_limit` · `cancelled` · 모르는 오류=`agent_failed`)만 싣고 원문은 파드 로그에만 남긴다. 실패한 턴은 capture하지 않는다 — `run-errors.js` = `run_errors.py` |
-| 메모리 | 턴 전 `aura.rpc.memory.recall`(`session_id` · `principal` · `query`=입력 텍스트) → 슬롯 패킹 주입 · 턴 끝 `aura.tasks.memory.capture` publish(`principal_id`·`agent_name`·`agent_version` 포함 — 채팅 기록 재개 대상 — recall이 사용자 단위로 세션을 넘어 회상) · capture 실패는 턴을 실패시키지 않음 — Node/Python 동일 |
+| 메모리 | 턴 전 `aura.rpc.memory.recall`(`session_id` · `principal` · `query`=입력 텍스트) → 슬롯 패킹 주입 · 턴 끝 `aura.tasks.memory.capture` publish(`principal_id`·`agent_name`·`agent_version` 포함 — 채팅 기록 재개 대상 — recall이 사용자 단위로 세션을 넘어 회상) · capture 실패는 턴을 실패시키지 않음 — Node/Python 동일. resolve `source.ephemeral=true`이면 평가 턴과 같이 capture를 생략한다 |
 | 답변 길이 | 한도는 LLM Gateway가 정한다([`llm-gateway/DESIGN.md`](../llm-gateway/DESIGN.md) «답변 길이»). `finish_reason=length`면 받은 글을 답으로 두고 `RUN_FINISHED`로 끝내며, `CUSTOM answer.truncated`(`tool_call`)로 알린다. 그 답의 도구 호출은 **하나도 실행하지 않는다** — 공급자가 잘린 인자의 JSON을 닫아 보낼 수 있다. 인자 JSON이 깨진 경우도 같다. 안내는 답변 글에 넣지 않는다 — Node/Python 동일 |
 | 대화 이력 | task `messages`(또는 `input.messages`)의 user/assistant 텍스트 → **최근 12개 · 합계 6000자 · 메시지당 2000자** → LLM에 `이력 + 현재 입력`. 끝의 현재 입력과 같은 user 메시지는 제외. Node 스트림은 입력 메시지 수만큼 건너뛰고 새 AI 메시지만 토큰으로 낸다 — Node/Python 동일 |
 | 도구 프레임 | MCP 호출마다 `tool.started`(`tool_call_id`·`args`)와 `tool.finished`(같은 `tool_call_id`·`result`=MCP 출력 JSON **최대 4000자**·실패 시 `error`) → AG-UI `TOOL_CALL_START`/`ARGS`/`END`/`RESULT`가 같은 `toolCallId`로 짝지어진다. id 없는 프레임은 열린 호출에 붙인다 — Node(`tool-frames.js`)/Python(`run_turn.tool_call_frames`) 동일 |
@@ -89,7 +89,7 @@ payload의 `cfg` / `config` / `system_prompt` / `tools` / `sub_agents` / `bundle
 | call `required` | `hitl.request`(AG-UI `Interrupt` 필드) emit · `hitl.requested` 이벤트 · 체크포인트 `kind='interrupt'` → `runControl.waitHitl(id, 실효 timeout)` → 결정별 처리(승인=`approval` 첨부 호출 · 편집=스키마 검증 후 호출 · 거부/타임아웃=`TOOL_CALL_RESULT` 오류 + `hitl.expired`) |
 | 실효 대기 | `min(timeout_s, 남은 functionTimeout − 15s)` · 기본 60s |
 | 비대화형 | `stream=false`면 `approval_required_noninteractive` |
-| 평가 | principal `aura-eval` · `stream=true` · `required`는 Gateway 자동 승인 · `deny` 유지 · 턴 끝 `memory.capture` 생략 |
+| 평가 | principal `aura-eval` · `stream=true` · `required`는 Gateway 자동 승인 · `deny` 유지 · 턴 끝 `memory.capture` 생략. 배포 전 ephemeral 빌더 테스트도 같다 |
 | 인자 | JCS 해시 계산은 이벤트·체크포인트 기록용 — 결속 검증의 권위는 Gateway(서명)와 `mcp_invoke`(대조) |
 | 번들 쪽 정보 | `run-turn`이 `_gate{tool_call_id, agent, approval_required, schema}`를 붙이고 게이트가 떼어 낸다 — 번들이 넣어도 승인을 **추가**할 수만 있다 |
 | 결과 표시 | 결정 뒤 `CUSTOM hitl.resolved` → Chat 카드 접기 · History `hitl` 조각 |
@@ -118,6 +118,6 @@ node services/agent-invoke/nodejs/a2a-client.selftest.js
 bash deploy/scripts/smoke-a2a-live.sh
 node services/agent-invoke/nodejs/transcript-parts.selftest.js
 node services/agent-invoke/nodejs/attachments.selftest.js
-(cd services/agent-invoke/python && ../../.venv/bin/pytest test_run_control.py -q)
+(cd services/agent-invoke/python && ../../.venv/bin/pytest test_attachments.py test_run_control.py -q)
 # aura-agent-invoke-orch (rs/) removed — SoR = Node/Python Function
 ```

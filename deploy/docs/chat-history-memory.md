@@ -7,7 +7,7 @@ Topic LTM: [`memory-capture-topic-ltm.md`](memory-capture-topic-ltm.md).
 Checkpoints: [`agent-checkpoints.md`](agent-checkpoints.md).
 
 **이 문서 범위:** 사이드바 **목록·이름·요약** SoR = memory `memory_chat_sessions`. **대화 원문** SoR = memory `memory_chat_messages` — 텍스트 + 턴 **조각(`parts`: text · tool-call · a2ui)**. UI 대화 복구 = hydrate `messages`를 라이브와 같은 렌더러로 그림(A2UI는 **보기 전용**) — 원문 없는 이전 세션만 요약+최근 턴 폴백. 세션 제목·요약 **재생성**(요청 시).  
-**Non-goals:** AG-UI **이벤트** verbatim 로그(토큰 delta · `STATE_SNAPSHOT` · seq) · HITL 대기 카드 복원 · 다시 연 세션에서 A2UI action 재실행 · 첨부 원본 복제 · checkpoints를 History SoR로 사용 · 스케줄 · **평가(Evaluations) 턴**(capture 자체를 생략 · [`agent-observability-phoenix.md`](agent-observability-phoenix.md) §7).
+**Non-goals:** AG-UI **이벤트** verbatim 로그(토큰 delta · `STATE_SNAPSHOT` · seq) · HITL 대기 카드 복원 · 다시 연 세션에서 A2UI action 재실행 · 첨부 원본 복제 · checkpoints를 History SoR로 사용 · 스케줄 · **평가(Evaluations) 턴**(capture 자체를 생략 · [`agent-observability-phoenix.md`](agent-observability-phoenix.md) §7) · **배포 전 ephemeral 빌더 테스트 턴**(capture 자체를 생략 · 테스트 창 안 이어가기는 invoke `messages`).
 
 ---
 
@@ -31,7 +31,7 @@ Checkpoints: [`agent-checkpoints.md`](agent-checkpoints.md).
 `memory_chat_sessions`: `tenant_id`, `session_id`, `principal_id`, `agent_name`, `agent_version`, `title`, `summary`, `updated_at`, `hidden_at` (soft-delete).  
 FORCE RLS + `set_config('app.tenant_id', $1, true)`.
 
-**capture/턴 종료:** topic LTM persist 직후 동일 TX에서 upsert — summary=`summary_text`(매 턴 갱신) · title=`topic_title`은 **세션 첫 행에서만** 쓰고 이후 턴은 기존 제목을 유지한다(rename·resummarize가 다음 턴에 덮이지 않게). `agent_*`는 capture payload. `principal_id`는 **첫 턴의 사용자로 정하고 바꾸지 않는다** — 다른 사용자의 턴은 저장하지 않는다(첫 턴에 사용자가 없었으면 다음에 온 사용자가 주인).
+**capture/턴 종료:** topic LTM persist 직후 동일 TX에서 upsert — summary=`summary_text`(매 턴 갱신) · title=`topic_title`은 **세션 첫 행에서만** 쓰고 이후 턴은 기존 제목을 유지한다(rename·resummarize가 다음 턴에 덮이지 않게). `agent_*`는 capture payload. `principal_id`는 **첫 턴의 사용자로 정하고 바꾸지 않는다** — 다른 사용자의 턴은 저장하지 않는다(첫 턴에 사용자가 없었으면 다음에 온 사용자가 주인). resolve된 agent가 `ephemeral=true`이면 평가 턴과 같이 capture를 생략한다. 이미 남은 테스트 세션은 행을 지우지 않고 list/hydrate/recall에서 뺀다 — 해당 `(agent_name, agent_version)` source가 아직 ephemeral이거나, `source.publish` audit가 있고 세션 첫 메시지 시각(없으면 session `updated_at`)이 publish 시각보다 앞선 경우. publish audit가 없는 과거 published createAgent는 최초 메인 채팅과 구분하지 않는다.
 
 `memory_chat_messages`: `tenant_id`, `session_id`, `principal_id`, `turn_id`, `idx`, `role`(`user|assistant`), `content`, `parts`(JSONB · 기본 `[]`), `created_at`. UNIQUE(`tenant_id`,`session_id`,`turn_id`,`idx`) · FORCE RLS. 같은 capture TX에서 payload `recent_turns`(agent-invoke Node/Python 공통: user 입력 + assistant 최종 텍스트)를 `ON CONFLICT DO NOTHING`으로 적재 — JetStream 재전달에도 중복 없음. `created_at`은 사용자가 요청한 시각(`turn_id`의 UUIDv7)이라, 재시도로 늦게 저장돼도 순서가 맞다. `content`는 64 KiB(문자)에서 자른다.  
 
@@ -59,7 +59,7 @@ A2UI는 렌더 결과가 아니라 원본 메시지를 저장하고 UI가 라이
 
 | 동작 | Method · Path | 효과 |
 |------|---------------|------|
-| list | `GET /v1/chat/sessions` | principal 소유 · `hidden_at IS NULL` · `updated_at` desc |
+| list | `GET /v1/chat/sessions` | principal 소유 · `hidden_at IS NULL` · leftover 빌더 테스트 세션 제외 · `updated_at` desc |
 | rename | `PATCH /v1/chat/sessions/:id` | `{ title }` |
 | hide | `DELETE /v1/chat/sessions/:id` | `hidden_at=now()` |
 | hydrate | `GET /v1/chat/sessions/:id/hydrate` | `messages`[{`role`,`content`,`parts`,`turn_id`,`created_at`}] 시간순(최근 500) + summary + recent topic turns |

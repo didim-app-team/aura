@@ -90,6 +90,8 @@ ACL 평가: [`src/acl.rs`](src/acl.rs) · DDL [`deploy/sql/control_acl.sql`](../
 
 **resolve `capture_content`:** `kind=agent` done 응답에 호출자 테넌트의 `tenant_meta.capture_content`(bool)를 싣는다. 행 없음·조회 오류 = `false`. Rust `pooler_select`·`sqlx_pooler`만.
 
+**resolve `source.ephemeral`:** active 행의 `source_meta.ephemeral`을 그대로 싣는다. invoke는 true이면 Chat History·memory capture를 생략한다.
+
 ---
 
 ## Commands

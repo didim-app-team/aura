@@ -478,37 +478,37 @@ export function SourcesPage() {
       </Card>
 
       {timeline ? (
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between gap-2 space-y-0">
-            <CardTitle>
-              Timeline · {timeline.kind}/{timeline.name}
-            </CardTitle>
-            <Button type="button" variant="outline" size="sm" onClick={() => setTimeline(null)}>
-              Close
-            </Button>
-          </CardHeader>
-          <CardContent>
-            {versions.isError && (
+        // Source names have no length limit: let a long title wrap inside the Drawer.
+        <div className="[&_#drawer-title]:wrap-anywhere">
+          <Drawer
+            open
+            size="md"
+            title={`Timeline · ${timeline.kind}/${timeline.name}`}
+            onClose={() => setTimeline(null)}
+          >
+            {versions.isError ? (
               <p className="text-sm text-red-600">{formatApiError(versions.error)}</p>
+            ) : !versions.data ? (
+              <p className="text-sm text-neutral-500">Loading…</p>
+            ) : versions.data.length === 0 ? (
+              <p className="text-sm text-neutral-500">No versions.</p>
+            ) : (
+              <ol className="ml-1 space-y-2 wrap-anywhere border-l border-neutral-200 pl-4">
+                {versions.data.map((v) => (
+                  <li key={v.id} className="relative text-sm">
+                    <span className="absolute -left-[1.15rem] top-1.5 h-2 w-2 rounded-full bg-neutral-400" />
+                    <div className="flex flex-wrap items-baseline gap-2">
+                      <span className="font-medium">{v.version}</span>
+                      <span className="text-neutral-500">{v.status}</span>
+                      <CopyableId value={v.id} />
+                    </div>
+                    <p className="text-xs text-neutral-500">{v.created_at || ''}</p>
+                  </li>
+                ))}
+              </ol>
             )}
-            <ol className="space-y-2 border-l border-neutral-200 pl-4">
-              {(versions.data || []).map((v) => (
-                <li key={v.id} className="relative text-sm">
-                  <span className="absolute -left-[1.15rem] top-1.5 h-2 w-2 rounded-full bg-neutral-400" />
-                  <div className="flex flex-wrap items-baseline gap-2">
-                    <span className="font-medium">{v.version}</span>
-                    <span className="text-neutral-500">{v.status}</span>
-                    <CopyableId value={v.id} />
-                  </div>
-                  <p className="text-xs text-neutral-500">{v.created_at || ''}</p>
-                </li>
-              ))}
-              {!versions.isLoading && (versions.data || []).length === 0 ? (
-                <li className="text-sm text-neutral-500">No versions.</li>
-              ) : null}
-            </ol>
-          </CardContent>
-        </Card>
+          </Drawer>
+        </div>
       ) : null}
 
       {detailSource ? (

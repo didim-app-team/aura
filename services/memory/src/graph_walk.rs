@@ -91,6 +91,26 @@ SELECT i.id::text AS id, i.memory_type::text AS memory_type, i.content, i.sessio
          ($2::text IS NOT NULL AND i.principal_id = $2)
       OR ($3::text IS NOT NULL AND i.session_id = $3 AND i.principal_id IS NULL)
        )
+   AND (i.session_id IS NULL OR NOT EXISTS (
+     SELECT 1 FROM memory_chat_sessions m
+     WHERE m.session_id = i.session_id
+       AND EXISTS (
+         SELECT 1 FROM source_meta src
+         WHERE src.kind = 'agent'
+           AND src.name = m.agent_name
+           AND src.version = m.agent_version
+           AND (
+             src.ephemeral = true
+             OR COALESCE((
+               SELECT min(msg.created_at) FROM memory_chat_messages msg
+               WHERE msg.session_id = m.session_id
+             ), m.updated_at) < (
+               SELECT min(aud.at) FROM control_audit aud
+               WHERE aud.action = 'source.publish' AND aud.resource_id = src.id::text
+             )
+           )
+       )
+   ))
  ORDER BY i.created_at DESC
 "#;
 

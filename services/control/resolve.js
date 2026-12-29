@@ -85,6 +85,7 @@ function publicSource(source) {
     config: source.config && typeof source.config === 'object' ? source.config : {},
     runtime: normalizeRuntime(source.runtime),
     status: source.status,
+    ephemeral: source.ephemeral === true || source.ephemeral === 't',
     created_at: source.created_at,
   };
 }

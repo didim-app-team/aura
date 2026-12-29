@@ -794,6 +794,68 @@ async function main() {
     assert.strictEqual(evalCaptures.length, 0, 'eval turns must not publish memory.capture');
   }
 
+  {
+    const ephCaptures = [];
+    const ephDone = await invokeOnce(
+      {
+        run_id: '019a0000-0000-7000-8000-0000000000ef',
+        agent: 'draft-agent',
+        version: '0.0.1-test',
+        session_id: 'sess-ephemeral-test',
+        stream: true,
+        input: { text: 'builder ping', messages: [{ role: 'user', content: 'builder ping' }] },
+        principal: { id: 'user-1', tenant_id: '11111111-1111-1111-1111-111111111111' },
+      },
+      {
+        llmGatewayBaseUrl: null,
+        resolve: async () => ({
+          type: 'control.resolve.done',
+          cfg: {},
+          source: { entrypoint: 'aura:createAgent', ephemeral: true },
+        }),
+        recall: async () => ({ items: [] }),
+        publishStream: async () => {},
+        publishCapture: async (envelope) => {
+          ephCaptures.push(envelope);
+        },
+        runTurn: async () => ({ text: 'eph ok' }),
+      },
+    );
+    assert.strictEqual(ephDone.type, 'agent.invoke.done');
+    assert.strictEqual(ephCaptures.length, 0, 'ephemeral builder-test turns must not publish memory.capture');
+  }
+
+  {
+    const pubCaptures = [];
+    const pubDone = await invokeOnce(
+      {
+        run_id: '019a0000-0000-7000-8000-0000000000f0',
+        agent: 'draft-agent',
+        version: '0.0.1-test',
+        session_id: 'sess-published-main',
+        stream: true,
+        input: { text: 'main ping' },
+        principal: { id: 'user-1', tenant_id: '11111111-1111-1111-1111-111111111111' },
+      },
+      {
+        llmGatewayBaseUrl: null,
+        resolve: async () => ({
+          type: 'control.resolve.done',
+          cfg: {},
+          source: { entrypoint: 'aura:createAgent', ephemeral: false },
+        }),
+        recall: async () => ({ items: [] }),
+        publishStream: async () => {},
+        publishCapture: async (envelope) => {
+          pubCaptures.push(envelope);
+        },
+        runTurn: async () => ({ text: 'main ok' }),
+      },
+    );
+    assert.strictEqual(pubDone.type, 'agent.invoke.done');
+    assert.strictEqual(pubCaptures.length, 1, 'published main-chat turns still capture');
+  }
+
   console.log('handler.selftest: PASS');
   process.exit(0);
 }
