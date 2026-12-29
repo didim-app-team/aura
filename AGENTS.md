@@ -92,6 +92,7 @@ This file provides guidance to AI coding assistants (Claude Code, Codex, Gemini,
 | `deploy/docs/chat-feedback.md` | 👍👎 · `control_chat_feedback` SoR · `/v1/feedback` · audit | `deploy/docs/` |
 | `deploy/docs/chat-self-service.md` | Chat 셀프서비스 · `/v1/me` · visibility/retire · 헤더 유저/로그아웃 | `deploy/docs/` |
 | `deploy/docs/admin-acl-crud.md` | Admin ACL CRUD · principals/groups · agent/MCP grant | `deploy/docs/` |
+| `deploy/docs/chat-answer-sources.md` | 답변 출처 · 도구 결과 수집 · `CUSTOM answer.sources` · 본문 인용 연결 |
 | `deploy/docs/chat-state-snapshot.md` | `STATE_SNAPSHOT` 패널 · `messageId` 버블 분리 | `deploy/docs/` |
 | `deploy/docs/chat-rtl-p1.md` | Chat P1 RTL(갤러리 필터·dirty·subscribeRun 재연결) | `deploy/docs/` |
 | `deploy/docs/content-object-lifecycle.md` | `refs/` 파일의 소유·참조·보존·삭제 상태 정책 · 소유자 미상 · erase와의 경계 | `deploy/docs/` |

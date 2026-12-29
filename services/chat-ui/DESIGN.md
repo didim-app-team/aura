@@ -81,6 +81,7 @@ AG-UI / A2UI / HITL·툴 카드 **스키마 변경 없음**.
 | `src/components/ConfirmDialog.tsx` | 배포·삭제·빌더 종료 확인 다이얼로그 |
 | `src/components/ToolApprovalPanel.tsx` · `src/lib/tool-approval.ts` | 빌더 도구별 유효 모드 배지·«실행 전 승인» → `cfg.tools[].approval_required` ([`hitl-approval.md`](../../deploy/docs/hitl-approval.md) §3.5) |
 | `src/components/MessageThread.tsx` | 어시스턴트=말풍선 없음(로고+시각) · 유저=연회색 버블 · 툴=알약 칩(클릭 시 입력/결과) · HITL(번들 요청=`HitlForm` · 도구 승인=`ApprovalCard.tsx`) · A2UI(`restored` 메시지는 보기 전용 · 버튼 비활성) · 👍👎 |
+| `src/lib/answer-sources.ts` · `src/components/AnswerSources.tsx` | 출처 이벤트·조각 검증 · remark 플러그인으로 인용 번호 판정 · 복사 문구 / 출처 패널과 같은 답변 안 이동 — [`chat-answer-sources.md`](../../deploy/docs/chat-answer-sources.md) |
 | `src/components/StatePanel.tsx` | `STATE_SNAPSHOT` wholesale JSON 패널 |
 | `src/components/Composer.tsx` | 입력 · 첨부 · 원형 전송(↑)/중지(■) |
 | `src/components/ErrorToast.tsx` | 우상단 오류(+복사) |

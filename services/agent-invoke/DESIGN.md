@@ -24,6 +24,7 @@ MCP: [`../mcp-invoke/DESIGN.md`](../mcp-invoke/DESIGN.md).
 | 답변 길이 | 한도는 LLM Gateway가 정한다([`llm-gateway/DESIGN.md`](../llm-gateway/DESIGN.md) «답변 길이»). `finish_reason=length`면 받은 글을 답으로 두고 `RUN_FINISHED`로 끝내며, `CUSTOM answer.truncated`(`tool_call`)로 알린다. 그 답의 도구 호출은 **하나도 실행하지 않는다** — 공급자가 잘린 인자의 JSON을 닫아 보낼 수 있다. 인자 JSON이 깨진 경우도 같다. 안내는 답변 글에 넣지 않는다 — Node/Python 동일 |
 | 대화 이력 | task `messages`(또는 `input.messages`)의 user/assistant 텍스트 → **최근 12개 · 합계 6000자 · 메시지당 2000자** → LLM에 `이력 + 현재 입력`. 끝의 현재 입력과 같은 user 메시지는 제외. Node 스트림은 입력 메시지 수만큼 건너뛰고 새 AI 메시지만 토큰으로 낸다 — Node/Python 동일 |
 | 도구 프레임 | MCP 호출마다 `tool.started`(`tool_call_id`·`args`)와 `tool.finished`(같은 `tool_call_id`·`result`=MCP 출력 JSON **최대 4000자**·실패 시 `error`) → AG-UI `TOOL_CALL_START`/`ARGS`/`END`/`RESULT`가 같은 `toolCallId`로 짝지어진다. id 없는 프레임은 열린 호출에 붙인다 — Node(`tool-frames.js`)/Python(`run_turn.tool_call_frames`) 동일 |
+| 답변 출처 | 루트 createAgent 턴이 자르기 전 MCP 결과에서 출처를 모아 `CUSTOM answer.sources`로 낸다(`answer-sources.js` / `answer_sources.py`). 수집 실패는 턴을 실패시키지 않고, 번들이 보낸 같은 이벤트는 버린다 — 계약 [`chat-answer-sources.md`](../../deploy/docs/chat-answer-sources.md) |
 | 토큰 스트리밍 | `stream`이면 LangGraph `streamMode: ['messages','values']` — 모델 토큰마다 `token` 프레임(AI 청크만 · 도구 출력·중첩 그래프 제외), 최종 답은 마지막 `values`. 채팅 모델(`GatewayChatModel`)은 `_streamResponseChunks`(js)/`_astream`(py)에서 LLM Gateway `stream: true` SSE 조각을 청크로 낸다. Gateway가 JSON으로 답하면 답 전체를 한 번 낸다 — Node/Python 동일 |
 | MCP 호출 | 핸들러가 `principal` 주입 + `kind=mcp` resolve로 서버 `runtime`을 붙임 (rpc-bridge가 `runtime`으로 Function 선택 · 없으면 nodejs) · 대기 **27초**(rpc-bridge의 25초보다 길게 · 다른 RPC는 5초), 턴 시작 후 115초까지만 — 남은 시간이 1초 미만이면 보내지 않고 `run_time_exceeded` · 실패는 `{ok:false,error}`로 통일하고 모델에는 `TOOL CALL FAILED: …` 문장을 앞에 붙여 준다(번들 에이전트는 `{ok:false,error}`를 직접 받는다) — Node/Python 동일 |
 | 실행 계급 | **async** · scale-to-zero via task-bridge/KEDA |
@@ -57,7 +58,7 @@ resolve `cfg` 최상위. `runtime` 키는 금지. user overlay는 기존 1-depth
 | 키 | 형태 | 규칙 |
 |----|------|------|
 | (`input.attachments`) | content_ref 메타 | 이번 턴 사용자 메시지에 본문·이미지로 붙인다([`chat-attachments.md`](../../deploy/docs/chat-attachments.md) "에이전트 읽기") |
-| `system_prompt` | string | 없으면 `You are an Aura agent.` · 뒤에 `[Tools]`·`[Unavailable tools]`·`[Notes from other conversations]`·`[This conversation so far]`·`[Current time]` 블록이 붙는다([`agent-inject-contract.md`](../../deploy/docs/agent-inject-contract.md) "시스템 프롬프트 조립") |
+| `system_prompt` | string | 없으면 `You are an Aura agent.` · 뒤에 `[Tools]`·`[Unavailable tools]`·`[Sources]`·`[Notes from other conversations]`·`[This conversation so far]`·`[Current time]` 블록이 붙는다([`agent-inject-contract.md`](../../deploy/docs/agent-inject-contract.md) "시스템 프롬프트 조립") |
 | `model` | string | 없으면 `aura-default`. LLM은 Gateway client만. `aura-auto`면 Gateway 휴리스틱 라우팅 + 턴 간 `X-Aura-Route-Pin` 재전달(하향 금지) |
 | `tools` | `{ server, version, name }[]` | 이 목록만 MCP 바인딩. 키 없음=레거시 범용 `mcp_tool`(input.tool). `[]`=툴 없음 |
 | `tools[]` (서버 단위) | `{ server, version }` (`name` 없음) | 턴 시작에 `aura.rpc.mcp.tool` `action=list`로 그 서버의 툴 전부로 펼친다(Chat 빌더 형식). 목록은 서버별로 동시에 받는다. 실패한 서버는 툴 0개로 턴을 진행하되 **알린다** — 모델에는 `[Unavailable tools]` 블록, 사용자에게는 `CUSTOM tools.unavailable {servers}` |
@@ -117,6 +118,8 @@ node services/agent-invoke/nodejs/a2a-client.selftest.js
 (cd services/agent-invoke/python && ../../../.venv/bin/pytest test_a2a_client.py test_checkpoints.py -q)
 bash deploy/scripts/smoke-a2a-live.sh
 node services/agent-invoke/nodejs/transcript-parts.selftest.js
+node services/agent-invoke/nodejs/answer-sources.selftest.js
+(cd services/agent-invoke/python && ../../../.venv/bin/pytest test_answer_sources.py -q)
 node services/agent-invoke/nodejs/attachments.selftest.js
 (cd services/agent-invoke/python && ../../.venv/bin/pytest test_attachments.py test_run_control.py -q)
 # aura-agent-invoke-orch (rs/) removed — SoR = Node/Python Function

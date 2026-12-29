@@ -77,6 +77,7 @@ def assert_runtime_stamp(task: dict[str, Any], resolved_runtime: str | None) -> 
 
 def _wrap_publish(raw_publish, task: dict[str, Any] | None = None):
     from ag_ui_emit import AgUiPublisher
+    from answer_sources import SOURCES_EVENT, is_issued_sources
     from transcript_parts import TranscriptCollector
 
     # Chat History parts: tap the AG-UI events this handler publishes (outside any bundle).
@@ -99,6 +100,9 @@ def _wrap_publish(raw_publish, task: dict[str, Any] | None = None):
 
     async def publish(run_id: str, frame: dict[str, Any] | None = None) -> None:
         t = (frame or {}).get("type")
+        # Only the runtime vouches for sources: a bundle cannot send its own.
+        if t == "CUSTOM" and frame.get("name") == SOURCES_EVENT and not is_issued_sources(frame.get("value")):
+            return
         if t in ("token", "TEXT_MESSAGE_CONTENT"):
             seen["token"] += 1
         if t in ("tool.started", "TOOL_CALL_START"):

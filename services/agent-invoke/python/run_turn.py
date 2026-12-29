@@ -11,6 +11,7 @@ import sys
 from typing import Any, Awaitable, Callable
 
 from a2a_client import a2a_run_turn, is_a2a_entrypoint
+from answer_sources import SOURCES_EVENT, SOURCES_PROMPT, SourceCollector, strip_history_markers
 from tool_gate import RunCancelled, tightened
 from turn_time import date_table, format_turn_time
 
@@ -163,6 +164,7 @@ def compose_system_prompt(
     unavailable: Any = None,
     now: str | None = None,
     timezone: str | None = None,
+    sources: bool = False,
 ) -> str:
     """cfg prompt + [Tools] awareness + memory + [Current time] (parity with Node composeSystemPrompt).
 
@@ -188,6 +190,8 @@ def compose_system_prompt(
             "You cannot use them now. If the request needs them, tell the user plainly that they are unavailable right now. "
             "Never guess or make up what they would have returned, and never say that such an action was done."
         )
+    if sources:
+        parts.append(SOURCES_PROMPT)
     m = memory if isinstance(memory, dict) else {"notes": memory}
     notes = str(m.get("notes")) if m.get("notes") else ""
     conversation = str(m.get("conversation")) if m.get("conversation") and not has_history else ""
@@ -368,7 +372,7 @@ def tool_call_frames(tool: Any, server: Any, args: Any):
     return started, finished
 
 
-def _bind_mcp_plain(mcp_tool, principal, publish, run_id, stream, spec) -> dict[str, Any]:
+def _bind_mcp_plain(mcp_tool, principal, publish, run_id, stream, spec, sources=None) -> dict[str, Any]:
     tool = spec["name"]
     server = spec["server"]
     version = spec["version"]
@@ -400,6 +404,8 @@ def _bind_mcp_plain(mcp_tool, principal, publish, run_id, stream, spec) -> dict[
             out = {"ok": False, "error": "mcp_tool_required"}
         if stream and publish:
             await publish(run_id, finished(out))
+        if sources is not None:
+            sources.record(call_tool, out)
         return out
 
     return {
@@ -445,7 +451,7 @@ def _mcp_tool_schema(spec: dict[str, Any]):
     return Passthrough
 
 
-def _bind_mcp_lc(mcp_tool, principal, publish, run_id, stream, spec):
+def _bind_mcp_lc(mcp_tool, principal, publish, run_id, stream, spec, sources=None):
     from langchain_core.tools import StructuredTool
 
     tool_name = spec["name"]
@@ -476,7 +482,9 @@ def _bind_mcp_lc(mcp_tool, principal, publish, run_id, stream, spec):
             out = {"ok": False, "error": "mcp_tool_required"}
         if stream and publish:
             await publish(run_id, finished(out))
-        return tool_output_for_model(tool_name, out)
+        # From the full result; only the model gets the numbers.
+        numbers = sources.record(tool_name, out) if sources is not None else ""
+        return tool_output_for_model(tool_name, out) + numbers
 
     return StructuredTool.from_function(
         coroutine=_run,
@@ -495,6 +503,7 @@ def wrap_mcp_tools(
     allowlist,
     *,
     prefer_lc: bool = True,
+    sources: SourceCollector | None = None,
 ) -> list[Any]:
     # Legacy: no cfg.tools → plain mcp_tool so input.tool can override server/name/version.
     if not isinstance(allowlist, list):
@@ -521,13 +530,13 @@ def wrap_mcp_tools(
     if prefer_lc:
         try:
             return [
-                _bind_mcp_lc(mcp_tool, principal, publish, run_id, stream, spec)
+                _bind_mcp_lc(mcp_tool, principal, publish, run_id, stream, spec, sources)
                 for spec in specs
             ]
         except Exception:
             pass
     return [
-        _bind_mcp_plain(mcp_tool, principal, publish, run_id, stream, spec) for spec in specs
+        _bind_mcp_plain(mcp_tool, principal, publish, run_id, stream, spec, sources) for spec in specs
     ]
 
 
@@ -712,6 +721,13 @@ async def run_agent_turn(ctx: dict[str, Any], opts: dict[str, Any] | None = None
     if create_agent is None:
         create_agent = _try_load_create_agent()
     # Injectable test doubles expect plain dict tools; live LangChain needs StructuredTool.
+    # Sources belong to the root answer only (chat-answer-sources.md).
+    sources = (
+        SourceCollector([s["name"] for s in (allowlist if isinstance(allowlist, list) else []) if _allowlisted(s)], unavailable)
+        if depth == 1 and stream
+        else None
+    )
+    cite = sources is not None and sources.enabled
     tools = wrap_mcp_tools(
         mcp_tool,
         ctx.get("principal"),
@@ -720,6 +736,7 @@ async def run_agent_turn(ctx: dict[str, Any], opts: dict[str, Any] | None = None
         stream,
         allowlist,
         prefer_lc=not create_agent_injected,
+        sources=sources,
     ) + sub_agent_tools(ctx, stack, depth, o)
     prior = ctx.get("history") if isinstance(ctx.get("history"), list) else []
     system_prompt = compose_system_prompt(
@@ -730,6 +747,7 @@ async def run_agent_turn(ctx: dict[str, Any], opts: dict[str, Any] | None = None
         unavailable=unavailable,
         now=ctx.get("now"),
         timezone=ctx.get("timezone"),
+        sources=cite,
     )
 
     chat_model = o.get("chat_model", ctx.get("chat_model"))
@@ -792,6 +810,13 @@ async def run_agent_turn(ctx: dict[str, Any], opts: dict[str, Any] | None = None
             name=agent,
         )
     history = ctx.get("history") if isinstance(ctx.get("history"), list) else []
+    if cite:
+        history = [
+            {**m, "content": strip_history_markers(m["content"])}
+            if isinstance(m, dict) and m.get("role") == "assistant" and isinstance(m.get("content"), str)
+            else m
+            for m in history
+        ]
     published = False
     if stream and callable(raw_publish) and callable(getattr(agent_obj, "astream", None)):
         out, published = await _stream_agent(agent_obj, user_content, history, publish, ctx.get("run_id"))
@@ -810,6 +835,9 @@ async def run_agent_turn(ctx: dict[str, Any], opts: dict[str, Any] | None = None
     cut = _cut_answer(out)
     if cut and stream:
         await publish(ctx.get("run_id"), {"type": "CUSTOM", "name": "answer.truncated", "value": cut})
+    cited = sources.finish(text) if sources is not None else None
+    if cited:
+        await publish(ctx.get("run_id"), {"type": "CUSTOM", "name": SOURCES_EVENT, "value": cited})
     tool_req = inp.get("tool") if isinstance(inp, dict) else None
     tool_result = await _invoke_matched_tool(match_input_tool(tools, tool_req), tool_req or {})
     return {"text": text, "toolResult": tool_result, "mode": "create_agent_stream" if published else "create_agent_invoke"}
