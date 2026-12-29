@@ -31,6 +31,7 @@
 | 파일 | 역할 |
 |------|------|
 | `backup/aura_backup.py` | PG·RustFS·K8s Secret → `age` 암호화 파일 하나 · 검증 · 빈 환경 복구 (Python 표준 라이브러리만) |
+| `backup/test_aura_backup.py` | 보관 기간·개수 정리 단위 테스트 |
 | `backup/Dockerfile` | CronJob용 이미지 `aura-backup` (`pg_dump` 18 · `age` · `kubectl`) |
 
 사용법·형식·한계 정본: [`deploy/docs/backup-restore.md`](../../deploy/docs/backup-restore.md). `PGHOST`가 있으면 그 서버에 직접, 없으면 CNPG primary 파드 안에서 PG 도구를 실행한다.
@@ -38,6 +39,7 @@
 ## Commands
 
 ```bash
+(cd services/ops/backup && python3 -m pytest -q)
 bash deploy/scripts/smoke-backup-restore.sh    # 임시 환경에서 백업 → 복구 → 비교
 node services/ops/pitr-drill/measure.selftest.js
 bash deploy/scripts/run-pg-pitr-lab-drill.sh   # Docker Postgres WAL PITR → record

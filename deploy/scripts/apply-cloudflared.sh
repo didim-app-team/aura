@@ -14,6 +14,9 @@ ok() { echo "OK: $*"; }
 command -v kubectl >/dev/null || fail "kubectl required"
 [[ -d "$K8S" ]] || fail "missing $K8S"
 
+# A restored database stays closed until its erasures ran again.
+bash "$ROOT/deploy/scripts/restore-gate.sh"
+
 if [[ -n "${CLOUDFLARE_TUNNEL_TOKEN:-}" ]]; then
   echo "== upsert Secret $SECRET_NAME =="
   kubectl -n "$NS" create secret generic "$SECRET_NAME" \

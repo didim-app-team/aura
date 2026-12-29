@@ -31,12 +31,13 @@ DB = os.environ.get("PGDATABASE", "aura")
 NS = os.environ.get("AURA_NS", "aura")
 FN_NS = os.environ.get("AURA_FUNCTION_NS", "default")
 INPUT_NS = os.environ.get("AURA_INPUT_SECRETS_NS", "aura-mcp-secrets")
+KEEP_DAYS = 30
 
 # Made again on a new installation. Everything else is backed up, so an unknown Secret is never left out.
 # backup-restore.md «Secret 목록» says how each one is made.
 REMADE = re.compile(
     r"aura-hmac|aura-hitl-signing|aura-nats-ca|aura-nats-mtls|nats-tls\..+|aura-pg-.+|aura-agent-pg"
-    r"|rustfs-root|aura-object-store-creds|ghcr-pull|aura-backup|aura-backup-pg"
+    r"|rustfs-root|aura-object-store-creds|ghcr-pull|aura-backup|aura-backup-pg|aura-erase-log"
 )
 REMADE_TYPES = ("kubernetes.io/service-account-token", "helm.sh/release.v1")
 # Made by the CNPG operator.
@@ -332,6 +333,31 @@ def own_backups(names, site):
     return sorted(n for n in names if pattern.fullmatch(n))
 
 
+def check_keep_days(days):
+    """The erase log must outlive every backup, or a restore could bring back erased data unseen."""
+    log_days = os.environ.get("AURA_ERASE_LOG_RETENTION_DAYS") or "90"
+    if not log_days.isdigit() or not 1 <= days < int(log_days):
+        raise Fail(f"--keep-days must be at least 1 and shorter than the erase log retention ({log_days} days)")
+
+
+def prune(dest, site, keep, keep_days, now):
+    """Remove this site's backups beyond the newest `keep` or older than `keep_days`."""
+    own = own_backups(dest.names(), site)
+    limit = now - datetime.timedelta(days=keep_days)
+    old = []
+    for i, n in enumerate(own):
+        made = datetime.datetime.strptime(n[-24:-8], "%Y%m%dT%H%M%SZ").replace(tzinfo=datetime.timezone.utc)
+        if made < limit or (keep and i < len(own) - keep):
+            old.append(n)
+    for n in old:
+        # The checksum first: a file without one is still listed and removed next time.
+        if n + ".sha256" in dest.names():
+            dest.delete(n + ".sha256")
+        dest.delete(n)
+        say(f"removed {n}")
+    return old
+
+
 # ---- backup -------------------------------------------------------------------------------------------------
 
 
@@ -399,6 +425,7 @@ def cmd_backup(a):
         raise Fail("--site: lower-case letters, digits and hyphens")
     if a.keep is not None and a.keep < 1:
         raise Fail("--keep must be at least 1")
+    check_keep_days(a.keep_days)
     dest = destination(a.dest)
     name = f"aura-backup-{a.site}-{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}.tar.age"
     with tempfile.TemporaryDirectory(prefix="aura-backup-") as tmp:
@@ -426,13 +453,7 @@ def cmd_backup(a):
         say(f"NOTE: {len(manifest['deleted_during_backup'])} files were deleted while the backup ran")
     for s in manifest["secrets_left_out"]:
         say(f"NOTE: Secret {s} is not labelled as Aura's and is not in the backup")
-    if a.keep:
-        for old in own_backups(dest.names(), a.site)[: -a.keep]:
-            # The checksum first: a file without one is still listed and removed next time.
-            if old + ".sha256" in dest.names():
-                dest.delete(old + ".sha256")
-            dest.delete(old)
-            say(f"removed {old}")
+    prune(dest, a.site, a.keep, a.keep_days, datetime.datetime.now(datetime.timezone.utc))
 
 
 # ---- verify and restore ----------------------------------------------------------------------------------------
@@ -539,10 +560,31 @@ WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema'
 AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_class'::regclass AND d.objid = c.oid AND d.deptype = 'e')"""
 
 
+def backup_time(created_at):
+    try:
+        at = datetime.datetime.fromisoformat(created_at)
+    except (TypeError, ValueError):
+        raise Fail("the backup has no valid creation time") from None
+    if at.tzinfo is None:
+        raise Fail("the backup has no valid creation time")
+    return at
+
+
+def hold_for_reerase(created_at):
+    """Keep the product closed until restore-reerase.sh has erased again what was erased after this backup."""
+    at = backup_time(created_at)
+    sql("", stdin=(
+        "DELETE FROM job_runs WHERE job = 'compliance.reerase';\n"
+        "INSERT INTO job_runs (job, state, ref) VALUES ('compliance.reerase', 'queued', "
+        f"jsonb_build_object('backup_at', '{at.isoformat()}'));\n"
+    ).encode())
+
+
 def cmd_restore(a):
     check_sidecar(a.file)
     identity = read_identity(a.identity)
     m, secrets, roles = read_manifest(a.file, identity)
+    backup_time(m.get("created_at"))
     say(f"backup: site {m['site']}, {m['created_at']}, PG {m['pg_major']}, {len(m['objects'])} files, {len(secrets)} Secrets")
     with content_store() as store:
         # All checks before the first change.
@@ -587,6 +629,7 @@ def cmd_restore(a):
                 if restore:
                     finish_pg(restore, out, err)
                     restore = None
+                    hold_for_reerase(m.get("created_at"))
                 if t.name.startswith("objects/"):
                     o, meta = m["objects"][t.name], m["members"][t.name]
                     store.request("PUT", o["key"], body=f, size=t.size, sha=meta["sha256"], headers=o["headers"]).read()
@@ -598,7 +641,7 @@ def cmd_restore(a):
     for s in secrets:
         kubectl("create", "-f", "-", stdin=json.dumps(s).encode())
     say(f"OK: {len(secrets)} Secrets")
-    say("Data erased on request after this backup was made is back: see backup-restore.md «개인정보»")
+    say("Data erased on request after this backup was made is back: run deploy/scripts/restore-reerase.sh before opening (backup-restore.md «개인정보»)")
 
 
 def finish_pg(p, out, err):
@@ -637,6 +680,8 @@ def main():
     b.add_argument("--recipient", help="age public keys, comma-separated (BACKUP_AGE_RECIPIENTS)")
     b.add_argument("--keep", type=int, default=int(env("BACKUP_KEEP")) if env("BACKUP_KEEP") else None,
                    help="afterwards keep only the newest N backups of this site (BACKUP_KEEP)")
+    b.add_argument("--keep-days", type=int, default=int(env("BACKUP_KEEP_DAYS") or KEEP_DAYS),
+                   help=f"afterwards remove backups of this site older than N days (BACKUP_KEEP_DAYS, default {KEEP_DAYS})")
     v = sub.add_parser("verify", help="without --identity only the checksum")
     r = sub.add_parser("restore", help="into an empty installation; without --confirm only checks")
     r.add_argument("--confirm", action="store_true")

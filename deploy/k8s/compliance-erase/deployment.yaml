@@ -40,6 +40,11 @@ spec:
         - name: worker
           image: ghcr.io/didim-app-team/aura-compliance-erase:sha-0c08a52
           imagePullPolicy: IfNotPresent
+          # Erase log bucket outside the cluster (erase-log.example.yaml). Without it the worker stays idle.
+          envFrom:
+            - secretRef:
+                name: aura-erase-log
+                optional: true
           env:
             - name: AURA_USER_SECRETS_NAMESPACE
               value: aura-mcp-secrets

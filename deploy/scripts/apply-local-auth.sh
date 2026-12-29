@@ -11,6 +11,9 @@ need kubectl
 need docker
 need python3
 
+# A restored database stays closed until its erasures ran again.
+bash "$ROOT/deploy/scripts/restore-gate.sh"
+
 SQL="$ROOT/deploy/sql/control_local_auth.sql"
 [[ -f "$SQL" ]] || fail "missing $SQL"
 

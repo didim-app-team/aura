@@ -12,6 +12,9 @@ need python3
 need zip
 need unzip
 
+# A restored database stays closed until its erasures ran again.
+bash "$ROOT/deploy/scripts/restore-gate.sh"
+
 # Fission default: zip → storagesvc → Package deployment.type=url (not CRD literal; ≤256Ki).
 STORAGESVC_URL="${STORAGESVC_URL:-http://storagesvc.fission.svc/v1/archive}"
 apply_pkg_zip_storagesvc() {

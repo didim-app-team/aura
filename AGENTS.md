@@ -126,6 +126,7 @@ This file provides guidance to AI coding assistants (Claude Code, Codex, Gemini,
 | `deploy/docs/backup-restore.md` | 백업·복구 안내서 — 키 보관 · Secret 목록 · 새 클러스터 이전 · 복구 뒤 개인정보 · 자동 백업 켜기 | `deploy/docs/` |
 | `services/ops/backup/` | 백업·복구 도구 `aura_backup.py`(PG+RustFS+Secret → `age` 파일) + 이미지 `aura-backup` | `services/ops/` |
 | `deploy/k8s/backup/` | 자동 백업 **CronJob**(`suspend: true` · 적용 스크립트에 없음) · RBAC · 설정 예시 · CNPG 백업 역할 patch | `deploy/k8s/backup/` |
+| `deploy/scripts/restore-gate.sh` · `restore-reerase.sh` | 복구 뒤 재파기가 끝나기 전 제품 적용 차단 / 재파기 Job 실행 — [`backup-restore.md`](deploy/docs/backup-restore.md) «개인정보» | `deploy/scripts/` |
 | `deploy/scripts/smoke-backup-restore.sh` | 임시 PostgreSQL·RustFS·kube-apiserver 두 벌로 백업→복구 비교(클러스터 미사용) | `deploy/scripts/` |
 | `.github/workflows/backup-image.yml` | PR에서 `aura-backup` 이미지 빌드 확인(게시는 `images.yml`) | `.github/workflows/` |
 | `deploy/scripts/ensure-hmac-secret.sh` | 로그인 토큰 서명 키 Secret `aura/aura-hmac`(없을 때만 생성) + 세 Deployment(auth·control-admin·gateway)를 Secret 참조로 전환 — 이들 적용 **전에** 실행 | `deploy/scripts/` |

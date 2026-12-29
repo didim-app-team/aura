@@ -132,6 +132,11 @@ impl S3Client {
         self.send("PUT", &self.object_path(key), &[], None, Some(body)).map(|_| ())
     }
 
+    /// Write only when the key is free (else `Status(412)`).
+    pub fn put_if_absent(&self, key: &str, body: &[u8]) -> Result<(), S3Error> {
+        self.send_with("PUT", &self.object_path(key), &[], Some(("if-none-match", "*")), Some(body)).map(|_| ())
+    }
+
     /// The whole object. A connection that ends early is an error, not a short body.
     pub fn get(&self, key: &str) -> Result<Vec<u8>, S3Error> {
         let res = self.send("GET", &self.object_path(key), &[], None, None)?;
@@ -154,6 +159,17 @@ impl S3Client {
         if_match: Option<&str>,
         body: Option<&[u8]>,
     ) -> Result<ureq::Response, S3Error> {
+        self.send_with(method, path, query, if_match.map(|e| ("if-match", e)), body)
+    }
+
+    fn send_with(
+        &self,
+        method: &str,
+        path: &str,
+        query: &[(&str, &str)],
+        condition: Option<(&str, &str)>,
+        body: Option<&[u8]>,
+    ) -> Result<ureq::Response, S3Error> {
         let query = canonical_query(query);
         let amz_date = Utc::now().format("%Y%m%dT%H%M%SZ").to_string();
         let payload_hash = hex(&Sha256::digest(body.unwrap_or(b"")));
@@ -165,8 +181,8 @@ impl S3Client {
             .set("x-amz-date", &amz_date)
             .set("x-amz-content-sha256", &payload_hash)
             .set("authorization", &auth);
-        if let Some(etag) = if_match {
-            req = req.set("if-match", etag);
+        if let Some((name, value)) = condition {
+            req = req.set(name, value);
         }
         let res = match body {
             Some(b) => req.send_bytes(b),
@@ -368,6 +384,13 @@ mod tests {
         let req = t.join().unwrap().to_lowercase();
         assert!(req.starts_with("put /b/k/x http/1.1") && req.contains("content-length: 4"), "{req}");
         assert!(req.contains(&format!("x-amz-content-sha256: {}", hex(&Sha256::digest(b"DATA")))));
+    }
+
+    #[test]
+    fn put_if_absent_refuses_to_overwrite() {
+        let (c, t) = serve("HTTP/1.1 412 Precondition Failed\r\ncontent-length: 0\r\n\r\n");
+        assert_eq!(c.put_if_absent("k", b"DATA"), Err(S3Error::Status(412)));
+        assert!(t.join().unwrap().to_lowercase().contains("if-none-match: *"));
     }
 
     #[test]

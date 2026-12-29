@@ -23,6 +23,9 @@ done
 [[ -n "$RAW_TAG" ]] || { echo "usage: $0 <git-sha|sha-short> [--no-rollout]" >&2; exit 1; }
 TAG="$(normalize_image_tag "$RAW_TAG")"
 
+# A restored database stays closed until its erasures ran again.
+bash "$ROOT/deploy/scripts/restore-gate.sh"
+
 echo "== control-admin secrets RBAC =="
 kubectl apply -f "$ROOT/deploy/k8s/mcp-secrets/rbac-control-admin-secrets.yaml"
 # Bundle input secrets ns + RBAC (no Secret values in this kustomize).
