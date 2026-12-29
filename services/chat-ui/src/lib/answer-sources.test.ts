@@ -56,10 +56,10 @@ describe('answer sources', () => {
       expect(html).toContain(`aria-controls="${citationTargetId(id, 1)}"`);
       expect(html).toContain(`id="${citationTargetId(id, 1)}"`);
     }
-    const target = { scrollIntoView: vi.fn(), focus: vi.fn() };
-    const getElementById = vi.fn(() => target);
-    focusCitation({ getElementById } as unknown as Document, 'm1', 1);
-    expect(getElementById).toHaveBeenCalledWith(citationTargetId('m1', 1));
+    const other = { id: citationTargetId('m1', 2), scrollIntoView: vi.fn(), focus: vi.fn() };
+    const target = { id: citationTargetId('m1', 1), scrollIntoView: vi.fn(), focus: vi.fn() };
+    focusCitation({ querySelectorAll: () => [other, target] } as unknown as ParentNode, 'm1', 1);
+    expect(other.focus).not.toHaveBeenCalled();
     expect(target.scrollIntoView).toHaveBeenCalled();
     expect(target.focus).toHaveBeenCalled();
   });

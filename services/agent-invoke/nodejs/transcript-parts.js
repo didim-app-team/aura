@@ -87,6 +87,9 @@ function createTranscriptCollector() {
       parts.push({ type: 'tools-unavailable', servers: ((event.value || {}).servers || []).map(String) });
     } else if (t === 'CUSTOM' && event.name === 'answer.truncated') {
       parts.push({ type: 'answer-truncated', toolCall: (event.value || {}).tool_call === true });
+    } else if (t === 'CUSTOM' && event.name === 'answer.sources') {
+      const v = event.value || {};
+      parts.push({ type: 'answer-sources', web: v.web, internal: v.internal, sources: Array.isArray(v.sources) ? v.sources : [] });
     } else if (t === 'CUSTOM' && event.name === 'a2ui') {
       const msgs = a2uiMessagesOf(event.value);
       if (msgs.length === 0) return;
@@ -122,12 +125,12 @@ function createTranscriptCollector() {
         });
       } else if (p.type === 'a2ui') {
         out.push({ type: 'a2ui', messages: p.messages });
-      } else if (['hitl', 'tools-unavailable', 'answer-truncated'].includes(p.type)) {
+      } else if (['hitl', 'tools-unavailable', 'answer-truncated', 'answer-sources'].includes(p.type)) {
         out.push({ ...p });
       }
     }
     if (Buffer.byteLength(JSON.stringify(out)) <= PARTS_MAX_BYTES) return out;
-    // Too big for PG: keep text, drop tool/a2ui bodies (content_ref = follow-up).
+    // Too big for PG: keep text and the bounded sources, drop tool/a2ui bodies (content_ref = follow-up).
     return out.map((p) => {
       if (p.type === 'a2ui') return { type: 'a2ui', messages: [], omitted: true };
       if (p.type === 'tool-call') {

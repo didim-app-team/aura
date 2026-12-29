@@ -9,6 +9,7 @@ import {
   type RenderedSurface,
   DEFAULT_A2UI_CATALOG,
 } from './a2ui-renderer';
+import { readAnswerSources, type AnswerSourcesPart } from './answer-sources';
 import { closeRun, answerTruncated, toolsUnavailable } from './run-error';
 import { hitlStatus, readToolApproval, type HitlStatus, type ToolApproval } from './tool-approval';
 
@@ -59,6 +60,7 @@ export type AgUiContentPart =
       argsHash?: string;
     }
   | { type: 'a2ui'; surfaces: RenderedSurface[] }
+  | AnswerSourcesPart
   /** Said by the Chat, not by the agent. */
   | { type: 'notice'; tone: 'info' | 'error'; text: string };
 
@@ -230,6 +232,9 @@ export function applyAgUiEvent(
     next.push(toolsUnavailable((event.value as { servers?: unknown } | undefined)?.servers));
   } else if (t === 'CUSTOM' && event.name === 'answer.truncated') {
     next.push(answerTruncated((event.value as { tool_call?: unknown } | undefined)?.tool_call));
+  } else if (t === 'CUSTOM' && event.name === 'answer.sources') {
+    const part = readAnswerSources(event.value);
+    if (part) next = [...next.filter((p) => p.type !== 'answer-sources'), part];
   } else if (t === 'RUN_FINISHED') {
     next = closeRun(next);
     done = true;

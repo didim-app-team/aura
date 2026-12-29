@@ -79,7 +79,7 @@ async def test_whole_turn():
     assert next(e for e in r.events if e["type"] == "TOOL_CALL_RESULT")["content"].endswith("…")
     assert SOURCES_PROMPT in gw.calls[0]["messages"][0]["content"]
     tool = next(m for m in gw.calls[1]["messages"] if m["role"] == "tool")
-    assert tool["content"].endswith("[Sources]\n[1] 보고서 — https://example.com/r")
+    assert tool["content"].endswith("\n[1] 보고서 — https://example.com/r")
 
 
 @pytest.mark.asyncio

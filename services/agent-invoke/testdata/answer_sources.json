@@ -1,5 +1,5 @@
 {
- "prompt": "[Sources]\nSearch tools add a numbered [Sources] list to the end of their results. When a sentence relies on one of those sources, put its number right after the sentence, like [1] or [1][2]. Use only numbers given in this answer's tool results, and use this bracket form for nothing else.\nThe app shows the source list with titles, dates and links below your answer. So do not write a separate references or sources section, even if earlier instructions ask for one. Never invent sources, titles, publishers, dates or URLs. To cite material from an earlier answer, look it up again with a tool.",
+ "prompt": "[Sources]\nSearch the web or documents with your tools before stating facts. Do not add a references or sources section to your answer, even if earlier instructions ask for one, and do not invent sources or URLs. To cite material from an earlier answer, search for it again.",
  "cases": [
   {
    "name": "tavily search over 4000 chars",
@@ -66,7 +66,7 @@
     ]
    },
    "notes": [
-    "\n\n[Sources]\n[1] 시장 보고서 — https://news.example.com/a\n[2] B — https://example.org/b"
+    "\n\n[Sources] After each sentence that relies on one of these sources, write its number like [1]. Use only these numbers. Do not add a separate references section.\n[1] 시장 보고서 — https://news.example.com/a\n[2] B — https://example.org/b"
    ]
   },
   {
@@ -168,9 +168,9 @@
     ]
    },
    "notes": [
-    "\n\n[Sources]\n[1] https://news.example.com/a",
-    "\n\n[Sources]\n[1] A — https://news.example.com/a\n[2] B — https://example.org/b",
-    "\n\n[Sources]\n[2] B — https://example.org/b"
+    "\n\n[Sources] After each sentence that relies on one of these sources, write its number like [1]. Use only these numbers. Do not add a separate references section.\n[1] https://news.example.com/a",
+    "\n\n[Sources] After each sentence that relies on one of these sources, write its number like [1]. Use only these numbers. Do not add a separate references section.\n[1] A — https://news.example.com/a\n[2] B — https://example.org/b",
+    "\n\n[Sources] After each sentence that relies on one of these sources, write its number like [1]. Use only these numbers. Do not add a separate references section.\n[2] B — https://example.org/b"
    ]
   },
   {
@@ -225,7 +225,7 @@
     ]
    },
    "notes": [
-    "\n\n[Sources]\n[1] 인사 규정.pdf"
+    "\n\n[Sources] After each sentence that relies on one of these sources, write its number like [1]. Use only these numbers. Do not add a separate references section.\n[1] 인사 규정.pdf"
    ]
   },
   {

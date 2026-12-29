@@ -6,6 +6,8 @@ import commentsUrl from '@/assets/icons/agent/chat/comments.svg';
 import symbolUrl from '@/assets/icons/agent/logo/symbol.svg';
 import { ApprovalCard, ApprovalResult } from '@/components/ApprovalCard';
 import { A2uiSurfaceView } from '@/components/A2uiSurface';
+import { AnswerSources, CitedMarkdown } from '@/components/AnswerSources';
+import { analyzeCitations, copyWithSources, type AnswerSourcesPart } from '@/lib/answer-sources';
 import type { AgUiContentPart } from '@/lib/ag-ui-client';
 import { formatAttachmentSize } from '@/lib/attachments';
 import { formatMessageTime } from '@/lib/time-format';
@@ -32,6 +34,10 @@ function textOf(parts: AgUiContentPart[]): string {
     .filter((p) => p.type === 'text')
     .map((p) => (p.type === 'text' ? p.text : ''))
     .join('');
+}
+
+function sourcesOf(parts: AgUiContentPart[]): AnswerSourcesPart | undefined {
+  return parts.find((p): p is AnswerSourcesPart => p.type === 'answer-sources');
 }
 
 export type MessageThreadProps = {
@@ -255,7 +261,7 @@ export function MessageThread({
   return (
     <section className="min-h-0 flex-1 overflow-y-auto">
       <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 px-1 py-2">
-        {messages.map((m) => {
+        {messages.map((m, index) => {
           const isUser = m.role === 'user';
           if (isUser) {
             const text = textOf(m.content);
@@ -307,6 +313,12 @@ export function MessageThread({
             !hasAnyText &&
             m.content.every((p) => p.type === 'text' || p.type === 'notice');
 
+          const sources = sourcesOf(m.content);
+          const citations = sources
+            ? analyzeCitations(textParts.map((p) => (p.type === 'text' ? p.text : '')), sources)
+            : null;
+          const lastText = textParts.filter((p) => p.type === 'text' && p.text).pop();
+
           return (
             <article
               key={m.id}
@@ -331,7 +343,9 @@ export function MessageThread({
                     <div key={mid} className="flex w-full flex-col items-start">
                       <div className="w-full text-sm leading-relaxed text-[var(--aura-chat-ink)]">
                         <div className="prose max-w-none text-left">
-                          {p.text ? (
+                          {p.text && sources ? (
+                            <CitedMarkdown text={p.text} part={sources} scope={m.id} />
+                          ) : p.text ? (
                             <ReactMarkdown remarkPlugins={[remarkGfm]}>
                               {p.text}
                             </ReactMarkdown>
@@ -342,7 +356,7 @@ export function MessageThread({
                       </div>
                       {p.text ? (
                         <FeedbackBar
-                          text={p.text}
+                          text={sources && citations && p === lastText ? copyWithSources(p.text, sources, citations) : p.text}
                           messageId={mid}
                           vote={feedbackByMessage?.get(mid) ?? null}
                           onFeedback={onFeedback}
@@ -359,6 +373,17 @@ export function MessageThread({
                       status={p.status}
                       argsText={p.argsText}
                       result={p.result}
+                    />
+                  );
+                }
+                if (p.type === 'answer-sources' && citations) {
+                  return (
+                    <AnswerSources
+                      key={`${m.id}-sources`}
+                      part={p}
+                      analysis={citations}
+                      scope={m.id}
+                      earlier={messages.slice(0, index).some((x) => sourcesOf(x.content)?.sources.length)}
                     />
                   );
                 }

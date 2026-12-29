@@ -12,6 +12,7 @@ const { userContentWithAttachments } = require('./attachments');
 const { isA2aEntrypoint, a2aRunTurn } = require('./a2a-client');
 const { tightened } = require('./tool-gate');
 const { dateTable, formatTurnTime } = require('./turn-time');
+const { SOURCES_EVENT, SOURCES_PROMPT, createSourceCollector, stripHistoryMarkers } = require('./answer-sources');
 
 /** Default attachment reader: object store, caller's tenant refs/ only (lazy — tests inject). */
 function defaultReadRef(tenantId) {
@@ -158,7 +159,7 @@ function mcpToolSchema(spec) {
   return z.object({}).passthrough();
 }
 
-function bindMcpToolLc(toolFn, mcpTool, principal, publish, runId, stream, spec) {
+function bindMcpToolLc(toolFn, mcpTool, principal, publish, runId, stream, spec, sources) {
   const toolName = spec.name;
   const server = spec.server;
   const version = spec.version;
@@ -189,7 +190,9 @@ function bindMcpToolLc(toolFn, mcpTool, principal, publish, runId, stream, spec)
       if (stream && publish) {
         await publish(runId, finished(out));
       }
-      return toolOutputForModel(toolName, out);
+      // From the full result; only the model gets the numbers.
+      const numbers = sources ? sources.record(toolName, out) : '';
+      return toolOutputForModel(toolName, out) + numbers;
     },
     {
       name: toolName,
@@ -236,6 +239,7 @@ function composeSystemPrompt(basePrompt, toolNames, memory, opts) {
         'Never guess or make up what they would have returned, and never say that such an action was done.',
     );
   }
+  if (opts && opts.sources) parts.push(SOURCES_PROMPT);
   const m = memory && typeof memory === 'object' ? memory : { notes: memory };
   const notes = m.notes ? String(m.notes) : '';
   const conversation = m.conversation && !(opts && opts.hasHistory) ? String(m.conversation) : '';
@@ -338,7 +342,7 @@ async function expandServerTools(mcpTool, principal, allowlist) {
   return { allowlist: expanded.flat(), unavailable: names };
 }
 
-async function wrapMcpTools(mcpTool, principal, publish, runId, stream, allowlist) {
+async function wrapMcpTools(mcpTool, principal, publish, runId, stream, allowlist, sources) {
   // Legacy: no cfg.tools → single plain mcp_tool so input.tool can set server/name/version.
   if (!Array.isArray(allowlist)) {
     if (typeof mcpTool !== 'function') return [];
@@ -356,7 +360,7 @@ async function wrapMcpTools(mcpTool, principal, publish, runId, stream, allowlis
   const toolFn = await tryLoadTool();
   if (typeof toolFn === 'function') {
     return specs.map((spec) =>
-      bindMcpToolLc(toolFn, mcpTool, principal, publish, runId, stream, spec),
+      bindMcpToolLc(toolFn, mcpTool, principal, publish, runId, stream, spec, sources),
     );
   }
   return specs.map((spec) =>
@@ -645,6 +649,11 @@ async function createAgentRunTurn(ctx, opts) {
         ]
       : [];
 
+  // Sources belong to the root answer only (chat-answer-sources.md).
+  const sources =
+    depth === 1 && stream && typeof toolFn === 'function'
+      ? createSourceCollector((Array.isArray(allowlist) ? allowlist : []).filter(allowlistEntry).map((s) => s.name), unavailable)
+      : null;
   const tools = (
     await wrapMcpTools(
       mcpTool,
@@ -653,6 +662,7 @@ async function createAgentRunTurn(ctx, opts) {
       ctx.run_id,
       stream,
       allowlist,
+      sources,
     )
   )
     .concat(subAgentTools(ctx, stack, depth, publish, o))
@@ -688,7 +698,7 @@ async function createAgentRunTurn(ctx, opts) {
     ctx.cfg && ctx.cfg.system_prompt,
     tools.map((t) => t && t.name).filter((n) => n !== 'emit_a2ui'),
     ctx.memory || ctx.memoryText,
-    { hasHistory: history.length > 0, unavailable, now: ctx.now, timezone: ctx.timezone },
+    { hasHistory: history.length > 0, unavailable, now: ctx.now, timezone: ctx.timezone, sources: !!(sources && sources.enabled) },
   );
   const userText =
     ctx.input && typeof ctx.input.text === 'string' ? ctx.input.text : '';
@@ -700,7 +710,11 @@ async function createAgentRunTurn(ctx, opts) {
           readRef: ctx.readAttachment || defaultReadRef(ctx.principal && ctx.principal.tenant_id),
         })
       : userText;
-  const llmMessages = [...history, { role: 'user', content: userContent }];
+  const prior =
+    sources && sources.enabled
+      ? history.map((m) => (m.role === 'assistant' && typeof m.content === 'string' ? { ...m, content: stripHistoryMarkers(m.content) } : m))
+      : history;
+  const llmMessages = [...prior, { role: 'user', content: userContent }];
 
   // Skip langchain import when offline stub is enough (no Gateway model).
   if (!createAgentInjected && !chatModel) {
@@ -800,6 +814,8 @@ async function createAgentRunTurn(ctx, opts) {
 
   const cut = cutAnswer(final);
   if (cut && stream) await publish(ctx.run_id, { type: 'CUSTOM', name: 'answer.truncated', value: cut });
+  const cited = sources ? sources.finish(result.text) : null;
+  if (cited) await publish(ctx.run_id, { type: 'CUSTOM', name: SOURCES_EVENT, value: cited });
 
   const toolReq = ctx.input && ctx.input.tool;
   result.toolResult = await invokeMatchedTool(

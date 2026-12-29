@@ -15,6 +15,7 @@ const { MCP_TIMEOUT_MS } = require('./nats-deps');
 const { logRunError, runErrorCode } = require('./run-errors');
 const { createCheckpointStore } = require('./checkpoints');
 const { createTranscriptCollector } = require('./transcript-parts');
+const { SOURCES_EVENT, isIssuedSources } = require('./answer-sources');
 const { resolveAgentRunTurn } = require('./bundle-turn');
 const { isA2aEntrypoint, a2aRunTurn } = require('./a2a-client');
 const { RunControl, pumpControl } = require('./run-control');
@@ -365,6 +366,8 @@ async function runInvoke(task, deps) {
   });
   const publishStream = async (runId, frame) => {
     const t = frame && frame.type;
+    // Only the runtime vouches for sources: a bundle cannot send its own.
+    if (t === 'CUSTOM' && frame.name === SOURCES_EVENT && !isIssuedSources(frame.value)) return null;
     if (t === 'token' || t === 'TEXT_MESSAGE_CONTENT') streamSeen.token += 1;
     if (t === 'tool.started' || t === 'TOOL_CALL_START') streamSeen.toolStarted += 1;
     return agUi.publish(runId, frame);

@@ -1,4 +1,5 @@
 /** Client for memory chat_history catalog (chat-history-memory.md). */
+import { readAnswerSources } from './answer-sources';
 import { hitlStatus } from './tool-approval';
 import { apiErrorFromHttp, apiErrorFromNetwork } from './api-error';
 import type { AgUiContentPart } from './ag-ui-client';
@@ -273,6 +274,9 @@ export function restoredContent(
       out.push(toolsUnavailable(p.servers));
     } else if (p.type === 'answer-truncated') {
       out.push(answerTruncated(p.toolCall));
+    } else if (p.type === 'answer-sources') {
+      const part = readAnswerSources(p);
+      if (part) out.push(part);
     } else if (p.type === 'a2ui' && Array.isArray(p.messages)) {
       const surfaces = applyA2uiMessages(extractA2uiMessages(p.messages), catalog);
       if (surfaces.size > 0) out.push({ type: 'a2ui', surfaces: [...surfaces.values()] });

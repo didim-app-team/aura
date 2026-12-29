@@ -95,7 +95,7 @@ async function main() {
   assert.ok(r.events.find((e) => e.type === 'TOOL_CALL_RESULT').content.endsWith('…'));
   assert.ok(r.calls[0].messages[0].content.includes(SOURCES_PROMPT));
   assert.deepStrictEqual(r.calls[0].messages.slice(1, 3).map((m) => m.content), ['q [3]', '예전.']);
-  assert.ok(r.calls[1].messages.find((m) => m.role === 'tool').content.endsWith('[Sources]\n[1] 보고서 — https://example.com/r'));
+  assert.ok(r.calls[1].messages.find((m) => m.role === 'tool').content.endsWith('\n[1] 보고서 — https://example.com/r'));
 
   const denied = await run([callTool, completion({ content: '실패.' })], {
     mcpTool: async () => ({ type: 'mcp.tool.error', ok: false, error: 'acl_denied' }),
