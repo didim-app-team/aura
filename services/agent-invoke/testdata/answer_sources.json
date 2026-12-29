@@ -1,0 +1,1166 @@
+{
+ "prompt": "[Sources]\nSearch tools add a numbered [Sources] list to the end of their results. When a sentence relies on one of those sources, put its number right after the sentence, like [1] or [1][2]. Use only numbers given in this answer's tool results, and use this bracket form for nothing else.\nThe app shows the source list with titles, dates and links below your answer. So do not write a separate references or sources section, even if earlier instructions ask for one. Never invent sources, titles, publishers, dates or URLs. To cite material from an earlier answer, look it up again with a tool.",
+ "cases": [
+  {
+   "name": "tavily search over 4000 chars",
+   "tools": [
+    "tavily-search"
+   ],
+   "calls": [
+    {
+     "tool": "tavily-search",
+     "out": {
+      "type": "mcp.tool.done",
+      "ok": true,
+      "action": "call",
+      "server": "s",
+      "version": "1",
+      "tool": "tavily-search",
+      "result": {
+       "ok": true,
+       "tool": "tavily-search",
+       "answer": "x",
+       "results": [
+        {
+         "title": "  시장\n보고서 ",
+         "url": "https://news.example.com/a",
+         "content": "가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가",
+         "published_date": "Mon, 02 Mar 2026 10:00:00 GMT"
+        },
+        {
+         "title": "B",
+         "url": "https://example.org/b",
+         "content": "b",
+         "published_date": "2025-12-31T23:00:00Z"
+        }
+       ],
+       "images": [
+        {
+         "url": "https://img.example.com/i.png"
+        }
+       ]
+      }
+     }
+    }
+   ],
+   "expect": {
+    "web": "found",
+    "internal": "not_searched",
+    "sources": [
+     {
+      "n": 1,
+      "kind": "web",
+      "title": "시장 보고서",
+      "publisher": null,
+      "published_at": "2026-03-02",
+      "url": "https://news.example.com/a"
+     },
+     {
+      "n": 2,
+      "kind": "web",
+      "title": "B",
+      "publisher": null,
+      "published_at": "2025-12-31",
+      "url": "https://example.org/b"
+     }
+    ]
+   },
+   "notes": [
+    "\n\n[Sources]\n[1] 시장 보고서 — https://news.example.com/a\n[2] B — https://example.org/b"
+   ]
+  },
+  {
+   "name": "duplicates merge and fill gaps",
+   "tools": [
+    "tavily-extract",
+    "tavily-search",
+    "tavily-crawl"
+   ],
+   "calls": [
+    {
+     "tool": "tavily-extract",
+     "out": {
+      "type": "mcp.tool.done",
+      "ok": true,
+      "action": "call",
+      "server": "s",
+      "version": "1",
+      "tool": "tavily-extract",
+      "result": {
+       "ok": true,
+       "tool": "tavily-extract",
+       "results": [
+        {
+         "url": "https://news.example.com/a",
+         "raw_content": "r"
+        }
+       ],
+       "failed_results": [
+        {
+         "url": "https://bad.example.com/",
+         "error": "x"
+        }
+       ]
+      }
+     }
+    },
+    {
+     "tool": "tavily-search",
+     "out": {
+      "ok": true,
+      "tool": "tavily-search",
+      "results": [
+       {
+        "title": "A",
+        "url": "HTTPS://News.Example.com/a/#top",
+        "published_date": "yesterday"
+       },
+       {
+        "title": "B",
+        "url": "https://example.org/b",
+        "published_date": "2026-02-30"
+       }
+      ]
+     }
+    },
+    {
+     "tool": "tavily-crawl",
+     "out": {
+      "type": "mcp.tool.done",
+      "ok": true,
+      "action": "call",
+      "server": "s",
+      "version": "1",
+      "tool": "tavily-crawl",
+      "result": {
+       "ok": true,
+       "tool": "tavily-crawl",
+       "base_url": "https://example.org",
+       "results": [
+        {
+         "url": "https://example.org/b/"
+        }
+       ]
+      }
+     }
+    }
+   ],
+   "expect": {
+    "web": "found",
+    "internal": "not_searched",
+    "sources": [
+     {
+      "n": 1,
+      "kind": "web",
+      "title": "A",
+      "publisher": null,
+      "published_at": null,
+      "url": "https://news.example.com/a"
+     },
+     {
+      "n": 2,
+      "kind": "web",
+      "title": "B",
+      "publisher": null,
+      "published_at": null,
+      "url": "https://example.org/b"
+     }
+    ]
+   },
+   "notes": [
+    "\n\n[Sources]\n[1] https://news.example.com/a",
+    "\n\n[Sources]\n[1] A — https://news.example.com/a\n[2] B — https://example.org/b",
+    "\n\n[Sources]\n[2] B — https://example.org/b"
+   ]
+  },
+  {
+   "name": "rag documents",
+   "tools": [
+    "search_additional_document"
+   ],
+   "calls": [
+    {
+     "tool": "search_additional_document",
+     "out": {
+      "type": "mcp.tool.done",
+      "ok": true,
+      "action": "call",
+      "server": "s",
+      "version": "1",
+      "tool": "search_additional_document",
+      "result": {
+       "ok": true,
+       "tool": "search_additional_document",
+       "formatted_content": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+       "sources": [
+        {
+         "data_nm": "인사 규정.pdf",
+         "content_seq": 1,
+         "url": "http://engine.ns.svc.cluster.local/x"
+        },
+        {
+         "data_nm": "인사 규정.pdf",
+         "content_seq": 2
+        },
+        {
+         "data_nm": null
+        }
+       ]
+      }
+     }
+    }
+   ],
+   "expect": {
+    "web": "not_searched",
+    "internal": "found",
+    "sources": [
+     {
+      "n": 1,
+      "kind": "internal",
+      "title": "인사 규정.pdf",
+      "publisher": null,
+      "published_at": null,
+      "url": null
+     }
+    ]
+   },
+   "notes": [
+    "\n\n[Sources]\n[1] 인사 규정.pdf"
+   ]
+  },
+  {
+   "name": "rag empty",
+   "tools": [
+    "search_additional_document"
+   ],
+   "calls": [
+    {
+     "tool": "search_additional_document",
+     "out": {
+      "type": "mcp.tool.done",
+      "ok": true,
+      "action": "call",
+      "server": "s",
+      "version": "1",
+      "tool": "search_additional_document",
+      "result": {
+       "ok": true,
+       "tool": "search_additional_document",
+       "count": 0,
+       "message": "no document found"
+      }
+     }
+    }
+   ],
+   "expect": {
+    "web": "not_searched",
+    "internal": "empty",
+    "sources": []
+   },
+   "notes": [
+    ""
+   ]
+  },
+  {
+   "name": "naver",
+   "tools": [
+    "naver_search"
+   ],
+   "calls": [
+    {
+     "tool": "naver_search",
+     "out": {
+      "type": "mcp.tool.done",
+      "ok": true,
+      "action": "call",
+      "server": "s",
+      "version": "1",
+      "tool": "naver_search",
+      "result": {
+       "ok": true,
+       "tool": "naver_search",
+       "service": "news",
+       "items": [
+        {
+         "title": "A &amp; &quot;B&quot;",
+         "link": "https://news.example.com/a",
+         "pubDate": "Tue, 3 Mar 2026 09:00:00 +0900"
+        },
+        {
+         "title": "none",
+         "link": ""
+        }
+       ]
+      }
+     }
+    },
+    {
+     "tool": "naver_search",
+     "out": {
+      "type": "mcp.tool.done",
+      "ok": true,
+      "action": "call",
+      "server": "s",
+      "version": "1",
+      "tool": "naver_search",
+      "result": {
+       "ok": true,
+       "tool": "naver_search",
+       "service": "image",
+       "items": [
+        {
+         "title": "i",
+         "link": "https://example.org/b"
+        }
+       ]
+      }
+     }
+    }
+   ],
+   "expect": {
+    "web": "found",
+    "internal": "not_searched",
+    "sources": [
+     {
+      "n": 1,
+      "kind": "web",
+      "title": "A & \"B\"",
+      "publisher": null,
+      "published_at": "2026-03-03",
+      "url": "https://news.example.com/a"
+     }
+    ]
+   }
+  },
+  {
+   "name": "drive",
+   "tools": [
+    "gdrive_search_files",
+    "gdrive_read_file"
+   ],
+   "calls": [
+    {
+     "tool": "gdrive_read_file",
+     "out": {
+      "type": "mcp.tool.done",
+      "ok": true,
+      "action": "call",
+      "server": "s",
+      "version": "1",
+      "tool": "gdrive_read_file",
+      "result": {
+       "ok": true,
+       "tool": "gdrive_read_file",
+       "file": {
+        "id": "f1",
+        "name": "계획"
+       },
+       "content": "본문"
+      }
+     }
+    },
+    {
+     "tool": "gdrive_search_files",
+     "out": {
+      "type": "mcp.tool.done",
+      "ok": true,
+      "action": "call",
+      "server": "s",
+      "version": "1",
+      "tool": "gdrive_search_files",
+      "result": {
+       "ok": true,
+       "tool": "gdrive_search_files",
+       "files": [
+        {
+         "id": "f1",
+         "name": "계획",
+         "modified_time": "2026-01-01T00:00:00Z",
+         "link": "https://drive.google.com/file/d/f1/view"
+        },
+        {
+         "id": "f2",
+         "name": "회의",
+         "webViewLink": "https://docs.google.com/d/f2?token=abc"
+        },
+        {
+         "id": "f3",
+         "name": "폴더",
+         "mime_type": "application/vnd.google-apps.folder"
+        }
+       ]
+      }
+     }
+    },
+    {
+     "tool": "gdrive_read_file",
+     "out": {
+      "type": "mcp.tool.done",
+      "ok": true,
+      "action": "call",
+      "server": "s",
+      "version": "1",
+      "tool": "gdrive_read_file",
+      "result": {
+       "ok": true,
+       "tool": "gdrive_read_file",
+       "file": {
+        "id": "f4",
+        "name": "big.zip"
+       },
+       "content": null
+      }
+     }
+    }
+   ],
+   "expect": {
+    "web": "not_searched",
+    "internal": "found",
+    "sources": [
+     {
+      "n": 1,
+      "kind": "internal",
+      "title": "계획",
+      "publisher": null,
+      "published_at": null,
+      "url": "https://drive.google.com/file/d/f1/view"
+     },
+     {
+      "n": 2,
+      "kind": "internal",
+      "title": "회의",
+      "publisher": null,
+      "published_at": null,
+      "url": null
+     }
+    ]
+   }
+  },
+  {
+   "name": "failed and denied",
+   "tools": [
+    "tavily-search",
+    "search_additional_document"
+   ],
+   "calls": [
+    {
+     "tool": "tavily-search",
+     "out": {
+      "ok": false,
+      "error": "rejected_by_human"
+     }
+    },
+    {
+     "tool": "search_additional_document",
+     "out": {
+      "ok": false,
+      "error": "acl_denied",
+      "result": {
+       "ok": true,
+       "tool": "search_additional_document",
+       "sources": [
+        {
+         "data_nm": "secret"
+        }
+       ]
+      }
+     }
+    }
+   ],
+   "expect": {
+    "web": "failed",
+    "internal": "failed",
+    "sources": []
+   },
+   "notes": [
+    "",
+    ""
+   ]
+  },
+  {
+   "name": "inner failure, wrong shape, all extracts failed",
+   "tools": [
+    "tavily-search"
+   ],
+   "calls": [
+    {
+     "tool": "tavily-search",
+     "out": {
+      "type": "mcp.tool.done",
+      "ok": true,
+      "result": {
+       "ok": false,
+       "error": "upstream_error"
+      }
+     }
+    },
+    {
+     "tool": "tavily-search",
+     "out": {
+      "ok": true,
+      "tool": "other",
+      "results": [
+       {
+        "url": "https://news.example.com/a"
+       }
+      ]
+     }
+    },
+    {
+     "tool": "tavily-extract",
+     "out": {
+      "type": "mcp.tool.done",
+      "ok": true,
+      "action": "call",
+      "server": "s",
+      "version": "1",
+      "tool": "tavily-extract",
+      "result": {
+       "ok": true,
+       "tool": "tavily-extract",
+       "results": [],
+       "failed_results": [
+        {
+         "url": "https://news.example.com/a"
+        }
+       ]
+      }
+     }
+    }
+   ],
+   "expect": {
+    "web": "failed",
+    "internal": "not_searched",
+    "sources": []
+   }
+  },
+  {
+   "name": "empty beats failed",
+   "tools": [
+    "tavily-search"
+   ],
+   "calls": [
+    {
+     "tool": "tavily-search",
+     "out": {
+      "ok": false,
+      "error": "x"
+     }
+    },
+    {
+     "tool": "tavily-search",
+     "out": {
+      "type": "mcp.tool.done",
+      "ok": true,
+      "action": "call",
+      "server": "s",
+      "version": "1",
+      "tool": "tavily-search",
+      "result": {
+       "ok": true,
+       "tool": "tavily-search",
+       "results": []
+      }
+     }
+    }
+   ],
+   "expect": {
+    "web": "empty",
+    "internal": "not_searched",
+    "sources": []
+   }
+  },
+  {
+   "name": "not searched",
+   "tools": [
+    "tavily-search"
+   ],
+   "calls": [],
+   "expect": {
+    "web": "not_searched",
+    "internal": "not_searched",
+    "sources": []
+   }
+  },
+  {
+   "name": "unavailable known server",
+   "tools": [],
+   "unavailable": [
+    "tavily"
+   ],
+   "calls": [],
+   "expect": {
+    "web": "not_searched",
+    "internal": "not_searched",
+    "sources": []
+   }
+  },
+  {
+   "name": "plain chat",
+   "tools": [
+    "weather"
+   ],
+   "calls": [
+    {
+     "tool": "weather",
+     "out": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": null,
+   "notes": [
+    ""
+   ]
+  },
+  {
+   "name": "plain chat with references",
+   "tools": [],
+   "calls": [],
+   "text": "본문\n\n## 10. 참고자료\n- 어떤 책",
+   "expect": {
+    "web": "not_searched",
+    "internal": "not_searched",
+    "sources": []
+   }
+  },
+  {
+   "name": "no answer",
+   "tools": [
+    "tavily-search"
+   ],
+   "calls": [],
+   "text": "  ",
+   "expect": null
+  },
+  {
+   "name": "cap",
+   "tools": [
+    "tavily-search"
+   ],
+   "calls": [
+    {
+     "tool": "tavily-search",
+     "out": {
+      "type": "mcp.tool.done",
+      "ok": true,
+      "action": "call",
+      "server": "s",
+      "version": "1",
+      "tool": "tavily-search",
+      "result": {
+       "ok": true,
+       "tool": "tavily-search",
+       "results": [
+        {
+         "title": "tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt",
+         "url": "https://example.com/0"
+        },
+        {
+         "title": "tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt",
+         "url": "https://example.com/1"
+        },
+        {
+         "title": "tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt",
+         "url": "https://example.com/2"
+        },
+        {
+         "title": "tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt",
+         "url": "https://example.com/3"
+        },
+        {
+         "title": "tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt",
+         "url": "https://example.com/4"
+        },
+        {
+         "title": "tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt",
+         "url": "https://example.com/5"
+        },
+        {
+         "title": "tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt",
+         "url": "https://example.com/6"
+        },
+        {
+         "title": "tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt",
+         "url": "https://example.com/7"
+        },
+        {
+         "title": "tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt",
+         "url": "https://example.com/8"
+        },
+        {
+         "title": "tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt",
+         "url": "https://example.com/9"
+        },
+        {
+         "title": "tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt",
+         "url": "https://example.com/10"
+        },
+        {
+         "title": "tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt",
+         "url": "https://example.com/11"
+        },
+        {
+         "title": "tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt",
+         "url": "https://example.com/12"
+        },
+        {
+         "title": "tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt",
+         "url": "https://example.com/13"
+        },
+        {
+         "title": "tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt",
+         "url": "https://example.com/14"
+        },
+        {
+         "title": "tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt",
+         "url": "https://example.com/15"
+        },
+        {
+         "title": "tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt",
+         "url": "https://example.com/16"
+        },
+        {
+         "title": "tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt",
+         "url": "https://example.com/17"
+        },
+        {
+         "title": "tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt",
+         "url": "https://example.com/18"
+        },
+        {
+         "title": "tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt",
+         "url": "https://example.com/19"
+        },
+        {
+         "title": "tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt",
+         "url": "https://example.com/20"
+        },
+        {
+         "title": "tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt",
+         "url": "https://example.com/21"
+        },
+        {
+         "title": "tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt",
+         "url": "https://example.com/22"
+        },
+        {
+         "title": "tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt",
+         "url": "https://example.com/23"
+        },
+        {
+         "title": "tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt",
+         "url": "https://example.com/24"
+        },
+        {
+         "title": "tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt",
+         "url": "https://example.com/25"
+        },
+        {
+         "title": "tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt",
+         "url": "https://example.com/26"
+        },
+        {
+         "title": "tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt",
+         "url": "https://example.com/27"
+        },
+        {
+         "title": "tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt",
+         "url": "https://example.com/28"
+        },
+        {
+         "title": "tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt",
+         "url": "https://example.com/29"
+        },
+        {
+         "title": "tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt",
+         "url": "https://example.com/30"
+        },
+        {
+         "title": "tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt",
+         "url": "https://example.com/31"
+        },
+        {
+         "title": "tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt",
+         "url": "https://example.com/32"
+        },
+        {
+         "title": "tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt",
+         "url": "https://example.com/33"
+        },
+        {
+         "title": "tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt",
+         "url": "https://example.com/34"
+        }
+       ]
+      }
+     }
+    }
+   ],
+   "expect": {
+    "web": "found",
+    "internal": "not_searched",
+    "sources": [
+     {
+      "n": 1,
+      "kind": "web",
+      "title": "tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt",
+      "publisher": null,
+      "published_at": null,
+      "url": "https://example.com/0"
+     },
+     {
+      "n": 2,
+      "kind": "web",
+      "title": "tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt",
+      "publisher": null,
+      "published_at": null,
+      "url": "https://example.com/1"
+     },
+     {
+      "n": 3,
+      "kind": "web",
+      "title": "tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt",
+      "publisher": null,
+      "published_at": null,
+      "url": "https://example.com/2"
+     },
+     {
+      "n": 4,
+      "kind": "web",
+      "title": "tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt",
+      "publisher": null,
+      "published_at": null,
+      "url": "https://example.com/3"
+     },
+     {
+      "n": 5,
+      "kind": "web",
+      "title": "tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt",
+      "publisher": null,
+      "published_at": null,
+      "url": "https://example.com/4"
+     },
+     {
+      "n": 6,
+      "kind": "web",
+      "title": "tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt",
+      "publisher": null,
+      "published_at": null,
+      "url": "https://example.com/5"
+     },
+     {
+      "n": 7,
+      "kind": "web",
+      "title": "tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt",
+      "publisher": null,
+      "published_at": null,
+      "url": "https://example.com/6"
+     },
+     {
+      "n": 8,
+      "kind": "web",
+      "title": "tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt",
+      "publisher": null,
+      "published_at": null,
+      "url": "https://example.com/7"
+     },
+     {
+      "n": 9,
+      "kind": "web",
+      "title": "tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt",
+      "publisher": null,
+      "published_at": null,
+      "url": "https://example.com/8"
+     },
+     {
+      "n": 10,
+      "kind": "web",
+      "title": "tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt",
+      "publisher": null,
+      "published_at": null,
+      "url": "https://example.com/9"
+     },
+     {
+      "n": 11,
+      "kind": "web",
+      "title": "tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt",
+      "publisher": null,
+      "published_at": null,
+      "url": "https://example.com/10"
+     },
+     {
+      "n": 12,
+      "kind": "web",
+      "title": "tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt",
+      "publisher": null,
+      "published_at": null,
+      "url": "https://example.com/11"
+     },
+     {
+      "n": 13,
+      "kind": "web",
+      "title": "tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt",
+      "publisher": null,
+      "published_at": null,
+      "url": "https://example.com/12"
+     },
+     {
+      "n": 14,
+      "kind": "web",
+      "title": "tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt",
+      "publisher": null,
+      "published_at": null,
+      "url": "https://example.com/13"
+     },
+     {
+      "n": 15,
+      "kind": "web",
+      "title": "tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt",
+      "publisher": null,
+      "published_at": null,
+      "url": "https://example.com/14"
+     },
+     {
+      "n": 16,
+      "kind": "web",
+      "title": "tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt",
+      "publisher": null,
+      "published_at": null,
+      "url": "https://example.com/15"
+     },
+     {
+      "n": 17,
+      "kind": "web",
+      "title": "tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt",
+      "publisher": null,
+      "published_at": null,
+      "url": "https://example.com/16"
+     },
+     {
+      "n": 18,
+      "kind": "web",
+      "title": "tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt",
+      "publisher": null,
+      "published_at": null,
+      "url": "https://example.com/17"
+     },
+     {
+      "n": 19,
+      "kind": "web",
+      "title": "tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt",
+      "publisher": null,
+      "published_at": null,
+      "url": "https://example.com/18"
+     },
+     {
+      "n": 20,
+      "kind": "web",
+      "title": "tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt",
+      "publisher": null,
+      "published_at": null,
+      "url": "https://example.com/19"
+     },
+     {
+      "n": 21,
+      "kind": "web",
+      "title": "tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt",
+      "publisher": null,
+      "published_at": null,
+      "url": "https://example.com/20"
+     },
+     {
+      "n": 22,
+      "kind": "web",
+      "title": "tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt",
+      "publisher": null,
+      "published_at": null,
+      "url": "https://example.com/21"
+     },
+     {
+      "n": 23,
+      "kind": "web",
+      "title": "tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt",
+      "publisher": null,
+      "published_at": null,
+      "url": "https://example.com/22"
+     },
+     {
+      "n": 24,
+      "kind": "web",
+      "title": "tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt",
+      "publisher": null,
+      "published_at": null,
+      "url": "https://example.com/23"
+     },
+     {
+      "n": 25,
+      "kind": "web",
+      "title": "tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt",
+      "publisher": null,
+      "published_at": null,
+      "url": "https://example.com/24"
+     },
+     {
+      "n": 26,
+      "kind": "web",
+      "title": "tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt",
+      "publisher": null,
+      "published_at": null,
+      "url": "https://example.com/25"
+     },
+     {
+      "n": 27,
+      "kind": "web",
+      "title": "tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt",
+      "publisher": null,
+      "published_at": null,
+      "url": "https://example.com/26"
+     },
+     {
+      "n": 28,
+      "kind": "web",
+      "title": "tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt",
+      "publisher": null,
+      "published_at": null,
+      "url": "https://example.com/27"
+     },
+     {
+      "n": 29,
+      "kind": "web",
+      "title": "tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt",
+      "publisher": null,
+      "published_at": null,
+      "url": "https://example.com/28"
+     },
+     {
+      "n": 30,
+      "kind": "web",
+      "title": "tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt",
+      "publisher": null,
+      "published_at": null,
+      "url": "https://example.com/29"
+     }
+    ]
+   }
+  }
+ ],
+ "good_urls": [
+  "https://news.example.com/a",
+  "http://example.co.kr:8080/p?id=3&keyword=ai#s",
+  "https://ko.wikipedia.org/wiki/한국",
+  "https://example.com"
+ ],
+ "bad_urls": [
+  "javascript:alert(1)",
+  "data:text/html,x",
+  "file:///etc/passwd",
+  "//example.com/a",
+  "ftp://example.com",
+  "https://user:pw@example.com/",
+  "https://example.com\\@evil.com",
+  "https://exa mple.com",
+  "http://localhost:3000/",
+  "http://127.0.0.1/",
+  "http://0x7f.1/",
+  "http://[::1]/",
+  "http://engine/x",
+  "http://rag.ns.svc.cluster.local:48082/",
+  "https://wiki.corp/",
+  "https://example.com/?access_token=1",
+  "https://example.com/?a=1&api_key=2",
+  "https://s3.example.com/o?X-Amz-Signature=z",
+  "https://example.com/#id_token=1",
+  "https://example.com/?%74oken=1",
+  "https://example.com/?key=1",
+  "https://example.com/eyJhbGciOi.eyJzdWIiOi.c2ln",
+  "https://example.com/tvly-abcdef",
+  "https://example.com/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  42,
+  null
+ ],
+ "claims": [
+  [
+   "## 참고 자료",
+   true
+  ],
+  [
+   "[분석 근거 및 참고 레퍼런스 리스트]",
+   true
+  ],
+  [
+   "**출처**",
+   true
+  ],
+  [
+   "출처: 통계청",
+   true
+  ],
+  [
+   "### References",
+   true
+  ],
+  [
+   "10. 참고문헌",
+   true
+  ],
+  [
+   "시장이 커졌다 [1].",
+   true
+  ],
+  [
+   "시장이 커졌다[1][2].",
+   true
+  ],
+  [
+   "grew.[1, 2]",
+   true
+  ],
+  [
+   "안녕하세요!",
+   false
+  ],
+  [
+   "출처가 불분명한 정보는 피하세요.",
+   false
+  ],
+  [
+   "See the reference manual for details.",
+   false
+  ],
+  [
+   "```js\n## References\nx [1]\n```",
+   false
+  ],
+  [
+   "`a [1]` 를 쓰세요",
+   false
+  ],
+  [
+   "arr[1] 값",
+   false
+  ],
+  [
+   "[1] 역할 및 전문성",
+   false
+  ],
+  [
+   "[1](https://example.com)",
+   false
+  ],
+  [
+   "연도 [2026]",
+   false
+  ]
+ ],
+ "history": [
+  [
+   "커졌다 [1]. 줄었다[2, 3]",
+   "커졌다. 줄었다"
+  ],
+  [
+   "arr[1] 그대로",
+   "arr[1] 그대로"
+  ]
+ ]
+}
