@@ -1,6 +1,6 @@
 import { MoreHorizontal } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import cardUrl from '@/assets/icons/agent/card/default.svg';
+import { agentIconUrl, normalizeAgentIcon } from '@/lib/agent-icon';
 import homeUrl from '@/assets/icons/common/home.svg';
 import symbolUrl from '@/assets/icons/agent/logo/symbol.svg';
 import searchUrl from '@/assets/icons/common/input-search.svg';
@@ -21,6 +21,7 @@ export type AppSidebarProps = {
   onResummarizeHistory?: (sessionId: string) => void;
   /** Agent slug → display name (bundle-identity.md §2.1). Defaults to the slug. */
   agentLabel?: (agentName: string) => string;
+  agentIcon?: (agentName: string, agentVersion: string) => string;
 };
 
 export function AppSidebar({
@@ -33,6 +34,7 @@ export function AppSidebar({
   onHideHistory,
   onResummarizeHistory,
   agentLabel = (n) => n,
+  agentIcon,
 }: AppSidebarProps) {
   const [collapsed, setCollapsed] = useState(false);
 
@@ -140,6 +142,7 @@ export function AppSidebar({
                     key={h.sessionId}
                     item={h}
                     agentLabel={agentLabel(h.agentName)}
+                    icon={agentIcon?.(h.agentName, h.agentVersion)}
                     onSelect={() => onSelectHistory?.(h)}
                     onRename={
                       onRenameHistory
@@ -168,6 +171,7 @@ export function AppSidebar({
 function HistoryRow({
   item,
   agentLabel,
+  icon,
   onSelect,
   onRename,
   onHide,
@@ -175,6 +179,7 @@ function HistoryRow({
 }: {
   item: ChatHistoryItem;
   agentLabel: string;
+  icon?: string;
   onSelect: () => void;
   onRename?: (title: string) => void;
   onHide?: () => void;
@@ -207,7 +212,7 @@ function HistoryRow({
     <li ref={rowRef} className="group relative">
       {editing ? (
         <div className="flex items-center gap-2.5 rounded-lg bg-white/10 px-2 py-2">
-          <HistoryAvatar />
+          <HistoryAvatar icon={icon} />
           <input
             autoFocus
             className="h-7 min-w-0 flex-1 rounded border border-white/20 bg-transparent px-2 text-sm text-white outline-none focus:border-white/50"
@@ -232,7 +237,7 @@ function HistoryRow({
           className="flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-left hover:bg-white/10"
           onClick={onSelect}
         >
-          <HistoryAvatar />
+          <HistoryAvatar icon={icon} />
           <span className="min-w-0 flex-1">
             <span className={cn('block truncate text-sm font-medium text-white', hasMenu && 'pr-5')}>
               {title}
@@ -303,10 +308,10 @@ function HistoryRow({
   );
 }
 
-function HistoryAvatar() {
+function HistoryAvatar({ icon }: { icon?: string }) {
   return (
     <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-white/10">
-      <img src={cardUrl} alt="" className="size-5" />
+      <img src={agentIconUrl(icon)} data-agent-icon={normalizeAgentIcon(icon)} alt="" className="size-5" />
     </span>
   );
 }

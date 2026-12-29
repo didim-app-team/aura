@@ -176,6 +176,22 @@ async function main() {
   assert.ok(!('display_name' in summarizeSourceForList({ id: AGENT, config: { display_name: ' ' } })));
   assert.strictEqual(summed.config, undefined);
 
+  // icon: only allowlisted stems of agent rows reach the list.
+  const sum = (config, kind = 'agent') => summarizeSourceForList({ id: AGENT, kind, config });
+  const stems = require('fs')
+    .readdirSync(require('path').join(__dirname, '../chat-ui/src/assets/icons/agent/card'))
+    .filter((f) => f.endsWith('.svg'))
+    .map((f) => f.slice(0, -4));
+  assert.strictEqual(stems.length, 13);
+  for (const icon of stems) assert.strictEqual(sum({ icon }).icon, icon);
+  for (const icon of [undefined, '', 'https://x.test/a.svg', '<svg/>', 'chart.svg', 7, { a: 1 }]) {
+    assert.ok(!('icon' in sum({ icon })));
+  }
+  assert.ok(!('icon' in sum({ icon: 'chart' }, 'mcp')));
+  assert.deepStrictEqual(sum({ replaces: [GID, 'secret', 3] }).replaces, [GID]);
+  assert.ok(!('replaces' in sum({ replaces: 'x' })));
+  assert.ok(!('replaces' in sum({ replaces: [GID] }, 'mcp')));
+
   console.log('self-service.selftest: PASS');
 }
 

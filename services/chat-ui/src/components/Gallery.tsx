@@ -11,6 +11,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { AttachmentTray } from '@/components/AttachmentTray';
 import { Composer } from '@/components/Composer';
+import { agentIcon, agentIconUrl } from '@/lib/agent-icon';
 import { agentDisplayName, heroAgent } from '@/lib/agent-name';
 import { cn } from '@/lib/utils';
 
@@ -281,7 +282,7 @@ export function Gallery({
                         if (src) onSelect(src);
                       }}
                     >
-                      <img src={defaultCardUrl} alt="" className="size-10" />
+                      <img src={agentIconUrl(agentIcon(a))} data-agent-icon={agentIcon(a)} alt="" className="size-10" />
                       <span className="pr-6 text-base font-semibold text-[var(--aura-chat-ink)]">
                         {agentDisplayName(a)}
                       </span>
