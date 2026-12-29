@@ -101,6 +101,26 @@ const auditPage = fs.readFileSync(
 );
 assert.ok(/action: appliedAction|action:/.test(auditPage), 'audit sends action query');
 assert.ok(/resourceLink|\/sources\?focus=|\/overlays\?source=/.test(auditPage), 'audit deep links');
+assert.ok(
+  /\[&_td\]:pr-4/.test(auditPage) && /\[&_th\]:pr-4/.test(auditPage),
+  'audit table column gap matches Sources th/td right padding'
+);
+assert.ok(
+  /\[&_td:last-child\]:pr-0/.test(auditPage),
+  'audit table last column excludes right padding'
+);
+assert.ok(/\{row\.at\}/.test(auditPage), 'audit at stays the API ISO string');
+assert.ok(/pr-4/.test(design) && /Audit 표/.test(design), 'DESIGN documents Audit table column gap');
+{
+  const adminUiDoc = fs.readFileSync(
+    path.join(root, '../../deploy/docs/admin-ui.md'),
+    'utf8'
+  );
+  assert.ok(
+    /Audit[\s\S]*pr-4|열 간격/.test(adminUiDoc) || /열 간격은 Sources/.test(adminUiDoc),
+    'admin-ui.md documents Audit table column gap'
+  );
+}
 
 const confirmDialog = fs.readFileSync(
   path.join(root, 'src/components/confirm-dialog.tsx'),

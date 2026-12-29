@@ -246,7 +246,7 @@ append-only · FORCE RLS. activate / retire / overlay upsert·DELETE / source.cr
 | Sources 상세 Drawer | 읽기 전용 · 열 때마다 `GET /v1/sources/{id}` · 기본 정보 · Config(키·값) · 입력 항목(선언) · 외부 주소(`egress_hosts`) · 시크릿 입력 항목은 `secret_refs` 참조 이름만(같은 키의 `config` 값 숨김) · `catalog: platform` 행은 목록 기본 정보와 안내만 |
 | Overlays | 목록 중심 · New/Edit **drawer** · Delete는 ConfirmDialog 유지 |
 | Tool policies | MCP 선택 → `tools/list`(annotations 힌트) 옆에서 도구별 모드·등급 · 유효 모드 미리보기 · platform 행 읽기 전용 ([`hitl-approval.md`](hitl-approval.md) §3.6) |
-| Audit | `GET /v1/audit?action=` 서버 필터 · source/overlay 리소스 딥링크 |
+| Audit | `GET /v1/audit?action=` 서버 필터 · source/overlay 리소스 딥링크 · 표 열 간격은 Sources와 같이 `th`/`td` 오른쪽 여백(마지막 열 제외) · `at`는 API ISO 원문 |
 | Tenant alias | `tenant_meta` DDL + POST/PATCH · 헤더/목록에 `display_name` |
 | Quotas | 조회·리셋만 (한도 수정=ROADMAP `[~]`) |
 

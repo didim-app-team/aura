@@ -106,7 +106,7 @@ export function AuditPage() {
           <p className="text-sm text-red-600">{formatApiError(audit.error)}</p>
         )}
         <div className="overflow-auto">
-          <table className="w-full text-left text-sm">
+          <table className="w-full text-left text-sm [&_td]:pr-4 [&_th]:pr-4 [&_td:last-child]:pr-0">
             <thead>
               <tr className="border-b">
                 <th className="py-2">at</th>
