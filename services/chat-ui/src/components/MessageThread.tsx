@@ -12,6 +12,7 @@ import { formatMessageTime } from '@/lib/time-format';
 import { inputErrorFromResult } from '@/lib/my-inputs';
 import { cn } from '@/lib/utils';
 import { copyText } from '@/lib/clipboard';
+import { feedbackKey } from '@/lib/feedback';
 
 export type ChatMessage = {
   id: string;
@@ -19,6 +20,8 @@ export type ChatMessage = {
   content: AgUiContentPart[];
   /** epoch ms — assistant header timestamp (omitted for hydrated summaries). */
   createdAt?: number;
+  /** Run that produced this answer — votes are stored under it. */
+  runId?: string;
   /** Reopened from Chat History — its run is over, so A2UI is view-only. */
   restored?: boolean;
   /** Files sent with a user turn — shown as cards above the bubble. */
@@ -38,9 +41,9 @@ export type MessageThreadProps = {
   messages: ChatMessage[];
   busy: boolean;
   emptyHint?: string;
-  /** messageId → up|down from SoR */
+  /** feedbackKey(runId) → up|down from SoR */
   feedbackByMessage?: Map<string, 'up' | 'down'>;
-  onFeedback?: (messageId: string, rating: 'up' | 'down' | null) => void;
+  onFeedback?: (runId: string, rating: 'up' | 'down' | null) => void;
   onA2uiAction?: (surfaceId: string, payload: unknown) => void;
   /** Rejects when the Gateway did not take the answer (the approval card shows why). */
   onHitlResume?: (interruptId: string, payload: unknown) => Promise<void>;
@@ -178,14 +181,13 @@ function ToolChip({
 
 function FeedbackBar({
   text,
-  messageId,
   vote,
-  onFeedback,
+  onVote,
 }: {
   text: string;
-  messageId: string;
   vote: 'up' | 'down' | null;
-  onFeedback?: MessageThreadProps['onFeedback'];
+  /** Omitted → copy only. */
+  onVote?: (rating: 'up' | 'down' | null) => void;
 }) {
   const [copied, setCopied] = useState<'ok' | 'fail' | null>(null);
   useEffect(() => {
@@ -196,26 +198,30 @@ function FeedbackBar({
   if (!text) return null;
   return (
     <div className="mt-1 flex items-center gap-1">
-      <button
-        type="button"
-        className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-[var(--aura-chat-tertiary)] hover:bg-[#F0F0F0]"
-        aria-label="좋아요"
-        onClick={() => onFeedback?.(messageId, vote === 'up' ? null : 'up')}
-      >
-        <ThumbsUp
-          className={`size-3 ${vote === 'up' ? 'text-[var(--aura-chat-accent)]' : ''}`}
-        />
-      </button>
-      <button
-        type="button"
-        className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-[var(--aura-chat-tertiary)] hover:bg-[#F0F0F0]"
-        aria-label="싫어요"
-        onClick={() => onFeedback?.(messageId, vote === 'down' ? null : 'down')}
-      >
-        <ThumbsDown
-          className={`size-3 ${vote === 'down' ? 'text-[var(--aura-chat-danger)]' : ''}`}
-        />
-      </button>
+      {onVote ? (
+        <>
+          <button
+            type="button"
+            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-[var(--aura-chat-tertiary)] hover:bg-[#F0F0F0]"
+            aria-label="좋아요"
+            onClick={() => onVote(vote === 'up' ? null : 'up')}
+          >
+            <ThumbsUp
+              className={`size-3 ${vote === 'up' ? 'text-[var(--aura-chat-accent)]' : ''}`}
+            />
+          </button>
+          <button
+            type="button"
+            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-[var(--aura-chat-tertiary)] hover:bg-[#F0F0F0]"
+            aria-label="싫어요"
+            onClick={() => onVote(vote === 'down' ? null : 'down')}
+          >
+            <ThumbsDown
+              className={`size-3 ${vote === 'down' ? 'text-[var(--aura-chat-danger)]' : ''}`}
+            />
+          </button>
+        </>
+      ) : null}
       <button
         type="button"
         className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-[var(--aura-chat-tertiary)] hover:bg-[#F0F0F0] hover:text-[var(--aura-chat-muted)]"
@@ -301,6 +307,9 @@ export function MessageThread({
           const hasAnyText = textParts.some(
             (p) => p.type === 'text' && p.text.length > 0,
           );
+          // One vote per answer: under its last text, even when tools split it.
+          const lastText = m.content.findLastIndex((p) => p.type === 'text' && !!p.text);
+          const { runId } = m;
           const showTyping =
             busy &&
             m === messages[messages.length - 1] &&
@@ -343,9 +352,12 @@ export function MessageThread({
                       {p.text ? (
                         <FeedbackBar
                           text={p.text}
-                          messageId={mid}
-                          vote={feedbackByMessage?.get(mid) ?? null}
-                          onFeedback={onFeedback}
+                          vote={(runId && feedbackByMessage?.get(feedbackKey(runId))) || null}
+                          onVote={
+                            runId && onFeedback && i === lastText
+                              ? (rating) => onFeedback(runId, rating)
+                              : undefined
+                          }
                         />
                       ) : null}
                     </div>

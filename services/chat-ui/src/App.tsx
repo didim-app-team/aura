@@ -57,6 +57,7 @@ import {
 } from '@/lib/chat-history';
 import { listFavorites, toggleFavorite } from '@/lib/favorites';
 import {
+  feedbackKey,
   listFeedback,
   toggleFeedback,
   type FeedbackRating,
@@ -500,7 +501,7 @@ export function App() {
         shownRef.current = y.content;
         setMessages((m) =>
           m.map((row) =>
-            row.id === asstId ? { ...row, content: y.content } : row,
+            row.id === asstId ? { ...row, content: y.content, runId: y.runId } : row,
           ),
         );
         if (y.state != null) setAgentState(y.state);
@@ -809,6 +810,7 @@ export function App() {
                   ...(m.role === 'assistant' && m.createdAt != null
                     ? { createdAt: m.createdAt }
                     : {}),
+                  ...(m.runId ? { runId: m.runId } : {}),
                 })),
               );
               return;
@@ -952,7 +954,8 @@ export function App() {
                       : '메시지를 입력해 대화를 시작하세요. (요약 기반 이어가기)'
                   }
                   feedbackByMessage={feedbackByMessage}
-                  onFeedback={(messageId, rating) => {
+                  onFeedback={(runId, rating) => {
+                    const messageId = feedbackKey(runId);
                     const previous = feedbackByMessage.get(messageId) ?? null;
                     setFeedbackByMessage((prev) => {
                       const next = new Map(prev);
@@ -965,10 +968,8 @@ export function App() {
                       principalId,
                       adminBearer,
                       sessionId,
-                      messageId,
+                      runId,
                       next: rating,
-                      previous,
-                      runId: activeRunId,
                       agentName,
                       agentVersion,
                     }).then((ok) => {
