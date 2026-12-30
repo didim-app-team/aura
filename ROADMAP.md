@@ -10,7 +10,7 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 
 1. **먼저 고친다** — 아래 «내부 공개 전» 항목. 목록은 더 늘어날 수 있다.
 2. **내부 사용자에게 연다** — 지금 개발 서버에서. 나머지는 쓰면서 고친다.
-3. **외부에 연다(추후)** — 개발 서버와 별개로 NPU 67번 서버에 Aura를 새로 설치해 외부에서도 쓸 수 있게 한다.
+3. **외부에 연다(추후)** — 개발 서버와 별개로 NPU 77번 서버에 Aura를 새로 설치해 외부에서도 쓸 수 있게 한다.
 
 **내부 공개 전에 고칠 것**
 
@@ -66,8 +66,8 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 
 - [~] **입력 시크릿 토큰 분리 (외부 공개 전 필수)** — 번들이 없는 별도 서비스만 입력 시크릿을 읽고, 호출에 필요한 값만 전달 · 설계 완료 · 구현 보류. **직원 누구나 번들을 올리게 하거나 외부에서 만든 번들을 쓰면 그 전에 끝낸다** · 그때까지 번들은 정해진 사람만 올린다 · **담당: 민경**
 - [~] **번들 서명 검증** — 지금은 등록할 때 `sig_uri` 표시만 채우고 서명을 확인하지 않음 · **외부 공개 전까지 보류(2026-12-28)**
-- [~] **NPU 67번 서버에 새로 설치** — 개발 서버와 분리된 외부용 환경 · 시점과 외부 공개 전 요건은 미정
-- [~] **볼륨 저장 암호화** — PostgreSQL · RustFS · NATS JetStream 볼륨을 암호화 디스크에 두는 방식 확정과 적용 — [`deploy/SETUP.md`](deploy/SETUP.md) «전제» · **방식 확정(2026-12-28) · NPU 67번 서버 설치 때 K3s 설치 전에 적용** · 개발 서버에는 적용하지 않음 · 결정은 아래 결정 로그
+- [~] **NPU 77번 서버에 새로 설치** — 개발 서버와 분리된 외부용 환경 · 시점과 외부 공개 전 요건은 미정 · NPU는 76번·77번 2대(2026-12-30 정정, 이전 기록 67번)
+- [~] **볼륨 저장 암호화** — PostgreSQL · RustFS · NATS JetStream 볼륨을 암호화 디스크에 두는 방식 확정과 적용 — [`deploy/SETUP.md`](deploy/SETUP.md) «전제» · **방식 확정(2026-12-28) · NPU 77번 서버 설치 때 K3s 설치 전에 적용** · 개발 서버에는 적용하지 않음 · 암호화 전후 디스크·DB 처리량을 재고 약 5%를 넘는 속도 저하면 적용을 멈춤(2026-12-30) · 결정은 아래 결정 로그
 
 ---
 
@@ -231,10 +231,12 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 | 2026-12-23 | **샌드박스 기준 변경** — 번들은 내부 직원만 올린다는 전제로 gVisor 필수를 빼고 K8s 권한 축소 + `default` 전체 Egress deny-default + 정적 분석 + 외부 주소 등록제(승인은 후속) · 외부 고객이 올리기 전에 재검토 | [`mcp-bundle-isolation.md`](deploy/docs/mcp-bundle-isolation.md) |
 | 2026-12-28 | **OpenBao · 키 파기 폐기** — 저장 암호화는 인프라 계층(PG·RustFS·JetStream 볼륨 · etcd · 백업) · 파기는 원본 직접 삭제 + 잔여 검증 · 백업은 보관 기간 고정 + 분리된 파기 기록으로 복구 뒤 재파기 · 2026-11-19 OpenBao Transit 결정 철회 · 테넌트 단위 봉투 암호화는 외부 고객이 키 통제를 요구할 때만 검토 | §9.3 · [`compliance-erase.md`](deploy/docs/compliance-erase.md) · [`object-store-content-ref.md`](deploy/docs/object-store-content-ref.md) · [`backup-restore.md`](deploy/docs/backup-restore.md) |
 | 2026-12-28 | **복구 뒤 재파기 설계 확정** — 파기 기록은 클러스터 밖 S3 전용 버킷에 추가만 · 식별자=`subject_hash` 대조 · 백업 30일 · 파기 기록 90일 · 원래 `request_id`·`approved_at`·`execute_after`로 재실행 | §9.3 · [`compliance-erase.md`](deploy/docs/compliance-erase.md) «백업 복구 뒤 재파기» |
-| 2026-12-28 | **볼륨 저장 암호화 = NPU 67번 서버 LUKS2** — 외부 공개용 NPU 67번 서버를 새로 설치할 때 K3s 설치 전에 적용 · 개발 서버에는 적용하지 않음 · K3s 데이터 디렉터리 전체(`/var/lib/rancher/k3s`)를 LUKS2로 암호화해 `local-path` 볼륨(PostgreSQL · RustFS · NATS JetStream) · etcd · etcd 암호화 키를 함께 보호 · OS 새로 설치 시 디스크 전체 LUKS2도 허용 · 제품 YAML 무변경 · K3s는 암호화 볼륨 마운트 뒤에만 시작 · K3s `--secrets-encryption` 함께 사용 · 재부팅 자동 해제=TPM2(`systemd-cryptenroll`) · TPM2가 없으면 다른 서버의 Tang(Clevis) 또는 수동 해제 · 키 파일을 같은 서버 평문 디스크에 두지 않음 · 복구 키(`--recovery-key`)와 LUKS 헤더 백업은 서버 밖 비밀번호 관리자에 보관(저장소·티켓·메신저 금지) · 자동 해제 실패 시 복구 키로 해제 · 볼륨을 열 수 없으면 `age` 백업으로 새 환경에 복구 · 디스크 암호화·키 보관=human · 적용 뒤 암호화 볼륨 · 세 저장소 동작 · 재부팅 뒤 복구 · etcd 암호화 · 백업 `age` 암호화 확인=TA · `deploy/SETUP.md` 적용·확인 절차는 설치 때 실제 서버 구성에 맞춰 작성 | §9.3 · [`deploy/SETUP.md`](deploy/SETUP.md) «전제» · 위 «외부 공개(추후)» |
+| 2026-12-28 | **볼륨 저장 암호화 = NPU 77번 서버 LUKS2** — 외부 공개용 NPU 77번 서버를 새로 설치할 때 K3s 설치 전에 적용 · 개발 서버에는 적용하지 않음 · K3s 데이터 디렉터리 전체(`/var/lib/rancher/k3s`)를 LUKS2로 암호화해 `local-path` 볼륨(PostgreSQL · RustFS · NATS JetStream) · etcd · etcd 암호화 키를 함께 보호 · OS 새로 설치 시 디스크 전체 LUKS2도 허용 · 제품 YAML 무변경 · K3s는 암호화 볼륨 마운트 뒤에만 시작 · K3s `--secrets-encryption` 함께 사용 · 재부팅 자동 해제=TPM2(`systemd-cryptenroll`) · TPM2가 없으면 다른 서버의 Tang(Clevis) 또는 수동 해제 · 키 파일을 같은 서버 평문 디스크에 두지 않음 · 복구 키(`--recovery-key`)와 LUKS 헤더 백업은 서버 밖 비밀번호 관리자에 보관(저장소·티켓·메신저 금지) · 자동 해제 실패 시 복구 키로 해제 · 볼륨을 열 수 없으면 `age` 백업으로 새 환경에 복구 · 디스크 암호화·키 보관=human · 적용 뒤 암호화 볼륨 · 세 저장소 동작 · 재부팅 뒤 복구 · etcd 암호화 · 백업 `age` 암호화 확인=TA · `deploy/SETUP.md` 적용·확인 절차는 설치 때 실제 서버 구성에 맞춰 작성 · 서버 번호는 2026-12-30에 67번에서 77번으로 정정 | §9.3 · [`deploy/SETUP.md`](deploy/SETUP.md) «전제» · 위 «외부 공개(추후)» |
 | 2026-12-29 | **백업 · 파기 기록 저장소 = Cloudflare R2** — 버킷과 토큰을 따로 둠 · R2는 버킷 정책이 없고 읽기·쓰기 토큰에 삭제 권한이 포함되므로 파기 기록의 삭제·덮어쓰기는 보관 기간(90일)과 같은 bucket lock으로 차단 | §9.3 · [`compliance-erase.md`](deploy/docs/compliance-erase.md) «파기 기록 버킷» |
 | 2026-12-30 | **파기 범위 밖 사본 처리 확정** — 파기가 범위 밖 사본을 따로 지우거나 검사하지 않음 · 로그·트레이스는 회전·만료 · 외부 제공자는 운영자 수동 요청 · 번들 내부는 소유자 고지 · `not_checked`는 유지하고 처리 방식을 결과에 함께 표시 | §9.3 · [`compliance-erase.md`](deploy/docs/compliance-erase.md) «확인하지 않는 범위» |
 | 2026-12-30 | **Chat Suggestions 재개 — 새 대화 시작 화면만** — 12-07·08 won't-do를 뒤집음 · 이름·목표 기반 규칙 문구 + 소유자 직접 편집(`config.chat_starter`) · 지시사항·아이콘은 근거로 쓰지 않음 · LLM 생성 없음 · 추천 질문은 입력창에만 채움 · 후속 질문 추천은 계속 범위 밖 | [`chat-ui.md`](deploy/docs/chat-ui.md) «새 대화 시작 화면» · [`chat-self-service.md`](deploy/docs/chat-self-service.md) · 아래 Chat UI UX |
+| 2026-12-30 | **NPU 서버 번호 정정** — 외부 공개·볼륨 저장 암호화 대상은 NPU 67번이 아니라 **NPU 77번**. NPU는 76번·77번 2대. 방식·키 보관·적용 주체·연기는 2026-12-28 결정 그대로. 76번 설치·암호화는 이번 정정에서 지정하지 않음 | 위 «외부 공개(추후)» · 티켓 `9e434532` |
+| 2026-12-30 | **볼륨 저장 암호화 처리량 기준** — 암호화 전후에 디스크와 DB 처리량을 잰다 · 허용은 약 5% 속도 저하 · 그보다 더 떨어지면 적용을 진행하지 않고 다시 결정 | 위 «외부 공개(추후)» · 티켓 `9e434532` |
 | (M0) | async 콜드 p95 기입 | M0 잔여 |
 
 ---
