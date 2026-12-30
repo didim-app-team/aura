@@ -43,6 +43,42 @@ const LOG_RETRY_SECS: i64 = 120;
 /// "every copy in existence is gone".
 pub const NOT_CHECKED: &[&str] = &["backups", "logs", "external_providers", "bundle_contents"];
 
+/// Copies of `KEEP_DAYS` in `aura_backup.py` and `RETENTION_DAYS` in `aura-otlp-ingester`
+/// (kept equal by `check-compliance-erase.sh`).
+const BACKUP_DEFAULT_DAYS: i64 = 30;
+const TRACE_RETENTION_DAYS: i64 = 5;
+
+/// How each `NOT_CHECKED` scope is handled. Takes no input: the same fixed policy for every request.
+pub fn not_checked_policy() -> Value {
+    json!({
+        "backups": {
+            "handling": "expire_and_reerase_after_restore",
+            "default_retention_days": BACKUP_DEFAULT_DAYS,
+            "summary": format!("Backups expire after the retention period ({BACKUP_DEFAULT_DAYS} days by default; \
+                the deployment may differ). After a restore, erasures are run again before the service opens."),
+        },
+        "logs": {
+            "handling": "rotate_and_expire",
+            "container_logs_default_max_file_size": "10Mi",
+            "container_logs_default_max_files": 5,
+            "otel_traces_retention_days": TRACE_RETENTION_DAYS,
+            "phoenix_datasets_experiments_evaluations": "out_of_scope",
+            "summary": format!("Erasure does not delete logs or traces. Container logs follow the cluster's rotation \
+                (assumed kubelet/k3s default: 10Mi per file, up to 5 files per container). OTel traces expire after \
+                {TRACE_RETENTION_DAYS} days. Phoenix datasets, experiments and evaluation results are out of scope of erasure."),
+        },
+        "external_providers": {
+            "handling": "manual_operator_request",
+            "summary": "The operator manually requests deletion from LLM providers and external MCP services.",
+        },
+        "bundle_contents": {
+            "handling": "owner_responsibility_notice",
+            "summary": "Personal data inside bundles is the owner's responsibility. The product does not inspect it \
+                and only gives this notice.",
+        },
+    })
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum EraseError {
     #[error("{0}")]
@@ -931,9 +967,13 @@ fn conclude<C: PgClient>(pg: &mut C, req: &Request, verification: Option<&str>, 
         Some(_) => ("finished", PARTIAL_SUBJECT),
         None => ("failed", ERROR_SUBJECT),
     };
+    let mut report = report.clone();
+    report["not_checked"] = json!(NOT_CHECKED);
+    report["not_checked"] = json!(NOT_CHECKED);
+    report["not_checked_policy"] = not_checked_policy();
     let mut payload = req.envelope.clone();
     payload["request_id"] = json!(req.id);
-    for k in ["execution", "verification", "not_checked"] {
+    for k in ["execution", "verification", "not_checked", "not_checked_policy"] {
         payload[k] = report[k].clone();
     }
     let event = json!({
@@ -1171,5 +1211,66 @@ mod tests {
         assert!(line.contains("waits for the erase log"), "{line}");
         assert_eq!(pg.requeued[2], json!(2), "the retry does not use up an attempt");
         assert_eq!(pg.requeued[3], json!(LOG_RETRY_SECS));
+    }
+
+    #[test]
+    fn every_unchecked_scope_has_one_fixed_policy() {
+        assert_eq!(NOT_CHECKED, ["backups", "logs", "external_providers", "bundle_contents"]);
+        let policy = not_checked_policy();
+        let keys: BTreeSet<&str> = policy.as_object().unwrap().keys().map(String::as_str).collect();
+        assert_eq!(keys, NOT_CHECKED.iter().copied().collect());
+        assert_eq!(policy["backups"]["default_retention_days"], 30);
+        assert_eq!(policy["logs"]["container_logs_default_max_file_size"], "10Mi");
+        assert_eq!(policy["logs"]["container_logs_default_max_files"], 5);
+        assert_eq!(policy["logs"]["otel_traces_retention_days"], 5);
+        assert_eq!(policy["logs"]["phoenix_datasets_experiments_evaluations"], "out_of_scope");
+        assert_eq!(policy["external_providers"]["handling"], "manual_operator_request");
+        assert_eq!(policy["bundle_contents"]["handling"], "owner_responsibility_notice");
+
+        let doc = include_str!("../../../deploy/docs/compliance-erase.md");
+        let section = doc.split("### 결과에 적는 처리 방식 (`not_checked_policy`)").nth(1).unwrap();
+        let example = section.split("```json\n").nth(1).unwrap().split("```").next().unwrap();
+        assert_eq!(serde_json::from_str::<Value>(example).unwrap(), policy, "the documented example differs");
+    }
+
+    /// Keeps what `conclude` writes.
+    #[derive(Default)]
+    struct Written {
+        report: Value,
+        subject: Value,
+        event: Value,
+    }
+    impl PgClient for Written {
+        fn query(&mut self, sql: &str, p: &[Value]) -> std::result::Result<Vec<Value>, StoreError> {
+            if sql.starts_with("UPDATE compliance_requests SET status") {
+                self.report = p[2].clone();
+            } else if p.len() == 5 && p[4]["payload"].is_object() {
+                (self.subject, self.event) = (p[3].clone(), p[4].clone());
+            }
+            Ok(vec![json!({"n": 1})])
+        }
+    }
+
+    #[test]
+    fn every_conclusion_carries_the_policy_in_report_and_event() {
+        let r = record("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "11111111-1111-4111-8111-111111111111", Some("alice"), 30);
+        let mut pg = Pg { r, requeued: vec![] };
+        let Ok(Begin::Go(req)) = begin(&mut pg, "run", "l", "11111111-1111-4111-8111-111111111111", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa") else {
+            panic!("request did not begin")
+        };
+        for (verdict, subject) in
+            [(Some("clean"), DONE_SUBJECT), (Some("retained"), PARTIAL_SUBJECT), (Some("residual"), PARTIAL_SUBJECT), (None, ERROR_SUBJECT)]
+        {
+            let found = json!({"status": verdict.unwrap_or("not_done")});
+            let mut out = Written::default();
+            conclude(&mut out, &req, verdict, &json!({"execution": {}, "verification": found})).unwrap();
+            assert_eq!(out.subject, subject);
+            assert_eq!(out.report["verification"], found);
+            assert_eq!(out.report["not_checked"], json!(NOT_CHECKED));
+            assert_eq!(out.report["not_checked_policy"], not_checked_policy());
+            for k in ["not_checked", "not_checked_policy"] {
+                assert_eq!(out.event["payload"][k], out.report[k], "{subject} {k}");
+            }
+        }
     }
 }

@@ -21,7 +21,7 @@
 | 전송 | 각 컴포넌트 → NATS Core **`aura.otel.traces`** 발행(protobuf 배치 ≤512 KiB · JetStream 금지) → 인젝터. Collector 없음 · Phoenix에는 보내지 않는다 |
 | 실행·관측 채널 분리 | 실행 메시지(`aura.tasks.*`·`aura.rpc.*`·내부 HTTP)에는 W3C `traceparent` 헤더만 전파하고, 스팬 본문은 별도 Core 채널 `aura.otel.traces`로만 보낸다 |
 | 저장 | `aura-pg` 안 **스키마 `phoenix`** (`PHOENIX_SQL_DATABASE_SCHEMA` · Pooler 경유) · 테이블 정의 정본은 핀한 Phoenix 버전의 SQLAlchemy 모델·마이그레이션 |
-| 보존 | **트레이스 5일** — Phoenix에서는 보존 삭제가 돌지 않게 끄고(`PHOENIX_DEFAULT_RETENTION_POLICY_DAYS=0`), **인젝터만 매일 삭제** (§5.4). 데이터셋·실험·평가 결과는 자동 삭제하지 않고, 필요하면 ops가 Phoenix에서 지운다 |
+| 보존 | **트레이스 5일** — Phoenix에서는 보존 삭제가 돌지 않게 끄고(`PHOENIX_DEFAULT_RETENTION_POLICY_DAYS=0`), **인젝터만 매시간 삭제** (§5.4). 데이터셋·실험·평가 결과는 자동 삭제하지 않고, 필요하면 ops가 Phoenix에서 지운다. 개인정보 파기와의 관계는 [`compliance-erase.md`](compliance-erase.md) «확인하지 않는 범위» |
 | 백업 | 대상 아님. 단 CNPG 물리 백업(WAL)은 스키마 단위 제외가 불가능하므로 **5일치 WAL이 Barman에 섞이는 것을 감수**한다. 복구 후 `phoenix` 스키마는 비워도 된다 |
 | 테넌트 매핑 | Phoenix project = `tenant_id`. NATS 메시지 헤더 `x-project-name: <tenant_id>` |
 | 접근 | **플랫폼 ops 전용**. admin-ui nginx·cloudflared·Chat 경로에 노출하지 않는다 |
@@ -139,6 +139,7 @@ LLM Gateway 스트리밍 경로에서 직접 측정한다. `llm.ttft_ms` = 요�
 
 - 인젝터만 매시간(`AURA_OTLP_RETENTION_SECS`=3600) `start_time`이 5일 지난 `traces`를 삭제한다(스키마 리비전이 맞을 때만)(하위 `spans` 등은 FK `ON DELETE CASCADE`). 한 번에 많이 지우지 않도록 묶음 단위로 반복한다.
 - 빈 `project_sessions` 정리도 같은 작업에서 한다. Phoenix 쪽 보존 삭제는 아예 돌지 않게 끈다(§6).
+- `compliance.erase`는 트레이스와 데이터셋·실험·평가 결과를 지우지 않는다. 방침은 [`compliance-erase.md`](compliance-erase.md) «확인하지 않는 범위»의 `logs`.
 
 ### 5.5 스키마 정합성
 

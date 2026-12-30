@@ -233,6 +233,7 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 | 2026-12-28 | **복구 뒤 재파기 설계 확정** — 파기 기록은 클러스터 밖 S3 전용 버킷에 추가만 · 식별자=`subject_hash` 대조 · 백업 30일 · 파기 기록 90일 · 원래 `request_id`·`approved_at`·`execute_after`로 재실행 | §9.3 · [`compliance-erase.md`](deploy/docs/compliance-erase.md) «백업 복구 뒤 재파기» |
 | 2026-12-28 | **볼륨 저장 암호화 = NPU 67번 서버 LUKS2** — 외부 공개용 NPU 67번 서버를 새로 설치할 때 K3s 설치 전에 적용 · 개발 서버에는 적용하지 않음 · K3s 데이터 디렉터리 전체(`/var/lib/rancher/k3s`)를 LUKS2로 암호화해 `local-path` 볼륨(PostgreSQL · RustFS · NATS JetStream) · etcd · etcd 암호화 키를 함께 보호 · OS 새로 설치 시 디스크 전체 LUKS2도 허용 · 제품 YAML 무변경 · K3s는 암호화 볼륨 마운트 뒤에만 시작 · K3s `--secrets-encryption` 함께 사용 · 재부팅 자동 해제=TPM2(`systemd-cryptenroll`) · TPM2가 없으면 다른 서버의 Tang(Clevis) 또는 수동 해제 · 키 파일을 같은 서버 평문 디스크에 두지 않음 · 복구 키(`--recovery-key`)와 LUKS 헤더 백업은 서버 밖 비밀번호 관리자에 보관(저장소·티켓·메신저 금지) · 자동 해제 실패 시 복구 키로 해제 · 볼륨을 열 수 없으면 `age` 백업으로 새 환경에 복구 · 디스크 암호화·키 보관=human · 적용 뒤 암호화 볼륨 · 세 저장소 동작 · 재부팅 뒤 복구 · etcd 암호화 · 백업 `age` 암호화 확인=TA · `deploy/SETUP.md` 적용·확인 절차는 설치 때 실제 서버 구성에 맞춰 작성 | §9.3 · [`deploy/SETUP.md`](deploy/SETUP.md) «전제» · 위 «외부 공개(추후)» |
 | 2026-12-29 | **백업 · 파기 기록 저장소 = Cloudflare R2** — 버킷과 토큰을 따로 둠 · R2는 버킷 정책이 없고 읽기·쓰기 토큰에 삭제 권한이 포함되므로 파기 기록의 삭제·덮어쓰기는 보관 기간(90일)과 같은 bucket lock으로 차단 | §9.3 · [`compliance-erase.md`](deploy/docs/compliance-erase.md) «파기 기록 버킷» |
+| 2026-12-30 | **파기 범위 밖 사본 처리 확정** — 파기가 범위 밖 사본을 따로 지우거나 검사하지 않음 · 로그·트레이스는 회전·만료 · 외부 제공자는 운영자 수동 요청 · 번들 내부는 소유자 고지 · `not_checked`는 유지하고 처리 방식을 결과에 함께 표시 | §9.3 · [`compliance-erase.md`](deploy/docs/compliance-erase.md) «확인하지 않는 범위» |
 | (M0) | async 콜드 p95 기입 | M0 잔여 |
 
 ---
@@ -529,7 +530,8 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
   - 2026-12-28 구현: 파기 기록 선기록 · `restore-reerase.sh` · 복구 뒤 개방 차단 · 백업 `--keep-days` 30
   - 2026-12-29 Cloudflare R2에 백업 · 파기 기록 버킷과 랩 Secret `aura/aura-erase-log` 준비 · 파기 기록은 90일 bucket lock으로 삭제·덮어쓰기 차단 · lock이 돌려주는 409도 기존 기록을 비교해 처리
 - [x] **행 없는 개인 시크릿 방지** — 만들 때는 행을 먼저, 지울 때는 K8s 값을 먼저 처리해 도중에 멈춰도 값만 남지 않음 · 랩 적용 — [`compliance-erase.md`](deploy/docs/compliance-erase.md)
-- [ ] **파기 범위 밖 사본** — 로그·OTel 보존 기간 · LLM 제공자/외부 MCP 삭제 요청 · 번들 내부 검사(지금은 결과에 `not_checked`로만 표시)
+- [x] **파기 범위 밖 사본** — 로그·OTel 보존 기간 · LLM 제공자/외부 MCP 삭제 요청 · 번들 내부 검사(결과에 `not_checked`로 표시)
+  - 2026-12-30 결정: 백업은 30일 보관 + 복구 뒤 재파기 · 컨테이너 로그는 클러스터 기본 회전(운영 전제) · OTel 트레이스는 5일 만료 · Phoenix 데이터셋·실험·평가 결과는 파기 대상 아님 · LLM 제공자·외부 MCP는 운영자 수동 삭제 요청 · 번들 내부는 소유자 책임으로 고지만 · 네 키는 `not_checked`에 두고 처리 방식을 `not_checked_policy`에 함께 적음 · 외부 이관 패킷의 포함 여부는 미결([`human-escalation.md`](deploy/docs/human-escalation.md) §6) — [`compliance-erase.md`](deploy/docs/compliance-erase.md) «확인하지 않는 범위»
 - [x] **`agent.invoke.error`에 tenant/session** — task-bridge가 agent·mcp 실패 이벤트에 원본 task의 소유자를 적고 erase가 판정 · 200으로 답한 Python 실패도 error 토픽으로 · `will_retry` — [`deploy/docs/nats-task-bridge.md`](deploy/docs/nats-task-bridge.md)
 - [x] **Python `agent.invoke.done`에 tenant/session** — task-bridge가 agent·mcp done 이벤트에도 원본 task의 tenant/session/run을 적음(Function 코드 변경 없음)
 - [ ] **`agent_checkpoints` 보존 기간** — 만료 규칙이 없어 참조 파일도 무기한 남음

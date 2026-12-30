@@ -56,6 +56,7 @@
 | `verification.unverifiable` | 누구 것인지 알 수 없는 것 |
 | `verification.retained` | 정책상 남긴 것(탈퇴·해지의 일) |
 | `not_checked` | 이 기능이 **보지 않는** 범위(아래) — `clean`이어도 항상 붙는다 |
+| `not_checked_policy` | `not_checked`의 키마다 보존 기간이나 처리 방식(아래). 모든 요청에 같은 고정 정책이며, 이 필드가 생기기 전에 끝난 결과에는 없다 |
 
 이벤트: `clean`만 `aura.events.compliance.erase.done`, `retained`·`residual`은 `.partial`, 실패는 `.error`. 계정이 남아 있으면 `clean`이 될 수 없다. `clean`은 탈퇴·해지가 계정·권한·자산을 먼저 정리한 뒤 호출했을 때 나온다.
 
@@ -115,14 +116,58 @@
 
 ## 확인하지 않는 범위 (`not_checked`)
 
-전체 개인정보 파기가 끝났다고 고지하려면 아래를 따로 확인해야 한다. 후속 작업은 [ROADMAP](../../ROADMAP.md#실구현배선-잔여-2026-12-22-코드-대조).
+전체 개인정보 파기가 끝났다고 고지하려면 아래를 따로 확인해야 한다. 처리 방침은 2026-12-30에 정했다. 파기는 이 사본들을 지우거나 검사하지 않고, 네 키는 잔여 검증(`verification`)에 넣지 않는다.
 
-| 키 | 남는 것 |
-|----|---------|
-| `backups` | 백업 파일 · PG 백업/WAL. 보존 기간 뒤 만료되며, **복구하면 지운 데이터가 돌아온다** → 복구 뒤 사용자에게 열기 전에 다시 파기한다(아래) |
-| `logs` | 컨테이너 로그 · OTel |
-| `external_providers` | LLM 제공자 · 외부 MCP가 보관하는 사본 |
-| `bundle_contents` | 번들 zip 안에 적힌 개인정보 |
+| 키 | 남는 것 | 처리 방침 |
+|----|---------|-----------|
+| `backups` | 백업 파일 · PG 백업/WAL. **복구하면 지운 데이터가 돌아온다** | 기본 **30일** 보관한 뒤 만료된다. 복구하면 사용자에게 열기 전에 다시 파기한다([백업 복구 뒤 재파기](#백업-복구-뒤-재파기)) |
+| `logs` | 컨테이너 로그 · OTel 트레이스 · Phoenix 데이터셋·실험·평가 결과 | 컨테이너 로그는 **클러스터의 기본 회전**을 따른다. kubelet/k3s 기본값인 컨테이너당 파일 10Mi, 최대 5개를 운영 전제로 두며 제품이 보존 기간을 강제하지 않는다. OTel 트레이스는 **5일** 뒤 만료된다. 파기 때 둘 다 따로 지우지 않는다. 프롬프트·응답 원문은 **테넌트 opt-in일 때만** 기록한다. Phoenix는 ops 전용이고 데이터셋·실험·평가 결과는 **파기 대상이 아니다**([`agent-observability-phoenix.md`](agent-observability-phoenix.md) §1 · §4 · §5.4) |
+| `external_providers` | LLM 제공자 · 외부 MCP가 보관하는 사본 | 운영자가 **수동으로 삭제를 요청**한다(아래 절차). 제공자별 자동 삭제나 삭제 API는 두지 않는다 |
+| `bundle_contents` | 번들 zip 안에 적힌 개인정보 | **소유자 책임**이다. 제품은 등록·파기 때 개인정보를 검사하지 않고 결과로 고지만 한다. 기존 [번들 정적 분석](bundle-static-scan.md)은 그대로다 |
+
+### 결과에 적는 처리 방식 (`not_checked_policy`)
+
+`not_checked`가 붙는 모든 결과(`clean` · `retained` · `residual` · 재시도 소진 `failed` · 복구 뒤 재파기)에 아래 값이 그대로 붙고, 같은 값이 `.done` · `.partial` · `.error` 이벤트의 payload에도 실린다. 승인되지 않아 거부된 작업의 `.error` 이벤트에는 두 필드가 모두 없다. `handling`은 고정 코드이고 `summary`는 설명 문장이다.
+
+```json
+{
+  "backups": {
+    "handling": "expire_and_reerase_after_restore",
+    "default_retention_days": 30,
+    "summary": "Backups expire after the retention period (30 days by default; the deployment may differ). After a restore, erasures are run again before the service opens."
+  },
+  "logs": {
+    "handling": "rotate_and_expire",
+    "container_logs_default_max_file_size": "10Mi",
+    "container_logs_default_max_files": 5,
+    "otel_traces_retention_days": 5,
+    "phoenix_datasets_experiments_evaluations": "out_of_scope",
+    "summary": "Erasure does not delete logs or traces. Container logs follow the cluster's rotation (assumed kubelet/k3s default: 10Mi per file, up to 5 files per container). OTel traces expire after 5 days. Phoenix datasets, experiments and evaluation results are out of scope of erasure."
+  },
+  "external_providers": {
+    "handling": "manual_operator_request",
+    "summary": "The operator manually requests deletion from LLM providers and external MCP services."
+  },
+  "bundle_contents": {
+    "handling": "owner_responsibility_notice",
+    "summary": "Personal data inside bundles is the owner's responsibility. The product does not inspect it and only gives this notice."
+  }
+}
+```
+
+이름에 `default`가 있는 값은 **기본 정책**이다. 작업자는 환경의 실제 설정을 읽지 않는다.
+
+- 백업 보관 기간을 `--keep-days`나 `BACKUP_KEEP_DAYS`로 바꾼 환경에서는 실제 기간이 결과의 30일과 다르다. 백업을 멈췄거나 따로 받아 둔 파일, PITR 복구의 한계는 [`backup-restore.md`](backup-restore.md)와 아래 «수용한 한계»를 본다.
+- 클러스터의 로그 회전 설정을 바꾼 환경에서는 실제 값이 10Mi × 5개와 다르다. 크기 기준 회전이라 로그가 남는 기간은 정해져 있지 않다.
+
+### 외부 제공자 삭제 요청 절차
+
+운영자가 직접 처리한다.
+
+1. **식별 정보 확보** — 파기가 끝나면 요청의 `principal_id`가 지워지고 `subject_hash`만 남는다. 제공자에게 대상을 알릴 식별 정보는 운영자가 **원래 파기 요청**(접수 기록 등)에서 확보한다.
+2. **대상 제공자 확인** — 대상의 데이터가 전달됐을 수 있는 LLM 제공자와 외부 MCP를 찾는다. LLM Gateway 설정([`llm-gateway.md`](llm-gateway.md)), 테넌트에 등록된 MCP, 등록된 외부 주소([`egress-registration.md`](egress-registration.md))를 참고한다. 대화 기록은 파기로 사라지므로 승인 전에 확인해 두는 편이 낫다.
+3. **공식 경로로 요청** — 각 제공자가 안내하는 공식 삭제 요청 경로로 요청한다. 방법과 처리 기간은 제공자의 안내를 따른다.
+4. **요청 사실 기록** — 파기 `request_id`, 제공자, 요청한 날짜와 경로, 제공자의 접수 번호와 회신을 운영 기록에 남긴다. 이 기록은 Aura가 보관하지 않는다.
 
 ---
 
