@@ -98,6 +98,19 @@ assert "--reerase" in read("deploy/scripts/restore-reerase.sh")
 assert "hold_for_reerase(m.get" in read("services/ops/backup/aura_backup.py")
 PY
 
+# The retention reported for unchecked scopes must be the one the other components apply.
+python3 - "$ROOT" <<'PY' || fail "not_checked_policy retention differs from its source"
+import re, sys
+root = sys.argv[1]
+def days(path, pattern):
+    found = re.search(pattern, open(f"{root}/{path}").read(), re.M)
+    assert found, f"{pattern} not in {path}"
+    return int(found.group(1))
+lib = "services/compliance/src/lib.rs"
+assert days(lib, r"^const BACKUP_DEFAULT_DAYS: i64 = (\d+);") == days("services/ops/backup/aura_backup.py", r"^KEEP_DAYS = (\d+)$")
+assert days(lib, r"^const TRACE_RETENTION_DAYS: i64 = (\d+);") == days("services/otlp-ingester/src/store.rs", r"^pub const RETENTION_DAYS: i64 = (\d+);")
+PY
+
 grep -q 'kind: Deployment' "$DEP" || fail "deployment.yaml must be Deployment"
 grep -q 'aura-compliance-erase' "$DEP" || fail "deployment name aura-compliance-erase"
 grep -q 'aura.tasks.compliance.erase' "$DEP" || fail "TASK_SUBJECT"

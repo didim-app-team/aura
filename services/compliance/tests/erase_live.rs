@@ -5,7 +5,7 @@ use aura_compliance_erase::erase_log::{subject_hash, EraseLog, Record};
 use aura_compliance_erase::events::{EventStore, Message};
 use aura_compliance_erase::reerase;
 use aura_compliance_erase::secrets::{personal_secret_name, SecretStore};
-use aura_compliance_erase::{process_next, DONE_SUBJECT, ERROR_SUBJECT, PARTIAL_SUBJECT};
+use aura_compliance_erase::{not_checked_policy, process_next, DONE_SUBJECT, ERROR_SUBJECT, PARTIAL_SUBJECT};
 use aura_memory::archive::{run_archive, ArchiveStore};
 use aura_memory::archive_file::{decode, text};
 use aura_memory::object_gc::ObjectStore;
@@ -297,6 +297,33 @@ impl T {
     fn event(&mut self) -> Value {
         self.c.query("SELECT state, event_subject, event_body FROM job_runs", &[]).unwrap()[0].clone()
     }
+    /// The Admin API and the event both tell what is not checked and how it is handled.
+    fn assert_policy(&self, r: &str, subject: &str) {
+        let (status, body) = admin(self, "GET", &format!("/v1/erasures/{r}"), Value::Null);
+        assert_eq!(status, 200, "{body}");
+        let report = &body["erasure"]["report"];
+        assert_eq!(report["not_checked"], json!(["backups", "logs", "external_providers", "bundle_contents"]));
+        assert_eq!(report["not_checked_policy"].as_object().map(|o| o.len()), Some(4), "{report}");
+        assert_eq!(report["not_checked_policy"], not_checked_policy());
+        let e = pg().query("SELECT event_subject, event_body FROM job_runs WHERE job = 'compliance.erase' AND ref ->> 'request_id' = $1 AND event_body IS NOT NULL", &[json!(r)]).unwrap();
+        assert_eq!(e.len(), 1);
+        assert_eq!(e[0]["event_subject"], subject);
+        for k in ["not_checked", "not_checked_policy"] {
+            assert_eq!(e[0]["event_body"]["payload"][k], report[k], "{k}");
+        }
+    }
+}
+
+#[test]
+#[ignore = "needs a throwaway Postgres"]
+fn a_retained_result_carries_the_policy() {
+    let mut t = T::new();
+    t.q("INSERT INTO control_principals (tenant_id, principal_id, display_name) VALUES ('{t}', 'alice', 'Alice')");
+    let r = t.request(Some("alice"), "approved");
+    t.step().unwrap();
+    t.step().unwrap();
+    assert_eq!(t.result(&r)["verification"], "retained", "{}", t.result(&r));
+    t.assert_policy(&r, PARTIAL_SUBJECT);
 }
 
 #[test]
@@ -334,6 +361,7 @@ fn user_erase_is_complete_and_leaves_others_alone() {
     let e = t.event();
     assert_eq!((&e["state"], &e["event_subject"]), (&json!("succeeded"), &json!(DONE_SUBJECT)));
     assert!(!e["event_body"].to_string().contains("alice"));
+    t.assert_policy(&r, DONE_SUBJECT);
     assert!(t.step().is_none());
 
     // A late capture of an old turn cannot bring the conversation back; going on with it works.
@@ -371,6 +399,7 @@ fn retained_unerased_and_unverifiable_are_told_apart() {
     assert_eq!(v["unverifiable"], json!({"unowned_audit": 1, "unowned_items": 1, "unowned_files": 1, "unidentified_events": 2}));
     assert_eq!(t.ev.left(), 2);
     assert_eq!(t.event()["event_subject"], PARTIAL_SUBJECT);
+    t.assert_policy(&r, PARTIAL_SUBJECT);
     // Not deleted: the account, other people's rows and files, things nobody can attribute.
     assert_eq!((t.n("control_principals"), t.n("memory_chat_messages")), (1, 1));
     assert!(t.s3.has(&t.file("alice")) && t.s3.has(&stray));
@@ -425,6 +454,7 @@ fn a_worker_that_died_is_picked_up_and_failure_is_final_after_8() {
     t.s3.down.set(true);
     assert!(t.step().unwrap().contains("failed"));
     assert_eq!((t.result(&r)["status"].clone(), t.event()["event_subject"].clone()), (json!("failed"), json!(ERROR_SUBJECT)));
+    t.assert_policy(&r, ERROR_SUBJECT);
 }
 
 #[test]
@@ -833,6 +863,7 @@ fn someone_who_is_only_in_the_archive_can_be_erased_through_the_admin_api() {
     assert!(!t.s3.has(&t.file("mine")) && t.s3.has(&t.file("bobs")));
     let done = admin(&t, "GET", &path, Value::Null).1["erasure"].clone();
     assert_eq!((&done["status"], &done["principal_id"]), (&json!("finished"), &Value::Null));
+    t.assert_policy(&id, PARTIAL_SUBJECT);
     let v = &done["report"]["verification"];
     assert_eq!(v["not_erased"], json!({"shared_sessions": 1}), "{done}");
     assert_eq!(v["unverifiable"], json!({"unowned_archived_items": 2}));
@@ -937,6 +968,7 @@ fn a_half_done_request_in_the_backup_is_taken_up_again() {
     let sum = t.reerase().unwrap();
     assert_eq!(sum.erased, vec![r.clone()]);
     assert_eq!(t.result(&r)["status"], "finished");
+    t.assert_policy(&r, DONE_SUBJECT);
 }
 
 #[test]

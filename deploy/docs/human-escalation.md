@@ -157,7 +157,7 @@
 ## 5. 개인정보 파기 (`compliance.erase`)와의 경계
 
 - Aura 내부에 남는 세션(`memory_chat_sessions`), 원문 조각(`memory_chat_messages`), 기억(`memory_*`), 체크포인트(`agent_checkpoints`)는 기존 [`compliance-erase.md`](compliance-erase.md) 절차가 그대로 삭제한다.
-- 외부 Slack·티켓 시스템으로 이미 전송된 `EscalationContextPacket`은 Aura 밖 사본(`not_checked` · [ROADMAP 「파기 범위 밖 사본」](../../ROADMAP.md#실구현배선-잔여-2026-12-22-코드-대조))이며, `control_audit`에 남은 `target_server`·`reference_id`(사용자 ID는 탈퇴 시 가명화)로 운영자가 외부 시스템 파기를 추적한다.
+- 외부 Slack·티켓 시스템으로 이미 전송된 `EscalationContextPacket`은 Aura 밖 사본이다. 이를 [`compliance-erase.md`](compliance-erase.md) «확인하지 않는 범위»의 `external_providers` 삭제 요청에 포함할지는 2026-12-30 결정에서 정하지 않았다(§6). 포함하기로 하면 `control_audit`에 남은 `target_server`·`reference_id`(사용자 ID는 탈퇴 시 가명화)가 운영자의 추적 단서가 된다.
 
 ---
 
@@ -167,3 +167,4 @@
 2. **세션 재개 허용 여부** — 이관된 세션을 영구 잠금(새 세션으로만 대화)으로 둘지, 사용자가 명시적으로 잠금을 풀고 AI 대화를 이어가는 `reopen`을 허용할지.
 3. **긴 대화의 원문 전달 범위** — 최근 12개 메시지 + `memory_recall` 요약만으로 충분한지, 앞선 전체 원문을 임시 `content_ref`로 묶어 참조만 넘길지.
 4. **설정 노출 범위** — 초기에는 Admin 번들/소스 등록(`cfg.escalation`)에서만 설정할지, Chat `CreateAgentModal`에도 노출할지.
+5. **외부 이관 패킷의 파기 처리** — 외부 시스템으로 보낸 `EscalationContextPacket`을 `external_providers`의 운영자 수동 삭제 요청 대상에 포함할지.
