@@ -322,6 +322,49 @@ async function scenario(client) {
     const back = await made('owner', change(renamed, { action: 'restore', restore_from: odd.id }));
     assert.deepStrictEqual(back.config, { ...odd.config, replaces: [odd.id, oddIcon.id, renamed.id], restored_from: odd.id });
 
+    // Display-only starter text of a new conversation.
+    const none0 = { intro: '', questions: [] };
+    const s1 = await published({ display_name: 'Name 1', goal: 'goal 1', system_prompt: 'goal 1\n\ndo 1' });
+    assert.deepStrictEqual((await view('owner', s1)).history[0].chat_starter, none0);
+    const badStarters = ['x', 7, [], { intro: 7 }, { intro: 'a'.repeat(301) }, { questions: 'q' }, { questions: [7] },
+      { questions: ['a', 'b', 'c', 'd', 'e'] }, { questions: ['a'.repeat(101)] }, { intro: 'a\u0000b' }, { questions: ['\ud800'] }];
+    for (const chat_starter of badStarters) {
+      assert.strictEqual((await expect(400, 'owner', 'POST', '/v1/sources', agent({ chat_starter }))).body.error, 'chat_starter_invalid');
+      for (const action of ['save', 'deploy']) {
+        assert.strictEqual((await expect(400, 'owner', 'POST', '/v1/sources', change(s1, { action, ...text(1, { chat_starter }) }))).body.error, 'chat_starter_invalid');
+      }
+    }
+    const limit = { intro: 'a'.repeat(300), questions: ['a', 'b', 'c', 'd'].map((x) => x.repeat(100)) };
+    assert.deepStrictEqual((await made('owner', agent({ chat_starter: limit }))).config.chat_starter, limit);
+    assert.ok(!('chat_starter' in (await made('owner', agent({ chat_starter: { intro: ' ', questions: [''] } }))).config));
+    const starter = { intro: 'hello\nstarter', questions: ['<b>ask me</b>'] };
+    const withStarter = (action, chat_starter) => ({ action, ...text(1, { chat_starter }) });
+    for (const action of ['save', 'deploy']) await expect(403, 'other', 'POST', '/v1/sources', change(s1, withStarter(action, starter)));
+    await made('owner', change(s1, withStarter('save', { intro: ' hello\nstarter ', questions: [' <b>ask me</b> ', ''], extra: 1 })));
+    assert.deepStrictEqual((await view('owner', s1)).draft.chat_starter, starter);
+    const s2 = await made('owner', change(s1, withStarter('deploy', starter)));
+    assert.deepStrictEqual(s2.config, { ...s1.config, chat_starter: starter, replaces: [s1.id] });
+    assert.ok(!(await expect(404, 'other', 'GET', `/v1/sources/${s2.id}`)).text.includes('starter'));
+    // Requests from before this field, and the icon flow, keep it.
+    await made('owner', change(s2, { action: 'save', ...text(2) }));
+    assert.deepStrictEqual((await view('owner', s2)).draft.chat_starter, starter);
+    const s3 = await made('owner', change(s2, { action: 'deploy', ...text(1) }));
+    assert.deepStrictEqual(s3.config.chat_starter, starter);
+    const s4 = await made('owner', inherit(s3, 'icon', { config: { icon: 'chart', chat_starter: null } }));
+    assert.deepStrictEqual(s4.config.chat_starter, starter);
+    await expect(200, 'owner', 'POST', `/v1/sources/${s4.id}/activate`);
+    await made('owner', change(s4, withStarter('save', {})));
+    assert.deepStrictEqual((await view('owner', s4)).draft.chat_starter, none0);
+    const s5 = await made('owner', change(s4, withStarter('deploy', null)));
+    assert.ok(!('chat_starter' in s5.config));
+    assert.strictEqual(s5.config.system_prompt, s1.config.system_prompt);
+    const s6 = await made('owner', change(s5, { action: 'restore', restore_from: s2.id }));
+    assert.deepStrictEqual(s6.config.chat_starter, starter);
+    const s7 = await made('owner', change(s6, { action: 'restore', restore_from: s1.id }));
+    assert.ok(!('chat_starter' in s7.config));
+    assert.deepStrictEqual((await view('owner', s7)).history.map((h) => h.changed), [['chat_starter'], ['icon', 'chat_starter'], ['chat_starter'], ['icon'], [], ['chat_starter'], []]);
+    assert.ok(!(await expect(200, 'ops', 'GET', '/v1/audit?limit=200')).text.includes('ask me'));
+
     const unsent = await made('owner', agent());
     await expect(200, 'owner', 'POST', `/v1/sources/${unsent.id}/activate`);
     assert.deepStrictEqual(await view('owner', unsent), { editable: false, reason: 'not_published' });
@@ -390,7 +433,8 @@ async function scenario(client) {
     const agentCode = { ...upload, kind: 'agent', name: `${run}-coded` };
     const agentUri = (await expect(200, 'ops', 'POST', '/v1/bundles/presign', agentCode)).body.bundle_uri;
     files.set(agentUri, code);
-    const coded = await made('ops', { ...zip, ...agentCode, bundle_uri: agentUri, config: { owner_principal_id: 'owner' } });
+    const coded = await made('ops', { ...zip, ...agentCode, bundle_uri: agentUri, config: { owner_principal_id: 'owner', chat_starter: 'own meaning' } });
+    assert.strictEqual(coded.config.chat_starter, 'own meaning');
     await expect(403, 'owner', 'POST', `/v1/sources/${coded.id}/activate`);
     await expect(200, 'ops', 'POST', `/v1/sources/${coded.id}/activate`);
     assert.deepStrictEqual(await view('owner', coded), { editable: false, reason: 'unsupported_kind' });

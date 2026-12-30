@@ -234,6 +234,7 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 | 2026-12-28 | **볼륨 저장 암호화 = NPU 67번 서버 LUKS2** — 외부 공개용 NPU 67번 서버를 새로 설치할 때 K3s 설치 전에 적용 · 개발 서버에는 적용하지 않음 · K3s 데이터 디렉터리 전체(`/var/lib/rancher/k3s`)를 LUKS2로 암호화해 `local-path` 볼륨(PostgreSQL · RustFS · NATS JetStream) · etcd · etcd 암호화 키를 함께 보호 · OS 새로 설치 시 디스크 전체 LUKS2도 허용 · 제품 YAML 무변경 · K3s는 암호화 볼륨 마운트 뒤에만 시작 · K3s `--secrets-encryption` 함께 사용 · 재부팅 자동 해제=TPM2(`systemd-cryptenroll`) · TPM2가 없으면 다른 서버의 Tang(Clevis) 또는 수동 해제 · 키 파일을 같은 서버 평문 디스크에 두지 않음 · 복구 키(`--recovery-key`)와 LUKS 헤더 백업은 서버 밖 비밀번호 관리자에 보관(저장소·티켓·메신저 금지) · 자동 해제 실패 시 복구 키로 해제 · 볼륨을 열 수 없으면 `age` 백업으로 새 환경에 복구 · 디스크 암호화·키 보관=human · 적용 뒤 암호화 볼륨 · 세 저장소 동작 · 재부팅 뒤 복구 · etcd 암호화 · 백업 `age` 암호화 확인=TA · `deploy/SETUP.md` 적용·확인 절차는 설치 때 실제 서버 구성에 맞춰 작성 | §9.3 · [`deploy/SETUP.md`](deploy/SETUP.md) «전제» · 위 «외부 공개(추후)» |
 | 2026-12-29 | **백업 · 파기 기록 저장소 = Cloudflare R2** — 버킷과 토큰을 따로 둠 · R2는 버킷 정책이 없고 읽기·쓰기 토큰에 삭제 권한이 포함되므로 파기 기록의 삭제·덮어쓰기는 보관 기간(90일)과 같은 bucket lock으로 차단 | §9.3 · [`compliance-erase.md`](deploy/docs/compliance-erase.md) «파기 기록 버킷» |
 | 2026-12-30 | **파기 범위 밖 사본 처리 확정** — 파기가 범위 밖 사본을 따로 지우거나 검사하지 않음 · 로그·트레이스는 회전·만료 · 외부 제공자는 운영자 수동 요청 · 번들 내부는 소유자 고지 · `not_checked`는 유지하고 처리 방식을 결과에 함께 표시 | §9.3 · [`compliance-erase.md`](deploy/docs/compliance-erase.md) «확인하지 않는 범위» |
+| 2026-12-30 | **Chat Suggestions 재개 — 새 대화 시작 화면만** — 12-07·08 won't-do를 뒤집음 · 이름·목표 기반 규칙 문구 + 소유자 직접 편집(`config.chat_starter`) · 지시사항·아이콘은 근거로 쓰지 않음 · LLM 생성 없음 · 추천 질문은 입력창에만 채움 · 후속 질문 추천은 계속 범위 밖 | [`chat-ui.md`](deploy/docs/chat-ui.md) «새 대화 시작 화면» · [`chat-self-service.md`](deploy/docs/chat-self-service.md) · 아래 Chat UI UX |
 | (M0) | async 콜드 p95 기입 | M0 잔여 |
 
 ---
@@ -789,7 +790,7 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 - [x] **Platform catalog ACL** — `private|group|tenant|global` · `AURA_PLATFORM_TENANT_ID` · list/resolve 이중 TX · MCP `tenant`/`global` grant · Chat `global` 거부 · `check-chat-identity-acl` · `smoke-acl-enforce`
 - [x] **STATE_SNAPSHOT** 패널 · **`messageId` 버블 분리**(단일 concat 금지) · `check-chat-state-snapshot`
 - [-] 스케줄 · ops 대시보드 — won't-do(이 슬라이스; Non-goals)
-- [-] Suggestions — won't-do
+- [x] Suggestions — 새 대화 시작 문구·추천 질문(이름·목표 기반 규칙 + 소유자 직접 편집 · 2026-12-30 재개) · 후속 질문 추천은 범위 밖
 
 **P1 운영성 · UX — 잔여**
 

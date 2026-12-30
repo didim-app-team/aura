@@ -2,6 +2,7 @@
 import { apiErrorFromHttp, apiErrorFromNetwork } from './api-error';
 import { normalizeVisibility, type Visibility } from './acl-filters';
 import { isAgentIcon, normalizeAgentIcon } from './agent-icon';
+import { hasStarter, starterToWire, type ChatStarter } from './chat-starter';
 
 export type AgentSource = {
   id: string;
@@ -233,6 +234,8 @@ export type CreateAgentBody = {
   /** User-facing name → `config.display_name` (may repeat across users). */
   displayName?: string;
   icon?: string;
+  /** → `config.chat_starter` */
+  starter?: ChatStarter;
   version: string;
   systemPrompt?: string;
   goal?: string;
@@ -262,6 +265,7 @@ export async function createCreateAgentSource(
   if (b.goal) config.goal = b.goal;
   if (b.displayName?.trim()) config.display_name = b.displayName.trim();
   config.icon = normalizeAgentIcon(b.icon);
+  if (hasStarter(b.starter)) config.chat_starter = starterToWire(b.starter);
 
   return postSource(opts, {
     kind: 'agent',

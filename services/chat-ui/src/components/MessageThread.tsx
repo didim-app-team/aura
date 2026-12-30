@@ -1,5 +1,5 @@
 import { Check, ChevronDown, Copy, FileText, Image as ImageIcon, ThumbsDown, ThumbsUp } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import commentsUrl from '@/assets/icons/agent/chat/comments.svg';
@@ -44,6 +44,8 @@ export type MessageThreadProps = {
   messages: ChatMessage[];
   busy: boolean;
   emptyHint?: string;
+  /** Replaces the empty state; never part of `messages`. */
+  emptyContent?: ReactNode;
   /** messageId → up|down from SoR */
   feedbackByMessage?: Map<string, 'up' | 'down'>;
   onFeedback?: (messageId: string, rating: 'up' | 'down' | null) => void;
@@ -238,6 +240,7 @@ export function MessageThread({
   messages,
   busy,
   emptyHint = '에이전트에게 메시지를 보내 어떻게 응답하는지 테스트 해보세요',
+  emptyContent,
   feedbackByMessage,
   onFeedback,
   onA2uiAction,
@@ -250,6 +253,7 @@ export function MessageThread({
   }, [messages, busy]);
 
   if (!messages.length) {
+    if (emptyContent) return <>{emptyContent}</>;
     return (
       <section className="flex min-h-[280px] flex-1 flex-col items-center justify-center gap-3 px-4 text-center text-sm text-[var(--aura-chat-muted)]">
         <img src={commentsUrl} alt="" className="size-14 opacity-80" />

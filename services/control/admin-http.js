@@ -1098,6 +1098,13 @@ async function createSource(
   // Only the server records which versions a new one replaces.
   if (isUser) delete config.replaces;
   if (createAgent) for (const k of agentVersions.SERVER_KEYS) delete config[k];
+  // Other bundles may use this key for their own purpose; the icon flow ignores the request's config.
+  if (createAgent && inheritFrom === null && 'chat_starter' in config) {
+    const starter = agentVersions.parseChatStarter(config.chat_starter);
+    if (starter.error) return starter.error;
+    if (Object.keys(starter.value).length) config.chat_starter = starter.value;
+    else delete config.chat_starter;
+  }
   if (rejectPlatformKeysInConfig(config)) {
     return { status: 400, body: { error: 'runtime_in_config_forbidden' } };
   }

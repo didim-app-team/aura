@@ -1,4 +1,5 @@
 import { ArrowUp, Paperclip, Square } from 'lucide-react';
+import type { Ref } from 'react';
 import { shouldSendOnEnter } from '@/lib/composer-keys';
 import { cn } from '@/lib/utils';
 
@@ -19,6 +20,7 @@ export type ComposerProps = {
   attachEnabled?: boolean;
   /** Allow send with attachments even if text empty */
   hasAttachments?: boolean;
+  inputRef?: Ref<HTMLTextAreaElement>;
 };
 
 export function Composer({
@@ -35,6 +37,7 @@ export function Composer({
   onAttachFiles,
   attachEnabled = false,
   hasAttachments = false,
+  inputRef,
 }: ComposerProps) {
   const canSend =
     !disabled && !busy && (Boolean(value.trim()) || hasAttachments);
@@ -76,6 +79,7 @@ export function Composer({
           </button>
         )}
         <textarea
+          ref={inputRef}
           value={value}
           placeholder={
             disabled

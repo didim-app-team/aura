@@ -3,6 +3,7 @@ import { Globe, Lock, Pencil, Star, Users, X } from 'lucide-react';
 import commentsUrl from '@/assets/icons/agent/chat/comments.svg';
 import { AgentEditConfirm, AgentEditStatus, AgentHistory, useAgentEdit } from '@/components/AgentEditPanel';
 import { AgentIconPicker } from '@/components/AgentIconPicker';
+import { ChatStarterEditor } from '@/components/ChatStarter';
 import { Composer } from '@/components/Composer';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { MessageThread, type ChatMessage } from '@/components/MessageThread';
@@ -33,6 +34,7 @@ import {
   toggleMcpToolKey,
 } from '@/lib/create-agent-form';
 import { agentIcon, agentIconUrl, type AgentIcon } from '@/lib/agent-icon';
+import { EMPTY_STARTER, hasStarter, isBuiltInAgent, type ChatStarter } from '@/lib/chat-starter';
 import { agentDisplayName, agentSlug } from '@/lib/agent-name';
 import { canReplaceAgentIcon } from '@/lib/agent-version';
 import { newId } from '@/lib/id';
@@ -247,6 +249,10 @@ export function CreateAgentModal({
   const [replaceable, setReplaceable] = useState(false);
   const [goal, setGoal] = useState('');
   const [instructions, setInstructions] = useState('');
+  const [starter, setStarter] = useState<ChatStarter>(EMPTY_STARTER);
+  /** Goal the owner's starter text was written for. */
+  const [starterGoal, setStarterGoal] = useState('');
+  const [starterShown, setStarterShown] = useState(false);
   const [temperature, setTemperature] = useState(1);
   const [visibility, setVisibility] = useState<OwnerVisibility>('private');
   const [savedVisibility, setSavedVisibility] =
@@ -302,7 +308,7 @@ export function CreateAgentModal({
     [tenantId, principalId, gatewayToken],
   );
 
-  const form = { goal, instructions, temperature, tools, visibility, icon, approvals };
+  const form = { goal, instructions, temperature, tools, visibility, icon, starter, approvals };
   const formFp = createAgentFormFingerprint(draftSlice(form, overlays, savedRefs));
   const dirty = appliedFp == null || formFp !== appliedFp;
   const closeBlocked = busy || saving || persisting;
@@ -346,12 +352,17 @@ export function CreateAgentModal({
     setSavedRefs([]);
     setBaseConfig(undefined);
     setJustSaved(false);
+    setStarter(EMPTY_STARTER);
+    setStarterGoal('');
+    setStarterShown(!editAgent);
     if (draft) {
       const d = restoreDraft(draft);
       setName(d.name);
       setIcon(d.icon);
       setGoal(d.form.goal);
       setInstructions(d.form.instructions);
+      setStarter(d.form.starter ?? EMPTY_STARTER);
+      setStarterGoal(d.form.goal);
       setTemperature(d.form.temperature);
       setTools(d.form.tools);
       setApprovals(d.form.approvals ?? {});
@@ -384,6 +395,7 @@ export function CreateAgentModal({
       setName(agentDisplayName({ ...editAgent, config: cfg ?? editAgent.config }));
       setGoal(f.goal || editAgent.goal || '');
       setInstructions(f.instructions);
+      setStarter(f.starter ?? EMPTY_STARTER);
       setTemperature(f.temperature);
       setTools(f.tools);
       setApprovals(f.approvals ?? {});
@@ -400,6 +412,7 @@ export function CreateAgentModal({
         if (!cancelled && full?.config) {
           apply(full.config);
           setReplaceable(canReplaceAgentIcon(full));
+          setStarterShown(isBuiltInAgent(full));
         }
       },
     );
@@ -495,6 +508,7 @@ export function CreateAgentModal({
         name: n,
         displayName: name.trim() || undefined,
         icon,
+        starter,
         version: v,
         goal: goal.trim() || undefined,
         systemPrompt: instructions.trim() || undefined,
@@ -876,6 +890,30 @@ export function CreateAgentModal({
                 onChange={(e) => (revising ? edit.update({ instructions: e.target.value }) : setInstructions(e.target.value))}
               />
             </section>
+            {revising ? (
+              edit.content.starter ? (
+                <ChatStarterEditor
+                  name={edit.content.displayName}
+                  goal={edit.content.goal}
+                  baseGoal={edit.current?.goal ?? ''}
+                  value={edit.content.starter}
+                  onChange={(next) => edit.update({ starter: next })}
+                />
+              ) : null
+            ) : starterShown && !(editing && edit.loading) ? (
+              <ChatStarterEditor
+                name={name}
+                goal={goal}
+                baseGoal={starterGoal}
+                value={starter}
+                disabled={textLocked}
+                badge={textLocked ? <LockedBadge /> : undefined}
+                onChange={(next) => {
+                  if (!hasStarter(starter) || !starterGoal.trim()) setStarterGoal(goal);
+                  setStarter(next);
+                }}
+              />
+            ) : null}
             <section className="rounded-xl border border-[var(--aura-chat-border)] bg-[var(--aura-chat-bg)] p-4">
               <p className="mb-2 flex items-center text-sm font-medium text-[var(--aura-chat-ink)]">
                 창의성

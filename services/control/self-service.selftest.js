@@ -198,6 +198,11 @@ async function main() {
   assert.strictEqual(draftView(saved, GID, 7 * 86400000 - 1).instructions, 'i');
   assert.strictEqual(draftView(saved, GID, 7 * 86400000), null);
   assert.strictEqual(draftView(saved, 'other', 0), null);
+  // A draft saved before `chat_starter` existed follows its base.
+  const base = { id: GID, name: 'bot', config: { chat_starter: { intro: 'hi' } } };
+  assert.deepStrictEqual(draftView([base, ...saved], GID, 0).chat_starter, { intro: 'hi', questions: [] });
+  const cleared = [{ ...saved[0], config: { ...saved[0].config, chat_starter: {} } }];
+  assert.deepStrictEqual(draftView([base, ...cleared], GID, 0).chat_starter, { intro: '', questions: [] });
 
   console.log('self-service.selftest: PASS');
 }

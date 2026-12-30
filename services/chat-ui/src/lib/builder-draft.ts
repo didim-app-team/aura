@@ -1,6 +1,7 @@
 /** Builder close guard and draft resume — deploy/docs/chat-ui.md «빌더 종료와 초안 이어쓰기». */
 import { agentIcon, isAgentIcon, type AgentIcon } from './agent-icon';
 import { agentDisplayName } from './agent-name';
+import { isValidStarter } from './chat-starter';
 import {
   buildToolRefs,
   createAgentFormFingerprint,
@@ -154,6 +155,7 @@ export function canResumeDraft(a: AgentSource, principalId: string): boolean {
   if (!['goal', 'system_prompt', 'display_name'].every((k) => optional(c[k], 'string'))) return false;
   if (!optional(c.temperature, 'number')) return false;
   if (c.icon != null && !isAgentIcon(c.icon)) return false;
+  if (!isValidStarter(c.chat_starter)) return false;
   if (c.tools == null) return true;
   return (
     Array.isArray(c.tools) &&
@@ -177,7 +179,7 @@ export async function resolveDraftSelection(
   return canResumeDraft(draft, opts.principalId) ? { kind: 'resume', draft } : { kind: 'chat' };
 }
 
-const FORM_KEYS = ['goal', 'system_prompt', 'temperature', 'tools', 'visibility', 'display_name', 'icon', 'replaces'];
+const FORM_KEYS = ['goal', 'system_prompt', 'temperature', 'tools', 'visibility', 'display_name', 'icon', 'chat_starter', 'replaces'];
 
 export function restoreDraft(draft: AgentSource): {
   name: string;
