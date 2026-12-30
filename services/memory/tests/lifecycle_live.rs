@@ -4,6 +4,7 @@
 //! Ignored by default. Run through `deploy/scripts/smoke-memory-lifecycle.sh`, which creates a
 //! throwaway database; it refuses any database not named `aura_verify*`.
 
+use aura_memory::checkpoint_ttl::{run_checkpoint_ttl, CHECKPOINT_HOT_DAYS, LEDGER_HOT_DAYS};
 use aura_memory::object_gc::{run_object_gc, ObjectStore, Report, GRACE_DAYS};
 use aura_memory::pg_dsn::{database_url, pooler_dsn_from_env};
 use aura_memory::sqlx_client::SqlxClient;
@@ -253,4 +254,120 @@ fn ttl(c: &mut SqlxClient) {
     }
     assert!(!has(c, &format!("{st}_2020_03")));
     assert!(run_ttl(&mut pg(), now, false, None).unwrap().dropped.is_empty(), "re-run");
+}
+
+fn insert_ckpt(c: &mut SqlxClient, t: &str, session: &str, user: &str, created: DateTime<Utc>, file: Option<&str>) {
+    let run = format!("r-{session}-{user}");
+    with_tenant_tx(c, t, |c| {
+        c.query(
+            "INSERT INTO agent_checkpoints (tenant_id, run_id, session_id, principal_id, seq, kind, content_ref, created_at) \
+             VALUES ($1::uuid, $2, $3, $4, 0, 'final', $5, $6::timestamptz)",
+            &[json!(t), json!(run), json!(session), json!(user), json!(file), json!(created.to_rfc3339())],
+        )
+    })
+    .unwrap();
+}
+
+/// Checkpoints expire at 14 days; the ledger keeps erase judgement until 97 days.
+#[test]
+#[ignore = "needs a throwaway Postgres"]
+fn checkpoint_rows_expire_and_the_ledger_keeps_erase_judgement() {
+    let now = Utc::now();
+    let t_meta = tenant();
+    let t_hidden = tenant(); // never written to tenant_meta
+    let mut c = pg();
+    let keep_at = now - Duration::days(CHECKPOINT_HOT_DAYS) + Duration::hours(1);
+    let drop_at = now - Duration::days(CHECKPOINT_HOT_DAYS) - Duration::hours(1);
+    insert_ckpt(&mut c, &t_meta, "keep", "alice", keep_at, None);
+    insert_ckpt(&mut c, &t_meta, "gone", "bob", drop_at, None);
+    insert_ckpt(&mut c, &t_hidden, "eval", "aura-eval", drop_at, None);
+    with_tenant_tx(&mut c, &t_meta, |c| {
+        c.query(
+            "INSERT INTO memory_chat_sessions (tenant_id, session_id, principal_id, agent_name, agent_version, title) \
+             VALUES ($1::uuid, 'chat', 'carol', 'a', '1', 'x')",
+            &[json!(t_meta)],
+        )
+    })
+    .unwrap();
+    insert_ckpt(&mut c, &t_meta, "chat", "carol", drop_at, None);
+
+    let dry = run_checkpoint_ttl(&mut pg(), now, true).unwrap();
+    assert!(dry.failed.is_empty(), "{dry:?}");
+    assert!(dry.would_delete >= 3, "{dry:?}");
+    assert_eq!(count(&mut c, &t_meta, "SELECT count(*) AS n FROM agent_checkpoints"), 3);
+
+    let r = run_checkpoint_ttl(&mut pg(), now, false).unwrap();
+    assert!(r.failed.is_empty(), "{r:?}");
+    assert!(r.deleted >= 3, "{r:?}");
+    assert_eq!(count(&mut c, &t_meta, "SELECT count(*) AS n FROM agent_checkpoints WHERE session_id = 'keep'"), 1);
+    assert_eq!(count(&mut c, &t_meta, "SELECT count(*) AS n FROM agent_checkpoints WHERE session_id = 'gone'"), 0);
+    assert_eq!(count(&mut c, &t_hidden, "SELECT count(*) AS n FROM agent_checkpoints"), 0);
+    assert_eq!(
+        count(&mut c, &t_meta, "SELECT count(*) AS n FROM agent_checkpoint_participants WHERE session_id = 'gone' AND principal_id = 'bob'"),
+        1
+    );
+    assert_eq!(
+        count(&mut c, &t_hidden, "SELECT count(*) AS n FROM agent_checkpoint_participants WHERE principal_id = 'aura-eval'"),
+        1
+    );
+    assert_eq!(
+        count(&mut c, &t_meta, "SELECT count(*) AS n FROM agent_checkpoint_participants WHERE session_id = 'chat'"),
+        0,
+        "already in memory_chat_*"
+    );
+    let again = run_checkpoint_ttl(&mut pg(), now, false).unwrap();
+    assert!(again.failed.is_empty() && again.deleted == 0, "{again:?}");
+
+    // Ledger stays 97 days even if other rows remain; then it goes.
+    with_tenant_tx(&mut c, &t_meta, |c| {
+        c.query(
+            "UPDATE agent_checkpoint_participants SET last_seen_at = $1::timestamptz WHERE session_id = 'gone'",
+            &[json!((now - Duration::days(LEDGER_HOT_DAYS) + Duration::hours(1)).to_rfc3339())],
+        )
+    })
+    .unwrap();
+    let keep_ledger = run_checkpoint_ttl(&mut pg(), now, false).unwrap();
+    assert_eq!(keep_ledger.ledger_deleted, 0, "{keep_ledger:?}");
+    with_tenant_tx(&mut c, &t_meta, |c| {
+        c.query(
+            "UPDATE agent_checkpoint_participants SET last_seen_at = $1::timestamptz WHERE session_id = 'gone'",
+            &[json!((now - Duration::days(LEDGER_HOT_DAYS) - Duration::hours(1)).to_rfc3339())],
+        )
+    })
+    .unwrap();
+    let drop_ledger = run_checkpoint_ttl(&mut pg(), now, false).unwrap();
+    assert!(drop_ledger.ledger_deleted >= 1, "{drop_ledger:?}");
+    assert_eq!(
+        count(&mut c, &t_meta, "SELECT count(*) AS n FROM agent_checkpoint_participants WHERE session_id = 'gone'"),
+        0
+    );
+
+    exec(&mut c, "INSERT INTO job_runs (job, state) VALUES ('compliance.reerase', 'queued')");
+    insert_ckpt(&mut c, &t_meta, "blocked", "dave", drop_at, None);
+    let blocked = run_checkpoint_ttl(&mut pg(), now, false).unwrap();
+    assert_eq!(blocked.failed[0]["error"], "reerase_pending");
+    assert_eq!(count(&mut c, &t_meta, "SELECT count(*) AS n FROM agent_checkpoints WHERE session_id = 'blocked'"), 1);
+    exec(&mut c, "DELETE FROM job_runs WHERE job = 'compliance.reerase'");
+}
+
+#[test]
+#[ignore = "needs a throwaway Postgres"]
+fn expired_checkpoint_leaves_the_object_to_gc() {
+    let (t, mut c) = (tenant(), pg());
+    let k = key(&t, "ckpt");
+    let now = Utc::now();
+    insert_ckpt(
+        &mut c,
+        &t,
+        "s",
+        "p",
+        now - Duration::days(CHECKPOINT_HOT_DAYS) - Duration::hours(1),
+        Some(&format!("s3://aura-content/{k}")),
+    );
+    let s = Store::new(std::slice::from_ref(&k));
+    assert_eq!(gc(&s).tenants[0].live, 1);
+    let r = run_checkpoint_ttl(&mut pg(), now, false).unwrap();
+    assert!(r.failed.is_empty() && r.deleted >= 1, "{r:?}");
+    let after = gc(&s);
+    assert!(!after.failed() && after.tenants[0].deleted == vec![k.clone()], "{:?}", after.tenants);
 }

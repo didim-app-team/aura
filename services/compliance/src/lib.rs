@@ -187,6 +187,7 @@ fn asked(table: &str) -> &'static str {
         "memory_topic_summaries" => "memory_source_time(last_processed_turn_id, updated_at)",
         "memory_chat_messages" => "memory_source_time(turn_id, created_at)",
         "agent_checkpoints" => "memory_source_time(run_id, created_at)",
+        "agent_checkpoint_participants" => "last_seen_at",
         "control_chat_feedback" => "updated_at",
         _ => "created_at",
     }
@@ -286,7 +287,8 @@ const CKPT_COLS: &str = "regexp_replace(content_ref, '^s3://[^/]+/', '') AS file
 const GOES_ON: &str = "EXISTS (SELECT 1 FROM memory_chat_messages x WHERE x.session_id = s.session_id) \
 OR EXISTS (SELECT 1 FROM memory_items x WHERE x.session_id = s.session_id) \
 OR EXISTS (SELECT 1 FROM memory_topic_summaries x WHERE x.session_id = s.session_id) \
-OR EXISTS (SELECT 1 FROM agent_checkpoints x WHERE x.session_id = s.session_id)";
+OR EXISTS (SELECT 1 FROM agent_checkpoints x WHERE x.session_id = s.session_id) \
+OR EXISTS (SELECT 1 FROM agent_checkpoint_participants x WHERE x.session_id = s.session_id)";
 const ITEM_COLS: &str = "id::text AS id, metadata #>> '{content_ref,key}' AS file";
 
 /// One batch of conversations; `false` when none is left.
@@ -321,6 +323,13 @@ fn erase_sessions<C: PgClient>(pg: &mut C, req: &Request, t: &mut Tally) -> Resu
         )?;
         let ckpt = del(c, "agent_checkpoints", "session_id", CKPT_COLS)?;
         t.add("checkpoints", ckpt.len());
+        let ledger = c.query(
+            &format!(
+                "DELETE FROM agent_checkpoint_participants WHERE session_id {IN_1} AND last_seen_at < $2::timestamptz RETURNING 1 AS n"
+            ),
+            &p,
+        )?;
+        t.add("checkpoints", ledger.len());
         for (what, table) in [
             ("topic_summaries", "memory_topic_summaries"),
             ("chat_messages", "memory_chat_messages"),
@@ -361,7 +370,17 @@ fn erase_leftovers<C: PgClient>(pg: &mut C, req: &Request, t: &mut Tally) -> Res
         let items = del(c, "memory_items", ITEM_COLS)?;
         let ckpt = del(c, "agent_checkpoints", CKPT_COLS)?;
         t.add("checkpoints", ckpt.len());
-        let mut n = items.len() + ckpt.len();
+        let ledger = c.query(
+            "DELETE FROM agent_checkpoint_participants \
+             WHERE ($1 = '' OR principal_id = $1) AND last_seen_at < $2::timestamptz \
+               AND (tenant_id, session_id, principal_id) IN ( \
+                 SELECT tenant_id, session_id, principal_id FROM agent_checkpoint_participants \
+                  WHERE ($1 = '' OR principal_id = $1) AND last_seen_at < $2::timestamptz LIMIT 1000) \
+             RETURNING 1 AS n",
+            &p,
+        )?;
+        t.add("checkpoints", ledger.len());
+        let mut n = items.len() + ckpt.len() + ledger.len();
         for (what, table) in [
             ("chat_messages", "memory_chat_messages"),
             ("feedback", "control_chat_feedback"),
@@ -731,7 +750,8 @@ fn owners<C: PgClient>(c: &mut C, req: &Request, sessions: &[String]) -> std::re
             "SELECT session_id, principal_id FROM memory_chat_sessions WHERE session_id {IN_1} \
              UNION SELECT session_id, principal_id FROM memory_chat_messages WHERE session_id {IN_1} \
              UNION SELECT session_id, principal_id FROM memory_items WHERE session_id {IN_1} AND principal_id IS NOT NULL \
-             UNION SELECT session_id, principal_id FROM agent_checkpoints WHERE session_id {IN_1}"
+             UNION SELECT session_id, principal_id FROM agent_checkpoints WHERE session_id {IN_1} \
+             UNION SELECT session_id, principal_id FROM agent_checkpoint_participants WHERE session_id {IN_1}"
         ),
         &[json!(sessions)],
     )?;

@@ -14,6 +14,7 @@ pub mod batch_payload;
 pub mod capture;
 pub mod chat_history;
 pub mod chat_http;
+pub mod checkpoint_ttl;
 pub mod embed;
 pub mod facts;
 pub mod graph;

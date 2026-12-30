@@ -6,7 +6,7 @@ DDL: [`../sql/agent_checkpoints.sql`](../sql/agent_checkpoints.sql).
 내부: [`../../services/agent-invoke/DESIGN.md`](../../services/agent-invoke/DESIGN.md) · [`../../services/agent-invoke/checkpoints.js`](../../services/agent-invoke/checkpoints.js).
 
 **이 문서 범위:** `agent_checkpoints` **테이블·인덱스·RLS** · 쓰기 소유 · `state`/`content_ref` · **Pooler writer/resume**.  
-**Non-goals:** TTL/partition GC · JetStream replay 소스 · `memory_*` 접근.
+**Non-goals:** JetStream replay 소스 · `memory_*` 접근 · 테넌트별 보존 기간 · 대화별 마지막 A2A 행의 연장 보존.
 
 ---
 
@@ -97,7 +97,21 @@ Secret 내용이 바뀌면 Fission이 agent-invoke 파드를 새로 만든다. �
 | `content_ref` | TEXT NULL | **256KB** 초과·PII·대형 transcript → Object Store (§8); PG `state`에 덤프 금지. 키는 자기 테넌트의 `tenants/{tenant_id}/…`여야 하고 삭제된 객체면 INSERT가 거부된다([`content-object-lifecycle.md`](content-object-lifecycle.md)) |
 | `created_at` | TIMESTAMPTZ | append-only 타임스탬프 |
 
-UNIQUE `(tenant_id, run_id, seq)`. 인덱스: `(tenant_id, run_id, seq DESC)`, `(tenant_id, session_id, created_at DESC)`.
+UNIQUE `(tenant_id, run_id, seq)`. 인덱스: `(tenant_id, run_id, seq DESC)`, `(tenant_id, session_id, created_at DESC)`, `(tenant_id, created_at)`.
+
+---
+
+## 보존 (2026-12-30)
+
+- 모든 `kind`의 행은 `created_at`부터 **14일**. 전 테넌트 공통. 답변 원문과 `state`는 이때 지운다.
+- 만료 삭제는 기존 `aura-memory-ttl-cron`만 한다. `aura_agent`에는 삭제 권한을 주지 않는다. FORCE RLS와 기존 테넌트 정책 문구는 그대로 둔다(object GC가 그 문구를 비교한다).
+- 같은 트랜잭션에서, 그 사용자가 그 대화의 `memory_chat_sessions`나 `memory_chat_messages`에 없을 때만 참여자 원장 `agent_checkpoint_participants`에 `(tenant_id, session_id, principal_id, first_seen_at, last_seen_at)`를 upsert한다. 원장은 FORCE RLS. `aura_agent`는 읽지 못한다.
+- 원장은 `last_seen_at`부터 **97일**. 다른 DB 행이 남아 있어도 연장하지 않는다. 같은 TTL 작업이 지운다.
+- 테넌트 목록은 RLS 없는 `agent_checkpoint_tenants`다. `tenant_meta`에 없는 테넌트도 빠지지 않는다.
+- 참조 파일은 행이 지워진 뒤 기존 object GC(객체 기준 90일 유예)를 따른다. TTL은 객체를 지우지 않는다.
+- 대기 원장이 생기면 대기 중 체크포인트는 `expires_at`까지 남기고 만료 정리가 건너뛴다. 구현과 대기 상한(7일 또는 30일)은 대기 원장 기능에서 정한다. 지금의 1단계 `interrupt` 행은 14일에 지운다.
+- 첫 실행에서 이미 14일이 넘은 행이 한꺼번에 지워질 수 있다. 1,000행 배치와 CronJob `activeDeadlineSeconds: 600`을 쓰고, 시간이 모자라면 다음 실행이 이어간다.
+- 한계: 원장 97일 뒤 다른 참여자가 원장에만 있던 공유 대화는 단독으로 보일 수 있다. 원장까지 없고 다른 흔적도 없으면 파기 요청은 `404 principal_not_found`다.
 
 `state`는 재개에 필요한 최소 메타만 둔다. 토큰 전문·번들·`user_meta` 시크릿 값·로그인 자격 증명은 **`content_ref`** 또는 외부 시크릿 스토어만 허용한다.
 

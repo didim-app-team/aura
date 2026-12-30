@@ -537,7 +537,8 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
   - 2026-12-30 결정: 백업은 30일 보관 + 복구 뒤 재파기 · 컨테이너 로그는 클러스터 기본 회전(운영 전제) · OTel 트레이스는 5일 만료 · Phoenix 데이터셋·실험·평가 결과는 파기 대상 아님 · LLM 제공자·외부 MCP는 운영자 수동 삭제 요청 · 번들 내부는 소유자 책임으로 고지만 · 네 키는 `not_checked`에 두고 처리 방식을 `not_checked_policy`에 함께 적음 · 외부 이관 패킷의 포함 여부는 미결([`human-escalation.md`](deploy/docs/human-escalation.md) §6) — [`compliance-erase.md`](deploy/docs/compliance-erase.md) «확인하지 않는 범위»
 - [x] **`agent.invoke.error`에 tenant/session** — task-bridge가 agent·mcp 실패 이벤트에 원본 task의 소유자를 적고 erase가 판정 · 200으로 답한 Python 실패도 error 토픽으로 · `will_retry` — [`deploy/docs/nats-task-bridge.md`](deploy/docs/nats-task-bridge.md)
 - [x] **Python `agent.invoke.done`에 tenant/session** — task-bridge가 agent·mcp done 이벤트에도 원본 task의 tenant/session/run을 적음(Function 코드 변경 없음)
-- [ ] **`agent_checkpoints` 보존 기간** — 만료 규칙이 없어 참조 파일도 무기한 남음
+- [x] **`agent_checkpoints` 보존 기간** — `created_at`부터 14일 · 참여자 원장 97일(연장 없음) · 기존 TTL CronJob · A2A 연속성 14일 — [`agent-checkpoints.md`](deploy/docs/agent-checkpoints.md)
+  - 2026-12-30 결정: 체크포인트 14일 · 파기 판정은 참여자 원장(답변 원문·`state`는 14일) · 원장 97일 연장 없음 · `AURA_EVENTS` 90일 유지 · 97일 뒤 공유 판정 차이와 원장까지 없을 때 `404 principal_not_found`는 한계
 
 ---
 

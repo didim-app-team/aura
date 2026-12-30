@@ -23,7 +23,7 @@
 
 ## 규칙
 
-- 무엇을 지울지와 무엇이 남았는지는 SQL 함수 두 개(`compliance_erase_sessions` · `compliance_erase_counts`)가 정한다. 새 개인정보 테이블을 추가하면 **집계 함수부터** 고친다 — 파기 코드를 빠뜨려도 `residual`로 드러난다. 사용자 ID 컬럼이 늘면 `compliance_erase_subject`에도 넣는다.
+- 무엇을 지울지와 무엇이 남았는지는 SQL 함수 두 개(`compliance_erase_sessions` · `compliance_erase_counts`)가 정한다. 새 개인정보 테이블을 추가하면 **집계 함수부터** 고친다 — 파기 코드를 빠뜨려도 `residual`로 드러난다. 사용자 ID 컬럼이 늘면 `compliance_erase_subject`에도 넣는다. 체크포인트가 만료된 뒤에도 참여자 원장(`agent_checkpoint_participants`)을 같이 읽고, 파기 때 대상 원장 행을 지운다. 이 동일성은 원장이 남아 있는 97일 안에서만 보장한다.
 - `principal=None`은 테넌트 전체를 뜻한다. 사용자 범위인데 ID가 비면 실행하지 않는다(`request_subject_invalid`).
 - 메시지 본문의 이름 언급은 소유 근거가 아니다. 새 메시지 종류를 추가하면 `RULES`(또는 내용이 없으면 `NO_TEXT`)에 적는다 — 빠뜨리면 `unidentified_events`로 드러난다.
 - 쓰기는 모두 `tx()`를 거친다(임대 연장 + `lease_token` 확인). `with_tenant_tx`를 직접 쓰는 곳은 `begin`과 재파기의 취소·재등록뿐이다.
