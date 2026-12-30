@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChangePasswordForm } from '@/components/ChangePasswordForm';
+import { ChatStarterView, useChatStarter } from '@/components/ChatStarter';
 import { Composer } from '@/components/Composer';
 import { CreateAgentModal } from '@/components/CreateAgentModal';
 import { DragOverlay } from '@/components/DragOverlay';
@@ -77,6 +78,7 @@ import {
   listActiveAgents,
   type AgentSource,
 } from '@/lib/sources';
+import { emptyChatHint, showsStarter, starterTarget, summaryRestoreText } from '@/lib/chat-starter';
 import { resolveDraftSelection } from '@/lib/builder-draft';
 import { buildInvokeMessages } from '@/lib/conversation-history';
 import { activeAgentVersion, agentIconForHistory, collapseReplacedAgents, latestAgentVersion, replaceAgentIcon } from '@/lib/agent-version';
@@ -112,6 +114,10 @@ export function App() {
   const [agentCfg, setAgentCfg] = useState<Record<string, unknown>>({});
   const [sessionId, setSessionId] = useState(() => `sess-${newId()}`);
   const [input, setInput] = useState('');
+  const composerRef = useRef<HTMLTextAreaElement>(null);
+  /** Session opened as a new conversation; null once History is opened. */
+  const [freshSessionId, setFreshSessionId] = useState<string | null>(null);
+  const [openedAgent, setOpenedAgent] = useState<AgentSource | null>(null);
   const [heroInput, setHeroInput] = useState('');
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [busy, setBusy] = useState(false);
@@ -358,10 +364,23 @@ export function App() {
     return [];
   }, [agentCfg]);
 
+  const starterShown = view === 'chat' && showsStarter({ freshSessionId, sessionId, hasAgent, messageCount: messages.length });
+  const starter = useChatStarter({
+    target: starterTarget(agents, agentName, activeAgentVersion(agents, agentName, agentVersion), openedAgent),
+    name: agentLabel(agentName),
+    active: starterShown,
+    sessionId,
+    tenantId,
+    adminBearer,
+  });
+
   async function selectAgent(a: AgentSource) {
+    const sid = `sess-${newId()}`;
     setAgentName(a.name);
     setAgentVersion(a.version);
-    setSessionId(`sess-${newId()}`);
+    setSessionId(sid);
+    setFreshSessionId(sid);
+    setOpenedAgent(a);
     setMessages([]);
     setError(null);
     setActiveRunId(null);
@@ -370,11 +389,13 @@ export function App() {
     setAgentState(null);
     handledToolsRef.current = new Set();
     setView('chat');
-    const full = await getSource({
+    const read = getSource({
       tenantId,
       adminBearer,
       sourceId: a.id,
     });
+    starter.share(a.id, read);
+    const full = await read;
     setAgentCfg(full?.config || {});
     const rOpts = full?.config?.reasoning;
     if (Array.isArray(rOpts) && rOpts[0]) setReasoning(String(rOpts[0]));
@@ -785,7 +806,9 @@ export function App() {
     runIdRef.current = null;
     lastSeqRef.current = 0;
     setAgentState(null);
-    setSessionId(`sess-${newId()}`);
+    const sid = `sess-${newId()}`;
+    setSessionId(sid);
+    setFreshSessionId(sid);
   }
 
   function onStop() {
@@ -886,6 +909,7 @@ export function App() {
             setAgentName(item.agentName);
             setAgentVersion(activeAgentVersion(agents, item.agentName, item.agentVersion));
             setSessionId(item.sessionId);
+            setFreshSessionId(null);
             setView('chat');
             const h = await hydrateChatHistory({
               tenantId,
@@ -919,7 +943,7 @@ export function App() {
                       content: [
                         {
                           type: 'text',
-                          text: `이전 대화 요약: ${summary}${turns.length ? `\n\n${turns.join('\n')}` : ''}\n\n(요약 기반 이어가기)`,
+                          text: summaryRestoreText(summary, turns),
                         },
                       ],
                     },
@@ -1043,10 +1067,17 @@ export function App() {
                 <MessageThread
                   messages={messages}
                   busy={busy}
-                  emptyHint={
-                    !hasAgent
-                      ? '갤러리에서 에이전트를 선택하세요.'
-                      : '메시지를 입력해 대화를 시작하세요. (요약 기반 이어가기)'
+                  emptyHint={emptyChatHint(hasAgent)}
+                  emptyContent={
+                    starterShown ? (
+                      <ChatStarterView
+                        starter={starter.starter}
+                        onPick={(question) => {
+                          setInput(question);
+                          composerRef.current?.focus();
+                        }}
+                      />
+                    ) : undefined
                   }
                   feedbackByMessage={feedbackByMessage}
                   onFeedback={(messageId, rating) => {
@@ -1089,6 +1120,7 @@ export function App() {
                     className="px-1 pb-3"
                   />
                   <Composer
+                    inputRef={composerRef}
                     value={input}
                     busy={busy}
                     disabled={!hasAgent}

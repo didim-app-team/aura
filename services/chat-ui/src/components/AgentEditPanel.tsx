@@ -153,7 +153,13 @@ function ContentView({ c }: { c: AgentContent }) {
         <dt className="sr-only">이름</dt>
         <dd className="font-semibold">{c.displayName}</dd>
       </div>
-      {([['목표', c.goal], ['지시사항', c.instructions]] as const).map(([label, text]) => (
+      {[
+        ['목표', c.goal],
+        ['지시사항', c.instructions],
+        ...(c.starter
+          ? [['시작 문구', c.starter.intro || '(기본값)'], ['추천 질문', c.starter.questions.join('\n') || '(기본값)']]
+          : []),
+      ].map(([label, text]) => (
         <div key={label}>
           <dt className="text-[var(--aura-chat-muted)]">{label}</dt>
           <dd className="max-h-48 overflow-y-auto whitespace-pre-wrap break-words">{text || '(없음)'}</dd>

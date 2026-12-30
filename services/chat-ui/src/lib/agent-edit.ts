@@ -1,8 +1,16 @@
 /** Editing a published agent — deploy/docs/chat-self-service.md «게시 후 수정 · 이력 · 복원». */
 import { normalizeAgentIcon, type AgentIcon } from './agent-icon';
+import { normalizeStarter, starterToWire, type ChatStarter } from './chat-starter';
 import { baseUrl, headers, mapAgentRow, type AgentSource, type ListAgentsOpts } from './sources';
 
-export type AgentContent = { displayName: string; goal: string; instructions: string; icon: AgentIcon };
+export type AgentContent = {
+  displayName: string;
+  goal: string;
+  instructions: string;
+  icon: AgentIcon;
+  /** Absent when the server does not offer it. */
+  starter?: ChatStarter;
+};
 export type AgentDraft = AgentContent & { id: string; savedAt: string; expiresAt: string };
 export type AgentRevision = AgentContent & {
   id: string;
@@ -34,6 +42,7 @@ type Wire = {
   goal?: string;
   instructions?: string;
   icon?: string;
+  chat_starter?: unknown;
 };
 type WireVersions = { editable?: boolean; reason?: string; shared?: boolean; draft_ttl_days?: number; draft?: Wire | null; history?: Wire[] };
 
@@ -42,6 +51,7 @@ const trimmed = (c: AgentContent): AgentContent => ({
   goal: c.goal.trim(),
   instructions: c.instructions.trim(),
   icon: c.icon,
+  ...(c.starter ? { starter: normalizeStarter(c.starter) } : {}),
 });
 
 /** Same rule as creating an agent. */
@@ -58,6 +68,7 @@ const contentOf = (w: Wire): AgentContent => ({
   goal: String(w.goal ?? ''),
   instructions: String(w.instructions ?? ''),
   icon: normalizeAgentIcon(w.icon),
+  ...(w.chat_starter != null ? { starter: normalizeStarter(w.chat_starter) } : {}),
 });
 
 /** null = unknown (request failed or the server does not offer it). */
@@ -91,11 +102,11 @@ export async function loadAgentVersions(opts: ListAgentsOpts & { sourceId: strin
   }
 }
 
-function changeBody(c: AgentChange): Record<string, string> {
+function changeBody(c: AgentChange): Record<string, unknown> {
   if (c.action === 'discard') return { action: c.action };
   if (c.action === 'restore') return { action: c.action, restore_from: c.restoreFrom };
   const t = trimmed(c.content);
-  return { action: c.action, display_name: t.displayName, goal: t.goal, instructions: t.instructions, icon: t.icon };
+  return { action: c.action, display_name: t.displayName, goal: t.goal, instructions: t.instructions, icon: t.icon, ...(t.starter ? { chat_starter: starterToWire(t.starter) } : {}) };
 }
 
 /** `agent` in the result is the replacing version after `deploy` and `restore`. */
@@ -126,7 +137,7 @@ export async function changeAgent(
 
 export const revisionLabel = (r: AgentRevision) => `v${r.revision}`;
 
-const FIELD_LABELS: Record<string, string> = { display_name: '이름', goal: '목표', instructions: '지시사항', icon: '아이콘' };
+const FIELD_LABELS: Record<string, string> = { display_name: '이름', goal: '목표', instructions: '지시사항', icon: '아이콘', chat_starter: '시작 화면' };
 
 export function changeSummary(r: AgentRevision, history: AgentRevision[]): string {
   if (r.revision === 1) return '처음 배포';
@@ -164,6 +175,7 @@ export function editErrorMessage(error: string): string {
   if (isStaleEditError(error)) return '다른 곳에서 에이전트가 먼저 변경되어 최신 상태를 불러왔어요. 확인한 뒤 다시 시도해 주세요.';
   if (error === 'inherit_unsupported') return LOCKED.admin_settings;
   if (error === 'forbidden') return LOCKED.not_owner;
+  if (error === 'chat_starter_invalid') return '시작 문구나 추천 질문의 길이와 개수를 확인해 주세요.';
   if (error === 'restore_invalid') return '이 버전으로는 복원할 수 없어요.';
   return '요청을 처리하지 못했어요. 잠시 후 다시 시도해 주세요.';
 }

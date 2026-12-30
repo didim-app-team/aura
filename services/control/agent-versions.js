@@ -13,13 +13,43 @@ const ss = require('./self-service');
 const DRAFT_TTL_DAYS = 7;
 const DAY_MS = 86400000;
 const SERVER_KEYS = ['replaces', 'restored_from', 'edit_of', 'edit_seq', 'edit_discarded'];
-const CONTENT_KEYS = ['display_name', 'goal', 'system_prompt', 'icon'];
-const FIELDS = ['display_name', 'goal', 'instructions', 'icon'];
+const CONTENT_KEYS = ['display_name', 'goal', 'system_prompt', 'icon', 'chat_starter'];
+const FIELDS = ['display_name', 'goal', 'instructions', 'icon', 'chat_starter'];
 const ACTIONS = ['save', 'discard', 'deploy', 'restore'];
 
 const http = (status, error) => ({ status, body: { error } });
 const str = (v) => (typeof v === 'string' ? v : '');
 const configOf = (row) => ss.parseConfig(row.config) || {};
+
+const INTRO_MAX = 300;
+const QUESTIONS_MAX = 4;
+const QUESTION_MAX = 100;
+// Control characters other than tab and line breaks, and lone surrogates (jsonb refuses some).
+const BAD_TEXT = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]|[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
+
+function starterText(v, max) {
+  if (v == null) return '';
+  if (typeof v !== 'string' || BAD_TEXT.test(v)) return null;
+  const t = v.trim();
+  return t.length > max ? null : t;
+}
+
+/** `config.chat_starter` → { value } ({} = none) or { error } (chat-self-service.md «시작 문구 저장»). */
+function parseChatStarter(raw) {
+  const bad = { error: http(400, 'chat_starter_invalid') };
+  if (raw == null) return { value: {} };
+  if (typeof raw !== 'object' || Array.isArray(raw)) return bad;
+  const intro = starterText(raw.intro, INTRO_MAX);
+  const list = raw.questions == null ? [] : raw.questions;
+  if (intro === null || !Array.isArray(list) || list.length > QUESTIONS_MAX) return bad;
+  const texts = list.map((q) => (typeof q === 'string' ? starterText(q, QUESTION_MAX) : null));
+  if (texts.includes(null)) return bad;
+  const questions = texts.filter(Boolean);
+  return { value: { ...(intro ? { intro } : {}), ...(questions.length ? { questions } : {}) } };
+}
+
+const storedStarter = (config) => parseChatStarter(config.chat_starter).value || {};
+const starterView = (config) => ({ intro: '', questions: [], ...storedStarter(config) });
 
 /** What the form shows; same reading as chat-ui `formFromAgentConfig`. */
 function contentOf(row) {
@@ -33,6 +63,7 @@ function contentOf(row) {
     goal,
     instructions,
     icon: ss.AGENT_ICONS.has(c.icon) ? c.icon : 'default',
+    chat_starter: starterView(c),
   };
 }
 
@@ -53,6 +84,12 @@ function parseChange(raw) {
       if (!ss.AGENT_ICONS.has(raw.icon)) return { error: http(400, 'icon_invalid') };
       change.icon = raw.icon;
     }
+    // Absent keeps the stored text; null or empty clears it.
+    if (raw.chat_starter !== undefined) {
+      const { value, error } = parseChatStarter(raw.chat_starter);
+      if (error) return { error };
+      change.chat_starter = value;
+    }
   }
   return { change };
 }
@@ -66,6 +103,10 @@ function editedConfig(base, config, change) {
     next.system_prompt = `${change.goal}\n\n${change.instructions}`;
   }
   if (change.icon && change.icon !== now.icon) next.icon = change.icon;
+  if (change.chat_starter) {
+    if (Object.keys(change.chat_starter).length) next.chat_starter = change.chat_starter;
+    else delete next.chat_starter;
+  }
   return next;
 }
 
@@ -110,6 +151,8 @@ function draftView(rows, baseId, now = Date.now()) {
     saved_at: new Date(saved).toISOString(),
     expires_at: new Date(expires).toISOString(),
     ...contentOf(row),
+    // Drafts saved before this field existed follow their base.
+    ...('chat_starter' in configOf(row) ? {} : { chat_starter: starterView(configOf(rows.find((r) => String(r.id) === baseId) || {})) }),
   };
 }
 
@@ -153,6 +196,7 @@ async function changeAgent(client, tenantId, actor, body, principalId, deps) {
         Object.assign(config, {
           display_name: change.display_name, goal: change.goal,
           system_prompt: `${change.goal}\n\n${change.instructions}`, icon: change.icon || contentOf(base).icon,
+          chat_starter: change.chat_starter || storedStarter(current),
         });
       }
     } else if (change.action === 'restore') {
@@ -267,7 +311,7 @@ async function agentVersions(client, tenantId, principalId, sourceId) {
         revision: i + 1,
         deployed_at: new Date(times[ids[i]] || r.created_at).toISOString(),
         current: r === head,
-        changed: prev ? FIELDS.filter((k) => prev[k] !== content[k]) : [],
+        changed: prev ? FIELDS.filter((k) => JSON.stringify(prev[k]) !== JSON.stringify(content[k])) : [],
         restored_from: ids.includes(from) ? from : null,
         ...content,
       };
@@ -284,4 +328,4 @@ async function agentVersions(client, tenantId, principalId, sourceId) {
   });
 }
 
-module.exports = { SERVER_KEYS, changeAgent, checkReplacementActivation, agentVersions, draftView, contentOf };
+module.exports = { SERVER_KEYS, changeAgent, checkReplacementActivation, agentVersions, draftView, contentOf, parseChatStarter };

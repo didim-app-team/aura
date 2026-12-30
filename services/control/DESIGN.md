@@ -81,7 +81,7 @@ ACL 평가: [`src/acl.rs`](src/acl.rs) · DDL [`deploy/sql/control_acl.sql`](../
 | feedback | `GET/PUT/DELETE /v1/feedback` · `control_chat_feedback` + audit([`chat-feedback.md`](../../deploy/docs/chat-feedback.md)) |
 | tenants | `tenant_meta` ∪ DISTINCT · POST(`display_name`, `id?` 자동 UUID) · PATCH rename · PATCH `{capture_content: bool}`(원문 기록 opt-in · audit `tenant.capture_content` · [`agent-observability-phoenix.md`](../../deploy/docs/agent-observability-phoenix.md) §4) |
 | 콘텐츠 | UPDATE 경로 없음 |
-| 게시 후 수정 | `agent-versions.js` · `POST /v1/sources`의 `inherit_change` · `GET /v1/sources/:id?include=versions`. 계보별 advisory xact lock 안에서 교체를 한 TX로 처리하고, 수정본은 활성화하지 않는 `pending` 행([`chat-self-service.md`](../../deploy/docs/chat-self-service.md)) |
+| 게시 후 수정 | `agent-versions.js` · `POST /v1/sources`의 `inherit_change` · `GET /v1/sources/:id?include=versions`. 계보별 advisory xact lock 안에서 교체를 한 TX로 처리하고, 수정본은 활성화하지 않는 `pending` 행([`chat-self-service.md`](../../deploy/docs/chat-self-service.md)). `parseChatStarter`가 일반 등록과 `inherit_change`의 `chat_starter`를 같은 규칙으로 검사 |
 | Phase 2 quota | `GET/POST …/quotas` · live `quotaRpc`=`aura.rpc.gateway.quota`(NATS · `quota-rpc.js`) · injectable 테스트 · 한도 수정 금지 · **KV 직접 금지** |
 | tool policies | `tool-policies.js` · `GET/PUT/DELETE /v1/tool-policies` · `control_tool_policies` · 쓰기는 ops(Admin)만 · Chat 유저는 `/v1/tool-policies/effective`·`/v1/mcp-tools` 조회만 · audit `tool_policy.put\|delete` ([`hitl-approval.md`](../../deploy/docs/hitl-approval.md) §3) |
 | HITL 감사 | `hitl-audit.js` · JetStream durable `aura_control_hitl_audit`(`aura.events.agent.hitl.>` · `aura.events.mcp.tool.approval_denied`) → `control_audit`(`detail` JSONB · 이벤트 id 멱등) · ack는 INSERT 커밋 후 ([`hitl-approval.md`](../../deploy/docs/hitl-approval.md) §6) |
