@@ -122,6 +122,7 @@ function createCheckpointStore(opts) {
             WHERE session_id = $1
               AND principal_id = $2
               AND kind = 'final'
+              AND created_at >= now() - interval '14 days'
             ORDER BY created_at DESC
             LIMIT 20`,
           [sessionId, principalId],

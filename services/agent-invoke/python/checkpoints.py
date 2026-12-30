@@ -114,6 +114,7 @@ def create_checkpoint_store(query: Query, with_transaction: Callable | None = No
                         WHERE session_id = %s
                           AND principal_id = %s
                           AND kind = 'final'
+                          AND created_at >= now() - interval '14 days'
                         ORDER BY created_at DESC
                         LIMIT 20""",
                     [session_id, principal_id],

@@ -10,6 +10,7 @@ use crate::{
     s3_env::s3_env_from_env,
     sqlx_client::{open_pg_client, OpenClient, SqlxClient},
     store::{store_items, StoreError, StoreItem},
+    checkpoint_ttl::run_checkpoint_ttl,
     ttl::run_ttl,
     ARCHIVE_TASK, CONSOLIDATE_TASK, EMBED_TASK, GRAPH_WRITE_TASK, OBJECT_GC_TASK, TTL_TASK,
 };
@@ -388,7 +389,9 @@ impl BatchCall {
     }
 }
 
-/// Drop expired monthly partitions. Any partition that failed to drop → 500 with the full report.
+/// Drop expired monthly partitions, then expire checkpoints (14 d) and the participant ledger (97 d).
+/// Any partition or checkpoint failure → 500 with the full report. Incomplete checkpoint work is
+/// reported and left for the next daily run.
 pub fn handle_ttl_request(raw: &[u8]) -> Result<(u16, String), String> {
     let v = parse(raw)?;
     let call = match BatchCall::new(TTL_TASK, "memory.ttl", &v) {
@@ -399,10 +402,30 @@ pub fn handle_ttl_request(raw: &[u8]) -> Result<(u16, String), String> {
         Ok(c) => c,
         Err(r) => return r,
     };
-    match run_ttl(&mut pg, call.now, call.dry_run, call.run_id.as_deref()) {
-        Ok(r) if r.failed.is_empty() => call.reply(200, "done", r.to_json()),
-        Ok(r) => call.error(500, "partition_drop_failed", r.to_json()),
-        Err(e) => call.store_error(e),
+    let partitions = match run_ttl(&mut pg, call.now, call.dry_run, call.run_id.as_deref()) {
+        Ok(r) => r,
+        Err(e) => return call.store_error(e),
+    };
+    let checkpoints = match run_checkpoint_ttl(&mut pg, call.now, call.dry_run) {
+        Ok(r) => r,
+        Err(e) => return call.store_error(e),
+    };
+    let mut payload = partitions.to_json();
+    payload["checkpoints"] = checkpoints.to_json();
+    if let Some(failed) = payload["failed"].as_array_mut() {
+        failed.extend(checkpoints.failed.iter().cloned());
+    }
+    let part_failed = !partitions.failed.is_empty();
+    let ckpt_failed = !checkpoints.failed.is_empty();
+    if part_failed || ckpt_failed {
+        let code = if part_failed {
+            "partition_drop_failed"
+        } else {
+            "checkpoint_ttl_failed"
+        };
+        call.error(500, code, payload)
+    } else {
+        call.reply(200, "done", payload)
     }
 }
 

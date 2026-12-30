@@ -18,6 +18,7 @@ async function main() {
       }
       if (/FROM agent_checkpoints/.test(text) && /WHERE session_id/.test(text)) {
         assert.ok(/principal_id/.test(text), 'A2A session load must filter principal_id');
+        assert.ok(/created_at >= now\(\) - interval '14 days'/.test(text), 'A2A session load must ignore checkpoints older than 14 days');
         assert.strictEqual(params[1], 'p1');
         return {
           rows: [

@@ -86,7 +86,7 @@ for f in glob.glob(f"{root}/deploy/sql/*.sql"):
         if re.search(rf"(?:FROM|JOIN) {table}\b", counts):
             wanted |= {(table, c) for c in re.findall(r"^\s*(principal_id|owner_principal|actor|resource_id)\s", cols, re.M)}
 have = {(t, c) for c, t in re.findall(r"SELECT (\w+)(?: AS who)? FROM (\w+)", subject)}
-assert len(wanted) == 18 and not wanted - have, (len(wanted), wanted - have)
+assert len(wanted) == 19 and not wanted - have, (len(wanted), wanted - have)
 dep = read("deploy/k8s/compliance-erase/deployment.yaml")
 assert "name: aura-erase-log" in dep
 assert "erase-log.example.yaml" not in read("deploy/k8s/compliance-erase/kustomization.yaml")

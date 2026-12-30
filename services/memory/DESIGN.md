@@ -176,6 +176,7 @@ capture는 `memory_items.metadata.turn_id`와 `memory_edges.props.turn_id`를 �
 | `short_term` | 14일 | 만료 월 파티션 **DROP RESTRICT** |
 | `audit` | 12개월 | 만료 월 파티션 **DROP RESTRICT** |
 | `episodic` | 24개월 | 콜드 → **`needs_archive`** (archive 완료·`archived=true` 후에만 DROP) |
+| `agent_checkpoints` | 14일 | 만료 행 DELETE. 같은 TX에서 참여자 원장 upsert. 원장 97일. [`checkpoint_ttl.rs`](src/checkpoint_ttl.rs) |
 
 금지: Soft-delete-only · `DROP … CASCADE` · 미허용 테이블명. DDL은 공유 스키마(테넌트 RLS 밖). Pooler host만.
 

@@ -82,6 +82,8 @@
 
 요청 시각이 없는 메시지는 승인 1시간 뒤부터 새 메시지로 본다.
 
+대화 참여자는 `memory_chat_*` · `memory_items` · `agent_checkpoints` · 참여자 원장에서 읽는다. 원장이 지워진 97일 뒤에는 원장에만 있던 다른 참여자가 빠져 공유 대화가 단독으로 보일 수 있다. 원장까지 없고 다른 흔적도 없으면 계획 요청은 `404 principal_not_found`다. 둘 다 수용한 한계다.
+
 `agent.invoke.done|error` · `mcp.invoke.done|error`의 소유자는 task-bridge가 원본 task에서 적는다([`nats-task-bridge.md`](nats-task-bridge.md)). 그 전에 저장된 실패 이벤트와 Python 응답은 만료(90일)될 때까지 불명으로 남는다. done에는 사용자가 없어 공유 대화의 답변은 불명이다.
 
 ---
@@ -90,7 +92,7 @@
 
 | 저장소 | 대상 |
 |--------|------|
-| PG 대화·메모리 | (모두 기준 시각 전 행) 본인만 참여한 대화의 `memory_chat_sessions/messages` · `memory_items` · `memory_embeddings` · `memory_audit` · `memory_topic_summaries` · `memory_edges` · `agent_checkpoints` · 피드백 + 대화 밖의 본인 행 |
+| PG 대화·메모리 | (모두 기준 시각 전 행) 본인만 참여한 대화의 `memory_chat_sessions/messages` · `memory_items` · `memory_embeddings` · `memory_audit` · `memory_topic_summaries` · `memory_edges` · `agent_checkpoints` · `agent_checkpoint_participants` · 피드백 + 대화 밖의 본인 행 |
 | PG 그래프 노드 | 위 관계가 사라져 아무도 가리키지 않게 된 노드(노드는 테넌트 공용이라 남이 쓰면 보존) |
 | PG 기타 | 즐겨찾기 · 첨부 소유 기록 |
 | `refs/` 파일 | 첨부 + 지운 행이 쓰던 파일. 테넌트 범위는 `refs/` 전체 |
