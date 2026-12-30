@@ -29,7 +29,7 @@ GC 알고리즘: [`object-store-orphan-gc.md`](object-store-orphan-gc.md) · 경
 | 채팅 재열람 | `memory_content_refs(ref_kind='chat')` — 메시지 저장과 **같은 트랜잭션** · 세션 삭제 시 제거 | 세션이 있는 동안 | 기능 없음 · 만들 때 필수 |
 | 메모리 | `memory_items.metadata.content_ref` (`valid_until` 무관) | 행이 있는 동안 + 최소 90일 | 현재 동작 |
 | 감사 | `memory_audit.detail.content_ref` | 12개월(TTL) | store 쓰기가 같은 TX에서 기록 |
-| 체크포인트 | `agent_checkpoints.content_ref` | 행이 있는 동안 — **행의 보존 기간은 미정** | GC 쪽만 동작 |
+| 체크포인트 | `agent_checkpoints.content_ref` | 행 `created_at`부터 **14일**. 행이 지워진 뒤 기존 GC(객체 90일 유예) | TTL이 행을 지우고 GC가 객체를 본다 |
 | 아카이브 | `memory_content_refs(ref_kind='archive', ref_id=<archive 객체 키>)` | 아카이브 파일이 있는 동안 | 현재 동작([`memory-archive.md`](memory-archive.md)) |
 | 삭제 요청(erase) | 본인 참조는 **함께 삭제** · 다른 사용자의 참조가 있으면 보존하고 보고 | 유예 없음 | [`compliance-erase.md`](compliance-erase.md) |
 

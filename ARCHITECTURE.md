@@ -363,7 +363,8 @@ topic LTM 계층. ENUM 이름은 유지 · 의미 재정의. 정본 [`deploy/doc
 |--------|-----------|
 | `memory_items`, `memory_topic_summaries`, `memory_chat_sessions`, `memory_chat_messages`, `memory_embeddings`, `memory_nodes`, `memory_edges`, `memory_audit` | **`svc-memory`만** |
 | `tenant_meta`, `source_meta`, `user_meta`, `user_meta_items`, `control_user_secrets`, `control_attachments`, `control_audit`, **ACL/membership** (DDL·resolve/admin: [`deploy/docs/svc-control-resolve.md`](deploy/docs/svc-control-resolve.md) · [`deploy/docs/admin-ui.md`](deploy/docs/admin-ui.md) · [`deploy/docs/chat-identity-acl.md`](deploy/docs/chat-identity-acl.md) · [`deploy/sql/control_meta.sql`](deploy/sql/control_meta.sql) · [`deploy/sql/control_acl.sql`](deploy/sql/control_acl.sql)) | **`svc-control`만** |
-| `agent_checkpoints` (DDL·소유: [`deploy/docs/agent-checkpoints.md`](deploy/docs/agent-checkpoints.md) · [`deploy/sql/agent_checkpoints.sql`](deploy/sql/agent_checkpoints.sql)) | **`agent_invoke`만** (예외) |
+| `agent_checkpoints` (DDL·소유: [`deploy/docs/agent-checkpoints.md`](deploy/docs/agent-checkpoints.md) · [`deploy/sql/agent_checkpoints.sql`](deploy/sql/agent_checkpoints.sql)) | **`agent_invoke`만** (예외). 만료 행 삭제와 참여자 원장 쓰기는 svc-memory TTL만 |
+| `agent_checkpoint_tenants` · `agent_checkpoint_participants` ([`deploy/sql/agent_checkpoint_retention.sql`](deploy/sql/agent_checkpoint_retention.sql)) | **svc-memory TTL**(원장 upsert·만료 삭제) · 파기 작업자(대상 원장 삭제). `aura_agent` 접근 없음 |
 
 ### 6.1.1 컨트롤 메타 DDL (`tenant_meta` / `source_meta` / `user_meta` / `user_meta_items` / `control_audit`)
 
@@ -476,7 +477,7 @@ CREATE TABLE agent_checkpoints (
 );
 ```
 
-append-only. resume는 동일 `(tenant_id, run_id)`의 최대 `seq`(후속 구현). writer·TTL GC는 본 절 Non-goal.
+append-only. resume는 동일 `(tenant_id, run_id)`의 최대 `seq`. **보존:** `created_at`부터 **14일**(전 테넌트 공통). 기존 `aura-memory-ttl-cron`이 만료 행을 지우고, 같은 사용자가 그 대화의 `memory_chat_*`에 없을 때만 `(tenant_id, session_id, principal_id, first_seen_at, last_seen_at)` 원장을 남긴다. 원장은 최종 참여 뒤 **97일**이며 다른 행이 남아 있어도 연장하지 않는다. A2A 연속성은 14일 안의 행만 쓴다. 참조 파일은 행이 지워진 뒤 기존 object GC(90일 유예)를 따른다. 대기 원장이 생기면 대기 중 체크포인트는 `expires_at`까지 남기고 만료 정리가 건너뛴다 — 지금은 문서만, 대기 상한은 그 기능에서 정한다. 지금의 1단계 `interrupt` 행은 14일에 지운다. 상세 [`deploy/docs/agent-checkpoints.md`](deploy/docs/agent-checkpoints.md).
 
 > **구현 상태 (2026-12-23):** Node·Python writer와 agent-invoke Secret `aura-agent-pg`(전용 계정 `aura_agent` · [`agent-checkpoints.md`](deploy/docs/agent-checkpoints.md#db-계정)) · sandbox Pooler egress. A2A 연속성 읽기는 `session_id`+`principal_id`. Node·Python 모두 성공한 턴마다 `final` 행 · `task.resume`이면 같은 run의 마지막 `seq`를 잇는다(턴 상태 복원은 HITL 2단계). 잔여 = [ROADMAP 「실구현·배선 잔여」](ROADMAP.md#실구현배선-잔여-2026-12-22-코드-대조).
 
@@ -876,7 +877,7 @@ M4 OTel (Function·NATS·PG) attribute allowlist + 상관 ID + `maskSecrets` 재
 | 권한 | 승인된 `compliance_requests` 행만 파기를 시작한다. NATS 메시지는 근거가 아니다. 승인 뒤 **24시간 유예**(취소 가능) 전에는 아무것도 지우지 않으며, 승인 이후 요청된 데이터는 지우지 않는다. 테넌트 파기와 사용자 파기는 동시에 진행하지 않는다 |
 | `AURA_EVENTS` 90일 | 보관 중에도 PII 원문 최소화. 파기 대상 메시지는 덮어써 삭제하고, 소유자를 알 수 없는 메시지는 만료까지 남는다 |
 | `memory_audit` | 무기한 원문 금지 — 요약/해시·ref만 또는 TTL 파티션(§6.2.2)과 정합 |
-| 작업 | `aura.tasks.compliance.erase` (**별도** Deployment · memory 파드 비포함 · `erase≠object_gc`) · [`deploy/docs/compliance-erase.md`](deploy/docs/compliance-erase.md) · [`services/compliance/`](services/compliance/). 이 작업자는 `memory_*`·`agent_checkpoints`·`control_*`의 개인정보 행을 **삭제할 수 있는 예외**다(쓰기 소유권 규칙의 유일한 예외 · 삭제와 대화 목록의 옛 제목 정리만). ns `aura-mcp-secrets`에는 `delete` 권한만 갖는다 |
+| 작업 | `aura.tasks.compliance.erase` (**별도** Deployment · memory 파드 비포함 · `erase≠object_gc`) · [`deploy/docs/compliance-erase.md`](deploy/docs/compliance-erase.md) · [`services/compliance/`](services/compliance/). 이 작업자는 `memory_*`·`agent_checkpoints`·`agent_checkpoint_participants`·`control_*`의 개인정보 행을 **삭제할 수 있는 예외**다(쓰기 소유권 규칙의 예외 · 삭제와 대화 목록의 옛 제목 정리만). svc-memory 일일 TTL도 만료된 `agent_checkpoints`와 만료된 참여자 원장을 지우는 예외다. ns `aura-mcp-secrets`에는 `delete` 권한만 갖는다 |
 
 > **구현 상태 (2026-12-29):** `compliance.erase`는 원본을 직접 지운다. 볼륨 암호화 적용은 아직 없다. 복구 뒤 재파기는 구현됐고, 랩에는 파기 기록 전용 버킷(Cloudflare R2 · 90일 bucket lock)이 준비됐다. 사용자 탈퇴·테넌트 해지는 설계만 있다. `memory_audit` 기록은 svc-memory 쓰기와 같은 트랜잭션이다([`services/memory/DESIGN.md`](services/memory/DESIGN.md) «memory_audit 기록»). 잔여 = [ROADMAP 「실구현·배선 잔여」](ROADMAP.md#실구현배선-잔여-2026-12-22-코드-대조).
 

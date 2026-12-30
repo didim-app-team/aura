@@ -23,6 +23,7 @@ ENSURE_FILES=(
   memory_chat_messages.sql
   memory_partitions_ensure.sql
   agent_checkpoints.sql
+  agent_checkpoint_retention.sql
   memory_content_objects.sql
   memory_archive_files.sql
   job_runs.sql

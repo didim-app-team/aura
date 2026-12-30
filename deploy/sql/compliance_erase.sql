@@ -153,6 +153,7 @@ RETURNS TABLE (session_id text, shared boolean) LANGUAGE sql STABLE AS $$
     UNION ALL SELECT i.session_id, i.principal_id, memory_source_time(i.metadata ->> 'turn_id', i.created_at)
       FROM memory_items i WHERE i.session_id IS NOT NULL
     UNION ALL SELECT c.session_id, c.principal_id, memory_source_time(c.run_id, c.created_at) FROM agent_checkpoints c
+    UNION ALL SELECT p.session_id, p.principal_id, p.last_seen_at FROM agent_checkpoint_participants p
     UNION ALL SELECT f.session_id, f.principal_id, f.updated_at FROM control_chat_feedback f WHERE f.session_id IS NOT NULL
     UNION ALL SELECT t.session_id, NULL, memory_source_time(t.last_processed_turn_id, t.updated_at) FROM memory_topic_summaries t
     UNION ALL SELECT e.props ->> 'session_id', NULL, memory_source_time(e.props ->> 'turn_id', e.created_at)
@@ -197,7 +198,9 @@ LANGUAGE sql STABLE AS $$
       'chat_messages', (SELECT count(*) FROM memory_chat_messages m WHERE (p IS NULL OR m.principal_id = p)
         AND memory_source_time(m.turn_id, m.created_at) < cutoff),
       'checkpoints', (SELECT count(*) FROM agent_checkpoints c WHERE (p IS NULL OR c.principal_id = p)
-        AND memory_source_time(c.run_id, c.created_at) < cutoff),
+        AND memory_source_time(c.run_id, c.created_at) < cutoff)
+        + (SELECT count(*) FROM agent_checkpoint_participants r WHERE (p IS NULL OR r.principal_id = p)
+        AND r.last_seen_at < cutoff),
       'feedback', (SELECT count(*) FROM control_chat_feedback f WHERE (p IS NULL OR f.principal_id = p) AND f.updated_at < cutoff),
       'favorites', (SELECT count(*) FROM control_favorites f WHERE (p IS NULL OR f.principal_id = p) AND f.created_at < cutoff),
       'attachments', (SELECT count(*) FROM control_attachments a WHERE (p IS NULL OR a.principal_id = p) AND a.created_at < cutoff),
@@ -240,6 +243,7 @@ LANGUAGE sql STABLE AS $$
     UNION SELECT principal_id FROM memory_chat_messages
     UNION SELECT principal_id FROM memory_items
     UNION SELECT principal_id FROM agent_checkpoints
+    UNION SELECT principal_id FROM agent_checkpoint_participants
     UNION SELECT principal_id FROM memory_archive_subjects
     UNION SELECT principal_id FROM control_chat_feedback
     UNION SELECT principal_id FROM control_favorites

@@ -21,6 +21,7 @@ async def test_a2a_session_load_filters_principal():
             return [{"id": "id-1", "seq": 1}]
         if "FROM agent_checkpoints" in text and "session_id" in text:
             assert "principal_id" in text
+            assert "created_at >= now() - interval '14 days'" in text
             assert params[1] == "p1"
             return [
                 {

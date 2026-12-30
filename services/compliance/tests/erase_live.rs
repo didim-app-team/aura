@@ -8,6 +8,7 @@ use aura_compliance_erase::secrets::{personal_secret_name, SecretStore};
 use aura_compliance_erase::{not_checked_policy, process_next, DONE_SUBJECT, ERROR_SUBJECT, PARTIAL_SUBJECT};
 use aura_memory::archive::{run_archive, ArchiveStore};
 use aura_memory::archive_file::{decode, text};
+use aura_memory::checkpoint_ttl::run_checkpoint_ttl;
 use aura_memory::object_gc::ObjectStore;
 use aura_memory::pg_dsn::{database_url, pooler_dsn_from_env};
 use aura_memory::sqlx_client::SqlxClient;
@@ -1091,4 +1092,71 @@ fn an_unlogged_erasure_in_progress_keeps_the_restore_closed() {
         assert_eq!(t.result(&started)["status"], "running");
         assert_eq!(t.result(&waiting)["status"], "approved");
     }
+}
+
+fn expire_old_checkpoints(t: &mut T) {
+    t.q("UPDATE agent_checkpoints SET created_at = now() - interval '15 days'");
+    let r = run_checkpoint_ttl(&mut t.c, Utc::now(), false).unwrap();
+    assert!(r.failed.is_empty(), "{r:?}");
+}
+
+/// Builder/eval turns leave the participant only on the checkpoint. After 14 days the ledger keeps judgement.
+#[test]
+#[ignore = "needs a throwaway Postgres"]
+fn erase_after_checkpoint_expiry_matches_the_ledger() {
+    let mut t = T::new();
+    t.q("INSERT INTO agent_checkpoints (tenant_id, run_id, session_id, principal_id, seq, kind)
+         VALUES ('{t}', 'r-eval', 's-eval', 'alice', 0, 'final')");
+    t.ev.add("aura.events.agent.invoke.done", 48,
+        json!({"tenant_id": t.id, "payload": {"session_id": "s-eval", "run_id": run_id(48), "output": {"text": "x"}}}));
+    expire_old_checkpoints(&mut t);
+    assert_eq!(t.n("agent_checkpoints"), 0);
+    assert_eq!(t.n("agent_checkpoint_participants"), 1);
+    let (status, plan) = admin(&t, "POST", "/v1/erasures", json!({"scope": "user", "principal_id": "alice"}));
+    assert_eq!(status, 201, "{plan}");
+    let id = plan["erasure"]["request_id"].as_str().unwrap().to_string();
+    let path = format!("/v1/erasures/{id}");
+    assert_eq!(admin(&t, "POST", &format!("{path}/approve"), json!({"confirm": "alice"})).0, 202);
+    t.q(&format!("UPDATE compliance_requests SET approved_at = approved_at - interval '25 hours',
+                  execute_after = execute_after - interval '25 hours' WHERE request_id = '{id}';;
+                  UPDATE job_runs SET not_before = now() WHERE job = 'compliance.erase'"));
+    t.step();
+    t.step();
+    assert_eq!(t.n("agent_checkpoint_participants"), 0);
+    assert_eq!(t.ev.left(), 0, "alice's done event is identified through the ledger");
+    assert_eq!(t.result(&id)["verification"], "clean", "{}", t.result(&id));
+}
+
+/// Another participant only on an expired checkpoint still makes the conversation shared.
+#[test]
+#[ignore = "needs a throwaway Postgres"]
+fn shared_session_stays_shared_after_the_other_checkpoint_expires() {
+    let mut t = T::new();
+    t.chat("alice", "s-share", ("A", "B"), "alice");
+    t.q("INSERT INTO agent_checkpoints (tenant_id, run_id, session_id, principal_id, seq, kind)
+         VALUES ('{t}', 'r-bob', 's-share', 'bob', 0, 'final')");
+    expire_old_checkpoints(&mut t);
+    assert_eq!(t.n("agent_checkpoint_participants WHERE principal_id = 'bob'"), 1);
+    let r = t.request(Some("alice"), "approved");
+    t.step();
+    t.step();
+    let res = t.result(&r);
+    assert_eq!(res["report"]["verification"]["not_erased"]["shared_sessions"], 1, "{res}");
+    assert_eq!(t.n("agent_checkpoint_participants WHERE principal_id = 'bob'"), 1);
+    assert_eq!(t.n("memory_chat_sessions"), 1, "shared conversation stays");
+}
+
+/// Ordinary chat still erases the same after checkpoints expire: chat tables remain.
+#[test]
+#[ignore = "needs a throwaway Postgres"]
+fn ordinary_chat_erase_is_unchanged_after_checkpoint_expiry() {
+    let mut t = T::new();
+    t.chat("alice", "s-alice", ("Alice", "Corp"), "alice");
+    expire_old_checkpoints(&mut t);
+    assert_eq!(t.n("agent_checkpoints"), 0);
+    assert_eq!(t.n("agent_checkpoint_participants"), 0, "alice is already in memory_chat_*");
+    let r = t.request(Some("alice"), "approved");
+    t.step();
+    t.step();
+    assert_eq!(t.result(&r)["verification"], "clean", "{}", t.result(&r));
 }

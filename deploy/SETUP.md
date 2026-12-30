@@ -384,7 +384,8 @@ bash deploy/scripts/check-agent-checkpoints.sh   # DDL + FORCE RLS + ownership d
 | DDL | [`sql/agent_checkpoints.sql`](sql/agent_checkpoints.sql) — FORCE RLS · UNIQUE`(tenant_id, run_id, seq)` · kind `turn`/`tool`/`final` |
 | 쓰기 | **`agent_invoke`만** (Zero Direct Write 예외) · Pooler + `set_config(..., true)` |
 | DB 계정 | `aura_agent` · `ensure-agent-checkpoint-dsn.sh`(DDL 다음 · 제품 적용에 포함) · `smoke-agent-db-role.sh` |
-| Non-goals | Pooler writer 본구현 · resume API · TTL/partition GC · 라이브 apply 필수 |
+| 보존 | 체크포인트 14일 · 참여자 원장 97일 · [`docs/agent-checkpoints.md`](docs/agent-checkpoints.md) · TTL [`docs/memory-ttl-drop.md`](docs/memory-ttl-drop.md) |
+| Non-goals | 라이브 apply 필수 |
 
 ### `aura.rpc.control.resolve` 브리지 · Warm Core RR (M3)
 
@@ -528,7 +529,7 @@ bash deploy/scripts/check-memory-archive.sh   # Parquet → 검증 → DROP Cron
 | 항목 | 고정 |
 |------|------|
 | 수치 | [`docs/memory-ttl-policy.md`](docs/memory-ttl-policy.md) — short **14일** · epi **24개월** · audit **12개월** · 일 1회 |
-| M4 DROP | [`docs/memory-ttl-drop.md`](docs/memory-ttl-drop.md) · CronJob `k8s/memory-ttl/` · `services/memory/src/ttl.rs` · 미리보기 `AURA_TTL_DRY_RUN=1` |
+| M4 DROP | [`docs/memory-ttl-drop.md`](docs/memory-ttl-drop.md) · CronJob `k8s/memory-ttl/` · `services/memory/src/ttl.rs` · 체크포인트 [`checkpoint_ttl.rs`](../services/memory/src/checkpoint_ttl.rs) · 미리보기 `AURA_TTL_DRY_RUN=1` |
 | short_term / audit | 만료 월 파티션 **DROP RESTRICT** |
 | episodic | 콜드 → `needs_archive` (archive 후 DROP) |
 | 태스크 | `aura.tasks.memory.ttl` (식별용 · consumer 없음 · CronJob 실행) |
