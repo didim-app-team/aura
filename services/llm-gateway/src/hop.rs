@@ -60,12 +60,10 @@ impl NopsyKeyBook {
 
     fn reload(&self) {
         let Some(path) = &self.path else { return };
-        let Ok(raw) = fs::read_to_string(path) else {
-            return;
-        };
         let mut st = self.inner.lock().unwrap();
-        if let Some(map) = parse_keys(&raw) {
-            st.tenants = map;
+        match fs::read_to_string(path).ok().as_deref().and_then(parse_keys) {
+            Some(map) => st.tenants = map,
+            None => st.tenants.clear(),
         }
     }
 }

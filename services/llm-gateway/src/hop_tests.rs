@@ -1080,16 +1080,88 @@ fn embeddings_hop_rejects_nopsy_virtual_model_name() {
     assert_eq!(seen.calls.load(Ordering::SeqCst), 0);
 }
 
+fn temp_keys_dir(tag: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "aura-nopsy-keys-{}-{}-{}",
+        tag,
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
 #[test]
 fn key_file_hot_reload() {
-    let dir = std::env::temp_dir().join(format!("aura-nopsy-keys-{}", std::process::id()));
-    let _ = std::fs::create_dir_all(&dir);
+    let dir = temp_keys_dir("reload");
     let path = dir.join("keys.json");
     std::fs::write(&path, r#"{"t1":"nopsy_vk_old_s3cret"}"#).unwrap();
     let book = NopsyKeyBook::from_path(Some(path.to_str().unwrap().into()));
     assert_eq!(book.token("t1").as_deref(), Some("nopsy_vk_old_s3cret"));
     std::fs::write(&path, r#"{"t1":"nopsy_vk_new_s3cret"}"#).unwrap();
     assert_eq!(book.token("t1").as_deref(), Some("nopsy_vk_new_s3cret"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn key_file_missing_or_invalid_clears_map() {
+    let dir = temp_keys_dir("clear");
+    let path = dir.join("keys.json");
+    std::fs::write(&path, r#"{"t1":"nopsy_vk_old_s3cret"}"#).unwrap();
+    let book = NopsyKeyBook::from_path(Some(path.to_str().unwrap().into()));
+    assert_eq!(book.token("t1").as_deref(), Some("nopsy_vk_old_s3cret"));
+    std::fs::remove_file(&path).unwrap();
+    assert_eq!(book.token("t1"), None);
+    std::fs::write(&path, r#"{"t1":"nopsy_vk_new_s3cret"}"#).unwrap();
+    assert_eq!(book.token("t1").as_deref(), Some("nopsy_vk_new_s3cret"));
+    std::fs::write(&path, "not-json").unwrap();
+    assert_eq!(book.token("t1"), None);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn deleted_key_file_is_403_and_does_not_call_nopsy() {
+    let dir = temp_keys_dir("gone");
+    let path = dir.join("keys.json");
+    std::fs::write(&path, r#"{"t1":"nopsy_vk_test_s3cret"}"#).unwrap();
+    let (url, seen) = mock_nopsy(200, |_| chat_ok("from-nopsy"));
+    let keys = NopsyKeyBook::from_path(Some(path.to_str().unwrap().into()));
+    let providers: Vec<Box<dyn ChatProvider>> = vec![Box::new(hop(&url, keys))];
+    let billing = BillingStore::default();
+    let body = json!({"model":"exaone","messages":[{"role":"user","content":"hi"}]});
+    let first = chat_completions(
+        "t1",
+        &body,
+        None,
+        &tiers(),
+        &providers,
+        &billing,
+        None,
+        None,
+        None,
+        None,
+    );
+    assert_eq!(first.status, 200, "{}", first.body);
+    assert_eq!(seen.calls.load(Ordering::SeqCst), 1);
+    std::fs::remove_file(&path).unwrap();
+    let second = chat_completions(
+        "t1",
+        &body,
+        None,
+        &tiers(),
+        &providers,
+        &billing,
+        None,
+        None,
+        None,
+        None,
+    );
+    assert_eq!(second.status, 403, "{}", second.body);
+    assert_eq!(second.body["error"], "nopsy_key_missing");
+    assert_eq!(seen.calls.load(Ordering::SeqCst), 1);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

@@ -26,6 +26,8 @@ grep -q '64 MiB' "$DESIGN" || fail "DESIGN must keep hop-only Nopsy JSON 64 MiB"
 grep -q 'GET /v1/models' "$DESIGN" || fail "DESIGN must keep embeddings hop models 401"
 grep -q '홉하면 `400`' "$DESIGN" || fail "DESIGN must keep live hop virtual model 400"
 grep -q 'chat·embeddings 모두 Nopsy가 `400`' "$DESIGN" || fail "DESIGN must keep leftover PII on chat and embeddings"
+grep -q '파일이 없거나 JSON이 아니면 맵을 비운다' "$DESIGN" || fail "DESIGN must keep fail-closed key file reload"
+grep -q 'key_file_missing_or_invalid_clears_map' "$ROOT/services/llm-gateway/src/hop_tests.rs" || fail "hop tests must clear the map when the key file is gone"
 ok "docs name the live hop check"
 
 if [[ ! -d "$NOPSY_ROOT/crates/nopsy-gateway" ]]; then
