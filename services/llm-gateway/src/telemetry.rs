@@ -145,6 +145,24 @@ pub fn llm_span(
     }
     let cache_hit = aura["cache"]["hit"].as_bool().unwrap_or(false);
     s.set("aura.llm.cache_hit", cache_hit);
+    if let Some(id) = aura["nopsy"]["request_id"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+    {
+        s.set("aura.nopsy.request_id", id);
+    }
+    if let Some(m) = aura["nopsy"]["resolved_model"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+    {
+        s.set("aura.nopsy.resolved_model", m);
+    }
+    if let Some(p) = aura["nopsy"]["backend_pool"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+    {
+        s.set("aura.nopsy.backend_pool", p);
+    }
     let usage = &body["usage"];
     let completion = usage["completion_tokens"].as_u64().unwrap_or(0);
     if status == 200 && !cache_hit {

@@ -21,6 +21,12 @@ tracing = { workspace = true }
 regex = "1.11"
 ureq = { version = "2.12", default-features = false, features = ["json", "tls"] }
 sha2 = "0.10"
+http = "1"
+async-trait = "0.1"
+futures = "0.3"
+nopsy-common = { git = "https://github.com/didim-app-team/nopsy.git", rev = "64b9939" }
+nopsy-guardrail = { git = "https://github.com/didim-app-team/nopsy.git", rev = "64b9939", features = ["ml-onnx"] }
+nopsy-cache = { git = "https://github.com/didim-app-team/nopsy.git", rev = "64b9939", features = ["valkey"] }
 aura-log = { workspace = true }
 aura-nats = { workspace = true }
 aura-otel = { workspace = true }

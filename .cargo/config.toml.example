@@ -1,0 +1,7 @@
+# Copy to `.cargo/config.toml` (gitignored) for local nopsy crate development.
+# Path is relative to this `.cargo/` directory.
+
+[patch."https://github.com/didim-app-team/nopsy.git"]
+nopsy-common = { path = "../nopsy/crates/nopsy-common" }
+nopsy-guardrail = { path = "../nopsy/crates/nopsy-guardrail" }
+nopsy-cache = { path = "../nopsy/crates/nopsy-cache" }

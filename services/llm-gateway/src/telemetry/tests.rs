@@ -166,6 +166,24 @@ fn errors_and_cache_hits() {
 }
 
 #[test]
+fn nopsy_hop_headers_are_recorded_on_the_span() {
+    let ctx = RequestCtx {
+        tenant: "t1".into(),
+        ..Default::default()
+    };
+    let mut body = ok_body();
+    body["aura"]["nopsy"] = json!({
+        "request_id": "req-1",
+        "resolved_model": "exaone",
+        "backend_pool": "agg",
+    });
+    let s = llm_span(&ctx, &json!({}), 200, &body, &Timing::new(), None);
+    assert_eq!(s.attributes["aura.nopsy.request_id"], "req-1");
+    assert_eq!(s.attributes["aura.nopsy.resolved_model"], "exaone");
+    assert_eq!(s.attributes["aura.nopsy.backend_pool"], "agg");
+}
+
+#[test]
 fn prometheus_parse() {
     let text = "# HELP vllm:kv_cache_usage_perc x\n# TYPE vllm:kv_cache_usage_perc gauge\n\
         vllm:kv_cache_usage_perc{model_name=\"a\"} 0.25\nvllm:kv_cache_usage_perc{model_name=\"b\"} 0.5\n\
@@ -195,9 +213,11 @@ fn targets_from_providers_json() {
         {"name":"v","kind":"vllm","baseUrl":"http://vllm:8000/v1"},
         {"name":"g","kind":"sglang","baseUrl":"http://sg:30000/v1/"},
         {"name":"o","kind":"ollama","baseUrl":"http://o:11434/v1"},
-        {"name":"x","kind":"openai"},{"kind":"stub"}]}"#;
+        {"name":"x","kind":"openai"},{"kind":"stub"},
+        {"name":"n","kind":"nopsy","baseUrl":"http://nopsy:8080/v1"}]}"#;
     let t = engine_targets(raw);
     assert_eq!(t.len(), 3);
+    assert!(t.iter().all(|target| target.kind != "nopsy"));
     assert_eq!(
         t[0].metrics_url.as_deref(),
         Some("http://vllm:8000/metrics")

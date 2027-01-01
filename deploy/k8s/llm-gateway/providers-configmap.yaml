@@ -1,5 +1,7 @@
 # Provider catalog for aura-llm-gateway. API keys stay in Secret via apiKeyEnv.
-# Kinds: stub | ollama | openai | vllm (:8000) | sglang (:30000).
+# Kinds: stub | ollama | openai | vllm (:8000) | sglang (:30000) | nopsy.
+# aura + nopsy uses kind nopsy plus Secret aura-llm-nopsy-keys. Chat hop ignores providers[].model pin.
+# Lab default stays vllm.
 # Lab default: in-cluster vLLM gemma (ns infra · infra-llm-gemma:8000) + TEI bge-m3 (infra-embedding).
 # (Previously Mac OrbStack host.orb.internal Ollama — does not resolve on the Linux lab host.)
 # Weights are not hosted by this pod.

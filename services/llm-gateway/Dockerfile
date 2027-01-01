@@ -12,6 +12,7 @@ COPY services/memory ./services/memory
 COPY services/compliance ./services/compliance
 COPY services/auth ./services/auth
 COPY services/otlp-ingester ./services/otlp-ingester
+# nopsy crates are git deps; the image build fetches the pinned rev.
 RUN cargo build -p aura-llm-gateway --release
 
 FROM gcr.io/distroless/cc-debian12:nonroot

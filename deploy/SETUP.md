@@ -427,8 +427,9 @@ bash deploy/scripts/check-egress-block-verify.sh   # NP·Environment 권한 + of
 bash deploy/scripts/check-llm-gateway.sh          # LLM Gateway 최소 + Function egress guard (no cluster)
 bash deploy/scripts/check-llm-gateway-fallback-billing.sh  # Fallback 모델 + 테넌트 과금 대시보드 (no live provider)
 bash deploy/scripts/check-llm-gateway-router.sh   # aura-auto 휴리스틱 콘텐츠 라우터 (no live provider)
-bash deploy/scripts/check-llm-gateway-cache.sh    # response exact-match cache (process-local TTL 300s)
+bash deploy/scripts/check-llm-gateway-cache.sh    # exact-match cache · TTL 300s · optional Aura Valkey L2
 bash deploy/scripts/check-llm-gateway-budget.sh   # tenant hard $ budget (max_budget+budget_duration → 402)
+bash deploy/scripts/check-llm-gateway-nopsy-hop.sh  # sibling ../nopsy 실제 nopsy-gateway 홉 (CI SKIP)
 bash deploy/scripts/check-high-risk-tenant-nodepool.sh  # 고위험 RuntimeClass=kata + 전용 노드풀 정책 (no live pool)
 bash deploy/scripts/check-dlq-replay.sh                 # DLQ Replay 런북 + plan selftest (no live NATS)
 bash deploy/scripts/check-nats-mtls-secrets.sh  # NATS mTLS overlay + secrets mask/TTL cache (no live cert)
@@ -445,7 +446,7 @@ bash deploy/scripts/check-service-rust-phase0.sh    # Rust Phase 0 workspace · 
 | 매니페스트 | `k8s/mcp-invoke/` (MQT) · `k8s/mcp-invoke-rpc/` (poolmgr; **MQT 없음**) · `k8s/nats-rpc-bridge/` · `k8s/sandbox-egress/` · `k8s/llm-gateway/` |
 | PG | **금지** (Zero Direct Write) |
 | 격리 | 비root·seccomp Environment · `default` 전체 Egress deny-default (`apply-sandbox-egress.sh` · `smoke-sandbox-egress.sh`) ([`docs/mcp-bundle-isolation.md`](docs/mcp-bundle-isolation.md)) · 차단 검증 ([`docs/egress-block-verify.md`](docs/egress-block-verify.md)) · M5 고위험=`kata`+전용 노드풀 ([`docs/high-risk-tenant-nodepool.md`](docs/high-risk-tenant-nodepool.md) · `check-high-risk-tenant-nodepool.sh`) |
-| LLM | Function → `aura-llm-gateway`만 ([`docs/llm-gateway.md`](docs/llm-gateway.md) · `check-llm-gateway.sh`) · M5 Fallback/과금 [`docs/llm-gateway-fallback-billing.md`](docs/llm-gateway-fallback-billing.md) · `check-llm-gateway-fallback-billing.sh` · M5.1 라우터 [`docs/llm-gateway-router.md`](docs/llm-gateway-router.md) · `check-llm-gateway-router.sh` · M5 exact-match cache [`docs/llm-gateway-cache.md`](docs/llm-gateway-cache.md) · `check-llm-gateway-cache.sh` · M5 hard $ budget [`docs/llm-gateway-budget.md`](docs/llm-gateway-budget.md) · `check-llm-gateway-budget.sh` |
+| LLM | Function → `aura-llm-gateway`만 ([`docs/llm-gateway.md`](docs/llm-gateway.md) · `check-llm-gateway.sh`) · M5 Fallback/과금 [`docs/llm-gateway-fallback-billing.md`](docs/llm-gateway-fallback-billing.md) · `check-llm-gateway-fallback-billing.sh` · M5.1 라우터 [`docs/llm-gateway-router.md`](docs/llm-gateway-router.md) · `check-llm-gateway-router.sh` · M5 exact-match cache [`docs/llm-gateway-cache.md`](docs/llm-gateway-cache.md) · `check-llm-gateway-cache.sh` · M5 hard $ budget [`docs/llm-gateway-budget.md`](docs/llm-gateway-budget.md) · `check-llm-gateway-budget.sh` · `aura + nopsy` 홉 [`docs/llm-gateway.md`](docs/llm-gateway.md) · `check-llm-gateway-nopsy-hop.sh` |
 | NATS TLS | overlay [`k8s/nats-mtls/`](k8s/nats-mtls/) · 인증서 `nats-certs.sh` · 전환 절차·mask/TTL [`docs/nats-mtls-secrets.md`](docs/nats-mtls-secrets.md) · `check-nats-mtls-secrets.sh` |
 | OTel (M4) | Function·NATS·PG attrs + mask [`docs/otel-function-nats-pg.md`](docs/otel-function-nats-pg.md) · `check-otel-function-nats-pg.sh` · [`../services/otel/`](../services/otel/) |
 | erase (M4) | 개인정보 파기 [`docs/compliance-erase.md`](docs/compliance-erase.md) · `check-compliance-erase.sh` · [`../services/compliance/`](../services/compliance/) · `k8s/compliance-erase/` |

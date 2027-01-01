@@ -1,14 +1,15 @@
 //! aura-llm-gateway — HTTP surface. Providers from ConfigMap `providers.json` (lab=ollama).
 //! Function clients stay at services/llm-gateway/clients/client.js · client.py.
 
-use aura_llm_gateway::{
-    BodyReader, Request, MAX_CHAT_BYTES, MAX_EMBEDDINGS_BYTES,
-    budget_book_from_providers_json, chat_completions, chat_completions_stream,
-    embedding_provider_from_json, embeddings, load_providers_file, BillingStore, ChatResult, CircuitBreaker, EmbeddingProvider, LlmRateLimiter, ProviderCatalog,
-    ResponseCache, TenantBudgetBook, DEFAULT_BURST, DEFAULT_CIRCUIT_COOLDOWN_MS, DEFAULT_CIRCUIT_FAILURES,
-    DEFAULT_RATE_PER_SEC,
-};
 use aura_llm_gateway::telemetry::{engine_targets, llm_span, EngineBook, RequestCtx, Timing};
+use aura_llm_gateway::{
+    budget_book_from_providers_json, chat_completions, chat_completions_stream, chat_max_bytes,
+    embedding_provider_from_json, embeddings, hop, init_guardrail, load_providers_file,
+    BillingStore, BodyReader, ChatResult, CircuitBreaker, EmbeddingProvider, LlmRateLimiter,
+    ProviderCatalog, Request, ResponseCache, TenantBudgetBook, DEFAULT_BURST,
+    DEFAULT_CIRCUIT_COOLDOWN_MS, DEFAULT_CIRCUIT_FAILURES, DEFAULT_RATE_PER_SEC,
+    MAX_EMBEDDINGS_BYTES,
+};
 use aura_otel::trace::Exporter;
 use axum::body::Body;
 use axum::extract::State;
@@ -22,6 +23,7 @@ use std::time::{Duration, Instant};
 
 struct AppState {
     bodies: BodyReader,
+    chat_max: usize,
     billing: BillingStore,
     catalog: ProviderCatalog,
     rate: LlmRateLimiter,
@@ -35,6 +37,7 @@ struct AppState {
     /// Set once NATS is reachable; until then (or without NATS_URL) no spans are sent.
     spans: OnceLock<Exporter>,
     engines: EngineBook,
+    nopsy_base: Option<String>,
 }
 
 #[tokio::main]
@@ -58,30 +61,51 @@ async fn main() {
     });
 
     let providers_raw = std::fs::read_to_string(&path).unwrap_or_default();
+    if let Err(e) = init_guardrail(&providers_raw) {
+        tracing::error!("guardrail_ml failed to start: {e}");
+        std::process::exit(1);
+    }
     let budget = budget_book_from_providers_json(&providers_raw, now.clone());
 
     let state = Arc::new(AppState {
         bodies: BodyReader::default(),
+        chat_max: chat_max_bytes(&providers_raw),
         billing: BillingStore::default(),
         catalog,
         rate: LlmRateLimiter::new(DEFAULT_RATE_PER_SEC, DEFAULT_BURST, now.clone()),
         embeddings: embedding_provider_from_json(&providers_raw),
         embeddings_rate: LlmRateLimiter::new(DEFAULT_RATE_PER_SEC, DEFAULT_BURST, now.clone()),
-        circuit: CircuitBreaker::new(DEFAULT_CIRCUIT_FAILURES, DEFAULT_CIRCUIT_COOLDOWN_MS, now.clone()),
-        cache: ResponseCache::with_default_ttl(now),
+        circuit: CircuitBreaker::new(
+            DEFAULT_CIRCUIT_FAILURES,
+            DEFAULT_CIRCUIT_COOLDOWN_MS,
+            now.clone(),
+        ),
+        cache: llm_cache(now).await,
         budget,
         spans: OnceLock::new(),
         engines: EngineBook::default(),
+        nopsy_base: hop::nopsy_base_from_json(&providers_raw),
     });
-    let poll_ms: u64 = std::env::var("AURA_LLM_ENGINE_METRICS_MS").ok().and_then(|s| s.parse().ok()).unwrap_or(1000);
-    state.engines.start(engine_targets(&providers_raw), Duration::from_millis(poll_ms));
+    let poll_ms: u64 = std::env::var("AURA_LLM_ENGINE_METRICS_MS")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(1000);
+    state.engines.start(
+        engine_targets(&providers_raw),
+        Duration::from_millis(poll_ms),
+    );
     if let Ok(url) = std::env::var("NATS_URL") {
         let st = state.clone();
         tokio::spawn(async move {
             loop {
                 match aura_nats::connect_from_env(&url).await {
                     Ok(nc) => {
-                        let _ = st.spans.set(Exporter::spawn(nc, "aura-llm-gateway", 1024, Duration::from_secs(1)));
+                        let _ = st.spans.set(Exporter::spawn(
+                            nc,
+                            "aura-llm-gateway",
+                            1024,
+                            Duration::from_secs(1),
+                        ));
                         return;
                     }
                     Err(e) => {
@@ -98,6 +122,7 @@ async fn main() {
         .route("/v1/chat/completions", post(chat))
         .route("/v1/embeddings", post(embed))
         .route("/v1/billing/usage", get(usage))
+        .route("/v1/models", get(models))
         .with_state(state);
 
     let port: u16 = std::env::var("PORT")
@@ -115,13 +140,24 @@ async fn embed(
     headers: axum::http::HeaderMap,
     body: Body,
 ) -> Response {
-    let tenant = headers.get("x-aura-tenant-id").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+    let tenant = headers
+        .get("x-aura-tenant-id")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_string();
     let req = match st.bodies.read(&headers, body, MAX_EMBEDDINGS_BYTES).await {
         Ok(r) => r,
         Err(refused) => return json_response(refused),
     };
     let out = tokio::task::spawn_blocking(move || {
-        embeddings(&tenant, &req.body, st.embeddings.as_ref(), &st.billing, &st.embeddings_rate, &st.budget)
+        embeddings(
+            &tenant,
+            &req.body,
+            st.embeddings.as_ref(),
+            &st.billing,
+            &st.embeddings_rate,
+            &st.budget,
+        )
     })
     .await
     .unwrap_or_else(join_error);
@@ -143,7 +179,7 @@ async fn chat(
         .and_then(|v| v.to_str().ok())
         .map(str::to_string);
     let ctx = RequestCtx::from_headers(&headers);
-    let req = match st.bodies.read(&headers, body, MAX_CHAT_BYTES).await {
+    let req = match st.bodies.read(&headers, body, st.chat_max).await {
         Ok(r) => r,
         Err(refused) => return json_response(refused),
     };
@@ -176,8 +212,17 @@ async fn chat(
 fn record_span(st: &AppState, ctx: &RequestCtx, req: &Value, out: &ChatResult, mut timing: Timing) {
     let Some(ex) = st.spans.get() else { return };
     timing.end = Instant::now();
-    let engine = out.body["aura"]["provider"].as_str().and_then(|p| st.engines.get(p));
-    ex.record(llm_span(ctx, req, out.status, &out.body, &timing, engine.as_ref()));
+    let engine = out.body["aura"]["provider"]
+        .as_str()
+        .and_then(|p| st.engines.get(p));
+    ex.record(llm_span(
+        ctx,
+        req,
+        out.status,
+        &out.body,
+        &timing,
+        engine.as_ref(),
+    ));
 }
 
 enum StreamMsg {
@@ -228,26 +273,32 @@ async fn chat_stream(
         Some(StreamMsg::Delta(d)) => d,
         None => return json_response(join_error("stream_worker_gone")),
     };
-    let head = futures_util::stream::once(async move { Ok::<_, std::convert::Infallible>(delta_event(&first)) });
+    let head = futures_util::stream::once(async move {
+        Ok::<_, std::convert::Infallible>(delta_event(&first))
+    });
     let span_ctx = Arc::new((st_span, ctx, span_req));
     let rest = futures_util::stream::unfold(Some(rx), move |rx| {
         let span_ctx = span_ctx.clone();
         async move {
-        let mut rx = rx?;
-        match rx.recv().await {
-            Some(StreamMsg::Delta(d)) => Some((Ok(delta_event(&d)), Some(rx))),
-            Some(StreamMsg::Done(out, timing)) => {
-                let (st_span, ctx, span_req) = &*span_ctx;
-                record_span(st_span, ctx, &span_req.body, &out, timing);
-                let mut final_body = out.body;
-                if out.status != 200 {
-                    tracing::error!(status = out.status, "answer failed: {}", final_body["error"]);
-                    final_body["status"] = json!(out.status);
+            let mut rx = rx?;
+            match rx.recv().await {
+                Some(StreamMsg::Delta(d)) => Some((Ok(delta_event(&d)), Some(rx))),
+                Some(StreamMsg::Done(out, timing)) => {
+                    let (st_span, ctx, span_req) = &*span_ctx;
+                    record_span(st_span, ctx, &span_req.body, &out, timing);
+                    let mut final_body = out.body;
+                    if out.status != 200 {
+                        tracing::error!(
+                            status = out.status,
+                            "answer failed: {}",
+                            final_body["error"]
+                        );
+                        final_body["status"] = json!(out.status);
+                    }
+                    Some((Ok(format!("data: {final_body}\n\ndata: [DONE]\n\n")), None))
                 }
-                Some((Ok(format!("data: {final_body}\n\ndata: [DONE]\n\n")), None))
+                None => None,
             }
-            None => None,
-        }
         }
     });
     let stream = futures_util::StreamExt::chain(head, rest);
@@ -269,10 +320,57 @@ fn delta_event(text: &str) -> String {
     format!("data: {chunk}\n\n")
 }
 
+async fn llm_cache(now: Arc<dyn Fn() -> u64 + Send + Sync>) -> ResponseCache {
+    let Ok(url) = std::env::var("AURA_LLM_CACHE_VALKEY_URL") else {
+        return ResponseCache::with_default_ttl(now);
+    };
+    if url.is_empty() {
+        return ResponseCache::with_default_ttl(now);
+    }
+    match nopsy_cache::store::ValkeyCache::connect(&url).await {
+        Ok(store) => ResponseCache::with_valkey(
+            aura_llm_gateway::DEFAULT_CACHE_TTL_SECS,
+            now,
+            Arc::new(store),
+            tokio::runtime::Handle::current(),
+        ),
+        Err(_) => {
+            tracing::warn!("valkey cache unavailable; using memory L1");
+            ResponseCache::with_default_ttl(now)
+        }
+    }
+}
+
 fn join_error(e: impl std::fmt::Display) -> ChatResult {
     ChatResult {
         status: 500,
         body: json!({"error": format!("join:{e}")}),
+    }
+}
+
+async fn models(State(st): State<Arc<AppState>>, headers: axum::http::HeaderMap) -> Response {
+    let tenant = headers
+        .get("x-aura-tenant-id")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    let Some(base) = st.nopsy_base.as_deref() else {
+        return json_response(ChatResult {
+            status: 404,
+            body: json!({"error":"models_not_configured"}),
+        });
+    };
+    let Some(token) = hop::keys().token(tenant) else {
+        return json_response(ChatResult {
+            status: 403,
+            body: json!({"error": hop::KEY_MISSING}),
+        });
+    };
+    match hop::nopsy_models(base, &token) {
+        Ok(body) => json_response(ChatResult { status: 200, body }),
+        Err((status, code)) => json_response(ChatResult {
+            status,
+            body: json!({"error": code}),
+        }),
     }
 }
 

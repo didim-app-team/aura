@@ -6,7 +6,7 @@
 
 **이 문서 범위:** 요청 해시 exact-match 캐시 · hit 시 공급자 미호출 · billing 재기록 없음 · 응답 `aura.cache` 표식.  
 **Non-goals:** semantic/similarity cache · Redis를 큐/SoR로 사용 · 플랜/Admin UI · streaming SSE 본배선.  
-**계획:** 공유 `nopsy-cache` 소비는 [ARCHITECTURE.md](../../ARCHITECTURE.md) §9.4. 켤 때 프로파일은 `aura`이며 아래 exact-match 규칙 전부(해석된 모델 키, `temperature` 생략 캐시, `length`만 미저장, `tool_calls` 저장, stream은 키에 없음)를 유지한다. 다중 레플리카 SoR는 Aura Valkey다. L3는 켜지 않는다. 현행 exact-match 동작은 이 문서 그대로다.
+공유 `nopsy-cache` 소비는 [ARCHITECTURE.md](../../ARCHITECTURE.md) §9.4. 프로파일은 `aura`이며 아래 exact-match 규칙 전부(해석된 모델 키, `temperature` 생략 캐시, `length`만 미저장, `tool_calls` 저장, stream은 키에 없음)를 유지한다. 다중 레플리카 SoR는 Aura Valkey다. L3는 켜지 않는다. exact-match 동작은 이 문서 그대로다.
 
 ---
 
@@ -25,8 +25,7 @@
 | 환경 | SoR | TTL |
 |------|-----|-----|
 | Lab / CI | process-local `ResponseCache` (`src/cache.rs`) | **300s** (`DEFAULT_CACHE_TTL_SECS`) |
-| Multi-replica (현행 계획) | **NATS JetStream KV**(§2.2) 또는 동등 | 동일 계약; Redis는 **cache only**(큐 대용 금지 · §1.1) |
-| Multi-replica (`nopsy-cache` 소비 후) | Aura 클러스터 **Valkey** L2 (`nopsy-cache` feature `valkey`) | 동일 TTL. Nopsy Valkey와 공유하지 않음. NATS KV는 응답 캐시 SoR가 아님 |
+| Multi-replica | Aura 클러스터 **Valkey** L2 (`nopsy-cache` feature `valkey`). URL은 `AURA_LLM_CACHE_VALKEY_URL`. ConfigMap `aura-llm-gateway-cache`가 없으면 lab처럼 메모리 L1 | 동일 TTL. Nopsy Valkey와 공유하지 않음. NATS KV는 응답 캐시 SoR가 아님 |
 
 Semantic cache는 비채택.
 

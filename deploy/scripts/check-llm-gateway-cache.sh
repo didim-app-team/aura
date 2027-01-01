@@ -27,6 +27,8 @@ ok() { echo "OK: $*"; }
 
 grep -Eq 'ResponseCache|exact_match_cache_key|aura\.cache|cache_marker' "$RS_LIB" "$RS_CACHE" \
   || fail "Rust must implement ResponseCache / exact_match key / aura.cache marker"
+grep -Eq 'nopsy-cache|nopsy_cache|CacheProfile::Aura' "$RS_CACHE" "$ROOT/services/llm-gateway/src/nopsy_pipe.rs" \
+  || fail "cache key must consume nopsy-cache profile aura"
 grep -Eq 'DEFAULT_CACHE_TTL_SECS|300' "$RS_CACHE" \
   || fail "cache TTL default must be 300s"
 grep -Eqi 'exact_match|exact-match' "$RS_CACHE" "$DOC" \

@@ -25,3 +25,19 @@ patches:
           name: llm-providers
           mountPath: /etc/aura/llm-providers
           readOnly: true
+      - op: add
+        path: /spec/template/spec/volumes/-
+        value:
+          name: nopsy-keys
+          secret:
+            secretName: aura-llm-nopsy-keys
+            optional: true
+            items:
+              - key: keys.json
+                path: keys.json
+      - op: add
+        path: /spec/template/spec/containers/0/volumeMounts/-
+        value:
+          name: nopsy-keys
+          mountPath: /etc/aura/nopsy-keys
+          readOnly: true

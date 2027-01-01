@@ -27,6 +27,8 @@ grep -Eq 'fallback_used|attempts|ChatProvider' "$RS_LIB" \
   || fail "Rust must implement providers/fallback_used/attempts"
 grep -Eq 'all_providers_failed|attempts' "$RS_LIB" \
   || fail "Rust must expose all_providers_failed + attempts"
+grep -Eq 'PROVIDER_REJECTED|hop_status' "$RS_LIB" \
+  || fail "4xx provider_rejected must return without fallback"
 grep -Eq 'BillingStore|usage\(|cost_usd' "$RS_LIB" \
   || fail "Rust must implement billing usage aggregate"
 grep -q '/v1/billing/usage' "$DOC" || fail "doc must name /v1/billing/usage"

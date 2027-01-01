@@ -94,7 +94,7 @@ grep -q '"embeddings"' "$CM" || fail "provider ConfigMap must include embeddings
 grep -q 'BAAI/bge-m3' "$CM" || fail "provider ConfigMap embeddings model must be the active pin BAAI/bge-m3"
 grep -q '/v1/embeddings' "$DOC" || fail "doc must name /v1/embeddings"
 grep -q 'embeddings' "$DESIGN" || fail "DESIGN must mention embeddings"
-for kind in stub ollama openai vllm sglang; do
+for kind in stub ollama openai vllm sglang nopsy; do
   grep -q "$kind" "$CM" || fail "ConfigMap must allow kind $kind"
   grep -q "$kind" "$DESIGN" || fail "DESIGN must name kind $kind"
 done

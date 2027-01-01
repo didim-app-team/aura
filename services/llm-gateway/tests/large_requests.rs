@@ -79,7 +79,15 @@ impl Gateway {
     }
 
     async fn chat(&self, text: &str, images: usize, stream: bool) -> (u16, Value) {
-        let url = format!("data:image/png;base64,{}", "A".repeat(IMAGE));
+        let mut png = vec![
+            0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13, b'I', b'H', b'D', b'R',
+            0, 0, 0, 8, 0, 0, 0, 8, 8, 6, 0, 0, 0,
+        ];
+        png.resize(((IMAGE / 4) * 3).min(5 * 1024 * 1024), 0);
+        let url = format!(
+            "data:image/png;base64,{}",
+            base64_encode(&png)
+        );
         let mut content = vec![json!({"type": "text", "text": text})];
         content.extend((0..images).map(|_| json!({"type": "image_url", "image_url": {"url": url}})));
         let body = json!({"model": "m", "stream": stream, "messages": [{"role": "user", "content": content}]});
@@ -100,12 +108,27 @@ impl Gateway {
         std::fs::read_to_string(self.dir.join("log")).unwrap()
     }
 
-    /// The most memory the process ever had, in MiB.
-    fn peak_mib(&self) -> usize {
-        let status = std::fs::read_to_string(format!("/proc/{}/status", self.child.id())).unwrap();
-        let line = status.lines().find(|l| l.starts_with("VmHWM")).unwrap();
-        line.split_whitespace().nth(1).unwrap().parse::<usize>().unwrap() / 1024
+    /// The most memory the process ever had, in MiB. Linux `/proc`; other hosts skip.
+    fn peak_mib(&self) -> Option<usize> {
+        let status = std::fs::read_to_string(format!("/proc/{}/status", self.child.id())).ok()?;
+        let line = status.lines().find(|l| l.starts_with("VmHWM"))?;
+        Some(line.split_whitespace().nth(1)?.parse::<usize>().ok()? / 1024)
     }
+}
+
+fn base64_encode(bytes: &[u8]) -> String {
+    const T: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let n = (u32::from(chunk[0]) << 16)
+            | (u32::from(*chunk.get(1).unwrap_or(&0)) << 8)
+            | u32::from(*chunk.get(2).unwrap_or(&0));
+        out.push(T[((n >> 18) & 63) as usize] as char);
+        out.push(T[((n >> 12) & 63) as usize] as char);
+        out.push(if chunk.len() > 1 { T[((n >> 6) & 63) as usize] as char } else { '=' });
+        out.push(if chunk.len() > 2 { T[(n & 63) as usize] as char } else { '=' });
+    }
+    out
 }
 
 async fn provider(State(got): State<Arc<AtomicUsize>>, Json(body): Json<Value>) -> (StatusCode, Json<Value>) {
@@ -158,16 +181,17 @@ async fn many_large_ones_at_once_stay_within_the_pod_limit() {
     assert!(manifest.contains("MALLOC_MMAP_THRESHOLD_\n              value: \"1048576\""));
     let limit = manifest.split("limits:").nth(1).unwrap().split("memory: ").nth(1).unwrap();
     let limit: usize = limit.split("Mi").next().unwrap().parse().unwrap();
-    let peak = gateway.peak_mib();
-    println!("peak {peak} MiB of {limit}");
-    assert!(peak * 4 < limit * 3, "peak {peak} MiB, limit {limit} MiB");
+    if let Some(peak) = gateway.peak_mib() {
+        println!("peak {peak} MiB of {limit}");
+        assert!(peak * 4 < limit * 3, "peak {peak} MiB, limit {limit} MiB");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn failures_are_logged_without_the_prompt() {
     let gateway = Gateway::start().await;
     let (status, _) = gateway.chat(&format!("refuse {PROMPT}"), 0, false).await;
-    assert_eq!(status, 502);
+    assert_eq!(status, 400);
     let log = gateway.log();
     assert!(log.contains("listening") && log.contains("status=400"), "{log}");
     assert!(!log.contains(PROMPT), "{log}");

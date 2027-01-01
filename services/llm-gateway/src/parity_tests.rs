@@ -443,8 +443,8 @@ fn provider_faults_open_circuit() {
 #[test]
 fn rejected_requests_do_not_open_circuit() {
     for status in [400, 404, 413, 422] {
-        assert_eq!(three_calls(status, false), (502, 3), "status {status}");
-        assert_eq!(three_calls(status, true), (502, 3), "stream, status {status}");
+        assert_eq!(three_calls(status, false), (status, 3), "status {status}");
+        assert_eq!(three_calls(status, true), (status, 3), "stream, status {status}");
     }
 }
 

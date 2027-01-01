@@ -1,5 +1,5 @@
 //! Exact-match response cache (M5). Lab/CI SoR = process-local + TTL 300s.
-//! Multi-replica preferred store = NATS JetStream KV (ARCHITECTURE §2.2) — Redis OK as cache only, never as queue.
+//! Multi-replica L2 = Aura Valkey (`nopsy-cache` feature `valkey`). NATS KV는 응답 캐시 SoR가 아님.
 
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -16,10 +16,13 @@ struct CacheEntry {
 }
 
 /// Process-local exact-match response cache. Tenant-scoped keys; TTL eviction on read/write.
+/// Optional L2 is Aura Valkey (`nopsy-cache` feature `valkey`).
 pub struct ResponseCache {
     ttl_ms: u64,
     now_ms: Arc<dyn Fn() -> u64 + Send + Sync>,
     entries: Mutex<HashMap<String, CacheEntry>>,
+    l2: Option<Arc<dyn nopsy_common::CacheStore>>,
+    handle: Option<tokio::runtime::Handle>,
 }
 
 impl ResponseCache {
@@ -28,7 +31,21 @@ impl ResponseCache {
             ttl_ms: ttl_secs.saturating_mul(1000).max(1),
             now_ms,
             entries: Mutex::new(HashMap::new()),
+            l2: None,
+            handle: None,
         }
+    }
+
+    pub fn with_valkey(
+        ttl_secs: u64,
+        now_ms: Arc<dyn Fn() -> u64 + Send + Sync>,
+        l2: Arc<dyn nopsy_common::CacheStore>,
+        handle: tokio::runtime::Handle,
+    ) -> Self {
+        let mut c = Self::new(ttl_secs, now_ms);
+        c.l2 = Some(l2);
+        c.handle = Some(handle);
+        c
     }
 
     pub fn with_default_ttl(now_ms: Arc<dyn Fn() -> u64 + Send + Sync>) -> Self {
@@ -44,8 +61,19 @@ impl ResponseCache {
                 map.remove(key);
                 None
             }
-            None => None,
+            None => {
+                drop(map);
+                self.l2_get(key)
+            }
         }
+    }
+
+    fn l2_get(&self, key: &str) -> Option<Value> {
+        let (l2, handle) = (self.l2.as_ref()?, self.handle.as_ref()?);
+        let raw = handle.block_on(l2.get(key))?;
+        let body: Value = serde_json::from_slice(&raw).ok()?;
+        self.put(key, body.clone());
+        Some(body)
     }
 
     pub fn put(&self, key: &str, body: Value) {
@@ -55,10 +83,21 @@ impl ResponseCache {
         map.insert(
             key.to_string(),
             CacheEntry {
-                body,
+                body: body.clone(),
                 expires_at_ms: now.saturating_add(self.ttl_ms),
             },
         );
+        drop(map);
+        if let (Some(l2), Some(handle), Ok(bytes)) =
+            (&self.l2, &self.handle, serde_json::to_vec(&body))
+        {
+            let l2 = l2.clone();
+            let key = key.to_string();
+            let ttl = self.ttl_ms / 1000;
+            handle.spawn(async move {
+                l2.put(&key, bytes.into(), ttl.max(1)).await;
+            });
+        }
     }
 
     pub fn len(&self) -> usize {
@@ -71,16 +110,35 @@ impl ResponseCache {
 }
 
 /// Build stable hash key: tenant + resolved model + messages + tools/tool_choice/max_tokens/temperature.
+/// 키 계산은 `nopsy-cache` 프로파일 `aura`가 한다.
 pub fn exact_match_cache_key(
     tenant_id: &str,
     model: &str,
     messages: &[Value],
     extras: &Value,
 ) -> String {
+    let mut body = extras.clone();
+    if !body.is_object() {
+        body = json!({});
+    }
+    body["messages"] = Value::Array(messages.to_vec());
+    if let Some(key) = crate::nopsy_pipe::aura_cache_key(tenant_id, model, &body) {
+        return key;
+    }
     let settings = ["tools", "tool_choice", "max_tokens", "temperature"].map(|k| extras.get(k));
     let mut hash = Sha256::new();
-    serde_json::to_writer(&mut hash, &(tenant_id, model, messages, settings)).expect("hashing cannot fail");
+    serde_json::to_writer(&mut hash, &(tenant_id, model, messages, settings))
+        .expect("hashing cannot fail");
     hash.finalize().iter().map(|b| format!("{b:02x}")).collect()
+}
+
+pub fn cache_eligible(
+    tenant_id: &str,
+    model: &str,
+    body: &Value,
+    action: nopsy_common::GuardrailAction,
+) -> bool {
+    crate::nopsy_pipe::aura_cache_key_for(tenant_id, model, body, action).is_some()
 }
 
 /// Marker attached under `aura.cache` on chat responses.
@@ -115,8 +173,7 @@ mod tests {
     fn key_includes_sampling_and_tools() {
         let msgs = vec![json!({"role":"user","content":"hi"})];
         let base = exact_match_cache_key("t", "m", &msgs, &json!({}));
-        let with_temp =
-            exact_match_cache_key("t", "m", &msgs, &json!({"temperature": 0.2}));
+        let with_temp = exact_match_cache_key("t", "m", &msgs, &json!({"temperature": 0.2}));
         let with_tools = exact_match_cache_key(
             "t",
             "m",

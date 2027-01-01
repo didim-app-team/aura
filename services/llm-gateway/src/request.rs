@@ -15,6 +15,8 @@ use crate::ChatResult;
 const MIB: usize = 1024 * 1024;
 /// The most that Chat lets a user attach, 10 files of 5 MiB, is 67 MiB in base64. The rest is for the text.
 pub const MAX_CHAT_BYTES: usize = 72 * MIB;
+/// Nopsy gateway JSON default. Hop-only catalogs use this instead of Aura 72 MiB.
+pub const MAX_HOP_CHAT_BYTES: usize = 64 * MIB;
 pub const MAX_EMBEDDINGS_BYTES: usize = 2 * MIB;
 /// Smaller bodies do not count, so they never wait behind large ones.
 const LARGE_BYTES: usize = 2 * MIB;
@@ -22,6 +24,28 @@ const MAX_LARGE_BYTES_HELD: usize = 2 * MAX_CHAT_BYTES;
 /// Shorter than the callers' own timeout, so that they get the reason.
 const WAIT: Duration = Duration::from_secs(20);
 const READ: Duration = Duration::from_secs(60);
+
+/// Hop-only (`providers[]` all `kind: nopsy`) uses Nopsy JSON 64 MiB. Mixed Fallback keeps Aura 72 MiB.
+pub fn chat_max_bytes(providers_json: &str) -> usize {
+    let Ok(root) = serde_json::from_str::<Value>(providers_json) else {
+        return MAX_CHAT_BYTES;
+    };
+    let list = root
+        .get("providers")
+        .and_then(Value::as_array)
+        .cloned()
+        .or_else(|| root.get("provider").cloned().map(|p| vec![p]))
+        .unwrap_or_default();
+    if !list.is_empty()
+        && list
+            .iter()
+            .all(|p| p.get("kind").and_then(Value::as_str) == Some("nopsy"))
+    {
+        MAX_HOP_CHAT_BYTES
+    } else {
+        MAX_CHAT_BYTES
+    }
+}
 
 #[derive(Clone)]
 pub struct BodyReader {
@@ -133,5 +157,24 @@ mod tests {
         assert_eq!(r.room.available_permits(), 0);
         drop(last_user);
         assert!(read(&r, half, vec!["1"], MAX_CHAT_BYTES).await.is_ok());
+    }
+
+    #[test]
+    fn hop_only_catalog_uses_nopsy_json_limit() {
+        assert_eq!(
+            chat_max_bytes(r#"{"providers":[{"kind":"nopsy","baseUrl":"http://n/v1"}]}"#),
+            MAX_HOP_CHAT_BYTES
+        );
+        assert_eq!(
+            chat_max_bytes(r#"{"providers":[{"kind":"vllm","baseUrl":"http://v/v1"}]}"#),
+            MAX_CHAT_BYTES
+        );
+        assert_eq!(
+            chat_max_bytes(
+                r#"{"providers":[{"kind":"nopsy","baseUrl":"http://n/v1"},{"kind":"openai"}]}"#
+            ),
+            MAX_CHAT_BYTES
+        );
+        assert_eq!(chat_max_bytes(""), MAX_CHAT_BYTES);
     }
 }

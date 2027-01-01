@@ -1,8 +1,9 @@
 # LLM Gateway — always-on HA (ARCHITECTURE §9.4). Sole Function→provider exit.
 # Image: ghcr.io/didim-app-team/aura-llm-gateway:sha-<short>.
 # Provider catalog: ConfigMap aura-llm-gateway-providers (default vLLM gemma-4-12b-it).
-# Kinds: stub | ollama | openai | vllm | sglang. Keys via Secret env, not this file.
-# HTTP: POST /v1/chat/completions · POST /v1/embeddings · GET /v1/billing/usage · GET /healthz
+# Kinds: stub | ollama | openai | vllm | sglang | nopsy. Keys via Secret env, not this file.
+# HTTP: POST /v1/chat/completions · POST /v1/embeddings · GET /v1/models · GET /v1/billing/usage · GET /healthz
+# aura + nopsy: Secret file AURA_NOPSY_KEYS_FILE (tenant → VirtualKey). Optional L2: AURA_LLM_CACHE_VALKEY_URL.
 # Routing: model aura-auto + ConfigMap routing.tiers · optional X-Aura-Route-Pin.
 apiVersion: apps/v1
 kind: Deployment
@@ -46,9 +47,20 @@ spec:
               value: /etc/aura/llm-providers/providers.json
             - name: NATS_URL
               value: nats://nats.aura.svc.cluster.local:4222
+            - name: AURA_NOPSY_KEYS_FILE
+              value: /etc/aura/nopsy-keys/keys.json
+            - name: AURA_LLM_CACHE_VALKEY_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: aura-llm-gateway-cache
+                  key: AURA_LLM_CACHE_VALKEY_URL
+                  optional: true
           volumeMounts:
             - name: llm-providers
               mountPath: /etc/aura/llm-providers
+              readOnly: true
+            - name: nopsy-keys
+              mountPath: /etc/aura/nopsy-keys
               readOnly: true
           readinessProbe:
             httpGet:
@@ -73,3 +85,10 @@ spec:
         - name: llm-providers
           configMap:
             name: aura-llm-gateway-providers
+        - name: nopsy-keys
+          secret:
+            secretName: aura-llm-nopsy-keys
+            optional: true
+            items:
+              - key: keys.json
+                path: keys.json

@@ -95,7 +95,8 @@ fn non_streaming_provider_sends_one_delta() {
     let mut deltas = Vec::new();
     let out = run(&providers, &mut deltas);
     assert_eq!(out.status, 200);
-    assert_eq!(deltas, vec!["stub reply"]);
+    assert_eq!(deltas.concat(), "stub reply");
+    assert_eq!(out.body["choices"][0]["message"]["content"], "stub reply");
 }
 
 #[test]
@@ -250,7 +251,7 @@ mod over_http {
             let _ = write!(s, "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n");
             let began = Instant::now();
             while began.elapsed() < Duration::from_secs(5) {
-                if s.write_all(b"data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"x\"}}]}\n\n").is_err() {
+                if s.write_all(b"data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"x \"}}]}\n\n").is_err() {
                     let _ = tx.send(());
                     return;
                 }

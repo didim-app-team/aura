@@ -4,6 +4,8 @@
 mod budget;
 mod cache;
 mod embeddings;
+pub mod hop;
+mod nopsy_pipe;
 mod providers;
 mod request;
 mod router;
@@ -14,22 +16,30 @@ pub use budget::{
     budget_book_from_providers_json, parse_budget_duration, policy_from_json, BudgetPolicy,
     TenantBudgetBook,
 };
-pub use cache::{
-    cache_marker, exact_match_cache_key, ResponseCache, DEFAULT_CACHE_TTL_SECS,
-};
+pub use cache::{cache_marker, exact_match_cache_key, ResponseCache, DEFAULT_CACHE_TTL_SECS};
 pub use embeddings::{
-    embedding_provider_from_json, embeddings, EmbeddingBackend, EmbeddingProvider, MAX_EMBEDDING_INPUTS,
+    embedding_provider_from_json, embeddings, EmbeddingBackend, EmbeddingProvider,
+    MAX_EMBEDDING_INPUTS,
 };
-pub use request::{BodyReader, Request, MAX_CHAT_BYTES, MAX_EMBEDDINGS_BYTES};
-pub use providers::{load_providers_file, load_providers_json, OpenAiCompatProvider, ProviderCatalog};
+pub use hop::{nopsy_models, NopsyHopProvider, NopsyKeyBook};
+pub use nopsy_pipe::{canonical_chat, canonical_embeddings, init_guardrail};
+pub use providers::{
+    load_providers_file, load_providers_json, OpenAiCompatProvider, ProviderCatalog,
+};
+pub use request::{
+    chat_max_bytes, BodyReader, Request, MAX_CHAT_BYTES, MAX_EMBEDDINGS_BYTES, MAX_HOP_CHAT_BYTES,
+};
 pub use router::*;
 pub use stream::StreamAccumulator;
 
+use nopsy_common::EndpointRouter;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+#[cfg(test)]
+mod hop_tests;
 #[cfg(test)]
 mod parity_tests;
 #[cfg(test)]
@@ -82,8 +92,20 @@ pub enum ProviderOutcome {
 
 pub trait ChatProvider: Send + Sync {
     fn id(&self) -> &str;
+    fn base_url(&self) -> Option<&str> {
+        None
+    }
     /// `extras` may carry `tools`, `max_tokens`, `tool_choice` from the client body.
     fn complete(&self, model: &str, messages: &[Value], extras: &Value) -> ProviderOutcome;
+    fn complete_tenant(
+        &self,
+        _tenant_id: &str,
+        model: &str,
+        messages: &[Value],
+        extras: &Value,
+    ) -> ProviderOutcome {
+        self.complete(model, messages, extras)
+    }
     /// `stream: true`: pass content pieces to `on_delta` as they arrive, then return the whole
     /// response. Default: one `complete` call, its content as a single delta.
     /// `gone`: nobody waits for the answer any more, end with [`CALLER_GONE`].
@@ -102,6 +124,18 @@ pub trait ChatProvider: Send + Sync {
             }
         }
         out
+    }
+    fn complete_stream_tenant(
+        &self,
+        tenant_id: &str,
+        model: &str,
+        messages: &[Value],
+        extras: &Value,
+        on_delta: &mut dyn FnMut(&str),
+        gone: &dyn Fn() -> bool,
+    ) -> ProviderOutcome {
+        let _ = tenant_id;
+        self.complete_stream(model, messages, extras, on_delta, gone)
     }
 }
 
@@ -248,11 +282,7 @@ pub struct LlmRateLimiter {
 }
 
 impl LlmRateLimiter {
-    pub fn new(
-        rate_per_sec: f64,
-        burst: f64,
-        now_ms: Arc<dyn Fn() -> u64 + Send + Sync>,
-    ) -> Self {
+    pub fn new(rate_per_sec: f64, burst: f64, now_ms: Arc<dyn Fn() -> u64 + Send + Sync>) -> Self {
         Self {
             rate_per_sec,
             burst,
@@ -390,7 +420,18 @@ pub fn chat_completions(
     budget: Option<&TenantBudgetBook>,
 ) -> ChatResult {
     chat_completions_inner(
-        tenant_id, body, pin, tiers, providers, billing, rate_limiter, circuit, cache, budget, None, &|| false,
+        tenant_id,
+        body,
+        pin,
+        tiers,
+        providers,
+        billing,
+        rate_limiter,
+        circuit,
+        cache,
+        budget,
+        None,
+        &|| false,
     )
 }
 
@@ -474,7 +515,7 @@ fn chat_completions_inner(
         .get("model")
         .and_then(|v| v.as_str())
         .unwrap_or("aura-default");
-    let route = resolve_route(requested, messages, pin, Some(tiers));
+    let route = nopsy_pipe::route_chat(requested, messages, pin, tiers, tenant_id, body);
     if let Some(err) = &route.error {
         return ChatResult {
             status: 503,
@@ -495,18 +536,46 @@ fn chat_completions_inner(
         requested.to_string()
     };
 
-    let cache_key = exact_match_cache_key(tenant_id, &model, messages, body);
-    if let Some(store) = cache {
-        if let Some(mut hit_body) = store.get(&cache_key) {
-            if let Some(aura) = hit_body.get_mut("aura") {
-                aura["cache"] = cache_marker(true, &cache_key);
-            } else {
-                hit_body["aura"] = json!({ "cache": cache_marker(true, &cache_key) });
-            }
+    let stream = on_delta.is_some();
+    let mut guarded_body = body.clone();
+    guarded_body["model"] = json!(model.clone());
+    if let Err((status, code)) = nopsy_pipe::inspect_images(&mut guarded_body) {
+        return ChatResult {
+            status,
+            body: json!({"error": code}),
+        };
+    }
+    let mut canon = nopsy_pipe::canonical_chat("chat", tenant_id, &model, &guarded_body, stream);
+    let guarded = match nopsy_pipe::inspect(&mut canon) {
+        Ok(g) => g,
+        Err(_) => {
             return ChatResult {
-                status: 200,
-                body: hit_body,
+                status: 400,
+                body: json!({"error":"guardrail_blocked"}),
             };
+        }
+    };
+    let work_body = guarded.body;
+    let messages = match work_body.get("messages") {
+        Some(Value::Array(a)) => a.as_slice(),
+        _ => messages,
+    };
+
+    let cache_key = exact_match_cache_key(tenant_id, &model, messages, body);
+    let cache_ok = cache::cache_eligible(tenant_id, &model, body, guarded.action);
+    if cache_ok {
+        if let Some(store) = cache {
+            if let Some(mut hit_body) = store.get(&cache_key) {
+                if let Some(aura) = hit_body.get_mut("aura") {
+                    aura["cache"] = cache_marker(true, &cache_key);
+                } else {
+                    hit_body["aura"] = json!({ "cache": cache_marker(true, &cache_key) });
+                }
+                return ChatResult {
+                    status: 200,
+                    body: hit_body,
+                };
+            }
         }
     }
 
@@ -542,13 +611,62 @@ fn chat_completions_inner(
             }
         }
         let mut deltas = 0;
+        if let (Some(url), Some(_)) = (p.base_url(), guarded.output.as_ref()) {
+            let _picked = nopsy_pipe::AuraEndpointRouter {
+                id: pid.clone(),
+                base_url: url.to_string(),
+            }
+            .pick(
+                &nopsy_common::ModelSpec {
+                    name: model.clone(),
+                    task: nopsy_common::Task::Chat,
+                    modalities: vec![nopsy_common::Modality::Text],
+                    model_impl: None,
+                    max_model_len: 0,
+                    sub_block_size: None,
+                    mm_limits: None,
+                    pool_endpoint: None,
+                },
+                &canon,
+            );
+        }
+        let mut stream_filter = guarded.output.as_ref().map(|g| g.text_filter());
         let outcome = match on_delta.as_mut() {
-            Some(f) => p.complete_stream(&model, messages, body, &mut |d: &str| {
-                deltas += 1;
-                f(d)
-            }, gone),
-            None => p.complete(&model, messages, body),
+            Some(f) => p.complete_stream_tenant(
+                tenant_id,
+                &model,
+                messages,
+                &work_body,
+                &mut |d: &str| {
+                    deltas += 1;
+                    if let Some(filter) = stream_filter.as_mut() {
+                        let (text, blocked) = nopsy_pipe::restore_delta(filter.as_mut(), d);
+                        if blocked {
+                            return;
+                        }
+                        if !text.is_empty() {
+                            f(&text);
+                        }
+                    } else {
+                        f(d);
+                    }
+                },
+                gone,
+            ),
+            None => p.complete_tenant(tenant_id, &model, messages, &work_body),
         };
+        if let (Some(f), Some(filter)) = (on_delta.as_mut(), stream_filter.as_mut()) {
+            let (text, blocked) = nopsy_pipe::finish_filter(filter.as_mut());
+            if blocked {
+                return ChatResult {
+                    status: 400,
+                    body: json!({"error":"guardrail_blocked"}),
+                };
+            }
+            if !text.is_empty() {
+                f(&text);
+            }
+        }
         match outcome {
             ProviderOutcome::Ok(resp) => {
                 if let Some(cb) = circuit {
@@ -619,9 +737,30 @@ fn chat_completions_inner(
                         "pin": r.pin,
                     });
                 }
-                // Asking again may give the whole answer.
-                if let Some(store) = cache.filter(|_| finish != "length") {
-                    store.put(&cache_key, out.clone());
+                if let Some((request_id, resolved_model, backend_pool)) =
+                    providers::take_nopsy_headers()
+                {
+                    out["aura"]["nopsy"] = json!({
+                        "request_id": request_id,
+                        "resolved_model": resolved_model,
+                        "backend_pool": backend_pool,
+                    });
+                }
+                if let Some(guard) = guarded.output.as_deref() {
+                    if nopsy_pipe::restore_json(guard, &mut out)
+                        == nopsy_common::GuardrailAction::Blocked
+                    {
+                        return ChatResult {
+                            status: 400,
+                            body: json!({"error":"guardrail_blocked"}),
+                        };
+                    }
+                }
+                // Asking again may give the whole answer. Redacted 요청은 캐시하지 않는다.
+                if cache_ok {
+                    if let Some(store) = cache.filter(|_| finish != "length") {
+                        store.put(&cache_key, out.clone());
+                    }
                 }
                 return ChatResult {
                     status: 200,
@@ -642,12 +781,17 @@ fn chat_completions_inner(
                     route_tier: route.route.as_ref().map(|r| r.tier.clone()),
                     recorded_at_ms: budget.map(|b| b.now_ms()).unwrap_or_else(wall_now_ms),
                 });
-                return ChatResult { status: 499, body: json!({ "error": CALLER_GONE }) };
+                return ChatResult {
+                    status: 499,
+                    body: json!({ "error": CALLER_GONE }),
+                };
             }
             ProviderOutcome::Err { code, message } => {
                 // Not the message: providers quote the request in it.
                 tracing::warn!(provider = pid, error = code, "provider failed");
-                if let Some(cb) = circuit.filter(|_| code != PROVIDER_REJECTED) {
+                if let Some(cb) =
+                    circuit.filter(|_| code != PROVIDER_REJECTED && code != hop::KEY_MISSING)
+                {
                     cb.record_failure(&pid);
                 }
                 attempts.push(json!({
@@ -662,6 +806,21 @@ fn chat_completions_inner(
                         status: 502,
                         body: json!({
                             "error": "stream_interrupted",
+                            "aura": { "attempts": attempts, "fallback_used": i > 0 }
+                        }),
+                    };
+                }
+                if let Some(status) = hop::hop_status(&code, &message) {
+                    return ChatResult {
+                        status,
+                        body: json!({
+                            "error": if code == hop::KEY_MISSING {
+                                hop::KEY_MISSING
+                            } else if code == hop::VIRTUAL_MODEL {
+                                hop::VIRTUAL_MODEL
+                            } else {
+                                PROVIDER_REJECTED
+                            },
                             "aura": { "attempts": attempts, "fallback_used": i > 0 }
                         }),
                     };
@@ -709,16 +868,7 @@ pub fn chat_completions_stub(
         })
         .collect();
     chat_completions(
-        tenant_id,
-        body,
-        pin,
-        tiers,
-        &boxed,
-        billing,
-        None,
-        None,
-        None,
-        None,
+        tenant_id, body, pin, tiers, &boxed, billing, None, None, None, None,
     )
 }
 
