@@ -375,11 +375,17 @@ fn circuit_breaker_opens_after_failures() {
 
 /// Local HTTP provider that answers every call with `status`; returns its base URL and call count.
 fn http_provider(status: u16) -> (String, Arc<AtomicU32>) {
+    http_json_provider(status, "{}")
+}
+
+/// Local HTTP provider that answers every call with `status` and a JSON body.
+fn http_json_provider(status: u16, payload: &str) -> (String, Arc<AtomicU32>) {
     use std::io::{Read, Write};
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     let calls = Arc::new(AtomicU32::new(0));
     let seen = Arc::clone(&calls);
+    let payload = payload.to_string();
     std::thread::spawn(move || {
         for conn in listener.incoming() {
             let mut conn = conn.unwrap();
@@ -405,10 +411,24 @@ fn http_provider(status: u16) -> (String, Arc<AtomicU32>) {
                     break;
                 }
             }
-            let _ = write!(conn, "HTTP/1.1 {status} X\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{{}}");
+            let _ = write!(
+                conn,
+                "HTTP/1.1 {status} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{payload}",
+                payload.len()
+            );
         }
     });
     (url, calls)
+}
+
+fn chat_ok_json(content: &str) -> String {
+    json!({
+        "id": "c1",
+        "model": "m",
+        "choices": [{"message": {"role": "assistant", "content": content}, "finish_reason": "stop"}],
+        "usage": {"prompt_tokens": 1, "completion_tokens": 1}
+    })
+    .to_string()
 }
 
 /// Calls a provider answering `status` three times with threshold 2; returns (last status, calls made).
@@ -865,4 +885,180 @@ fn an_answer_cut_at_the_limit_is_passed_on_but_not_reused() {
     assert_eq!(calls.load(Ordering::SeqCst), 2);
     assert!(cache.is_empty());
     assert_eq!(billing.usage("t")["completion_tokens"], 8192, "the tokens were still used");
+}
+
+#[test]
+fn aura_only_4xx_does_not_fall_back() {
+    for status in [400u16, 401, 403, 404, 413, 422] {
+        let (primary, primary_calls) = http_json_provider(status, "{}");
+        let (fallback, fallback_calls) = http_json_provider(200, &chat_ok_json("from-fallback"));
+        let providers: Vec<Box<dyn ChatProvider>> = vec![
+            Box::new(OpenAiCompatProvider::new("primary", primary, None, None)),
+            Box::new(OpenAiCompatProvider::new("fallback", fallback, None, None)),
+        ];
+        let billing = BillingStore::default();
+        let body = json!({"model":"m","messages":[{"role":"user","content":"x"}]});
+        let out = chat_completions(
+            "t", &body, None, &tiers(), &providers, &billing, None, None, None, None,
+        );
+        assert_eq!(out.status, status, "status {status} body {}", out.body);
+        assert_eq!(out.body["error"], "provider_rejected");
+        assert_eq!(primary_calls.load(Ordering::SeqCst), 1, "status {status}");
+        assert_eq!(
+            fallback_calls.load(Ordering::SeqCst),
+            0,
+            "4xx {status} must not call the next provider"
+        );
+    }
+}
+
+#[test]
+fn aura_only_408_429_falls_back() {
+    for status in [408u16, 429] {
+        let (primary, primary_calls) = http_json_provider(status, "{}");
+        let (fallback, fallback_calls) = http_json_provider(200, &chat_ok_json("from-fallback"));
+        let providers: Vec<Box<dyn ChatProvider>> = vec![
+            Box::new(OpenAiCompatProvider::new("primary", primary, None, None)),
+            Box::new(OpenAiCompatProvider::new("fallback", fallback, None, None)),
+        ];
+        let billing = BillingStore::default();
+        let body = json!({"model":"m","messages":[{"role":"user","content":"x"}]});
+        let out = chat_completions(
+            "t", &body, None, &tiers(), &providers, &billing, None, None, None, None,
+        );
+        assert_eq!(out.status, 200, "status {status} body {}", out.body);
+        assert_eq!(out.body["choices"][0]["message"]["content"], "from-fallback");
+        assert_eq!(out.body["aura"]["fallback_used"], true);
+        assert_eq!(primary_calls.load(Ordering::SeqCst), 1, "status {status}");
+        assert_eq!(fallback_calls.load(Ordering::SeqCst), 1, "status {status}");
+    }
+}
+
+#[test]
+fn aura_profile_caches_omitted_temperature_tool_calls_and_fallback() {
+    let billing = BillingStore::default();
+    let calls = Arc::new(AtomicU32::new(0));
+    let c = Arc::clone(&calls);
+    let providers: Vec<Box<dyn ChatProvider>> = vec![Box::new(FnProvider {
+        id: "p".into(),
+        f: Box::new(move |model, _msgs, extras| {
+            c.fetch_add(1, Ordering::SeqCst);
+            let mut r = ProviderResponse::text("chatcmpl-1", model, "cached-omit", "p");
+            if extras.get("tools").is_some() {
+                r.tool_calls = Some(json!([{
+                    "id": "call_1",
+                    "type": "function",
+                    "function": {"name":"weather","arguments":"{}"}
+                }]));
+                r.finish_reason = "tool_calls".into();
+                r.content.clear();
+            }
+            ProviderOutcome::Ok(r)
+        }),
+    })];
+    let cache = ResponseCache::with_default_ttl(Arc::new(|| 1_000_000u64));
+    let omitted = json!({"model":"m1","messages":[{"role":"user","content":"same"}]});
+    let miss = chat_completions(
+        "t-omit", &omitted, None, &tiers(), &providers, &billing, None, None, Some(&cache), None,
+    );
+    assert_eq!(miss.status, 200);
+    assert_eq!(miss.body["aura"]["cache"]["hit"], false);
+    let hit = chat_completions(
+        "t-omit", &omitted, None, &tiers(), &providers, &billing, None, None, Some(&cache), None,
+    );
+    assert_eq!(hit.body["aura"]["cache"]["hit"], true);
+    assert_eq!(calls.load(Ordering::SeqCst), 1, "omitted temperature must cache");
+
+    let tools = json!({
+        "model":"m1",
+        "messages":[{"role":"user","content":"weather?"}],
+        "tools":[{"type":"function","function":{"name":"weather","parameters":{"type":"object"}}}]
+    });
+    let tool_miss = chat_completions(
+        "t-tools-cache", &tools, None, &tiers(), &providers, &billing, None, None, Some(&cache), None,
+    );
+    assert_eq!(tool_miss.body["choices"][0]["finish_reason"], "tool_calls");
+    let tool_hit = chat_completions(
+        "t-tools-cache", &tools, None, &tiers(), &providers, &billing, None, None, Some(&cache), None,
+    );
+    assert_eq!(tool_hit.body["aura"]["cache"]["hit"], true);
+    assert_eq!(
+        tool_hit.body["choices"][0]["message"]["tool_calls"][0]["function"]["name"],
+        "weather"
+    );
+
+    let routed = json!({"model":"aura-auto","messages":[{"role":"user","content":"hi"}]});
+    let auto_miss = chat_completions(
+        "t-auto-cache", &routed, None, &tiers(), &providers, &billing, None, None, Some(&cache), None,
+    );
+    assert_eq!(auto_miss.body["model"], "model-cheap");
+    let resolved = json!({"model":"model-cheap","messages":[{"role":"user","content":"hi"}]});
+    let auto_hit = chat_completions(
+        "t-auto-cache", &resolved, None, &tiers(), &providers, &billing, None, None, Some(&cache), None,
+    );
+    assert_eq!(
+        auto_hit.body["aura"]["cache"]["hit"], true,
+        "cache key must use the resolved model"
+    );
+
+    let stream_key = exact_match_cache_key(
+        "t",
+        "m",
+        &[json!({"role":"user","content":"hi"})],
+        &json!({"model":"m","messages":[{"role":"user","content":"hi"}],"stream": true}),
+    );
+    let plain_key = exact_match_cache_key(
+        "t",
+        "m",
+        &[json!({"role":"user","content":"hi"})],
+        &json!({"model":"m","messages":[{"role":"user","content":"hi"}]}),
+    );
+    assert_eq!(stream_key, plain_key, "stream is not part of the aura cache key");
+
+    let fb_calls = Arc::new(AtomicU32::new(0));
+    let f = Arc::clone(&fb_calls);
+    let fallback_providers: Vec<Box<dyn ChatProvider>> = vec![
+        Box::new(FnProvider {
+            id: "primary".into(),
+            f: Box::new(|_m, _msgs, _extras| ProviderOutcome::Err {
+                code: "provider_http_error".into(),
+                message: "503:down".into(),
+            }),
+        }),
+        Box::new(FnProvider {
+            id: "fallback".into(),
+            f: Box::new(move |model, _msgs, _extras| {
+                f.fetch_add(1, Ordering::SeqCst);
+                ProviderOutcome::Ok(ProviderResponse::text("fb", model, "from-fallback", "fallback"))
+            }),
+        }),
+    ];
+    let fb_body = json!({"model":"m","messages":[{"role":"user","content":"fb"}]});
+    let fb_miss = chat_completions(
+        "t-fb-cache",
+        &fb_body,
+        None,
+        &tiers(),
+        &fallback_providers,
+        &billing,
+        None,
+        None,
+        Some(&cache),
+        None,
+    );
+    assert_eq!(fb_miss.body["aura"]["fallback_used"], true);
+    let fb_hit = chat_completions(
+        "t-fb-cache",
+        &fb_body,
+        None,
+        &tiers(),
+        &fallback_providers,
+        &billing,
+        None,
+        None,
+        Some(&cache),
+        None,
+    );
+    assert_eq!(fb_hit.body["aura"]["cache"]["hit"], true);
+    assert_eq!(fb_calls.load(Ordering::SeqCst), 1, "Fallback responses must be stored");
 }

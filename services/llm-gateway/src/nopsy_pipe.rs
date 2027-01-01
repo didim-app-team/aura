@@ -401,6 +401,40 @@ mod tests {
     }
 
     #[test]
+    fn aura_cache_profile_keeps_omitted_temperature_and_images() {
+        assert_eq!(aura_cache_settings().profile, CacheProfile::Aura);
+        let plain = json!({"model":"m","messages":[{"role":"user","content":"hi"}]});
+        assert!(aura_cache_key("t", "m", &plain).is_some());
+        let image = json!({"model":"m","messages":[{"role":"user","content":[
+            {"type":"text","text":"see"},
+            {"type":"image_url","image_url":{"url": PNG_1X1}}
+        ]}]});
+        assert!(
+            aura_cache_key("t", "m", &image).is_some(),
+            "aura profile caches image requests as exact-match"
+        );
+    }
+
+    #[test]
+    fn aura_model_router_resolves_aura_auto() {
+        let mut tiers = HashMap::new();
+        tiers.insert("simple".into(), "model-cheap".into());
+        tiers.insert("medium".into(), "model-mid".into());
+        tiers.insert("complex".into(), "model-strong".into());
+        let router = AuraModelRouter { tiers, pin: None };
+        let req = canonical_chat(
+            "r",
+            "t",
+            "aura-auto",
+            &json!({"messages":[{"role":"user","content":"hi"}]}),
+            false,
+        );
+        let res = router.resolve(&req, 0).unwrap();
+        assert_eq!(res.candidates[0].name, "model-cheap");
+        assert_eq!(res.route_rule.as_deref(), Some("simple"));
+    }
+
+    #[test]
     fn aura_endpoint_router_returns_current_url_only() {
         let router = AuraEndpointRouter {
             id: "nopsy".into(),

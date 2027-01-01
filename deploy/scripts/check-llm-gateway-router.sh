@@ -27,6 +27,13 @@ grep -Eq 'aura-auto|AUTO_MODEL|resolve_route|score_prompt' "$RS_ROUTER" \
   || fail "router.rs must export aura-auto resolve_route"
 grep -Eq 'resolve_route|route_tier|aura\.route|routing' "$RS_LIB" \
   || fail "Rust gateway must wire resolve_route + route meta"
+grep -Eq 'impl ModelRouter for AuraModelRouter' "$ROOT/services/llm-gateway/src/nopsy_pipe.rs" \
+  || fail "Aura must implement nopsy-common ModelRouter"
+grep -Eq 'impl EndpointRouter for AuraEndpointRouter' "$ROOT/services/llm-gateway/src/nopsy_pipe.rs" \
+  || fail "Aura must implement nopsy-common EndpointRouter"
+if grep -q 'nopsy-route' "$ROOT/services/llm-gateway/Cargo.toml" "$ROOT/Cargo.lock"; then
+  fail "Aura must not consume nopsy-route"
+fi
 
 grep -q 'routing' "$CM" || fail "ConfigMap must include routing.tiers"
 grep -Eq 'simple|medium|complex' "$CM" || fail "ConfigMap routing must name tiers"

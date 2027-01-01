@@ -29,6 +29,12 @@ grep -Eq 'all_providers_failed|attempts' "$RS_LIB" \
   || fail "Rust must expose all_providers_failed + attempts"
 grep -Eq 'PROVIDER_REJECTED|hop_status' "$RS_LIB" \
   || fail "4xx provider_rejected must return without fallback"
+grep -Eq '408 \| 429' "$ROOT/services/llm-gateway/src/providers.rs" \
+  || fail "408 and 429 must stay fallback-eligible"
+grep -q 'aura_only_4xx_does_not_fall_back' "$ROOT/services/llm-gateway/src/parity_tests.rs" \
+  || fail "aura only 4xx must not fall back to the next provider"
+grep -q 'aura_only_408_429_falls_back' "$ROOT/services/llm-gateway/src/parity_tests.rs" \
+  || fail "408 and 429 must fall back to the next provider"
 grep -Eq 'BillingStore|usage\(|cost_usd' "$RS_LIB" \
   || fail "Rust must implement billing usage aggregate"
 grep -q '/v1/billing/usage' "$DOC" || fail "doc must name /v1/billing/usage"
