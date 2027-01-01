@@ -152,11 +152,12 @@ pub fn embeddings(
     }
     let mut embed_body = body.clone();
     embed_body["model"] = json!(p.model.clone());
-    let mut canon = crate::nopsy_pipe::canonical_embeddings(tenant_id, &p.model, &embed_body);
-    if crate::nopsy_pipe::inspect(&mut canon).is_err() {
-        return refuse(400, "guardrail_blocked");
-    }
-    let inputs = match parse_inputs(&canon.body) {
+    let mut canon = crate::nopsy_pipe::canonical_embeddings_owned(tenant_id, &p.model, embed_body);
+    let guarded = match crate::nopsy_pipe::inspect(&mut canon) {
+        Ok(g) => g,
+        Err(_) => return refuse(400, "guardrail_blocked"),
+    };
+    let inputs = match parse_inputs(&guarded.body) {
         Ok(i) => i,
         Err(code) => return refuse(400, code),
     };

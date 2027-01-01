@@ -3,10 +3,10 @@
 
 use aura_llm_gateway::telemetry::{engine_targets, llm_span, EngineBook, RequestCtx, Timing};
 use aura_llm_gateway::{
-    budget_book_from_providers_json, chat_completions, chat_completions_stream, chat_max_bytes,
-    embedding_provider_from_json, embeddings, hop, init_guardrail, load_providers_file,
-    BillingStore, BodyReader, ChatResult, CircuitBreaker, EmbeddingProvider, LlmRateLimiter,
-    ProviderCatalog, Request, ResponseCache, TenantBudgetBook, DEFAULT_BURST,
+    budget_book_from_providers_json, chat_completions_in_place, chat_completions_stream_in_place,
+    chat_max_bytes, embedding_provider_from_json, embeddings, hop, init_guardrail,
+    load_providers_file, BillingStore, BodyReader, ChatResult, CircuitBreaker, EmbeddingProvider,
+    LlmRateLimiter, ProviderCatalog, Request, ResponseCache, TenantBudgetBook, DEFAULT_BURST,
     DEFAULT_CIRCUIT_COOLDOWN_MS, DEFAULT_CIRCUIT_FAILURES, DEFAULT_RATE_PER_SEC,
     MAX_EMBEDDINGS_BYTES,
 };
@@ -187,12 +187,13 @@ async fn chat(
         return chat_stream(st, tenant, pin, req, ctx).await;
     }
     let timing = Timing::new();
-    let (st2, req2) = (st.clone(), req.clone());
+    let st2 = st.clone();
     // ChatProvider::complete is sync (ureq); keep off the async runtime worker.
-    let out = tokio::task::spawn_blocking(move || {
-        chat_completions(
+    let (out, span_body) = tokio::task::spawn_blocking(move || {
+        let mut req = Request::into_owned(req);
+        let out = chat_completions_in_place(
             &tenant,
-            &req.body,
+            &mut req.body,
             pin.as_deref(),
             &st.catalog.tiers,
             &st.catalog.providers,
@@ -201,11 +202,12 @@ async fn chat(
             Some(&st.circuit),
             Some(&st.cache),
             Some(&st.budget),
-        )
+        );
+        (out, req.body)
     })
     .await
-    .unwrap_or_else(join_error);
-    record_span(&st2, &ctx, &req2.body, &out, timing);
+    .unwrap_or_else(|e| (join_error(e), json!({})));
+    record_span(&st2, &ctx, &span_body, &out, timing);
     json_response(out)
 }
 
@@ -227,7 +229,7 @@ fn record_span(st: &AppState, ctx: &RequestCtx, req: &Value, out: &ChatResult, m
 
 enum StreamMsg {
     Delta(String),
-    Done(ChatResult, Timing),
+    Done(ChatResult, Timing, Value),
 }
 
 /// `stream: true` → SSE: `chat.completion.chunk` deltas, then the final `chat.completion` body
@@ -241,13 +243,14 @@ async fn chat_stream(
     ctx: RequestCtx,
 ) -> Response {
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<StreamMsg>();
-    let (st_span, span_req) = (st.clone(), req.clone());
+    let st_span = st.clone();
     tokio::task::spawn_blocking(move || {
         let delta_tx = tx.clone();
         let mut timing = Timing::new();
-        let out = chat_completions_stream(
+        let mut req = Request::into_owned(req);
+        let out = chat_completions_stream_in_place(
             &tenant,
-            &req.body,
+            &mut req.body,
             pin.as_deref(),
             &st.catalog.tiers,
             &st.catalog.providers,
@@ -263,11 +266,11 @@ async fn chat_stream(
             // The receiver goes away with the caller's connection.
             &|| tx.is_closed(),
         );
-        let _ = tx.send(StreamMsg::Done(out, timing));
+        let _ = tx.send(StreamMsg::Done(out, timing, req.body));
     });
     let first = match rx.recv().await {
-        Some(StreamMsg::Done(out, timing)) => {
-            record_span(&st_span, &ctx, &span_req.body, &out, timing);
+        Some(StreamMsg::Done(out, timing, span_body)) => {
+            record_span(&st_span, &ctx, &span_body, &out, timing);
             return json_response(out);
         }
         Some(StreamMsg::Delta(d)) => d,
@@ -276,16 +279,16 @@ async fn chat_stream(
     let head = futures_util::stream::once(async move {
         Ok::<_, std::convert::Infallible>(delta_event(&first))
     });
-    let span_ctx = Arc::new((st_span, ctx, span_req));
+    let span_ctx = Arc::new((st_span, ctx));
     let rest = futures_util::stream::unfold(Some(rx), move |rx| {
         let span_ctx = span_ctx.clone();
         async move {
             let mut rx = rx?;
             match rx.recv().await {
                 Some(StreamMsg::Delta(d)) => Some((Ok(delta_event(&d)), Some(rx))),
-                Some(StreamMsg::Done(out, timing)) => {
-                    let (st_span, ctx, span_req) = &*span_ctx;
-                    record_span(st_span, ctx, &span_req.body, &out, timing);
+                Some(StreamMsg::Done(out, timing, span_body)) => {
+                    let (st_span, ctx) = &*span_ctx;
+                    record_span(st_span, ctx, &span_body, &out, timing);
                     let mut final_body = out.body;
                     if out.status != 200 {
                         tracing::error!(

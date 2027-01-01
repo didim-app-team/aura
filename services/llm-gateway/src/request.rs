@@ -58,6 +58,16 @@ pub struct Request {
     _room: Option<OwnedSemaphorePermit>,
 }
 
+impl Request {
+    /// Unique owner so the chat path can mutate image JSON in place.
+    pub fn into_owned(this: Arc<Self>) -> Self {
+        Arc::try_unwrap(this).unwrap_or_else(|arc| Self {
+            body: arc.body.clone(),
+            _room: None,
+        })
+    }
+}
+
 fn refuse(status: u16, body: Value) -> ChatResult {
     ChatResult { status, body }
 }

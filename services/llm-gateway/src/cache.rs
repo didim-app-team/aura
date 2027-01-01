@@ -117,12 +117,25 @@ pub fn exact_match_cache_key(
     messages: &[Value],
     extras: &Value,
 ) -> String {
-    let mut body = extras.clone();
-    if !body.is_object() {
-        body = json!({});
-    }
-    body["messages"] = Value::Array(messages.to_vec());
-    if let Some(key) = crate::nopsy_pipe::aura_cache_key(tenant_id, model, &body) {
+    // Prefer the caller's body when it already holds `messages` (no image clone).
+    let assembled;
+    let body = if extras
+        .get("messages")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        == Some(messages)
+    {
+        extras
+    } else {
+        let mut body = extras.clone();
+        if !body.is_object() {
+            body = json!({});
+        }
+        body["messages"] = Value::Array(messages.to_vec());
+        assembled = body;
+        &assembled
+    };
+    if let Some(key) = crate::nopsy_pipe::aura_cache_key(tenant_id, model, body) {
         return key;
     }
     let settings = ["tools", "tool_choice", "max_tokens", "temperature"].map(|k| extras.get(k));

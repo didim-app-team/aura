@@ -1977,6 +1977,7 @@ dependencies = [
 [[package]]
 name = "nopsy-cache"
 version = "0.1.0"
+source = "git+https://github.com/didim-app-team/nopsy.git?rev=64b9939#64b99399e491006979de72c81cb37b84ce44e538"
 dependencies = [
  "async-trait",
  "bytes",
@@ -1995,6 +1996,7 @@ dependencies = [
 [[package]]
 name = "nopsy-common"
 version = "0.1.0"
+source = "git+https://github.com/didim-app-team/nopsy.git?rev=64b9939#64b99399e491006979de72c81cb37b84ce44e538"
 dependencies = [
  "async-trait",
  "bytes",
@@ -2006,6 +2008,7 @@ dependencies = [
 [[package]]
 name = "nopsy-guardrail"
 version = "0.1.0"
+source = "git+https://github.com/didim-app-team/nopsy.git?rev=64b9939#64b99399e491006979de72c81cb37b84ce44e538"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
