@@ -6,7 +6,8 @@
 Egress NP: [`deploy/docs/egress-block-verify.md`](../../deploy/docs/egress-block-verify.md) (`app: aura-llm-gateway`).
 
 **이 문서 범위:** OpenAI 호환 `POST /v1/chat/completions` · 테넌트 rate limit · provider circuit · **ordered Fallback** · **`aura-auto` 휴리스틱 티어 라우팅** · **exact-match `ResponseCache`**(`aura.cache`) · **하드 $ budget**(`max_budget`+`budget_duration` → 402) · usage/cost 로그 · **`GET /v1/billing/usage`** · Function 클라이언트 egress 가드.  
-**Non-goals:** live provider API 키를 CI PASS 조건으로 두지 않음 · 가중치 서빙 · PG/외부 invoice ledger · SPA/Admin 한도 UI · 학습형 분류기 · 품질 cascade · 전 트래픽 강제 라우팅 · **semantic cache**.
+**Non-goals:** live provider API 키를 CI PASS 조건으로 두지 않음 · 가중치 서빙 · PG/외부 invoice ledger · SPA/Admin 한도 UI · 학습형 분류기 · 품질 cascade · 전 트래픽 강제 라우팅 · **semantic cache**.  
+**계획 (미구현):** Nopsy `nopsy-guardrail`·`nopsy-cache` 소비. 라우팅은 `nopsy-common` trait을 이 서비스가 구현하고 `nopsy-route`는 쓰지 않는다. 계약은 [ARCHITECTURE.md](../../ARCHITECTURE.md) §1 #23 · §9.4. crate 내부 설계는 Nopsy `crates/nopsy-guardrail/DESIGN.md`·`nopsy-cache/DESIGN.md`. 현행 코드는 아래 모듈 그대로이며 가드레일이 없다.
 
 ---
 
@@ -117,6 +118,26 @@ Deps: ConfigMap `providers[]` (또는 단일 `provider`) · `fallbackModels` · 
 선택 키 `embeddings`: `{ name?, kind, model, baseUrl?, apiKeyEnv? }`. lab 기본은 `openai` / `BAAI/bge-m3` / `http://infra-embedding.infra.svc.cluster.local/v1` (TEI · 활성 임베딩 핀과 동일). 선택 `usdPerMillionTokens`(기본 0)로 과금 단가를 정한다. 코드 `src/embeddings.rs`.
 
 선택 키 `routing.tiers`: `{ simple, medium, complex }` → model id.
+
+---
+
+## 공유 crate 소비 (계획)
+
+현행 파이프라인은 이 절을 쓰지 않는다. Nopsy M10 추출 뒤에 적용한다. 프로파일 주인 표의 정본은 [ARCHITECTURE.md](../../ARCHITECTURE.md) §9.4.
+
+| 프로파일 | 1단 `ModelRouter` | 2단 `EndpointRouter` | 가드레일·캐시 |
+|----------|-------------------|----------------------|---------------|
+| `aura only` | 이 서비스가 `nopsy-common` trait으로 `aura-auto`·해석된 모델을 고름 | 지금 시도하는 공급자 URL. Fallback·circuit은 이 서비스 | `nopsy-guardrail`·`nopsy-cache`. 캐시 프로파일 `aura` |
+| `aura + nopsy` | Aura가 Nopsy 모델 또는 외부 API를 고름 | Aura는 지금 시도하는 목적지 URL만. Nopsy면 Pod 선택은 Nopsy 2단 | 앞문 Aura가 캐시·Vault 왕복·ML. Nopsy 캐시는 끔. Nopsy는 검사·차단만 |
+
+외부 API는 위 두 프로파일의 업스트림 목적지다.
+
+- 의존: `nopsy-common`·`nopsy-guardrail`·`nopsy-cache` git `https://github.com/didim-app-team/nopsy.git`와 `rev`/tag 핀. 브랜치 추적 금지. 로컬 `[patch]`는 gitignore `.cargo/config.toml` 또는 `--config`만. 이미지 빌드는 그 git fetch를 포함한다.
+- 어댑터: inbound JSON을 `CanonicalRequest`로 바꾼다. Aura edition은 2021, Nopsy crate는 2024이며 rust-version은 둘 다 1.94다.
+- rate·circuit·`$` 예산·Phoenix·billing·`providers[]` Fallback은 이 서비스에 남긴다. `408`·`429` 외 `4xx`는 다음 공급자로 넘기지 않는다. 2단은 Fallback이 고른 현재 공급자 URL만 본다. `aura.route` 필드는 이 서비스 1단이 채운다.
+- `nopsy-cache` 프로파일은 `aura`다. 현행 exact-match 전부(해석된 모델 키, `temperature` 생략 캐시, `length`만 미저장, `tool_calls` 저장, stream은 키에 없음, hit는 JSON, Fallback 저장, `aura.cache` 표식)를 유지한다. lab는 메모리 L1, 다중 레플리카는 Aura Valkey L2. L3는 켜지 않는다.
+- 가드레일은 공유 crate를 켠 뒤에만 있다. `check_input`은 axum 핸들러에서, 출력은 `text_filter`를 델타에 물린다. Aura가 Vault 가명화·복원과 ML을 소유한다. Nopsy 홉 키는 `vault_roundtrip: false`. 스트림 중 차단은 기존 스트림 오류 이벤트다.
+- 테넌트→VirtualKey 토큰은 이 Deployment Secret이며 파일 워처로 핫 리로드한다. 매핑이 없으면 `403`. 홉 키 `allowed_models`는 실제 모델 이름. Nopsy 모델 목록은 그 키의 `GET /v1/models`. chat·embeddings 동일 홉. 홉 미디어는 Nopsy `mm_limits`. `kind: nopsy`는 EngineBook `/metrics` 폴링에서 제외. Nopsy 응답 헤더는 Phoenix에 기록.
 
 ---
 

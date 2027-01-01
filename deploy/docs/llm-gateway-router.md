@@ -5,7 +5,8 @@ Fallback/과금: [`llm-gateway-fallback-billing.md`](llm-gateway-fallback-billin
 내부: [`../../services/llm-gateway/DESIGN.md`](../../services/llm-gateway/DESIGN.md).
 
 **이 문서 범위:** `model: "aura-auto"` opt-in 휴리스틱 티어 라우팅 · ConfigMap `routing.tiers` · `X-Aura-Route-Pin` · 응답 `aura.route` · usage `route_tier`.  
-**Non-goals:** 학습형 분류기(RouteLLM 등) · 품질 cascade(small→gate→large) · 전 트래픽 강제 라우팅 · embeddings 라우팅 · streaming · PG ledger.
+**Non-goals:** 학습형 분류기(RouteLLM 등) · 품질 cascade(small→gate→large) · 전 트래픽 강제 라우팅 · embeddings 라우팅 · streaming · PG ledger.  
+**계획:** 2단 라우팅(`ModelRouter` → `EndpointRouter`)은 [ARCHITECTURE.md](../../ARCHITECTURE.md) §9.4. Aura는 `nopsy-route`를 쓰지 않고 `nopsy-common` trait을 구현한다. Fallback·circuit은 1단 다음 이 서비스가 유지하고, `408`·`429` 외 `4xx`는 폴백하지 않으며, 2단은 현재 공급자 URL만 고른다. 현행 `aura-auto` 와이어는 이 문서 그대로다.
 
 ---
 

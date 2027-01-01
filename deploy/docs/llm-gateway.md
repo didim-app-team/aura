@@ -8,7 +8,8 @@
 **M5 확장:** Fallback + 테넌트 과금 대시보드 → [`llm-gateway-fallback-billing.md`](llm-gateway-fallback-billing.md).  
 **M5 cache:** response exact-match → [`llm-gateway-cache.md`](llm-gateway-cache.md).  
 **M5 budget:** 테넌트 하드 $ `max_budget`+`budget_duration` → [`llm-gateway-budget.md`](llm-gateway-budget.md).  
-**Non-goals:** live 공급자 키 CI 필수 · 모델 가중치 호스팅 · F1 · semantic cache. (NATS mTLS·시크릿 mask/TTL → [`nats-mtls-secrets.md`](nats-mtls-secrets.md).)
+**Non-goals:** live 공급자 키 CI 필수 · 모델 가중치 호스팅 · F1 · semantic cache. (NATS mTLS·시크릿 mask/TTL → [`nats-mtls-secrets.md`](nats-mtls-secrets.md).)  
+**계획:** Nopsy 공유 crate 소비와 `aura + nopsy` 홉은 [ARCHITECTURE.md](../../ARCHITECTURE.md) §9.4. Function egress는 LLM Gateway만 유지하고, llm-gateway egress에 Nopsy Service를 연다. 현행 배포 와이어는 이 문서 그대로다.
 
 ---
 

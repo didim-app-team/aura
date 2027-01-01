@@ -75,6 +75,9 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 
 | 날짜 | 결정 | 근거 |
 |------|------|------|
+| 2027-01-01 | **LLM 파이프라인 공유 crate는 Nopsy 저장소** — Aura·Nopsy 게이트웨이 바이너리는 유지. 가드레일·응답 캐시·2단 라우팅은 `nopsy-guardrail`·`nopsy-cache`·`nopsy-route`를 git/`[patch]`로 소비. 프로파일=`aura only`·`aura + nopsy`·`nopsy only`·외부 API. `aura + nopsy` 앞문은 Aura, Nopsy 캐시는 `Cache-Control: no-store`, Nopsy VirtualKey·가드레일은 유지. 쿼터·`$` 예산·바이너리 통합은 범위 밖. 현행 코드는 미소비 | §1 #23 · §9.4 · [`services/llm-gateway/DESIGN.md`](services/llm-gateway/DESIGN.md) · 아래 «후속. Nopsy 공유 crate 소비» |
+| 2027-01-01 | **홉 계약 고정** — Aura가 PII Vault 왕복·출력 복원. Nopsy 홉 키는 `vault_roundtrip: false`로 검사·차단만. Aura 캐시는 `nopsy-cache` 프로파일 `aura`(현행 규칙)와 Valkey L2, L3 끔. Fallback·circuit은 1단 다음 Aura, 2단은 현재 URL. 키 Secret·`allowed_models` 실제 이름·`GET /v1/models`·git `rev` 핀. Function egress는 LLM Gateway만 | §1 #1 · §1 #23 · §9.4 · Nopsy `ARCHITECTURE.md` §3.13 |
+| 2027-01-01 | **아키텍트 검토 반영** — 캐시 프로파일 `aura`는 현행 exact-match 전부(`tool_calls` 저장, stream 키 제외, 해석된 모델). `408`·`429` 외 `4xx`는 폴백 금지. Aura는 `nopsy-route`를 소비하지 않고 trait만 구현. embeddings도 같은 홉. 매핑 없는 테넌트 `403`·Secret 핫 리로드. 홉 ML은 Aura만. `[patch]`는 Cargo.toml에 커밋하지 않음 | §1 #23 · §9.4 · Nopsy `ARCHITECTURE.md` §3.13 |
 | 2026-12-23 | **스팬 exporter = 의존성 없는 Aura tracer (표준 OTel SDK 미사용)** — Node `trace.js`·Python `aura_otel_trace.py`가 OTLP protobuf를 직접 인코딩(Rust는 `opentelemetry-proto`) · 3언어 동일 바이트 fixture · Function 아카이브·테넌트 허용 패키지·번들 정적 분석 규칙 무변경 · Gateway가 런 루트 스팬 `agent.run`(done/error 이벤트에서 종료) · 브리지는 `traceparent`만 중계 | §9.9 · [`agent-observability-phoenix.md`](deploy/docs/agent-observability-phoenix.md) §1·§2.1 |
 | 2026-12-26 | **DeepEval = Phoenix 실험 확장 · PC 스위트 폐기** — 스팬 수집은 기존. 데이터셋·실험·점수는 Phoenix 실험 API. 트레이스만 5일. 평가는 ns `aura` Job + Admin Evaluations. 메트릭은 DeepEval 전부. 평가 principal은 HITL `required` 통과. Gateway는 Job SA TokenReview로 평가 런 출처를 확인. 평가 턴은 Chat History·memory capture에 남기지 않음. 스키마 복구는 운영 후 | §9.8 · §9.9 · [`agent-observability-phoenix.md`](deploy/docs/agent-observability-phoenix.md) §7 · [`hitl-approval.md`](deploy/docs/hitl-approval.md) §4.5 |
 | 2026-12-23 | **관측 수집 = Rust OTLP 인젝터 (`aura-otlp-ingester`)** — Phoenix(Python) 메모리 큐 OOM 위험(상한 기본 2만 스팬≈1GiB) 해소 · 컴포넌트 → NATS Core **`aura.otel.traces`** 발행(JetStream 금지 · protobuf 배치 ≤512 KiB · `llm-gateway` `aura-nats` 연결) → 인젝터 queue-group 구독 · 상한 `mpsc`+더블 버퍼 · 런타임 `sqlx::query`+`PgPool`(Pooler) 벌크 INSERT로 `aura-pg` `phoenix` 스키마 적재 · Phoenix는 **읽기 전용 · 기본 1대 · 내장 보존 삭제 비활성(`PHOENIX_DEFAULT_RETENTION_POLICY_DAYS=0`)** · 5일 보존 삭제는 인젝터만 수행 · 핀한 `alembic_version` 불일치 시 적재 중단 · `span_costs` 미계산 · 대상 내부 NPU/K3s | §1 #17 · §3.1 · §9.9 · [`agent-observability-phoenix.md`](deploy/docs/agent-observability-phoenix.md) §5 |
@@ -503,6 +506,22 @@ Aura **Agent + MCP Serverless Runtime** 수행 계획. 계약 정본은 [ARCHITE
 - [x] 정기 PG 복구 훈련 캘린더 — [`deploy/docs/pg-pitr-drill-calendar.md`](deploy/docs/pg-pitr-drill-calendar.md) · `check-pg-pitr-drill-calendar.sh` · [`services/ops/pitr-drill/calendar.js`](services/ops/pitr-drill/calendar.js) (분기≥1 · 스택변경≤14일 · lab-1이 2026-Q4 시드)
 - [~] (출시 후 후보) NATS Account 격리 설계 착수 — eric 연기 (2026-11-19)
 - [-] **Opik (LLM Agent 관측)** — **Phoenix로 대체**(2026-12-23) → 아래 «Agent 관측 (Phoenix + DeepEval)»
+
+---
+
+## 후속. Nopsy 공유 crate 소비 (계획)
+
+**목표**: Nopsy M10이 추출한 `nopsy-guardrail`·`nopsy-cache`를 LLM Gateway가 가져다 쓰고, 라우팅은 `nopsy-common` trait을 Aura가 구현한다. `aura only`·`aura + nopsy`에서 가드레일·캐시·2단 라우팅을 켠다. 계약은 [ARCHITECTURE.md](ARCHITECTURE.md) §1 #23 · §9.4. Nopsy 추출 일정은 Nopsy `ROADMAP.md` M10.
+
+- [x] **문서 반영** — §9.4·DESIGN·이 절. **Verify**: 프로파일 주인 표가 ARCHITECTURE §9.4와 같다(2027-01-01 반영).
+- [x] **홉 계약 고정** — Vault 소유, 캐시 프로파일 `aura`, Fallback과 2단, 키·카탈로그, git `rev`, Valkey L2. **Verify**: §9.4가 Aura Vault 왕복, 프로파일 `aura`, Fallback 뒤 현재 URL, Secret·`GET /v1/models`, `rev` 핀, Aura Valkey를 적는다(2027-01-01).
+- [x] **아키텍트 검토 반영** — 캐시 전부, `4xx` 비폴백, `nopsy-route` 비소비, embeddings 홉, 매핑 없으면 `403`, 홉 ML은 Aura만. **Verify**: §9.4가 해석된 모델 키·`tool_calls` 저장·`4xx` 비폴백·trait 직접 구현·embeddings·`403`을 적는다(2027-01-01).
+- [ ] **Nopsy crate 추출 대기** — Nopsy M10.2~10.5가 끝나기 전에는 Aura가 git 의존을 붙이지 않는다. **Verify**: Nopsy `cargo test -p nopsy-guardrail`·`nopsy-cache` 통과 기록을 확인.
+- [ ] **어댑터와 의존** — JSON 본문을 `CanonicalRequest`로 바꾸고, git `rev`/tag 핀을 추가한다. 로컬 `[patch]`는 gitignore `.cargo/config.toml` 또는 `--config`만. `llm-gateway` 이미지 빌드에 nopsy fetch를 넣는다. **Verify**: `cargo test -p aura-llm-gateway`.
+- [ ] **`aura only`** — `nopsy-guardrail`·`nopsy-cache` 프로파일 `aura`를 켜고, 라우팅 trait은 Aura가 구현한다. cache·`aura-auto` 체크는 유지. Fallback은 `408`·`429` 외 `4xx`를 다음 공급자로 넘기지 않게 고치고 `check-llm-gateway-fallback-billing.sh`를 그 기대에 맞춘다. cache 게이트의 소스 grep은 crate 소비 이름에 맞게 갱신하되 동작 Verify는 유지. **Verify**: `cargo test -p aura-llm-gateway` · `check-llm-gateway.sh` · `check-llm-gateway-fallback-billing.sh` · `check-llm-gateway-router.sh` · `check-llm-gateway-cache.sh`.
+- [ ] **`aura + nopsy`** — 테넌트별 Nopsy VirtualKey Secret 핫 리로드, 매핑 없으면 `403`, `allowed_models` 실제 이름, `GET /v1/models`, `vault_roundtrip: false`, `Cache-Control: no-store`, chat·embeddings. Aura가 Vault 왕복·ML·캐시. Nopsy `4xx`는 외부 API로 폴백하지 않음. llm-gateway egress에 Nopsy Service. **Verify**: Aura → Mock Nopsy 왕복에서 Aura 캐시 hit 시 Nopsy 미호출, Pod 선택은 Nopsy만, Nopsy는 VirtualKey 없이 거절, Function 응답의 PII는 Aura가 복원, Nopsy `400`/`401`/`403`이 OpenAI로 넘어가지 않음.
+
+범위 밖: 게이트웨이 바이너리 통합, 쿼터 공유, Aura `$` 예산을 Nopsy로 옮기기, L3 VectorStore 교체, Aura semantic cache 채택.
 
 ---
 

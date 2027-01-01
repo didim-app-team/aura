@@ -8,7 +8,7 @@ Aura의 **컴포넌트 간 계약**과 그 계약을 구현하는 **인터페이
 
 ## 1. 계약사항
 
-1. **NATS 단일 백본.** MSA 통신은 NATS만 한다. 서비스 간 HTTP/gRPC를 두지 않는다. Redis Pub/Sub·별도 사이드카 큐를 도입하지 않는다. (예외: `svc-control` 관리 API, Gateway↔클라이언트 **AG-UI**(SSE/WebSocket) 브리지, 테넌트 MCP Streamable HTTP 경계, 제3자 **A2A** 에이전트 경계(#21).)
+1. **NATS 단일 백본.** MSA 통신은 NATS만 한다. 서비스 간 HTTP/gRPC를 두지 않는다. Redis Pub/Sub·별도 사이드카 큐를 도입하지 않는다. (예외: `svc-control` 관리 API, Gateway↔클라이언트 **AG-UI**(SSE/WebSocket) 브리지, 테넌트 MCP Streamable HTTP 경계, 제3자 **A2A** 에이전트 경계(#21), LLM Gateway HTTP→설정된 모델 공급자와 Nopsy `nopsy-gateway`(#23).)
 2. **실행 삼원화 (Fission + Core 스트림).** 프레임워크는 Fission이다. OpenFaaS·bare KEDA Deployment **폴백 없음**.
    - **비동기 파이프라인** (`aura.tasks.*`): **`agent_invoke` / `mcp_invoke` async**는 공용 **`aura-nats-task-bridge`**(JetStream pull → Fission Router · runtime→Function). 도메인 handler는 브리지에 두지 않는다. 이미지별 MQT 금지. nodejs/python Environment는 런타임×계급 공용(`aura-nodejs-async` / `aura-python-async`, `poolmgr`, `poolsize ≥ 1`). **`runtime=custom`은 Package·Environment·specialize 없는 Fission container executor 이미지**다. 브리지는 payload `function` 접두사 allowlist만 Router로 넘긴다. async container `MinScale=0` 허용. **`memory.capture` · `compliance.erase`**는 ns `aura` **Deployment** JetStream pull([`memory-control-hardcode.md`](deploy/docs/memory-control-hardcode.md)). **memory batch**(ttl/archive/object_gc)는 **CronJob one-shot**(상시 파드 없음 · consolidate **유형 승격 퇴역** · [`memory-batch-cronjobs.md`](deploy/docs/memory-batch-cronjobs.md) · [`memory-capture-topic-ltm.md`](deploy/docs/memory-capture-topic-ltm.md)).
    - **동기 RPC** (`aura.rpc.*`): NATS Core Request-Reply. **구독은 공용 `aura-nats-rpc-bridge`만**(replicas ≥ 2). 브리지는 handler를 실행하지 않는다. **`aura.rpc.mcp.tool`** → Fission **router-internal**(`POST /fission-function/<name>`, 기본 `:8889`) · `runtime`→Function(기본 nodejs) · custom 접두사 `aura-mcp-invoke-rpc-`. nodejs/python Sync Environment=`aura-nodejs-sync` / `aura-python-sync` (**`poolmgr`**, `poolsize ≥ 2`). **`aura.rpc.memory.recall` / `aura.rpc.control.resolve`** → ns `aura` **Deployment Service HTTP**(목표 replicas≥2 · **lab=1**) — Fission Function 아님([`memory-control-hardcode.md`](deploy/docs/memory-control-hardcode.md)). 서비스별 NATS 직접 구독·`*-rr` 복원 **금지**. Core RR은 scale-to-zero와 **함께 쓰지 않는다**.
@@ -34,6 +34,7 @@ Aura의 **컴포넌트 간 계약**과 그 계약을 구현하는 **인터페이
 20. **번들 정체성 = 이름.** `(tenant_id, kind, name)`은 번들 하나의 버전 묶음이다(별도 계보 id 없음). 같은 이름의 새 행은 그 번들의 새 버전뿐이며 **소유자만** 올린다 — agent=`config.owner_principal_id`(다르면 `409 name_taken`) · mcp=테넌트. 오버레이(`user_meta` + `user_meta_items`)는 **버전(`source_meta.id`) 기준**이다 — 입력 정의와 오버레이 항목이 같은 버전에 묶여 버전 간 항목 계약을 비교하지 않으며, 에이전트는 `cfg.tools[]`에 `{server, version, overlay_id?}`로 참조한다. 빌더는 표시 이름(`config.display_name`)과 식별자(slug `name`)를 분리한다 — [`deploy/docs/bundle-identity.md`](deploy/docs/bundle-identity.md).
 21. **A2A 대칭.** Aura 에이전트끼리(서브에이전트 포함)는 #18의 같은 Function·NATS다 — Aura 컴포넌트 사이에 A2A를 두지 않는다. 제3자 에이전트는 **A2A v1.0 JSON-RPC**로만 붙이며 HTTP는 `agent_invoke` Function 안에서만 연다. 등록은 `entrypoint=aura:a2a` + `cfg.a2a_endpoint`(agent only · 업로드 없음)이고 루트 또는 `cfg.sub_agents` 참조로 실행한다(깊이·순환 규칙 동일). 원격 이벤트는 `aura.stream`의 AG-UI로 번역하고 완료 정본은 `aura.events.agent.invoke.*` 그대로다. cancel은 `CancelTask`로 전달한다. 원격 에이전트는 자기 LLM을 쓰며 LLM Gateway에 A2A를 흡수하지 않는다. 브리지에 A2A 로직을 두지 않는다. Aura 에이전트를 A2A 서버로 노출(inbound)하는 것은 미결정이다([`deploy/docs/agent-a2a.md`](deploy/docs/agent-a2a.md)).
 22. **도구 실행 승인(HITL)은 플랫폼이 강제한다.** MCP 도구별 실행 모드(`auto` / `required` / `deny`)는 에이전트 밖의 정책(`control_tool_policies` — 플랫폼·테넌트, `svc-control`만 쓰기)이 정하고, 에이전트 `cfg`는 **조이기만** 한다. 유효 모드는 가장 엄격한 값이며 미등록 도구는 `auto`, 정책 **조회 실패는 거부**다. 게이트는 `agent_invoke`의 플랫폼 MCP 호출 경로(1차)와 `mcp_invoke`(2차)에 둔다. 사람의 결정은 Gateway가 받아 **인자 해시에 결속된 단기 서명 증명**(Ed25519 · 비밀키=Gateway만)으로 만들고, `mcp_invoke`는 실제 인자로 이를 검증한다. 거부·타임아웃은 런 오류가 아니라 도구 결과다. 요청·결정·만료는 `aura.events.agent.hitl.*`로 발행하고 `svc-control`이 `control_audit`에 남긴다 — [`deploy/docs/hitl-approval.md`](deploy/docs/hitl-approval.md).
+23. **LLM 파이프라인 공유 crate (계획).** Aura LLM Gateway와 Nopsy `nopsy-gateway`는 바이너리를 합치지 않는다. 가드레일·응답 캐시 구현은 Nopsy 저장소의 `nopsy-guardrail`·`nopsy-cache`를 소비하고, trait는 `nopsy-common`이다. Aura는 `nopsy-route`를 소비하지 않고 `ModelRouter`·`EndpointRouter`를 직접 구현한다. Aura는 Nopsy가 없어도(`aura only`) 외부 API를 호출하고, Nopsy는 Aura가 없어도(`nopsy only`) 동작한다. `aura + nopsy`에서 Function 트래픽의 앞문은 Aura이고, Aura가 PII Vault 왕복·ML 분류·응답 캐시를 소유한다. Aura는 테넌트마다 Nopsy VirtualKey와 이미 고른 실제 모델 이름을 넘긴다. 매핑이 없으면 `403`이다. Nopsy로 갈 때 `Cache-Control: no-store`를 보낸다. Nopsy는 그 홉에서도 VirtualKey·쿼터·입력 가드레일 검사를 유지하고, 홉 키는 Vault 가명화·복원과 ML을 생략한다. Aura 캐시는 `nopsy-cache` 프로파일 `aura`(현행 exact-match 전부)와 Valkey L2를 쓰며 L3는 켜지 않는다. `providers[]` Fallback·circuit은 1단 다음 Aura가 소유하고, `408`·`429` 외 `4xx`는 폴백하지 않는다. 2단은 지금 시도하는 URL만 고른다. `chat`과 `embeddings`는 같은 홉이다. 인증·테넌트 rate·circuit·`$` 예산·Phoenix 스팬은 Aura에 남긴다. 현행 구현은 아직 공유 crate를 쓰지 않으며 Aura LLM Gateway에 가드레일이 없다. 형태는 §9.4. 홉 스키마 정본은 Nopsy `ARCHITECTURE.md` §3.13.
 
 ### 이것만은 하지 말 것
 
@@ -839,7 +840,7 @@ Function은 `aura.rpc.control.resolve` 브리지로 `source_meta`(+`overlay_id` 
 |------|------|
 | 신뢰 경계 | 테넌트가 올린 커스텀 agent/mcp 번들은 **비신뢰 코드** |
 | 런타임 | Function 컨테이너는 비root · capability 없음 · seccomp `RuntimeDefault`. 번들을 **내부 직원만** 올리는 동안의 기준이며, 외부 고객이 올리기 전에 gVisor(`runsc`)와 테넌트별 분리를 먼저 적용한다 |
-| 네트워크 | Function 네임스페이스(`default`) **전체 Egress deny-default**; allowlist = NATS·**LLM Gateway**·`control-resolve`·object store(`aura-content`)·Fission `storagesvc`·K8s API·클러스터 DNS·클러스터 안의 MCP·**Pooler**(체크포인트)·**등록된 외부 주소**(`aura-egress-proxy` 경유). PG primary·관리 API는 닫는다 |
+| 네트워크 | Function 네임스페이스(`default`) **전체 Egress deny-default**; allowlist = NATS·**LLM Gateway**·`control-resolve`·object store(`aura-content`)·Fission `storagesvc`·K8s API·클러스터 DNS·클러스터 안의 MCP·**Pooler**(체크포인트)·**등록된 외부 주소**(`aura-egress-proxy` 경유). PG primary·관리 API는 닫는다. Function은 Nopsy를 직접 열지 않는다. `aura + nopsy`에서 LLM Gateway egress만 Nopsy Service를 허용한다(§9.4) |
 | 격리 강화 | 고위험(`risk_tier=high`)은 **RuntimeClass=`kata` + 전용 노드풀** (`aura.sandbox/pool=kata` label · `NoSchedule` taint · RuntimeClass `scheduling`). Kata 풀 점유는 고위험만 (노드풀 미구축) |
 | 플랫폼 번들 | 서명·checksum 검증 필수. **서명 번들도 권한·Egress는 동일** |
 
@@ -889,12 +890,27 @@ M4 OTel (Function·NATS·PG) attribute allowlist + 상관 ID + `maskSecrets` 재
 | 기능 | 테넌트/플랜 **Rate limit**, **Fallback 모델**(가용성), **Circuit Breaker**, **토큰·비용 로깅**(과금·이상 탐지), **콘텐츠 라우팅**(`model: aura-auto` → 휴리스틱 `simple\|medium\|complex` 티어; 가용성 Fallback과 축 분리), **response exact-match cache**(요청 해시 · hit 시 공급자/billing 스킵 · `aura.cache`; semantic 비채택; lab=process-local TTL 300s · multi-replica preferred=NATS JetStream KV · Redis=cache only), **테넌트 하드 $ budget**(`max_budget`+`budget_duration` · 초과 시 공급자 미호출 · **402** `budget_exceeded` · usage/`cost_usd` 동일 SoR · Admin UI 후속) |
 | 적용 | `agent_invoke`, `memory_capture`, consolidate 등 모든 LLM 호출 |
 | 배포 | `services/llm-gateway` (또는 동등 관리형). Egress Policy의 유일한 LLM 출구. 최소 와이어: [`deploy/docs/llm-gateway.md`](deploy/docs/llm-gateway.md) · `deploy/k8s/llm-gateway/` · `check-llm-gateway.sh` |
+| 공유 crate (계획) | §1 #23. 소비 crate=`nopsy-common`·`nopsy-guardrail`·`nopsy-cache`. `nopsy-route`는 소비하지 않음. git=`https://github.com/didim-app-team/nopsy.git` + `rev`/tag 핀(브랜치 추적 금지). 로컬 `[patch]`는 gitignore `.cargo/config.toml` 또는 `--config`만. 이미지 빌드는 그 git fetch를 포함한다. 현행 코드는 process-local cache·`aura-auto`·`providers[]`이며 가드레일 없음 |
+| 2단 라우팅 (계획) | Aura가 `nopsy-common` trait을 구현한다. 1단이 해석된 모델을 고른다. `providers[]` Fallback·circuit은 그다음 Aura가 소유한다. `408`·`429` 외 업스트림 `4xx`는 폴백하지 않고 바로 반환. 2단은 지금 시도하는 공급자 URL만 고른다. `aura + nopsy`에서 Nopsy면 Aura 2단은 Nopsy URL만 보고 Pod 선택은 Nopsy 2단 |
+| 캐시 (계획) | `nopsy-cache` 프로파일 `aura`. 현행 exact-match 전부: 해석된 모델 키, `temperature` 생략 캐시, `length`만 미저장, `tool_calls` 저장, stream은 키에 없음, hit는 JSON, Fallback 저장. lab=메모리 L1. 다중 레플리카 L2=Aura Valkey. L3·semantic 비채택. NATS KV는 응답 캐시 SoR가 아님 |
+| `aura + nopsy` 홉 (계획) | 테넌트별 Nopsy VirtualKey Secret(파일 워처 핫 리로드). 매핑 없으면 `403`. `allowed_models`에 실제 모델 이름. `vault_roundtrip: false`. `chat`·`embeddings` 동일 홉. Aura가 Vault 왕복·ML·출력 복원. Nopsy는 검사·차단만. 모델 목록은 Nopsy `GET /v1/models`. `4xx`(`408`·`429` 제외)는 외부 API로 폴백하지 않음. 캐시 적중 시 Nopsy 미호출. Function egress는 LLM Gateway만. llm-gateway egress는 Nopsy Service 허용. Nopsy 응답 헤더는 Phoenix에 기록. `kind: nopsy`는 EngineBook `/metrics` 폴링 제외. 홉 스키마 정본은 Nopsy 저장소 `ARCHITECTURE.md` §3.13 |
+
+프로파일 주인 (계획 · 미구현):
+
+| 프로파일 | 1단 `ModelRouter` | 2단 `EndpointRouter` | 가드레일·캐시 |
+|----------|-------------------|----------------------|---------------|
+| `nopsy only` | Nopsy 가상 모델 | Nopsy health/static | Nopsy |
+| `aura only` | Aura가 `nopsy-common` trait으로 `aura-auto`·해석된 모델을 고름 | Aura가 지금 시도하는 공급자 URL. Fallback·circuit은 Aura | Aura가 `nopsy-guardrail`·`nopsy-cache` 사용. 캐시 프로파일 `aura` |
+| `aura + nopsy` | Aura가 Nopsy 모델 또는 외부 API를 고름 | Aura는 지금 시도하는 목적지 URL만. Nopsy면 Pod 선택은 Nopsy 2단 | 앞문 Aura가 캐시·Vault 왕복·ML. Nopsy 캐시는 끔. Nopsy는 검사·차단만 |
+
+외부 API는 `aura only`·`aura + nopsy`의 업스트림 목적지다. 배포 프로파일 행이 아니다.
 
 M3 최소 경로·Function 클라이언트 egress 가드: [`deploy/docs/llm-gateway.md`](deploy/docs/llm-gateway.md) · `deploy/k8s/llm-gateway/` · `check-llm-gateway.sh`.  
 M5 Fallback + 테넌트 과금 대시보드: [`deploy/docs/llm-gateway-fallback-billing.md`](deploy/docs/llm-gateway-fallback-billing.md) · `check-llm-gateway-fallback-billing.sh`.  
 M5.1 콘텐츠 라우터(휴리스틱): [`deploy/docs/llm-gateway-router.md`](deploy/docs/llm-gateway-router.md) · `check-llm-gateway-router.sh`.  
 M5 response exact-match cache: [`deploy/docs/llm-gateway-cache.md`](deploy/docs/llm-gateway-cache.md) · `check-llm-gateway-cache.sh`.  
-M5 테넌트 하드 $ budget: [`deploy/docs/llm-gateway-budget.md`](deploy/docs/llm-gateway-budget.md) · `check-llm-gateway-budget.sh`. live provider 배선 고도화·학습형 분류기·NATS KV 본배선·Admin 한도 UI는 후속.
+M5 테넌트 하드 $ budget: [`deploy/docs/llm-gateway-budget.md`](deploy/docs/llm-gateway-budget.md) · `check-llm-gateway-budget.sh`. live provider 배선 고도화·학습형 분류기·NATS KV 본배선·Admin 한도 UI는 후속.  
+공유 crate 소비·프로파일 배선은 계획이며 미구현. 일정은 [ROADMAP.md](ROADMAP.md) «후속. Nopsy 공유 crate 소비».
 
 ### 9.5 콜드스타트 · Warm Pool SLA
 
