@@ -22,7 +22,10 @@ pub use embeddings::{
     MAX_EMBEDDING_INPUTS,
 };
 pub use hop::{nopsy_models, NopsyHopProvider, NopsyKeyBook};
-pub use nopsy_pipe::{canonical_chat, canonical_embeddings, init_guardrail};
+pub use nopsy_pipe::{
+    canonical_chat, canonical_chat_owned, canonical_embeddings, canonical_embeddings_owned,
+    init_guardrail,
+};
 pub use providers::{
     load_providers_file, load_providers_json, OpenAiCompatProvider, ProviderCatalog,
 };
@@ -419,6 +422,37 @@ pub fn chat_completions(
     cache: Option<&ResponseCache>,
     budget: Option<&TenantBudgetBook>,
 ) -> ChatResult {
+    let mut body = body.clone();
+    chat_completions_inner(
+        tenant_id,
+        &mut body,
+        pin,
+        tiers,
+        providers,
+        billing,
+        rate_limiter,
+        circuit,
+        cache,
+        budget,
+        None,
+        &|| false,
+    )
+}
+
+/// Same as [`chat_completions`], mutating `body` in place so large image JSON is not cloned.
+#[allow(clippy::too_many_arguments)]
+pub fn chat_completions_in_place(
+    tenant_id: &str,
+    body: &mut Value,
+    pin: Option<&str>,
+    tiers: &HashMap<String, String>,
+    providers: &[Box<dyn ChatProvider>],
+    billing: &BillingStore,
+    rate_limiter: Option<&LlmRateLimiter>,
+    circuit: Option<&CircuitBreaker>,
+    cache: Option<&ResponseCache>,
+    budget: Option<&TenantBudgetBook>,
+) -> ChatResult {
     chat_completions_inner(
         tenant_id,
         body,
@@ -455,6 +489,39 @@ pub fn chat_completions_stream(
     on_delta: &mut dyn FnMut(&str),
     gone: &dyn Fn() -> bool,
 ) -> ChatResult {
+    let mut body = body.clone();
+    chat_completions_inner(
+        tenant_id,
+        &mut body,
+        pin,
+        tiers,
+        providers,
+        billing,
+        rate_limiter,
+        circuit,
+        cache,
+        budget,
+        Some(on_delta),
+        gone,
+    )
+}
+
+/// Same as [`chat_completions_stream`], mutating `body` in place.
+#[allow(clippy::too_many_arguments)]
+pub fn chat_completions_stream_in_place(
+    tenant_id: &str,
+    body: &mut Value,
+    pin: Option<&str>,
+    tiers: &HashMap<String, String>,
+    providers: &[Box<dyn ChatProvider>],
+    billing: &BillingStore,
+    rate_limiter: Option<&LlmRateLimiter>,
+    circuit: Option<&CircuitBreaker>,
+    cache: Option<&ResponseCache>,
+    budget: Option<&TenantBudgetBook>,
+    on_delta: &mut dyn FnMut(&str),
+    gone: &dyn Fn() -> bool,
+) -> ChatResult {
     chat_completions_inner(
         tenant_id,
         body,
@@ -474,7 +541,7 @@ pub fn chat_completions_stream(
 #[allow(clippy::too_many_arguments)]
 fn chat_completions_inner(
     tenant_id: &str,
-    body: &Value,
+    body: &mut Value,
     pin: Option<&str>,
     tiers: &HashMap<String, String>,
     providers: &[Box<dyn ChatProvider>],
@@ -492,16 +559,12 @@ fn chat_completions_inner(
             body: json!({"error":"tenant_id_required"}),
         };
     }
-    // Borrowed, here and below: with images it is many megabytes.
-    let messages = match body.get("messages") {
-        Some(Value::Array(a)) => a,
-        _ => {
-            return ChatResult {
-                status: 400,
-                body: json!({"error":"messages_required"}),
-            };
-        }
-    };
+    if !matches!(body.get("messages"), Some(Value::Array(_))) {
+        return ChatResult {
+            status: 400,
+            body: json!({"error":"messages_required"}),
+        };
+    }
     if let Some(rl) = rate_limiter {
         if !rl.try_acquire(tenant_id) {
             return ChatResult {
@@ -514,8 +577,15 @@ fn chat_completions_inner(
     let requested = body
         .get("model")
         .and_then(|v| v.as_str())
-        .unwrap_or("aura-default");
-    let route = nopsy_pipe::route_chat(requested, messages, pin, tiers, tenant_id, body);
+        .unwrap_or("aura-default")
+        .to_string();
+    let route = {
+        let messages = body["messages"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
+        nopsy_pipe::route_chat(&requested, messages, pin, tiers)
+    };
     if let Some(err) = &route.error {
         return ChatResult {
             status: 503,
@@ -533,19 +603,20 @@ fn chat_completions_inner(
     let model = if route.routed {
         route.model.clone()
     } else {
-        requested.to_string()
+        requested.clone()
     };
 
     let stream = on_delta.is_some();
-    let mut guarded_body = body.clone();
-    guarded_body["model"] = json!(model.clone());
-    if let Err((status, code)) = nopsy_pipe::inspect_images(&mut guarded_body) {
+    // Mutate in place: a second copy of image JSON blows the 512 MiB pod limit.
+    body["model"] = json!(model.clone());
+    if let Err((status, code)) = nopsy_pipe::inspect_images(body) {
         return ChatResult {
             status,
             body: json!({"error": code}),
         };
     }
-    let mut canon = nopsy_pipe::canonical_chat("chat", tenant_id, &model, &guarded_body, stream);
+    let mut canon =
+        nopsy_pipe::canonical_chat_owned("chat", tenant_id, &model, std::mem::take(body), stream);
     let guarded = match nopsy_pipe::inspect(&mut canon) {
         Ok(g) => g,
         Err(_) => {
@@ -555,10 +626,10 @@ fn chat_completions_inner(
             };
         }
     };
-    let work_body = guarded.body;
-    let messages = match work_body.get("messages") {
+    *body = guarded.body;
+    let messages = match body.get("messages") {
         Some(Value::Array(a)) => a.as_slice(),
-        _ => messages,
+        _ => &[],
     };
 
     let cache_key = exact_match_cache_key(tenant_id, &model, messages, body);
@@ -636,7 +707,7 @@ fn chat_completions_inner(
                 tenant_id,
                 &model,
                 messages,
-                &work_body,
+                body,
                 &mut |d: &str| {
                     deltas += 1;
                     if let Some(filter) = stream_filter.as_mut() {
@@ -653,7 +724,7 @@ fn chat_completions_inner(
                 },
                 gone,
             ),
-            None => p.complete_tenant(tenant_id, &model, messages, &work_body),
+            None => p.complete_tenant(tenant_id, &model, messages, body),
         };
         if let (Some(f), Some(filter)) = (on_delta.as_mut(), stream_filter.as_mut()) {
             let (text, blocked) = nopsy_pipe::finish_filter(filter.as_mut());

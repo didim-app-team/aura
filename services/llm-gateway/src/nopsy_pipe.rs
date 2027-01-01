@@ -5,8 +5,8 @@ use nopsy_cache::policy::{decide, CacheSubject, Ctx, Decision};
 use nopsy_cache::{CacheProfile, CacheSettings};
 use nopsy_common::{
     detect_modalities, CanonicalRequest, Endpoint, EndpointRouter, GuardrailAction,
-    GuardrailEngine, MmLimits, ModelRouter, ModelSpec, OutputGuard, Protocol, Resolution, RouteError,
-    Task, TextFilter,
+    GuardrailEngine, MmLimits, ModelRouter, ModelSpec, OutputGuard, Protocol, Resolution,
+    RouteError, Task, TextFilter,
 };
 use nopsy_guardrail::{
     guard_json, ml_from_settings, validate_images, Guardrail, MediaError, MediaPolicy, MlSettings,
@@ -63,14 +63,26 @@ pub fn canonical_chat(
     body: &Value,
     stream: bool,
 ) -> CanonicalRequest {
+    canonical_chat_owned(request_id, tenant_id, model, body.clone(), stream)
+}
+
+/// Move `body` into `CanonicalRequest`. Large image JSON must not be cloned again.
+pub fn canonical_chat_owned(
+    request_id: &str,
+    tenant_id: &str,
+    model: &str,
+    body: Value,
+    stream: bool,
+) -> CanonicalRequest {
+    let input_modalities = detect_modalities(&body);
     CanonicalRequest {
         request_id: request_id.into(),
         protocol: Protocol::OpenAiChat,
         task: Task::Chat,
         model: model.into(),
         stream,
-        body: body.clone(),
-        input_modalities: detect_modalities(body),
+        body,
+        input_modalities,
         audio_bytes: None,
         tenant_id: tenant_id.into(),
         route_hint: None,
@@ -79,13 +91,40 @@ pub fn canonical_chat(
 }
 
 pub fn canonical_embeddings(tenant_id: &str, model: &str, body: &Value) -> CanonicalRequest {
+    canonical_embeddings_owned(tenant_id, model, body.clone())
+}
+
+pub fn canonical_embeddings_owned(tenant_id: &str, model: &str, body: Value) -> CanonicalRequest {
+    let input_modalities = detect_modalities(&body);
     CanonicalRequest {
         request_id: "embed".into(),
         protocol: Protocol::OpenAiEmbeddings,
         task: Task::Embedding,
         model: model.into(),
         stream: false,
-        body: body.clone(),
+        body,
+        input_modalities,
+        audio_bytes: None,
+        tenant_id: tenant_id.into(),
+        route_hint: None,
+        vault_roundtrip: true,
+    }
+}
+
+/// Cache policy reads `ctx.body`; `req.body` stays empty so hashing does not clone images.
+fn canonical_chat_meta(
+    tenant_id: &str,
+    model: &str,
+    body: &Value,
+    stream: bool,
+) -> CanonicalRequest {
+    CanonicalRequest {
+        request_id: "cache".into(),
+        protocol: Protocol::OpenAiChat,
+        task: Task::Chat,
+        model: model.into(),
+        stream,
+        body: Value::Null,
         input_modalities: detect_modalities(body),
         audio_bytes: None,
         tenant_id: tenant_id.into(),
@@ -153,7 +192,7 @@ pub fn inspect(req: &mut CanonicalRequest) -> Result<Guarded, Vec<&'static str>>
         return Err(verdict.triggered);
     }
     Ok(Guarded {
-        body: req.body.clone(),
+        body: std::mem::take(&mut req.body),
         action: verdict.action,
         output: verdict.output,
     })
@@ -189,14 +228,9 @@ impl ModelRouter for AuraModelRouter {
             .body
             .get("messages")
             .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
-        let route = resolve_route(
-            &req.model,
-            &messages,
-            self.pin.as_deref(),
-            Some(&self.tiers),
-        );
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
+        let route = resolve_route(&req.model, messages, self.pin.as_deref(), Some(&self.tiers));
         if let Some(err) = route.error {
             return Err(RouteError::UnknownModel(err));
         }
@@ -237,27 +271,18 @@ pub fn route_chat(
     messages: &[Value],
     pin: Option<&str>,
     tiers: &HashMap<String, String>,
-    tenant_id: &str,
-    body: &Value,
 ) -> RouteResult {
+    // Routing reads `messages` only. Cloning the full JSON would copy image attachments.
     let router = AuraModelRouter {
         tiers: tiers.clone(),
         pin: pin.map(str::to_string),
     };
-    let req = canonical_chat("route", tenant_id, requested, body, false);
-    match router.resolve(&req, 0) {
-        Ok(res) => {
-            let model = res
-                .candidates
-                .first()
-                .map(|c| c.name.clone())
-                .unwrap_or_else(|| requested.into());
-            let mut out = resolve_route(requested, messages, pin, Some(tiers));
-            out.model = model;
-            out
-        }
-        Err(_) => resolve_route(requested, messages, pin, Some(tiers)),
-    }
+    resolve_route(
+        requested,
+        messages,
+        router.pin.as_deref(),
+        Some(&router.tiers),
+    )
 }
 
 pub fn aura_cache_settings() -> CacheSettings {
@@ -278,8 +303,7 @@ pub fn aura_cache_key_for(
     body: &Value,
     action: GuardrailAction,
 ) -> Option<String> {
-    let req = canonical_chat(
-        "cache",
+    let req = canonical_chat_meta(
         tenant_id,
         model,
         body,
@@ -441,7 +465,10 @@ mod tests {
             .map(|_| json!({"type":"image_url","image_url":{"url": PNG_1X1}}))
             .collect();
         let mut body = json!({"model":"m","messages":[{"role":"user","content": too_many}]});
-        assert_eq!(inspect_images(&mut body).unwrap_err(), (400, "too_many_images"));
+        assert_eq!(
+            inspect_images(&mut body).unwrap_err(),
+            (400, "too_many_images")
+        );
     }
 
     #[test]
@@ -494,6 +521,9 @@ mod tests {
     fn chat_image_over_five_mib_is_rejected() {
         let payload = "A".repeat(((5 * 1024 * 1024 + 64) / 3) * 4);
         let mut body = image_body(&format!("data:image/png;base64,{payload}"));
-        assert_eq!(inspect_images(&mut body).unwrap_err(), (400, "image_too_large"));
+        assert_eq!(
+            inspect_images(&mut body).unwrap_err(),
+            (400, "image_too_large")
+        );
     }
 }
